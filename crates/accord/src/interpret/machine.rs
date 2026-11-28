@@ -1,6 +1,8 @@
 //! Running a machine: an init or an event in code, the invariants of a state,
 //! and an example's run.
 
+use std::sync::Arc;
+
 use super::eval::{Env, Mode};
 use super::{Names, Value, broken, execute};
 use crate::syntax::{ClauseKind, Expr, Function, Machine, MachineExample};
@@ -13,7 +15,7 @@ pub(crate) fn transition(
     functions: &[Function],
 ) -> Result<Vec<Value>, String> {
     match execute(member, names, functions)? {
-        Value::List(state) => Ok(state),
+        Value::List(state) => Ok(Arc::unwrap_or_clone(state)),
         _ => Err("a transition ends in a state".to_string()),
     }
 }

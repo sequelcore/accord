@@ -1,5 +1,7 @@
 //! Values, and reading a solver's value for a parameter.
 
+use std::sync::Arc;
+
 use crate::syntax::Type;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -7,7 +9,8 @@ pub(crate) enum Value {
     Bool(bool),
     Int(i128),
     Text(String),
-    List(Vec<Value>),
+    /// Shared, so reading or passing a list never copies it.
+    List(Arc<Vec<Value>>),
     /// An enum's variant: the enum, the variant, and its fields, each with
     /// its name, in their declared order.
     Variant(String, String, Vec<(String, Value)>),
@@ -26,6 +29,11 @@ fn labelled(fields: &[(String, Value)]) -> String {
 }
 
 impl Value {
+    /// A list of `items`.
+    pub fn list(items: Vec<Value>) -> Value {
+        Value::List(Arc::new(items))
+    }
+
     /// The value as Accord source.
     pub fn source(&self) -> String {
         match self {
@@ -126,7 +134,7 @@ impl Reader<'_> {
                 }
                 items.push(self.value()?);
             }
-            return Some(Value::List(items));
+            return Some(Value::list(items));
         }
         let word = self.word()?;
         match word.as_str() {

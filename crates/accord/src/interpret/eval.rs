@@ -1,5 +1,7 @@
 //! Evaluating expressions and bodies, in code or with mathematical integers.
 
+use std::sync::Arc;
+
 use super::{Value, broken_requires, meets};
 use crate::obligation::{Guard, term};
 use crate::syntax::{Arith, Body, ClauseKind, Expr, Function, Op, Owner, Quantifier, Range};
@@ -75,7 +77,7 @@ impl Env<'_> {
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Int(n, _) => Ok(Value::Int(*n)),
             Expr::Text(t, _) => Ok(Value::Text(t.clone())),
-            Expr::List(items, ..) => Ok(Value::List(
+            Expr::List(items, ..) => Ok(Value::list(
                 items
                     .iter()
                     .map(|i| self.eval(i))
@@ -271,7 +273,7 @@ impl Env<'_> {
                 .iter()
                 .map(|(_, value)| self.eval(value))
                 .collect::<Result<_, _>>()
-                .map(Value::List),
+                .map(Value::list),
             Expr::Index(list, index, site) => {
                 let items = self.list(list)?;
                 usize::try_from(self.int(index)?)
@@ -282,7 +284,7 @@ impl Env<'_> {
         }
     }
 
-    pub(super) fn list(&self, expr: &Expr) -> Result<Vec<Value>, String> {
+    pub(super) fn list(&self, expr: &Expr) -> Result<Arc<Vec<Value>>, String> {
         match self.eval(expr)? {
             Value::List(items) => Ok(items),
             _ => Err("expected a list".to_string()),
@@ -410,5 +412,30 @@ pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
             Some(index) => env.eval(&rows[index].result),
             None => Err("no row matches".to_string()),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Env, Mode, Value};
+    use crate::syntax::Expr;
+
+    #[test]
+    fn reading_a_list_shares_it_instead_of_copying_it() {
+        let items: Arc<Vec<Value>> = Arc::new((0..100_000).map(Value::Int).collect());
+        let names = vec![("xs".to_string(), Value::List(Arc::clone(&items)))];
+        let env = Env::plain(&names, None, Mode::Code);
+        let xs = Expr::Name("xs".to_string(), 1);
+        let Ok(Value::List(read)) = env.eval(&xs) else {
+            panic!("`xs` is a list");
+        };
+        assert!(Arc::ptr_eq(&read, &items), "a name's list is shared");
+        let indexed = env.list(&xs).expect("`xs` is a list");
+        assert!(
+            Arc::ptr_eq(&indexed, &items),
+            "indexing reads the shared list"
+        );
     }
 }

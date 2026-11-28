@@ -1,0 +1,7 @@
+// expect: error
+// The limit holds for a chain the parser reads in a loop: `b` and 128
+// `or`s, each holding the ones before, make a tree 129 deep.
+fn either(b: Bool) -> Bool
+{
+  b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b or b
+}

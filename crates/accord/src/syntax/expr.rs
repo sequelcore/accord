@@ -4,11 +4,42 @@
 
 use super::parser::Parser;
 use super::token::Token;
-use super::{Arith, Arm, Binding, Expr, Op, Quantifier, Range};
+use super::{Arith, Arm, Binding, Expr, MAX_NESTING, Op, Quantifier, Range};
 use crate::Diagnostic;
 
 impl Parser<'_> {
     pub(super) fn expr(&mut self) -> Result<Expr, Diagnostic> {
+        self.enter()?;
+        let parsed = self.implication();
+        self.nesting -= 1;
+        self.within(parsed?)
+    }
+
+    /// One more level of the parser's own recursion, refused past the
+    /// limit before it can overflow the stack.
+    pub(super) fn enter(&mut self) -> Result<(), Diagnostic> {
+        self.nesting += 1;
+        if self.nesting > MAX_NESTING {
+            return self.too_deep();
+        }
+        Ok(())
+    }
+
+    /// `expr`, refused if it nests past the limit. Each node a loop builds
+    /// is checked as it is built, so a chain is refused before it grows
+    /// deeper.
+    fn within(&self, expr: Expr) -> Result<Expr, Diagnostic> {
+        if expr.depth() > MAX_NESTING {
+            return self.too_deep();
+        }
+        Ok(expr)
+    }
+
+    fn too_deep<T>(&self) -> Result<T, Diagnostic> {
+        self.error(format!("this is nested more than {MAX_NESTING} deep"))
+    }
+
+    fn implication(&mut self) -> Result<Expr, Diagnostic> {
         let left = self.or()?;
         if self.at_word("implies") {
             self.pos += 1;
@@ -22,7 +53,8 @@ impl Parser<'_> {
         let mut left = self.and()?;
         while self.at_word("or") {
             self.pos += 1;
-            left = Expr::Binary(Op::Or, Box::new(left), Box::new(self.and()?));
+            let right = self.and()?;
+            left = self.within(Expr::Binary(Op::Or, Box::new(left), Box::new(right)))?;
         }
         Ok(left)
     }
@@ -31,17 +63,25 @@ impl Parser<'_> {
         let mut left = self.not()?;
         while self.at_word("and") {
             self.pos += 1;
-            left = Expr::Binary(Op::And, Box::new(left), Box::new(self.not()?));
+            let right = self.not()?;
+            left = self.within(Expr::Binary(Op::And, Box::new(left), Box::new(right)))?;
         }
         Ok(left)
     }
 
+    /// Any `not`s in a row are read in a loop, so they never deepen the
+    /// parser's own recursion; each is a level of the expression.
     fn not(&mut self) -> Result<Expr, Diagnostic> {
-        if self.at_word("not") {
+        let mut nots = 0;
+        while self.at_word("not") {
             self.pos += 1;
-            return Ok(Expr::Not(Box::new(self.not()?)));
+            nots += 1;
         }
-        self.comparison()
+        let mut expr = self.comparison()?;
+        for _ in 0..nots {
+            expr = self.within(Expr::Not(Box::new(expr)))?;
+        }
+        Ok(expr)
     }
 
     fn comparison(&mut self) -> Result<Expr, Diagnostic> {
@@ -78,7 +118,12 @@ impl Parser<'_> {
             };
             self.pos += 1;
             let right = self.multiplicative()?;
-            left = Expr::Arith(op, Box::new(left), Box::new(right), self.site(start));
+            left = self.within(Expr::Arith(
+                op,
+                Box::new(left),
+                Box::new(right),
+                self.site(start),
+            ))?;
         }
     }
 
@@ -88,24 +133,28 @@ impl Parser<'_> {
         while self.at_sym("*") {
             self.pos += 1;
             let right = self.negation()?;
-            left = Expr::Arith(
+            left = self.within(Expr::Arith(
                 Arith::Mul,
                 Box::new(left),
                 Box::new(right),
                 self.site(start),
-            );
+            ))?;
         }
         Ok(left)
     }
 
+    /// Any unary `-`s in a row, read in a loop as `not`s are.
     fn negation(&mut self) -> Result<Expr, Diagnostic> {
-        if !self.at_sym("-") {
-            return self.primary();
+        let mut starts = Vec::new();
+        while self.at_sym("-") {
+            starts.push(self.pos);
+            self.pos += 1;
         }
-        let start = self.pos;
-        self.pos += 1;
-        let inner = self.negation()?;
-        Ok(Expr::Neg(Box::new(inner), self.site(start)))
+        let mut expr = self.primary()?;
+        for start in starts.into_iter().rev() {
+            expr = self.within(Expr::Neg(Box::new(expr), self.site(start)))?;
+        }
+        Ok(expr)
     }
 
     /// An atom, then any `[index]` or `.field` after it.
@@ -117,11 +166,16 @@ impl Parser<'_> {
                 self.pos += 1;
                 let index = self.expr()?;
                 self.expect_sym("]")?;
-                expr = Expr::Index(Box::new(expr), Box::new(index), self.site(start));
+                expr = self.within(Expr::Index(
+                    Box::new(expr),
+                    Box::new(index),
+                    self.site(start),
+                ))?;
             } else if self.at_sym(".") {
                 let line = self.line();
                 self.pos += 1;
-                expr = Expr::Field(Box::new(expr), None, self.name()?, line);
+                let field = self.name()?;
+                expr = self.within(Expr::Field(Box::new(expr), None, field, line))?;
             } else {
                 return Ok(expr);
             }

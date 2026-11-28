@@ -21,6 +21,21 @@ const USAGE: &str = "usage: accord check <file or folder> [--json]\n       accor
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
 /// be found.
 fn main() -> ExitCode {
+    let started = std::thread::Builder::new()
+        .stack_size(accord::STACK)
+        .spawn(run);
+    match started {
+        Ok(running) => running
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(error) => {
+            eprintln!("accord: couldn't start: {error}");
+            ExitCode::from(4)
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--version" || flag == "-V" => {

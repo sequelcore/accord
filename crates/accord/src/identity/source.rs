@@ -59,9 +59,10 @@ impl Unit<'_> {
 
     fn source_value_tree(&self, value: Value) -> Value {
         match value {
-            Value::List(items) => Value::List(
+            Value::List(items) => Value::list(
                 items
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|v| self.source_value_tree(v))
                     .collect(),
             ),

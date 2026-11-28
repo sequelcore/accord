@@ -192,7 +192,25 @@ pub(crate) struct Arm {
     pub line: usize,
 }
 
+/// How deep an expression may nest, counting each expression inside
+/// another as one level. Every pass over an expression recurses into it, so
+/// a deeper one could overflow the stack; in a release build on a 1 MiB
+/// stack, the first crash measured was at 211 levels.
+pub(crate) const MAX_NESTING: usize = 128;
+
 impl Expr {
+    /// How many expressions the longest path from this one down holds,
+    /// itself included; walked without recursion, so any depth is safe.
+    pub fn depth(&self) -> usize {
+        let mut deepest = 0;
+        let mut pending = vec![(self, 1)];
+        while let Some((expr, level)) = pending.pop() {
+            deepest = deepest.max(level);
+            pending.extend(expr.children().into_iter().map(|c| (c, level + 1)));
+        }
+        deepest
+    }
+
     /// The line the expression starts on, or 0 for a `Bool` literal, which
     /// carries none.
     pub fn line(&self) -> usize {

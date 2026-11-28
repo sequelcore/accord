@@ -123,8 +123,8 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
         }
         Type::List(element) => {
             let items = domain(element, program, words, seeded);
-            let mut lists = vec![Value::List(Vec::new()), Value::List(items.clone())];
-            lists.extend(items.into_iter().map(|item| Value::List(vec![item])));
+            let mut lists = vec![Value::list(Vec::new()), Value::list(items.clone())];
+            lists.extend(items.into_iter().map(|item| Value::list(vec![item])));
             lists
         }
     }
@@ -267,8 +267,8 @@ fn literal(expr: &Expr) -> Option<Value> {
         Expr::List(items, ..) => items
             .iter()
             .map(literal)
-            .collect::<Option<_>>()
-            .map(Value::List),
+            .collect::<Option<Vec<_>>>()
+            .map(Value::list),
         Expr::Variant(owner, variant, _) => {
             Some(Value::Variant(owner.clone(), variant.clone(), Vec::new()))
         }
