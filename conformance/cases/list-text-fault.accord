@@ -1,0 +1,21 @@
+// expect: refuted, refuted, refuted
+// False contracts over a list of texts. One solver may answer unknown; a
+// model the other gives, or a small input, that the interpreter replays
+// breaking the clause refutes it.
+fn all_a(xs: List<Text>) -> Bool
+    ensures result
+{
+    all w in xs: w == "a"
+}
+
+fn any_a(xs: List<Text>) -> Bool
+    ensures not result
+{
+    any w in xs: w == "a"
+}
+
+fn count_a(xs: List<Text>) -> i64
+    ensures result == 0
+{
+    count w in xs: w == "a"
+}

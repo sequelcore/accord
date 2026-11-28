@@ -1,7 +1,7 @@
-// expect: proved, proved, undecided, proved, proved, proved, proved, proved, failed
-// `find` stops one past the first `true`. Its example catches the fault; the
-// solvers find no model that satisfies the spec function's axioms, so its
-// `ensures` stays undecided until a replayed input can refute it (11e).
+// expect: proved, proved, refuted, proved, proved, proved, proved, proved, failed
+// `find` stops one past the first `true`. No solver proves a model of the
+// spec function's axioms, but an input the interpreter replays breaking the
+// contract refutes it, whichever solver, or the enumeration, found it.
 spec fn first_true(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
 {
