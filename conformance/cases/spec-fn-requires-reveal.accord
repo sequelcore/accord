@@ -1,0 +1,16 @@
+// expect: proved, proved, proved, proved
+// A `requires` that calls a recursive spec function gets one step of its
+// unfolding where it is assumed, so the element at `k` is known to be true.
+spec fn true_from(xs: List<Bool>, k: i64) -> Bool
+    decreases length(xs) - k
+{
+    if k < 0 or k >= length(xs) { true }
+    else { xs[k] and true_from(xs: xs, k: k + 1) }
+}
+
+fn at(xs: List<Bool>, k: i64) -> Bool
+    requires 0 <= k and k < length(xs) and true_from(xs: xs, k: k)
+    ensures result
+{
+    xs[k]
+}

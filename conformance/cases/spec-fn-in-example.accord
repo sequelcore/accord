@@ -1,0 +1,8 @@
+// expect: error
+// A spec function never runs as code, so it has no examples.
+spec fn step(n: i64) -> i64
+{
+    n + 1
+}
+
+example step(n: 1) == 2

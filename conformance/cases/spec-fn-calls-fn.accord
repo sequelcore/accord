@@ -1,0 +1,12 @@
+// expect: error
+// A spec function calls only spec functions and built-ins.
+fn successor(n: i32) -> i32
+    requires n < 100
+{
+    n + 1
+}
+
+spec fn step(n: i32) -> i32
+{
+    successor(n: n)
+}

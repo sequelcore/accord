@@ -1,0 +1,7 @@
+// expect: error
+// A spec function has no `requires`: its body must be defined for every input.
+spec fn half(n: i64) -> i64
+    requires n >= 0
+{
+    n - 1
+}

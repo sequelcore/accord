@@ -1,0 +1,9 @@
+// expect: refuted, proved
+// A spec function has no `requires`: its body must be defined for every
+// input. Without `k < 0` in its guard, `xs[k]` is out of range at `k = -1`.
+spec fn first_true(xs: List<Bool>, k: i64) -> i64
+    decreases length(xs) - k
+{
+    if k >= length(xs) { k }
+    else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+}

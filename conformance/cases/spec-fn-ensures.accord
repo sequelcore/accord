@@ -1,0 +1,7 @@
+// expect: error
+// A spec function is its own definition: it has no `ensures`.
+spec fn step(n: i64) -> i64
+    ensures result > n
+{
+    n + 1
+}

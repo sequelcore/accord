@@ -1,0 +1,8 @@
+// expect: error
+// A spec function's call to itself passes each list unchanged: the solvers
+// unfold it only for the lists an obligation names.
+spec fn any_true(xs: List<Bool>, k: i64) -> Bool
+    decreases 2 - k
+{
+    if k < 0 or k >= 2 { false } else { any_true(xs: [true], k: k + 1) }
+}

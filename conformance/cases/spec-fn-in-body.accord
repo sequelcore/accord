@@ -1,0 +1,11 @@
+// expect: error
+// Code can't call a spec function: it never runs.
+spec fn step(n: i64) -> i64
+{
+    n + 1
+}
+
+fn successor(n: i64) -> i64
+{
+    step(n: n)
+}

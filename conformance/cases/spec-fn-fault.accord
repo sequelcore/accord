@@ -1,0 +1,14 @@
+// expect: refuted, passed
+// A clamp that lets 11 through breaks the spec function's bound.
+spec fn within(x: i64, lo: i64, width: i64) -> Bool
+{
+    lo <= x and x <= lo + width
+}
+
+fn clamp(x: i32) -> i32
+    ensures within(x: result, lo: 0, width: 10)
+{
+    if x < 0 { 0 } else { if x > 11 { 11 } else { x } }
+}
+
+example clamp(x: -4) == 0
