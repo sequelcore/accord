@@ -1,5 +1,5 @@
 // expect: error
-// Calls aren't allowed in specifications yet.
+// A specification can call only spec functions, not a function that runs.
 fn successor(n: i32) -> i32
     requires n < 100
     ensures result == n + 1
