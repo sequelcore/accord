@@ -26,13 +26,15 @@ pub(crate) use value::{Value, read};
 use crate::Inputs;
 use crate::syntax::{ClauseKind, Example, Function, Role};
 
-/// The first clause of `kind` that doesn't hold, as written.
+/// The first clause of `kind` that doesn't hold, as written. A clause may
+/// call the spec functions among `functions`.
 pub(crate) fn broken(
     function: &Function,
     names: &[(String, Value)],
     kind: ClauseKind,
+    functions: &[Function],
 ) -> Result<Option<String>, String> {
-    let env = Env::plain(names, None, Mode::Math);
+    let env = Env::contract(names, None, functions);
     for clause in function.clauses.iter().filter(|c| c.kind == kind) {
         if !env.boolean(&clause.expr)? {
             return Ok(Some(clause.text.clone()));
@@ -45,8 +47,9 @@ pub(crate) fn broken(
 pub(crate) fn broken_requires(
     function: &Function,
     names: &[(String, Value)],
+    functions: &[Function],
 ) -> Result<Option<String>, String> {
-    broken(function, names, ClauseKind::Requires)
+    broken(function, names, ClauseKind::Requires, functions)
 }
 
 /// Runs `function` in code on `names`: its value, provided its `requires`
@@ -56,7 +59,7 @@ pub(crate) fn execute(
     names: &[(String, Value)],
     functions: &[Function],
 ) -> Result<Value, String> {
-    if let Some(clause) = broken_requires(function, names)? {
+    if let Some(clause) = broken_requires(function, names, functions)? {
         return Err(format!("the call breaks `{clause}`"));
     }
     let env = Env {
@@ -93,8 +96,13 @@ pub(crate) fn run(
 }
 
 /// A solver's values for `function`'s parameters, read as values, provided
-/// every `requires` holds of them.
-pub(crate) fn admitted(function: &Function, inputs: &Inputs) -> Result<Names, String> {
+/// every `requires` holds of them; a clause may call the spec functions
+/// among `functions`.
+pub(crate) fn admitted(
+    function: &Function,
+    inputs: &Inputs,
+    functions: &[Function],
+) -> Result<Names, String> {
     let names = function
         .params
         .iter()
@@ -109,12 +117,12 @@ pub(crate) fn admitted(function: &Function, inputs: &Inputs) -> Result<Names, St
                 .ok_or(format!("`{raw}` isn't a value of `{name}`'s type"))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    if let Some(clause) = broken_requires(function, &names)? {
+    if let Some(clause) = broken_requires(function, &names, functions)? {
         return Err(format!("it breaks `{clause}`"));
     }
     // A machine's event or observer reads a state that meets its invariants.
     if function.machine.is_some_and(|m| m.role != Role::Init)
-        && let Some(clause) = broken(function, &names, ClauseKind::Invariant)?
+        && let Some(clause) = broken(function, &names, ClauseKind::Invariant, functions)?
     {
         return Err(format!("it breaks `{clause}`"));
     }
@@ -145,8 +153,12 @@ pub(crate) fn result(
 }
 
 /// Whether some `open when` of `function` covers `names`.
-pub(crate) fn covered(function: &Function, names: &Names) -> Result<bool, String> {
-    let env = Env::plain(names, None, Mode::Math);
+pub(crate) fn covered(
+    function: &Function,
+    names: &Names,
+    functions: &[Function],
+) -> Result<bool, String> {
+    let env = Env::contract(names, None, functions);
     for clause in function
         .clauses
         .iter()
@@ -160,8 +172,13 @@ pub(crate) fn covered(function: &Function, names: &Names) -> Result<bool, String
 }
 
 /// Whether every `ensures` of `contract` holds of `result` for `names`.
-pub(crate) fn meets(contract: &Function, names: &Names, result: &Value) -> Result<bool, String> {
-    let env = Env::plain(names, Some(result), Mode::Math);
+pub(crate) fn meets(
+    contract: &Function,
+    names: &Names,
+    result: &Value,
+    functions: &[Function],
+) -> Result<bool, String> {
+    let env = Env::contract(names, Some(result), functions);
     for clause in contract
         .clauses
         .iter()

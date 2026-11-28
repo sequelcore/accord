@@ -73,7 +73,7 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
     {
         return None;
     }
-    let datatypes = obligation::datatypes(&unit.program);
+    let datatypes = obligation::definitions(&unit.program);
     let mut strength = Strength {
         function: unit.source.name.clone(),
         tried: 0,
@@ -105,15 +105,15 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         // call taking a value its callee's contract admits. A call the
         // mutant makes to itself is judged through the contract under test.
         let breaks = |inputs: &Inputs| -> Result<Replay, String> {
-            let names = interpret::admitted(original, inputs)?;
+            let names = interpret::admitted(original, inputs, functions)?;
             if let Ok(result) = interpret::result(&mutant, &names, functions, None)
-                && !interpret::meets(original, &names, &result)?
+                && !interpret::meets(original, &names, &result, functions)?
             {
                 return Ok(Replay::Runs);
             }
             let assumed = interpret::assumed(&calls, functions, inputs)?;
             let result = interpret::result(&mutant, &names, functions, Some(&assumed))?;
-            match interpret::meets(original, &names, &result)? {
+            match interpret::meets(original, &names, &result, functions)? {
                 false => Ok(Replay::Assumed),
                 true => Err("the mutant meets the contract there".to_string()),
             }
@@ -145,7 +145,7 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         }
         // The witness must be an input on which the two really differ.
         let apart = |inputs: &Inputs| -> Result<(), String> {
-            let names = interpret::admitted(original, inputs)?;
+            let names = interpret::admitted(original, inputs, functions)?;
             let (ours, theirs) = (
                 interpret::result(original, &names, functions, None)?,
                 interpret::result(&mutant, &names, functions, None)?,
@@ -169,7 +169,7 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
                     .filter(|(n, _)| params.contains(n))
                     .cloned()
                     .collect();
-                let results = interpret::admitted(original, &inputs).and_then(|names| {
+                let results = interpret::admitted(original, &inputs, functions).and_then(|names| {
                     Ok((
                         interpret::result(original, &names, functions, None)?,
                         interpret::result(&mutant, &names, functions, None)?,

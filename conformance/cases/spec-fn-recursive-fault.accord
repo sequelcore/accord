@@ -1,0 +1,20 @@
+// expect: proved, proved, undecided, proved, proved, proved, proved, proved, failed
+// `find` stops one past the first `true`. Its example catches the fault; the
+// solvers find no model that satisfies the spec function's axioms, so its
+// `ensures` stays undecided until a replayed input can refute it (11e).
+spec fn first_true(xs: List<Bool>, k: i64) -> i64
+    decreases length(xs) - k
+{
+    if k < 0 or k >= length(xs) { k }
+    else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+}
+
+fn find(xs: List<Bool>, k: i64) -> i64
+    requires 0 <= k and k <= length(xs)
+    decreases length(xs) - k
+    ensures result == first_true(xs: xs, k: k)
+{
+    if k == length(xs) { k } else { if xs[k] { k + 1 } else { find(xs: xs, k: k + 1) } }
+}
+
+example find(xs: [true], k: 0) == 0

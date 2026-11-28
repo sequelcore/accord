@@ -1,0 +1,8 @@
+// expect: refuted
+// A spec function must terminate on every input, as it has no `requires`:
+// past `n` this one recurses with a measure that is already negative.
+spec fn steps_from(n: i64, k: i64) -> i64
+    decreases n - k
+{
+    if k < 0 { 0 } else { if k == n { 0 } else { 1 + steps_from(n: n, k: k + 1) } }
+}

@@ -181,6 +181,17 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
             } else {
                 program.machine_examples.push(parser.machine_example()?);
             }
+        } else if parser.at_word("spec")
+            && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Word(w), ..)) if w == "fn")
+        {
+            if public {
+                return parser
+                    .error("a spec function can't be `pub`: it isn't in the generated TypeScript");
+            }
+            parser.pos += 1;
+            let mut function = parser.function()?;
+            function.spec = true;
+            program.functions.push(function);
         } else {
             let mut function = parser.function()?;
             function.public = public;

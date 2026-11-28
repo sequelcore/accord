@@ -45,6 +45,7 @@ pub struct Determinacy {
 
 fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
     let function = unit.program.functions.first()?;
+    let functions = &unit.program.functions;
     if !function
         .clauses
         .iter()
@@ -55,7 +56,7 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
     let script = obligation::open_script(
         function,
         &unit.program,
-        &obligation::datatypes(&unit.program),
+        &obligation::definitions(&unit.program),
     );
     let mut named: Vec<String> = function.params.iter().map(|(n, _)| n.clone()).collect();
     named.extend(["r0".to_string(), "r1".to_string()]);
@@ -69,13 +70,13 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
     };
     // Both results must meet the contract and differ.
     let replay = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(function, inputs)?;
-        if interpret::covered(function, &names)? {
+        let names = interpret::admitted(function, inputs, functions)?;
+        if interpret::covered(function, &names, functions)? {
             return Err("an `open when` covers that input".to_string());
         }
         let (first, second) = (read(inputs, "r0")?, read(inputs, "r1")?);
-        let both = interpret::meets(function, &names, &first)?
-            && interpret::meets(function, &names, &second)?;
+        let both = interpret::meets(function, &names, &first, functions)?
+            && interpret::meets(function, &names, &second, functions)?;
         if both && first != second {
             Ok(())
         } else {
@@ -98,7 +99,7 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
                 .cloned()
                 .collect();
             let found = (|| {
-                let names = interpret::admitted(function, &inputs)?;
+                let names = interpret::admitted(function, &inputs, functions)?;
                 let code = interpret::result(function, &names, &unit.program.functions, None)?;
                 Ok::<_, String>((read(&witness, "r0")?, read(&witness, "r1")?, code))
             })();

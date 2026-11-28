@@ -2,7 +2,7 @@
 //! and which of them may call themselves.
 
 use super::expr::Scope;
-use super::type_name;
+use super::{Types, type_name};
 use crate::Diagnostic;
 use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Type};
 
@@ -16,6 +16,9 @@ pub(super) struct Signature {
     /// The machine fields an observer reads, which a call passes on as its
     /// first arguments; empty for a function.
     pub state: Vec<(String, Type)>,
+    /// A spec function, which only specifications and other spec functions
+    /// call.
+    pub spec: bool,
 }
 
 impl Scope<'_> {
@@ -40,6 +43,22 @@ impl Scope<'_> {
         let Some(callee) = functions.iter().find(|f| f.name == name) else {
             return Err(Diagnostic::new(line, format!("unknown function `{name}`")));
         };
+        // A specification, and a spec function's body, call spec functions;
+        // code calls functions, which run.
+        if callee.spec && !self.spec {
+            return Err(Diagnostic::new(
+                line,
+                format!("`{name}` is a spec function: only a specification can call it"),
+            ));
+        }
+        if !callee.spec && self.spec {
+            return Err(Diagnostic::new(
+                line,
+                format!(
+                    "`{name}` isn't a spec function: a specification can call only spec functions"
+                ),
+            ));
+        }
         let ordered = ordered(name, &callee.params, std::mem::take(args), line)?;
         for (field, _) in &callee.state {
             args.push((Some(field.clone()), Expr::Name(field.clone(), line)));
@@ -164,11 +183,59 @@ pub(crate) fn body_callees(function: &Function) -> Vec<String> {
     out
 }
 
+/// Each call `expr` makes to `name`.
+fn calls_to<'a>(expr: &'a Expr, name: &str, out: &mut Vec<&'a Expr>) {
+    if let Expr::Call(callee, ..) = expr
+        && callee == name
+    {
+        out.push(expr);
+    }
+    for child in expr.children() {
+        calls_to(child, name, out);
+    }
+}
+
+/// Rejects a spec function whose call to itself changes a parameter that
+/// holds a list: the solvers unfold it only at the lists an obligation
+/// names, never at one its recursion makes.
+fn check_spec_recursion(types: Types, function: &Function) -> Result<(), Diagnostic> {
+    let Body::Expr(body) = &function.body else {
+        return Ok(());
+    };
+    let mut calls = Vec::new();
+    calls_to(body, &function.name, &mut calls);
+    for call in calls {
+        let Expr::Call(_, args, _) = call else {
+            continue;
+        };
+        for ((param, ty), (_, arg)) in function.params.iter().zip(args) {
+            let unchanged = matches!(arg, Expr::Name(name, _) if name == param);
+            if !unchanged && types.holds(ty, &|t| matches!(t, Type::List(_))) {
+                return Err(Diagnostic::new(
+                    function.line,
+                    format!(
+                        "`{}` calls itself with another `{param}`: a spec function's call to itself must pass each list unchanged",
+                        function.name
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Accepts a function that calls itself only with a `decreases` measure,
 /// and a measure only on a function that calls itself. Rejects functions
 /// that call each other, whose termination isn't proved.
 pub(super) fn check_recursion(program: &Program) -> Result<(), Diagnostic> {
+    let types = Types {
+        enums: &program.enums,
+        records: &program.records,
+    };
     for function in &program.functions {
+        if function.spec {
+            check_spec_recursion(types, function)?;
+        }
         let callees = body_callees(function);
         let direct = callees.contains(&function.name);
         let mut pending: Vec<String> = callees

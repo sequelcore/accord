@@ -1,0 +1,6 @@
+// expect: error
+// A spec function can't return a list yet.
+spec fn pair(a: Bool) -> List<Bool>
+{
+    [a, a]
+}

@@ -1,0 +1,7 @@
+// expect: error
+// A spec function has no contract for an `open when` to relax.
+spec fn step(n: i64) -> i64
+    open when n < 0
+{
+    n + 1
+}

@@ -406,6 +406,9 @@ pub(crate) struct Function {
     pub name: String,
     /// Declared `pub`: exported from its file's generated module.
     pub public: bool,
+    /// Declared `spec fn`: called only from specifications and other spec
+    /// functions, with mathematical integers, and never run as code.
+    pub spec: bool,
     pub intent: Option<String>,
     pub line: usize,
     /// The index of the file it was declared in, within its folder.

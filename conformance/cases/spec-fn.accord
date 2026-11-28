@@ -1,0 +1,23 @@
+// expect: proved, proved, proved, passed, passed
+// A specification may call a spec function. Its integers are mathematical,
+// so `lo + width` carries no overflow obligation, and it has none of its own.
+spec fn within(x: i64, lo: i64, width: i64) -> Bool
+{
+    lo <= x and x <= lo + width
+}
+
+fn clamp(x: i64) -> i64
+    ensures within(x: result, lo: 0, width: 10)
+{
+    if x < 0 { 0 } else { if x > 10 { 10 } else { x } }
+}
+
+fn grow(x: i64) -> i64
+    requires within(x: x, lo: 0, width: 100)
+    ensures result > x
+{
+    x + 1
+}
+
+example clamp(x: -4) == 0
+example clamp(x: 7) == 7

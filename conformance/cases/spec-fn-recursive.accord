@@ -1,0 +1,22 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, passed, passed
+// A recursive spec function, defined for every input: its index is guarded
+// by its own conditions, not by a `requires`, and its measure decreases at
+// each call. `find`'s contract states its result through it; the proof
+// unfolds it once and uses the recursive call's contract.
+spec fn first_true(xs: List<Bool>, k: i64) -> i64
+    decreases length(xs) - k
+{
+    if k < 0 or k >= length(xs) { k }
+    else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+}
+
+fn find(xs: List<Bool>, k: i64) -> i64
+    requires 0 <= k and k <= length(xs)
+    decreases length(xs) - k
+    ensures result == first_true(xs: xs, k: k)
+{
+    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+}
+
+example find(xs: [false, true, false], k: 0) == 1
+example find(xs: [false, false], k: 0) == 2

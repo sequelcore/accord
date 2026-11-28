@@ -34,6 +34,7 @@ mod lists;
 mod operations;
 mod scripts;
 mod smt;
+mod specs;
 
 use calls::{call_facts, declarations};
 pub(crate) use claims::Claim;
@@ -45,8 +46,9 @@ use operations::{
     Operation, assumption, body_operations, for_some, guard_term, range_assumption, spec_indexes,
 };
 pub(crate) use scripts::{mutant_scripts, open_script};
-pub(crate) use smt::{all, datatypes, ending, fits, sort, term};
+pub(crate) use smt::{all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
+pub(crate) use specs::ground_specs;
 
 /// Whether an obligation is about every input or about some input.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -278,9 +280,11 @@ fn obligations_of<'a>(
         let bound = op.bound.clone();
         let guards: Vec<String> = op.guards.iter().map(guard_term).collect();
         let termination = termination_of(function, &op);
-        for (text, line, claim, negation) in
-            claim_of(program, op, false).into_iter().chain(termination)
-        {
+        // A spec function's integers are mathematical: its arithmetic
+        // carries no range obligation.
+        let claim = claim_of(program, op, false)
+            .filter(|(_, _, claim, _)| !(function.spec && matches!(claim, Claim::InRange { .. })));
+        for (text, line, claim, negation) in claim.into_iter().chain(termination) {
             let mut negated = guards.clone();
             negated.push(negation);
             out.push(obligation(
@@ -306,7 +310,7 @@ fn obligations_of<'a>(
 /// that each index is in range.
 #[cfg(test)]
 pub(crate) fn obligations(program: &Program) -> Vec<Obligation<'_>> {
-    let datatypes = datatypes(program);
+    let datatypes = definitions(program);
     program
         .functions
         .iter()
@@ -330,7 +334,7 @@ pub(crate) fn mutant_obligations<'a>(
 /// The obligations of a unit's function, the first in its program; the
 /// others are its callees, known only through their contracts.
 pub(crate) fn unit_obligations(program: &Program) -> Vec<Obligation<'_>> {
-    let datatypes = datatypes(program);
+    let datatypes = definitions(program);
     program
         .functions
         .first()

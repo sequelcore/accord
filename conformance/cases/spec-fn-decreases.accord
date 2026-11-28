@@ -1,0 +1,13 @@
+// expect: proved, proved, proved, proved
+// A `decreases` measure may call a spec function.
+spec fn remaining(xs: List<Bool>, k: i64) -> i64
+{
+    length(xs) - k
+}
+
+fn find(xs: List<Bool>, k: i64) -> i64
+    requires 0 <= k and k <= length(xs)
+    decreases remaining(xs: xs, k: k)
+{
+    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+}

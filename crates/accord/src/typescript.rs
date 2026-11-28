@@ -14,7 +14,7 @@ mod lists;
 use std::collections::BTreeMap;
 
 use crate::openness::{Determinacy, Openness};
-use crate::syntax::{Body, Enum, Expr, Function, Machine, Program, Role, Type, Width};
+use crate::syntax::{Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Type, Width};
 use crate::{Diagnostic, Outcome, Report, Run, Solvers};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
@@ -78,8 +78,9 @@ pub fn build(files: &[(String, String)], solvers: &Solvers) -> Result<Build, Dia
     Ok(Build { report, modules })
 }
 
-/// Rejects a program with a record, a variant with fields or a `match`,
-/// which aren't written as TypeScript yet.
+/// Rejects a program with a record, a variant with fields, a `match` or a
+/// `requires` that calls a spec function, which aren't written as TypeScript
+/// yet. A spec function is never written, so its body is no obstacle.
 fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
     let refuse = |what: &str, line: usize, file: usize| {
         Err(Diagnostic::new(
@@ -98,7 +99,27 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         matches!(expr, Expr::Match(..)) || expr.children().into_iter().any(has_match)
     }
     let members = program.machines.iter().flat_map(Machine::members);
-    for function in program.functions.iter().chain(members) {
+    let spec = |expr: &Expr| {
+        let mut callees = Vec::new();
+        crate::check::callees(expr, &mut callees);
+        callees
+            .iter()
+            .any(|name| program.functions.iter().any(|f| f.spec && f.name == *name))
+    };
+    for function in program.functions.iter().filter(|f| !f.spec).chain(members) {
+        // A module checks each `requires` where it is called, so it would
+        // have to run a spec function.
+        if let Some(clause) = function
+            .clauses
+            .iter()
+            .find(|c| c.kind == ClauseKind::Requires && spec(&c.expr))
+        {
+            return refuse(
+                "a `requires` that calls a spec function",
+                clause.line,
+                function.file,
+            );
+        }
         let mut exprs: Vec<&Expr> = function.clauses.iter().map(|c| &c.expr).collect();
         match &function.body {
             Body::Expr(body) => exprs.push(body),

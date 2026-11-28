@@ -3,6 +3,7 @@
 
 use super::calls::apply;
 use super::lists::{MAX_LENGTH, contains, quantified};
+use super::specs::{reveals, spec_definitions};
 use crate::syntax::{
     Arith, Body, ClauseKind, Enum, Expr, Function, Op, Owner, Program, Role, Row, Type, Width,
 };
@@ -225,7 +226,9 @@ pub(crate) fn prelude(function: &Function, program: &Program, datatypes: &str) -
     let mut prelude = format!("(set-option :produce-models true)\n(set-logic ALL)\n{datatypes}");
     for (name, ty) in &function.params {
         prelude += &format!("(declare-const {name} {})\n", sort(ty));
-        if let Some(fact) = fits(name, ty, program) {
+        // A spec function is defined for every input, its integers
+        // mathematical: nothing is assumed of its parameters.
+        if let Some(fact) = fits(name, ty, program).filter(|_| !function.spec) {
             prelude += &format!("(assert {fact})\n");
         }
     }
@@ -237,6 +240,9 @@ pub(crate) fn prelude(function: &Function, program: &Program, datatypes: &str) -
         ClauseKind::Ensures | ClauseKind::Decreases | ClauseKind::Open => false,
     }) {
         prelude += &format!("(assert {})\n", term(&clause.expr));
+        if clause.kind == ClauseKind::Requires {
+            prelude += &reveals(&clause.expr, program);
+        }
     }
     prelude
 }
@@ -350,10 +356,16 @@ fn constructors(e: &Enum) -> String {
         .collect();
     format!("({})", constructors.join(" "))
 }
+/// What every script about `program` declares before its parameters: its
+/// enums and records, then its spec functions.
+pub(crate) fn definitions(program: &Program) -> String {
+    datatypes(program) + &spec_definitions(program)
+}
+
 /// The SMT-LIB declarations of a program's enums and records. Enums without
 /// fields come first, each on its own; the rest are declared together, so
 /// each may hold the others whatever their order.
-pub(crate) fn datatypes(program: &Program) -> String {
+fn datatypes(program: &Program) -> String {
     let (plain, structured): (Vec<&Enum>, Vec<&Enum>) =
         program.enums.iter().partition(|e| !e.has_fields());
     let mut out: String = plain

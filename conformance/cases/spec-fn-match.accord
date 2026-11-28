@@ -1,0 +1,31 @@
+// expect: proved, passed
+// A spec function may match a variant and compare texts; it calls other spec
+// functions, never a `fn`.
+enum Id { Numeric(digits: Text), Alpha(text: Text) }
+
+spec fn digits_lower(d: Text, e: Text) -> Bool
+{
+    length(d) < length(e) or (length(d) == length(e) and d < e)
+}
+
+spec fn id_lower(x: Id, y: Id) -> Bool
+{
+    match x {
+        | Numeric(d) => match y { | Numeric(e) => digits_lower(d: d, e: e) | Alpha(_) => true }
+        | Alpha(s) => match y { | Numeric(_) => false | Alpha(t) => s < t }
+    }
+}
+
+fn lower(x: Id, y: Id) -> Bool
+    ensures result == id_lower(x: x, y: y)
+{
+    match x {
+        | Numeric(d) => match y {
+            | Numeric(e) => length(d) < length(e) or (length(d) == length(e) and d < e)
+            | Alpha(_) => true
+        }
+        | Alpha(s) => match y { | Numeric(_) => false | Alpha(t) => s < t }
+    }
+}
+
+example lower(x: Numeric(digits: "9"), y: Numeric(digits: "10")) == true

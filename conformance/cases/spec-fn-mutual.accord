@@ -1,0 +1,13 @@
+// expect: error
+// Spec functions that call each other aren't supported, measure or not.
+spec fn even(n: i64) -> Bool
+    decreases n
+{
+    if n <= 0 { true } else { odd(n: n - 1) }
+}
+
+spec fn odd(n: i64) -> Bool
+    decreases n
+{
+    if n <= 0 { false } else { even(n: n - 1) }
+}

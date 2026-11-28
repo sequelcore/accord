@@ -1,0 +1,7 @@
+// expect: error
+// A spec function is absent from the generated TypeScript, so it has no
+// export to declare.
+pub spec fn step(n: i64) -> i64
+{
+    n + 1
+}

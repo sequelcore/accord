@@ -63,7 +63,7 @@ fn expected(
     {
         return Some(json!({"error": "RangeError"}));
     }
-    match interpret::broken_requires(function, names) {
+    match interpret::broken_requires(function, names, functions) {
         Ok(Some(_)) => return Some(json!({"error": "RangeError"})),
         Ok(None) => {}
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", function.name),
@@ -124,7 +124,8 @@ fn expected_member(
     if own.iter().zip(args).any(|((_, ty), v)| unsafe_i64(ty, v)) {
         return json!({"error": "RangeError"});
     }
-    match interpret::broken_requires(member, &names) {
+    // A machine's clauses call no function.
+    match interpret::broken_requires(member, &names, &[]) {
         Ok(Some(_)) => return json!({"error": "RangeError"}),
         Ok(None) => {}
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", member.name),

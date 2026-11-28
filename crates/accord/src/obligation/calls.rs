@@ -18,7 +18,11 @@ fn callee<'a>(program: &'a Program, call: &Expr) -> Option<(&'a Function, Vec<St
     let Expr::Call(name, args, _) = call else {
         return None;
     };
-    let function = program.functions.iter().find(|f| f.name == *name)?;
+    // A spec function is its own definition, not a contract.
+    let function = program
+        .functions
+        .iter()
+        .find(|f| f.name == *name && !f.spec)?;
     Some((function, args.iter().map(|(_, a)| term(a)).collect()))
 }
 /// Whether the function a call names has a `requires`.
@@ -39,7 +43,11 @@ pub(crate) fn requires_of(program: &Program, call: &Expr) -> String {
 pub(crate) fn declarations(program: &Program, names: &[String]) -> String {
     let mut out = String::new();
     for name in names {
-        let Some(f) = program.functions.iter().find(|f| f.name == *name) else {
+        let Some(f) = program
+            .functions
+            .iter()
+            .find(|f| f.name == *name && !f.spec)
+        else {
             continue;
         };
         let params: Vec<String> = f

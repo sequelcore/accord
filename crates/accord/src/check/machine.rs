@@ -59,17 +59,18 @@ pub(super) fn check(
         params: observer.params.clone(),
         ret: observer.ret.clone(),
         state: state.clone(),
+        spec: false,
     }));
     for init in &mut machine.inits {
         // An init doesn't read the state: its fields are placeholders, added
         // once its body is checked.
-        check_clauses(types, init)?;
+        check_clauses(types, None, init)?;
         check_body(types, globals, init, &state)?;
         with_state(init, &state);
     }
     for event in &mut machine.events {
         with_state(event, &state);
-        check_clauses(types, event)?;
+        check_clauses(types, None, event)?;
         check_body(types, &signatures, event, &state)?;
     }
     for observer in &mut machine.observers {

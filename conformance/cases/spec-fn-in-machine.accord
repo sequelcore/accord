@@ -1,0 +1,24 @@
+// expect: error
+// A machine's clauses can't call a spec function yet.
+spec fn small(n: i64) -> Bool
+{
+    n <= 100
+}
+
+machine Counter {
+    state {
+        total: i32,
+    }
+
+    init start() {
+        next { total: 0 }
+    }
+
+    event tick()
+        requires total < 100
+    {
+        next { total: total + 1 }
+    }
+
+    invariant bounded: total >= 0 and small(n: total)
+}
