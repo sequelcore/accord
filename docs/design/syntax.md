@@ -73,6 +73,7 @@ example larger(a: 2, b: 5) == 5
 | `enum Name { A, B, … }` | A type whose values are exactly the listed variants. A variant may give its value outside Accord as a string, `A = "A_VALUE"`; otherwise it is its name in `snake_case`. No two variants of an enum share a value. A variant may carry fields: `B(field: Type, …)` ([records, variants with fields and `match`](#records-variants-with-fields-and-match)) |
 | `record Name { field: Type, … }` | A type whose values have every one of the named fields |
 | `fn name(params) -> Type clauses body` | A pure, total function |
+| `spec fn name(params) -> Type body` | A [spec function](#spec-functions): a definition that only specifications call, never run as code |
 | `example call == value` | A concrete case, checked by running it |
 | `pub` before a function | Exported from its file's [TypeScript module](../typescript.md); within a folder every file sees every declaration either way |
 | `///` before a declaration | Documentation for people; never checked |
@@ -142,6 +143,48 @@ condition can never be the first to hold.
 
   The interpreter, which runs examples and replays counterexamples, runs at
   most 1000 calls inside one another; an example that needs more fails.
+
+## Spec functions
+
+`spec fn` declares a function that a specification calls: a `requires`, an
+`ensures`, a `decreases` measure or another spec function's body. Code never
+calls one, it has no examples, and it is absent from the generated
+TypeScript. Its integers are mathematical, as in every specification, so its
+arithmetic carries no range obligation.
+
+```accord
+spec fn first_true(xs: List<Bool>, k: i64) -> i64
+    decreases length(xs) - k
+{
+    if k < 0 or k >= length(xs) { k } else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+}
+
+fn find(xs: List<Bool>, k: i64) -> i64
+    requires 0 <= k and k <= length(xs)
+    decreases length(xs) - k
+    ensures result == first_true(xs: xs, k: k)
+{
+    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+}
+```
+
+- **It is its own definition:** it has no `requires`, `ensures` or
+  `open when`, and its body must be defined for every input. Its obligations,
+  that each index is in range and that each call to itself has a smaller,
+  non-negative measure, hold for every value of its parameters, with nothing
+  assumed of them. `first_true` checks `k < 0` itself for that reason.
+- **It calls only spec functions and built-ins.** It may call itself, with
+  `decreases`; spec functions that call each other are rejected. A call it
+  makes to itself passes each parameter that holds a list unchanged, and it
+  returns no list.
+- **A proof unfolds a call once.** A caller's proof knows a spec function by
+  one step of its definition at each call, as Dafny's fuel does: `find`'s
+  `ensures` follows from one unfolding of `first_true` and the contract of
+  `find`'s own recursive call. A fact that needs induction over the
+  definition isn't proved. A caller's evidence covers every spec function its
+  contracts reach, body included, and its standing waits on theirs.
+- **A machine's clauses can't call one yet**, nor can `accord build` write a
+  `requires` that calls one: the module would have to run it.
 
 ## Types and values
 
@@ -401,8 +444,7 @@ Accepted on 2026-11-12 ([#82](https://github.com/sequelcore/accord/issues/82)):
    apart from what the machine claims, and every reader told the two apart.
 
 Accepted on 2026-11-13 ([#83](https://github.com/sequelcore/accord/issues/83)),
-for stage 11; 8 to 10 are implemented, and of 11 recursion with `decreases`
-in `fn`; `spec fn` and 12 are not yet. In a
+for stage 11, and implemented. In a
 [probe](probes/2026-11-13-structured-data/README.md), twelve readers read three
 spellings of the SemVer comparator as Accord means them; an independent review
 then found what the probe couldn't show, since its variants each had one field.
