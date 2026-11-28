@@ -209,15 +209,19 @@ fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
 const STACK_KIB: u32 = 256 * 1024;
 
 /// The command that runs `program` with `args`: on Linux and macOS through
-/// `/bin/sh`, which caps its stack and then becomes it, so the solver keeps
-/// its process and its arguments are passed as they are.
+/// `/bin/sh`, which lowers its stack limit to the cap and then becomes it,
+/// so the solver keeps its process and its arguments are passed as they
+/// are. A hard limit already below the cap, as macOS's is, stays: raising
+/// it would fail, and the solver runs either way.
 fn command(program: &PathBuf, args: &[&str]) -> Command {
     #[cfg(unix)]
     {
         let mut command = Command::new("/bin/sh");
         command
             .arg("-c")
-            .arg(format!("ulimit -s {STACK_KIB} && exec \"$0\" \"$@\""))
+            .arg(format!(
+                "h=$(ulimit -Hs); if [ \"$h\" = unlimited ] || [ \"$h\" -gt {STACK_KIB} ]; then ulimit -s {STACK_KIB}; fi; exec \"$0\" \"$@\""
+            ))
             .arg(program)
             .args(args);
         command
@@ -308,36 +312,27 @@ mod tests {
         );
     }
 
-    /// A stand-in for a solver that answers with the hard limit on its
-    /// stack, as `ulimit -Hs` reports it in kibibytes.
+    /// The hard limit on the stack of `program` run with `args`, as
+    /// `ulimit -Hs` reports it in KiB.
     #[cfg(unix)]
-    #[test]
-    #[ignore = "started as a child process by the_solvers_stack_is_capped"]
-    fn reports_its_stack_limit() {
-        let limit = std::process::Command::new("/bin/sh")
-            .args(["-c", "ulimit -Hs"])
-            .output()
-            .expect("sh runs");
-        let limit = String::from_utf8_lossy(&limit.stdout).trim().to_string();
-        println!("unknown\n(:reason-unknown \"{limit}\")");
+    fn hard_stack(command: &mut std::process::Command) -> String {
+        let output = command.output().expect("sh runs");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_solvers_stack_is_capped() {
-        let this = std::env::current_exe().expect("the test binary's path");
-        let args = [
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "solver::tests::reports_its_stack_limit",
-        ];
-        let answer = super::run(&this, &args, "(check-sat)\n", Duration::from_secs(10), &[]);
-        let limit = super::STACK_KIB.to_string();
-        assert!(
-            matches!(&answer, Answer::Unknown(reason) if reason.contains(&limit)),
-            "{answer:?}"
-        );
+    fn the_solvers_stack_is_capped_and_never_raised() {
+        let sh = PathBuf::from("/bin/sh");
+        let args = ["-c", "ulimit -Hs"];
+        let before = hard_stack(std::process::Command::new(&sh).args(args));
+        let capped = hard_stack(&mut super::command(&sh, &args));
+        let cap = super::STACK_KIB;
+        let expected = match before.parse::<u32>() {
+            Ok(limit) if limit <= cap => before.clone(),
+            _ => cap.to_string(),
+        };
+        assert_eq!(capped, expected, "the limit was {before}");
     }
 
     /// cvc5 1.4.2 with `--mbqi` recurses without bound on a quantifier over
