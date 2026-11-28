@@ -73,31 +73,16 @@ fn every_case_emits_exactly_its_expected_modules() {
 }
 
 #[test]
-fn what_isnt_written_yet_is_refused_before_anything_is_written() {
+fn a_requires_that_calls_a_spec_function_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    for (source, what) in [
-        ("record Pair {\n    a: Bool,\n}\n", "records"),
-        (
-            "enum Id { Numeric(digits: Text) }\n",
-            "variants with fields",
-        ),
-        (
-            "enum Light { Red, Green }\npub fn red(l: Light) -> Bool\n{\n    match l {\n        | Red   => true\n        | Green => false\n    }\n}\n",
-            "`match`",
-        ),
-        (
-            "spec fn small(n: i64) -> Bool\n{\n    n < 10\n}\n\npub fn grow(n: i64) -> i64\n    requires small(n: n)\n{\n    n + 1\n}\n",
-            "a `requires` that calls a spec function",
-        ),
-    ] {
-        let refused = build(&[("rule.accord".to_string(), source.to_string())], &solvers)
-            .expect_err("refused");
-        assert!(
-            refused
-                .message
-                .contains(&format!("doesn't write {what} as TypeScript yet")),
-            "{refused:?}"
-        );
-    }
+    let source = "spec fn small(n: i64) -> Bool\n{\n    n < 10\n}\n\npub fn grow(n: i64) -> i64\n    requires small(n: n)\n{\n    n + 1\n}\n";
+    let refused =
+        build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect_err("refused");
+    assert!(
+        refused
+            .message
+            .contains("doesn't write a `requires` that calls a spec function as TypeScript yet"),
+        "{refused:?}"
+    );
 }

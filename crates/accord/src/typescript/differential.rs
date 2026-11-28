@@ -36,11 +36,37 @@ fn to_json(value: &Value, enums: &[Enum]) -> Json {
         Value::Int(n) => i64::try_from(*n).map_or_else(|_| json!(n.to_string()), |n| json!(n)),
         Value::Text(t) => json!(t),
         Value::List(items) => Json::Array(items.iter().map(|v| to_json(v, enums)).collect()),
-        Value::Variant(owner, name, _) => {
+        Value::Variant(owner, name, fields) => {
             let e = enums.iter().find(|e| e.name == *owner);
-            json!(e.expect("a variant of a declared enum").text(name))
+            let text = e.expect("a variant of a declared enum").text(name);
+            if fields.is_empty() {
+                return json!(text);
+            }
+            let mut object = serde_json::Map::new();
+            object.insert("$kind".to_string(), json!(text));
+            for (field, value) in fields {
+                object.insert(camel(field), to_json(value, enums));
+            }
+            object.into()
         }
-        Value::Record(..) => unreachable!("`build` refuses records"),
+        Value::Record(_, fields) => fields
+            .iter()
+            .map(|(field, value)| (camel(field), to_json(value, enums)))
+            .collect::<serde_json::Map<String, Json>>()
+            .into(),
+    }
+}
+
+/// Whether `value` holds an integer, anywhere inside, that isn't a safe
+/// integer, which the boundary refuses to return.
+fn holds_unsafe(value: &Value) -> bool {
+    match value {
+        Value::Int(n) => n.abs() > SAFE,
+        Value::List(items) => items.iter().any(holds_unsafe),
+        Value::Variant(_, _, fields) | Value::Record(_, fields) => {
+            fields.iter().any(|(_, v)| holds_unsafe(v))
+        }
+        Value::Bool(_) | Value::Text(_) => false,
     }
 }
 
@@ -69,7 +95,7 @@ fn expected(
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", function.name),
     }
     match interpret::result(function, names, functions, None) {
-        Ok(result) if unsafe_i64(&function.ret, &result) => Some(json!({"error": "RangeError"})),
+        Ok(result) if holds_unsafe(&result) => Some(json!({"error": "RangeError"})),
         Ok(result) => Some(json!({"ok": to_json(&result, enums)})),
         Err(reason) if interpret::too_deep(&reason) => None,
         Err(reason) => panic!(

@@ -3,13 +3,15 @@
 //! checks what the proofs assume of its caller, its parameters' types and
 //! ranges and its `requires`, and then calls the function's body, written as
 //! an unexported function whose name ends in `$`. Every enum becomes an
-//! exported union of string values.
+//! exported union of its values, and every record an exported object type
+//! ([`structured`]).
 
 mod boundary;
 #[cfg(test)]
 mod differential;
 mod expr;
 mod lists;
+mod structured;
 
 use std::collections::BTreeMap;
 
@@ -18,6 +20,7 @@ use crate::syntax::{Body, ClauseKind, Enum, Expr, Function, Machine, Program, Ro
 use crate::{Diagnostic, Outcome, Report, Run, Solvers};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
+use structured::{Structured, checker, declarations, holds_i64, inner, outer_copy, reached};
 
 const HEADER: &str = "// Every obligation of these functions is proved. This TypeScript is not
 // proved equivalent to them: Accord tests its code generator against its
@@ -78,9 +81,9 @@ pub fn build(files: &[(String, String)], solvers: &Solvers) -> Result<Build, Dia
     Ok(Build { report, modules })
 }
 
-/// Rejects a program with a record, a variant with fields, a `match` or a
-/// `requires` that calls a spec function, which aren't written as TypeScript
-/// yet. A spec function is never written, so its body is no obstacle.
+/// Rejects a program with a `requires` that calls a spec function, which
+/// isn't written as TypeScript yet. A spec function is never written, so its
+/// body is no obstacle.
 fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
     let refuse = |what: &str, line: usize, file: usize| {
         Err(Diagnostic::new(
@@ -89,15 +92,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         )
         .in_file(names.get(file).map_or("", String::as_str)))
     };
-    if let Some(r) = program.records.first() {
-        return refuse("records", r.line, r.file);
-    }
-    if let Some(e) = program.enums.iter().find(|e| e.has_fields()) {
-        return refuse("variants with fields", e.line, e.file);
-    }
-    fn has_match(expr: &Expr) -> bool {
-        matches!(expr, Expr::Match(..)) || expr.children().into_iter().any(has_match)
-    }
     let members = program.machines.iter().flat_map(Machine::members);
     let spec = |expr: &Expr| {
         let mut callees = Vec::new();
@@ -119,19 +113,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
                 clause.line,
                 function.file,
             );
-        }
-        let mut exprs: Vec<&Expr> = function.clauses.iter().map(|c| &c.expr).collect();
-        match &function.body {
-            Body::Expr(body) => exprs.push(body),
-            Body::Decide(rows, _) => {
-                for row in rows {
-                    exprs.extend(row.condition.as_ref());
-                    exprs.push(&row.result);
-                }
-            }
-        }
-        if exprs.into_iter().any(has_match) {
-            return refuse("`match`", function.line, function.file);
         }
     }
     Ok(())
@@ -165,6 +146,9 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         for e in program.enums.iter().filter(|e| e.file == file) {
             declared.push((format!("type {}", e.name), e.line));
         }
+        for r in program.records.iter().filter(|r| r.file == file) {
+            declared.push((format!("type {}", r.name), r.line));
+        }
         for machine in machines(program, file) {
             declared.push((format!("type {}", machine.name), machine.line));
             declared.push((format!("check{}$", machine.name), machine.line));
@@ -181,6 +165,12 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
                 .iter()
                 .map(|f| (format!("{}$", camel(&f.name)), f.line)),
         );
+        // The checks and copies a module writes for its records and variants.
+        for s in reached(&signature_types(&all), program) {
+            let (kind, line, _) = s.declared_at();
+            declared.push((format!("check{kind}$"), line));
+            declared.push((format!("outer{kind}$"), line));
+        }
         for (index, (declaration, line)) in declared.iter().enumerate() {
             if declared[..index]
                 .iter()
@@ -249,12 +239,28 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         items.push(imports);
     }
     for e in program.enums.iter().filter(|e| e.file == file) {
+        if e.has_fields() {
+            items.extend(declarations(&Structured::Enum(e), program, true));
+            continue;
+        }
         let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
         items.push(format!(
             "export type {} = {};\n",
             e.name,
             values.join(" | ")
         ));
+    }
+    for r in program.records.iter().filter(|r| r.file == file) {
+        items.extend(declarations(&Structured::Record(r), program, true));
+    }
+    // Another file's type that holds an `i64` gets its body's declaration
+    // here too, unexported.
+    let mut written: Vec<&Function> = everything.clone();
+    written.extend(called(program, &everything));
+    for s in reached(&signature_types(&written), program) {
+        if s.declared_at().2 != file {
+            items.extend(declarations(&s, program, false));
+        }
     }
     let mut text = false;
     for function in &functions {
@@ -284,12 +290,37 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     for function in called(program, &everything) {
         items.push(core(function, program, &program.functions));
     }
+    // The checks of what exported functions take, and the copies of what
+    // they return that holds an `i64`.
+    let params: Vec<&Type> = functions
+        .iter()
+        .flat_map(|f| f.params.iter().map(|(_, t)| t))
+        .collect();
+    let results: Vec<&Type> = functions.iter().map(|f| &f.ret).collect();
+    let (checked, copied) = (reached(&params, program), reached(&results, program));
+    let names = |set: &[Structured]| -> Vec<String> {
+        set.iter().map(|s| s.declared_at().0.to_string()).collect()
+    };
+    let (checked, copied) = (names(&checked), names(&copied));
+    let mut all: Vec<&Type> = params.clone();
+    all.extend(&results);
+    for s in reached(&all, program) {
+        let name = s.declared_at().0;
+        if checked.iter().any(|n| n == name) {
+            let (check, uses_text) = checker(&s, program);
+            text |= uses_text;
+            items.push(check);
+        }
+        if copied.iter().any(|n| n == name) && holds_i64(&s.ty(), program) {
+            items.push(outer_copy(&s, program));
+        }
+    }
     if text {
         items.push(TEXT_CHECK.to_string());
     }
     // A name ending in `$` is never an Accord name, so only a call the
     // writer made spells a helper's.
-    for (call, helper) in TEXT_HELPERS {
+    for (call, helper) in TEXT_HELPERS.iter().chain(&structured::HELPERS) {
         if items.iter().any(|item| item.contains(call)) {
             items.push(helper.to_string());
         }
@@ -299,6 +330,14 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         out += &item;
     }
     out
+}
+
+/// The types `functions` take and return.
+fn signature_types<'a>(functions: &[&'a Function]) -> Vec<&'a Type> {
+    functions
+        .iter()
+        .flat_map(|f| f.params.iter().map(|(_, t)| t).chain([&f.ret]))
+        .collect()
 }
 
 /// Every function `functions` call, directly or not, that isn't among them,
@@ -374,25 +413,7 @@ fn enumeration<'a>(program: &'a Program, name: &str) -> Option<&'a Enum> {
 }
 
 /// A type as the exported function's caller sees it.
-fn outer(ty: &Type) -> String {
-    match ty {
-        Type::Bool => "boolean".to_string(),
-        Type::Int(_) => "number".to_string(),
-        Type::Text => "string".to_string(),
-        Type::List(element) => format!("readonly {}[]", outer(element)),
-        Type::Enum(name) | Type::Record(name) => name.clone(),
-    }
-}
-
-/// A type as the body sees it: `i64` is a `bigint`.
-fn inner(ty: &Type) -> String {
-    match ty {
-        Type::Int(Width::I64) => "bigint".to_string(),
-        other => outer(other),
-    }
-}
-
-fn signature(function: &Function, name: &str, ty: fn(&Type) -> String) -> String {
+fn signature(function: &Function, name: &str, ty: &dyn Fn(&Type) -> String) -> String {
     let params: Vec<String> = function
         .params
         .iter()
@@ -415,13 +436,15 @@ fn transition_core(
     };
     let params: Vec<String> = function.params[skip..]
         .iter()
-        .map(|(n, t)| format!("{}: {}", camel(n), inner(t)))
+        .map(|(n, t)| format!("{}: {}", camel(n), inner(t, program)))
         .collect();
     let code = Scope {
         params: &function.params,
         context: Context::Code,
         functions,
         enums: &program.enums,
+        records: &program.records,
+        renamed: &[],
         indices: &[],
     };
     let mut out = format!(
@@ -512,13 +535,18 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         context: Context::Code,
         functions,
         enums: &program.enums,
+        records: &program.records,
+        renamed: &[],
         indices: &[],
     };
     let want = match function.ret {
         Type::Int(width) => Some(width),
         _ => None,
     };
-    let mut out = format!("function {} {{\n", signature(function, &name, inner));
+    let mut out = format!(
+        "function {} {{\n",
+        signature(function, &name, &|t| inner(t, program))
+    );
     match &function.body {
         Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),
         Body::Decide(rows, _) => {

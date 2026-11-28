@@ -1,0 +1,35 @@
+enum Bound { Open, Below(limit: i64) }
+
+enum Id { Numeric(digits: Text), Alpha(text: Text) }
+
+record Window {
+    low: i64,
+    high: Bound,
+}
+
+pub fn contains(window: Window, n: i64) -> Bool
+    requires window.low >= 0
+{
+    n >= window.low and match window.high { | Open => true | Below(limit) => n < limit }
+}
+
+pub fn widen(window: Window) -> Window
+    requires window.low > 0
+{
+    Window { low: window.low - 1, high: window.high }
+}
+
+pub fn same(a: Bound, b: Bound) -> Bool
+{
+    a == b
+}
+
+pub fn numeric(ids: List<Id>) -> i64
+{
+    count id in ids: match id { | Numeric(_) => true | Alpha(_) => false }
+}
+
+example contains(window: Window { low: 1, high: Below(limit: 5) }, n: 3) == true
+example widen(window: Window { low: 2, high: Open }) == Window { low: 1, high: Open }
+example same(a: Below(limit: 2), b: Below(limit: 2)) == true
+example numeric(ids: [Numeric(digits: "1"), Alpha(text: "a")]) == 1
