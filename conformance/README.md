@@ -110,6 +110,36 @@ timers that fire after their test ended, fail in both runs; the check accepts
 those only. The port is licensed under Apache-2.0; attribution is in
 [`programs/opossum/NOTICE`](programs/opossum/NOTICE).
 
+## node-semver version comparison
+
+[`programs/semver/`](programs/semver) ports version comparison from
+node-semver 7.8.6 at commit `b37b033b585ad5e575afeccadb426ea41bc6cea4`: the
+`SemVer` class's `compareMain`, `comparePre`, `compareBuild` and `compare`,
+and `compareIdentifiers`, which they call. Each comparator states its result
+through spec functions, `first_difference` above all: the first index where
+two lists of identifiers differ or one ends. Three faults, each trimmed to
+the functions it needs, are refuted: `semver-numeric-fault` compares digits
+as text, `semver-prefix-fault` ranks a list that ends first higher, and
+`semver-skip-fault` stops at a tie on the last identifier of one list.
+
+Parsing stays in node-semver. The port follows SemVer §11, which node-semver
+doesn't quite ([#83](https://github.com/sequelcore/accord/issues/83)): a
+numeric identifier compares exactly, and a tie goes on to the next. They
+differ only past 2^53 and on build identifiers with leading zeros, which no
+node-semver test exercises.
+
+[`adapter.patch`](programs/semver/adapter.patch) is written by hand and is
+trusted, not proved: it makes node-semver's own `classes/semver.js` compare
+through the generated module, after reading each identifier as numeric or
+not and stripping a numeric one's leading zeros. `scripts/check-semver.sh
+<empty folder>` runs node-semver's tests of comparison (`compare`,
+`compare-build`, `compare-loose`, `rcompare`, `cmp`, `eq`, `neq`, `gt`, `gte`,
+`lt`, `lte`, `sort`, `rsort` and the `SemVer` class) as released and with the
+generated module in place, its types stripped by Node, since tap's require
+hooks read a `.mts` file as CommonJS. It needs git, Node 22.13 or later and
+network access, so CI doesn't run it. node-semver's license and attribution
+are in [`programs/semver/NOTICE`](programs/semver/NOTICE).
+
 ## Cedar partial authorization
 
 [`programs/cedar/`](programs/cedar) ports the Boolean decision in Cedar's
