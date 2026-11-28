@@ -1,0 +1,13 @@
+z3: 530 queries: stable 458, stable, slow 1, unsolvable 66, unstable 5
+  unstable: cases_text-length-limit.accord/544bf8c045c41b28.smt2 {'unknown': 7, 'sat': 4}
+  unstable: cases_text-length-limit.accord/7c77f9e921431ac0.smt2 {'unknown': 7, 'sat': 4}
+  unstable: programs_semver-prefix-fault/e015c37a893700b0.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_semver-skip-fault/e015c37a893700b0.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_semver/e015c37a893700b0.smt2 {'sat': 10, 'unknown': 1}
+  stable, slow: programs_semver-numeric-fault/4aef9a992c1495c8.smt2 {'sat': 11}
+  unsolvable, answering unknown: 66
+cvc5: 530 queries: stable 447, stable, slow 3, unsolvable 80
+  stable, slow: programs_semver-prefix-fault/553292338464c05c.smt2 {'unsat': 11}
+  stable, slow: programs_semver-skip-fault/553292338464c05c.smt2 {'unsat': 11}
+  stable, slow: programs_semver/553292338464c05c.smt2 {'unsat': 11}
+  unsolvable, answering unknown: 80

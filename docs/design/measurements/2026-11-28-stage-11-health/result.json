@@ -1,0 +1,4566 @@
+{
+ "cases/branch-guard-fault.accord": {
+  "before": {
+   "median_s": 0.16,
+   "times_s": [
+    0.165,
+    0.16,
+    0.167,
+    0.147,
+    0.154
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.161,
+   "times_s": [
+    0.161,
+    0.167,
+    0.153,
+    0.157,
+    0.17
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/branch-guard.accord": {
+  "before": {
+   "median_s": 0.734,
+   "times_s": [
+    0.721,
+    0.74,
+    0.75,
+    0.697,
+    0.734
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.787,
+   "times_s": [
+    0.787,
+    0.791,
+    0.777,
+    0.777,
+    0.798
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/call-decide.accord": {
+  "before": {
+   "median_s": 0.877,
+   "times_s": [
+    0.85,
+    0.877,
+    0.863,
+    0.927,
+    0.921
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "after": {
+   "median_s": 0.921,
+   "times_s": [
+    0.857,
+    0.86,
+    1.024,
+    0.972,
+    0.921
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "same": true
+ },
+ "cases/call-fault.accord": {
+  "before": {
+   "median_s": 0.374,
+   "times_s": [
+    0.376,
+    0.374,
+    0.374,
+    0.362,
+    0.367
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.363,
+   "times_s": [
+    0.354,
+    0.37,
+    0.357,
+    0.396,
+    0.363
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/call-guarded.accord": {
+  "before": {
+   "median_s": 0.706,
+   "times_s": [
+    0.706,
+    0.692,
+    0.68,
+    0.76,
+    0.757
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "after": {
+   "median_s": 0.884,
+   "times_s": [
+    0.906,
+    0.88,
+    0.861,
+    0.982,
+    0.884
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "same": true
+ },
+ "cases/call-requires-fault.accord": {
+  "before": {
+   "median_s": 0.435,
+   "times_s": [
+    0.505,
+    0.435,
+    0.432,
+    0.411,
+    0.455
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.442,
+   "times_s": [
+    0.8,
+    0.442,
+    0.427,
+    0.42,
+    0.622
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/call-weak-contract.accord": {
+  "before": {
+   "median_s": 0.476,
+   "times_s": [
+    0.554,
+    0.519,
+    0.454,
+    0.476,
+    0.429
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "weak_callee": 1
+   }
+  },
+  "after": {
+   "median_s": 0.51,
+   "times_s": [
+    0.561,
+    0.551,
+    0.51,
+    0.468,
+    0.489
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "weak_callee": 1
+   }
+  },
+  "same": true
+ },
+ "cases/call.accord": {
+  "before": {
+   "median_s": 0.434,
+   "times_s": [
+    0.481,
+    0.434,
+    0.452,
+    0.417,
+    0.422
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 0.428,
+   "times_s": [
+    0.546,
+    0.428,
+    0.401,
+    0.427,
+    0.449
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/cedar-partial-decision-forbid-fault.accord": {
+  "before": {
+   "median_s": 0.574,
+   "times_s": [
+    0.596,
+    0.555,
+    0.557,
+    0.632,
+    0.574
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.558,
+   "times_s": [
+    0.558,
+    0.628,
+    0.536,
+    0.814,
+    0.555
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/cedar-partial-decision-residual-forbid-fault.accord": {
+  "before": {
+   "median_s": 0.622,
+   "times_s": [
+    0.622,
+    0.57,
+    0.61,
+    0.655,
+    0.696
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.577,
+   "times_s": [
+    0.577,
+    0.559,
+    0.88,
+    0.671,
+    0.573
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/cedar-partial-decision-residual-permit-fault.accord": {
+  "before": {
+   "median_s": 0.585,
+   "times_s": [
+    0.609,
+    0.571,
+    0.571,
+    0.585,
+    0.631
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.586,
+   "times_s": [
+    0.553,
+    0.551,
+    0.586,
+    0.636,
+    0.647
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/choice-fault.accord": {
+  "before": {
+   "median_s": 0.167,
+   "times_s": [
+    0.183,
+    0.159,
+    0.163,
+    0.167,
+    0.175
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.163,
+   "times_s": [
+    0.161,
+    0.166,
+    0.155,
+    0.167,
+    0.163
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/choice.accord": {
+  "before": {
+   "median_s": 0.203,
+   "times_s": [
+    0.214,
+    0.214,
+    0.194,
+    0.203,
+    0.183
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.209,
+   "times_s": [
+    0.215,
+    0.219,
+    0.188,
+    0.194,
+    0.209
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/decide-arith-fault.accord": {
+  "before": {
+   "median_s": 0.219,
+   "times_s": [
+    0.219,
+    0.214,
+    0.203,
+    0.234,
+    0.24
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.213,
+   "times_s": [
+    0.21,
+    0.242,
+    0.213,
+    0.207,
+    0.228
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/decide-arith.accord": {
+  "before": {
+   "median_s": 0.225,
+   "times_s": [
+    0.203,
+    0.222,
+    0.225,
+    0.226,
+    0.24
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "after": {
+   "median_s": 0.228,
+   "times_s": [
+    0.239,
+    0.224,
+    0.209,
+    0.228,
+    0.249
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "same": true
+ },
+ "cases/decide-fault.accord": {
+  "before": {
+   "median_s": 0.242,
+   "times_s": [
+    0.257,
+    0.248,
+    0.242,
+    0.237,
+    0.23
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.244,
+   "times_s": [
+    0.244,
+    0.252,
+    0.245,
+    0.244,
+    0.239
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/decide-otherwise-fault.accord": {
+  "before": {
+   "median_s": 0.193,
+   "times_s": [
+    0.193,
+    0.189,
+    0.172,
+    0.212,
+    0.231
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.205,
+   "times_s": [
+    0.19,
+    0.208,
+    0.191,
+    0.263,
+    0.205
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/decide-otherwise.accord": {
+  "before": {
+   "median_s": 0.162,
+   "times_s": [
+    0.151,
+    0.177,
+    0.178,
+    0.142,
+    0.162
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  },
+  "after": {
+   "median_s": 0.167,
+   "times_s": [
+    0.171,
+    0.17,
+    0.167,
+    0.163,
+    0.163
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  },
+  "same": true
+ },
+ "cases/decide-shadowed-fault.accord": {
+  "before": {
+   "median_s": 0.203,
+   "times_s": [
+    0.203,
+    0.175,
+    0.19,
+    0.205,
+    0.211
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.203,
+   "times_s": [
+    0.185,
+    0.203,
+    0.197,
+    0.212,
+    0.211
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/decide-shadowed.accord": {
+  "before": {
+   "median_s": 0.183,
+   "times_s": [
+    0.191,
+    0.181,
+    0.18,
+    0.212,
+    0.183
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "after": {
+   "median_s": 0.193,
+   "times_s": [
+    0.196,
+    0.178,
+    0.193,
+    0.203,
+    0.188
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "same": true
+ },
+ "cases/decide.accord": {
+  "before": {
+   "median_s": 0.989,
+   "times_s": [
+    0.887,
+    0.845,
+    1.045,
+    1.012,
+    0.989
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 1.222,
+   "times_s": [
+    1.167,
+    1.155,
+    1.315,
+    1.222,
+    1.234
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/enum-compare-fault.accord": {
+  "before": {
+   "median_s": 0.128,
+   "times_s": [
+    0.118,
+    0.143,
+    0.144,
+    0.128,
+    0.116
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.126,
+   "times_s": [
+    0.116,
+    0.141,
+    0.126,
+    0.126,
+    0.132
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/enum-compare.accord": {
+  "before": {
+   "median_s": 0.298,
+   "times_s": [
+    0.315,
+    0.298,
+    0.27,
+    0.298,
+    0.263
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.285,
+   "times_s": [
+    0.277,
+    0.275,
+    0.337,
+    0.285,
+    0.287
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example-decide-fault.accord": {
+  "before": {
+   "median_s": 0.219,
+   "times_s": [
+    0.204,
+    0.204,
+    0.226,
+    0.234,
+    0.219
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.233,
+   "times_s": [
+    0.216,
+    0.206,
+    0.235,
+    0.233,
+    0.233
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example-decide.accord": {
+  "before": {
+   "median_s": 0.935,
+   "times_s": [
+    1.139,
+    0.935,
+    0.914,
+    0.889,
+    0.942
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 1.236,
+   "times_s": [
+    1.353,
+    1.184,
+    1.197,
+    1.314,
+    1.236
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/example-fault.accord": {
+  "before": {
+   "median_s": 0.33,
+   "times_s": [
+    0.307,
+    0.342,
+    0.305,
+    0.33,
+    0.37
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.329,
+   "times_s": [
+    0.289,
+    0.393,
+    0.329,
+    0.356,
+    0.305
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/example-overflow-fault.accord": {
+  "before": {
+   "median_s": 0.085,
+   "times_s": [
+    0.087,
+    0.085,
+    0.09,
+    0.084,
+    0.076
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.085,
+   "times_s": [
+    0.085,
+    0.093,
+    0.087,
+    0.078,
+    0.081
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example-overflow.accord": {
+  "before": {
+   "median_s": 0.08,
+   "times_s": [
+    0.088,
+    0.091,
+    0.08,
+    0.076,
+    0.075
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.08,
+   "times_s": [
+    0.091,
+    0.082,
+    0.078,
+    0.08,
+    0.075
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example-requires-fault.accord": {
+  "before": {
+   "median_s": 0.286,
+   "times_s": [
+    0.28,
+    0.281,
+    0.286,
+    0.294,
+    0.339
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.286,
+   "times_s": [
+    0.284,
+    0.27,
+    0.286,
+    0.308,
+    0.385
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example-requires.accord": {
+  "before": {
+   "median_s": 0.31,
+   "times_s": [
+    0.306,
+    0.31,
+    0.329,
+    0.369,
+    0.291
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.301,
+   "times_s": [
+    0.306,
+    0.301,
+    0.402,
+    0.297,
+    0.299
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/example.accord": {
+  "before": {
+   "median_s": 0.313,
+   "times_s": [
+    0.292,
+    0.312,
+    0.313,
+    0.347,
+    0.327
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.319,
+   "times_s": [
+    0.319,
+    0.3,
+    0.315,
+    0.36,
+    0.326
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/identity-fault.accord": {
+  "before": {
+   "median_s": 0.122,
+   "times_s": [
+    0.122,
+    0.117,
+    0.122,
+    0.111,
+    0.132
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.124,
+   "times_s": [
+    0.116,
+    0.119,
+    0.124,
+    0.159,
+    0.128
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/identity.accord": {
+  "before": {
+   "median_s": 0.103,
+   "times_s": [
+    0.109,
+    0.104,
+    0.102,
+    0.103,
+    0.101
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.102,
+   "times_s": [
+    0.114,
+    0.102,
+    0.113,
+    0.102,
+    0.1
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/int-compare-fault.accord": {
+  "before": {
+   "median_s": 0.171,
+   "times_s": [
+    0.171,
+    0.166,
+    0.174,
+    0.177,
+    0.163
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.173,
+   "times_s": [
+    0.186,
+    0.173,
+    0.168,
+    0.17,
+    0.177
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/int-compare.accord": {
+  "before": {
+   "median_s": 0.592,
+   "times_s": [
+    0.598,
+    0.592,
+    0.586,
+    0.629,
+    0.583
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.585,
+   "times_s": [
+    0.599,
+    0.575,
+    0.585,
+    0.639,
+    0.585
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/intent.accord": {
+  "before": {
+   "median_s": 0.174,
+   "times_s": [
+    0.166,
+    0.174,
+    0.179,
+    0.181,
+    0.169
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.172,
+   "times_s": [
+    0.167,
+    0.172,
+    0.169,
+    0.177,
+    0.196
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/list-all.accord": {
+  "before": {
+   "median_s": 0.282,
+   "times_s": [
+    0.254,
+    0.265,
+    0.282,
+    0.331,
+    0.351
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.31,
+   "times_s": [
+    0.252,
+    0.269,
+    0.332,
+    0.349,
+    0.31
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/list-any-count.accord": {
+  "before": {
+   "median_s": 0.553,
+   "times_s": [
+    0.564,
+    0.557,
+    0.534,
+    0.553,
+    0.551
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 0.533,
+   "times_s": [
+    0.542,
+    0.533,
+    0.528,
+    0.543,
+    0.519
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/list-count-fault.accord": {
+  "before": {
+   "median_s": 0.139,
+   "times_s": [
+    0.144,
+    0.139,
+    0.149,
+    0.135,
+    0.133
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.137,
+   "times_s": [
+    0.135,
+    0.138,
+    0.137,
+    0.138,
+    0.134
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-enum.accord": {
+  "before": {
+   "median_s": 0.148,
+   "times_s": [
+    0.163,
+    0.142,
+    0.145,
+    0.148,
+    0.149
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.141,
+   "times_s": [
+    0.148,
+    0.141,
+    0.14,
+    0.141,
+    0.143
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-equal.accord": {
+  "before": {
+   "median_s": 0.149,
+   "times_s": [
+    0.14,
+    0.158,
+    0.142,
+    0.149,
+    0.16
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.144,
+   "times_s": [
+    0.142,
+    0.151,
+    0.142,
+    0.144,
+    0.15
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-in-fault.accord": {
+  "before": {
+   "median_s": 0.107,
+   "times_s": [
+    0.108,
+    0.11,
+    0.107,
+    0.103,
+    0.107
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.107,
+   "times_s": [
+    0.103,
+    0.108,
+    0.111,
+    0.107,
+    0.106
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-in.accord": {
+  "before": {
+   "median_s": 0.145,
+   "times_s": [
+    0.156,
+    0.14,
+    0.146,
+    0.138,
+    0.145
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.142,
+   "times_s": [
+    0.14,
+    0.142,
+    0.141,
+    0.145,
+    0.147
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-index-fault.accord": {
+  "before": {
+   "median_s": 0.077,
+   "times_s": [
+    0.074,
+    0.078,
+    0.076,
+    0.077,
+    0.083
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.077,
+   "times_s": [
+    0.078,
+    0.077,
+    0.074,
+    0.08,
+    0.073
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-index-spec-fault.accord": {
+  "before": {
+   "median_s": 0.156,
+   "times_s": [
+    0.161,
+    0.162,
+    0.156,
+    0.148,
+    0.147
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.163,
+   "times_s": [
+    0.157,
+    0.163,
+    0.147,
+    0.18,
+    0.171
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/list-index.accord": {
+  "before": {
+   "median_s": 0.071,
+   "times_s": [
+    0.071,
+    0.072,
+    0.077,
+    0.069,
+    0.07
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.071,
+   "times_s": [
+    0.077,
+    0.071,
+    0.072,
+    0.07,
+    0.071
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-indices.accord": {
+  "before": {
+   "median_s": 0.684,
+   "times_s": [
+    0.679,
+    0.684,
+    0.692,
+    0.673,
+    0.684
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 12
+   }
+  },
+  "after": {
+   "median_s": 0.681,
+   "times_s": [
+    0.709,
+    0.681,
+    0.692,
+    0.673,
+    0.673
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 12
+   }
+  },
+  "same": true
+ },
+ "cases/list-readers-fault.accord": {
+  "before": {
+   "median_s": 0.154,
+   "times_s": [
+    0.154,
+    0.192,
+    0.164,
+    0.153,
+    0.152
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.154,
+   "times_s": [
+    0.145,
+    0.167,
+    0.164,
+    0.154,
+    0.148
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-readers.accord": {
+  "before": {
+   "median_s": 0.185,
+   "times_s": [
+    0.184,
+    0.209,
+    0.213,
+    0.185,
+    0.178
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.183,
+   "times_s": [
+    0.198,
+    0.189,
+    0.172,
+    0.179,
+    0.183
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/list-text-fault.accord": {
+  "after": {
+   "median_s": 0.281,
+   "times_s": [
+    0.281,
+    0.281,
+    0.29,
+    0.267,
+    0.297
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "refuted": 3
+   }
+  }
+ },
+ "cases/list-text-length.accord": {
+  "before": {
+   "median_s": 0.422,
+   "times_s": [
+    0.422,
+    0.394,
+    0.399,
+    0.43,
+    0.461
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.494,
+   "times_s": [
+    0.494,
+    0.463,
+    0.487,
+    0.538,
+    0.496
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/list-variants-fault.accord": {
+  "after": {
+   "median_s": 0.127,
+   "times_s": [
+    0.13,
+    0.119,
+    0.126,
+    0.127,
+    0.141
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  }
+ },
+ "cases/list-variants.accord": {
+  "after": {
+   "median_s": 0.135,
+   "times_s": [
+    0.143,
+    0.143,
+    0.135,
+    0.133,
+    0.123
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  }
+ },
+ "cases/list-weak-callee.accord": {
+  "before": {
+   "median_s": 0.193,
+   "times_s": [
+    0.189,
+    0.193,
+    0.183,
+    0.221,
+    0.204
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "undecided": 1
+   }
+  },
+  "after": {
+   "median_s": 0.191,
+   "times_s": [
+    0.209,
+    0.186,
+    0.191,
+    0.189,
+    0.197
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "undecided": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-dead-event-fault.accord": {
+  "before": {
+   "median_s": 0.237,
+   "times_s": [
+    0.237,
+    0.252,
+    0.236,
+    0.237,
+    0.236
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 6,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.245,
+   "times_s": [
+    0.235,
+    0.267,
+    0.245,
+    0.254,
+    0.237
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 6,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-decide.accord": {
+  "before": {
+   "median_s": 0.307,
+   "times_s": [
+    0.31,
+    0.319,
+    0.284,
+    0.272,
+    0.307
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "after": {
+   "median_s": 0.304,
+   "times_s": [
+    0.304,
+    0.305,
+    0.316,
+    0.288,
+    0.299
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "same": true
+ },
+ "cases/machine-fault.accord": {
+  "before": {
+   "median_s": 0.181,
+   "times_s": [
+    0.184,
+    0.181,
+    0.181,
+    0.196,
+    0.173
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.176,
+   "times_s": [
+    0.175,
+    0.176,
+    0.181,
+    0.174,
+    0.185
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-helped.accord": {
+  "before": {
+   "median_s": 0.193,
+   "times_s": [
+    0.177,
+    0.193,
+    0.2,
+    0.206,
+    0.175
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 0.195,
+   "times_s": [
+    0.195,
+    0.186,
+    0.213,
+    0.197,
+    0.193
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/machine-init-fault.accord": {
+  "before": {
+   "median_s": 0.219,
+   "times_s": [
+    0.219,
+    0.237,
+    0.227,
+    0.212,
+    0.218
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 5,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.21,
+   "times_s": [
+    0.23,
+    0.225,
+    0.206,
+    0.201,
+    0.21
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 5,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-init-overflow-fault.accord": {
+  "before": {
+   "median_s": 0.141,
+   "times_s": [
+    0.163,
+    0.149,
+    0.135,
+    0.139,
+    0.141
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.151,
+   "times_s": [
+    0.152,
+    0.151,
+    0.156,
+    0.138,
+    0.147
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-observer.accord": {
+  "before": {
+   "median_s": 0.218,
+   "times_s": [
+    0.208,
+    0.207,
+    0.218,
+    0.218,
+    0.221
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "after": {
+   "median_s": 0.211,
+   "times_s": [
+    0.208,
+    0.21,
+    0.211,
+    0.22,
+    0.26
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "same": true
+ },
+ "cases/machine-overflow-fault.accord": {
+  "before": {
+   "median_s": 0.199,
+   "times_s": [
+    0.19,
+    0.199,
+    0.192,
+    0.29,
+    0.278
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.215,
+   "times_s": [
+    0.185,
+    0.191,
+    0.293,
+    0.218,
+    0.215
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-overflow-step-fault.accord": {
+  "before": {
+   "median_s": 0.204,
+   "times_s": [
+    0.204,
+    0.23,
+    0.219,
+    0.184,
+    0.163
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.196,
+   "times_s": [
+    0.196,
+    0.235,
+    0.231,
+    0.176,
+    0.163
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 3,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine-overflow.accord": {
+  "before": {
+   "median_s": 0.14,
+   "times_s": [
+    0.176,
+    0.14,
+    0.135,
+    0.147,
+    0.135
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "after": {
+   "median_s": 0.138,
+   "times_s": [
+    0.138,
+    0.138,
+    0.137,
+    0.138,
+    0.15
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  },
+  "same": true
+ },
+ "cases/machine-unhelped.accord": {
+  "before": {
+   "median_s": 0.199,
+   "times_s": [
+    0.199,
+    0.182,
+    0.212,
+    0.202,
+    0.177
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "not_inductive": 1,
+    "proved": 4
+   }
+  },
+  "after": {
+   "median_s": 0.184,
+   "times_s": [
+    0.181,
+    0.184,
+    0.203,
+    0.174,
+    0.185
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "not_inductive": 1,
+    "proved": 4
+   }
+  },
+  "same": true
+ },
+ "cases/machine-wide-argument-fault.accord": {
+  "before": {
+   "median_s": 0.139,
+   "times_s": [
+    0.134,
+    0.139,
+    0.135,
+    0.18,
+    0.188
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.142,
+   "times_s": [
+    0.134,
+    0.137,
+    0.142,
+    0.161,
+    0.16
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/machine.accord": {
+  "before": {
+   "median_s": 0.2,
+   "times_s": [
+    0.21,
+    0.219,
+    0.2,
+    0.185,
+    0.183
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 0.179,
+   "times_s": [
+    0.179,
+    0.209,
+    0.204,
+    0.173,
+    0.176
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/match-guard-fault.accord": {
+  "after": {
+   "median_s": 0.079,
+   "times_s": [
+    0.075,
+    0.083,
+    0.086,
+    0.079,
+    0.075
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  }
+ },
+ "cases/match-guard.accord": {
+  "after": {
+   "median_s": 0.078,
+   "times_s": [
+    0.077,
+    0.095,
+    0.07,
+    0.08,
+    0.078
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  }
+ },
+ "cases/match-nested.accord": {
+  "after": {
+   "median_s": 0.147,
+   "times_s": [
+    0.151,
+    0.143,
+    0.139,
+    0.147,
+    0.152
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  }
+ },
+ "cases/multiply-fault.accord": {
+  "before": {
+   "median_s": 0.154,
+   "times_s": [
+    0.148,
+    0.153,
+    0.155,
+    0.177,
+    0.154
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.16,
+   "times_s": [
+    0.16,
+    0.143,
+    0.164,
+    0.161,
+    0.156
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/multiply.accord": {
+  "before": {
+   "median_s": 0.221,
+   "times_s": [
+    0.219,
+    0.221,
+    0.213,
+    0.245,
+    0.233
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.24,
+   "times_s": [
+    0.24,
+    0.232,
+    0.247,
+    0.238,
+    0.248
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/mutation-passed-fault.accord": {
+  "before": {
+   "median_s": 0.57,
+   "times_s": [
+    0.57,
+    0.589,
+    0.56,
+    0.556,
+    0.594
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.597,
+   "times_s": [
+    0.608,
+    0.544,
+    0.555,
+    0.609,
+    0.597
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 10,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/mutation-vacuous-fault.accord": {
+  "before": {
+   "median_s": 0.995,
+   "times_s": [
+    0.935,
+    0.995,
+    0.965,
+    1.083,
+    1.116
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 11,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 1.156,
+   "times_s": [
+    1.156,
+    1.095,
+    1.134,
+    1.295,
+    1.411
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 11,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/mutation.accord": {
+  "before": {
+   "median_s": 1.136,
+   "times_s": [
+    1.429,
+    1.058,
+    1.136,
+    1.12,
+    1.143
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 12
+   }
+  },
+  "after": {
+   "median_s": 1.252,
+   "times_s": [
+    1.414,
+    1.31,
+    1.238,
+    1.252,
+    1.161
+   ],
+   "obligations": 12,
+   "outcomes": {
+    "proved": 12
+   }
+  },
+  "same": true
+ },
+ "cases/negate-fault.accord": {
+  "before": {
+   "median_s": 0.154,
+   "times_s": [
+    0.155,
+    0.157,
+    0.154,
+    0.154,
+    0.15
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.153,
+   "times_s": [
+    0.153,
+    0.153,
+    0.181,
+    0.151,
+    0.161
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/negate.accord": {
+  "before": {
+   "median_s": 0.166,
+   "times_s": [
+    0.153,
+    0.134,
+    0.17,
+    0.171,
+    0.166
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.16,
+   "times_s": [
+    0.133,
+    0.153,
+    0.162,
+    0.16,
+    0.173
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/open-determined.accord": {
+  "before": {
+   "median_s": 0.312,
+   "times_s": [
+    0.312,
+    0.312,
+    0.326,
+    0.368,
+    0.308
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.311,
+   "times_s": [
+    0.311,
+    0.307,
+    0.397,
+    0.312,
+    0.3
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/open-implies.accord": {
+  "before": {
+   "median_s": 0.703,
+   "times_s": [
+    0.699,
+    0.703,
+    0.736,
+    0.676,
+    0.71
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.71,
+   "times_s": [
+    0.786,
+    0.779,
+    0.663,
+    0.616,
+    0.71
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/open-mixed.accord": {
+  "before": {
+   "median_s": 0.187,
+   "times_s": [
+    0.183,
+    0.187,
+    0.191,
+    0.184,
+    0.21
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.183,
+   "times_s": [
+    0.182,
+    0.217,
+    0.183,
+    0.186,
+    0.177
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/open-table.accord": {
+  "before": {
+   "median_s": 0.886,
+   "times_s": [
+    0.913,
+    0.886,
+    0.873,
+    0.842,
+    0.926
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "after": {
+   "median_s": 1.112,
+   "times_s": [
+    1.217,
+    1.113,
+    1.106,
+    1.112,
+    1.087
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  },
+  "same": true
+ },
+ "cases/open-when-partial.accord": {
+  "before": {
+   "median_s": 0.726,
+   "times_s": [
+    0.765,
+    0.726,
+    0.7,
+    0.725,
+    0.747
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.751,
+   "times_s": [
+    0.833,
+    0.688,
+    0.693,
+    0.751,
+    0.751
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/open-when-several.accord": {
+  "before": {
+   "median_s": 0.625,
+   "times_s": [
+    0.625,
+    0.621,
+    0.64,
+    0.704,
+    0.615
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.722,
+   "times_s": [
+    0.659,
+    0.616,
+    0.789,
+    0.722,
+    0.76
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/open-when.accord": {
+  "before": {
+   "median_s": 0.613,
+   "times_s": [
+    0.636,
+    0.624,
+    0.603,
+    0.613,
+    0.601
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.608,
+   "times_s": [
+    0.628,
+    0.627,
+    0.608,
+    0.604,
+    0.606
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/opossum-admits-call-fault.accord": {
+  "before": {
+   "median_s": 0.88,
+   "times_s": [
+    0.89,
+    0.912,
+    0.88,
+    0.854,
+    0.877
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 31,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.898,
+   "times_s": [
+    0.881,
+    0.898,
+    0.881,
+    0.901,
+    0.935
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 31,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/opossum-trip-fault.accord": {
+  "before": {
+   "median_s": 0.885,
+   "times_s": [
+    0.888,
+    0.885,
+    0.985,
+    0.875,
+    0.872
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 31,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.884,
+   "times_s": [
+    0.952,
+    0.884,
+    0.915,
+    0.873,
+    0.87
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 31,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/overflow-fault.accord": {
+  "before": {
+   "median_s": 0.145,
+   "times_s": [
+    0.133,
+    0.16,
+    0.145,
+    0.134,
+    0.145
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.141,
+   "times_s": [
+    0.134,
+    0.153,
+    0.14,
+    0.146,
+    0.141
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/overflow.accord": {
+  "before": {
+   "median_s": 0.135,
+   "times_s": [
+    0.139,
+    0.135,
+    0.15,
+    0.133,
+    0.135
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.141,
+   "times_s": [
+    0.136,
+    0.141,
+    0.139,
+    0.153,
+    0.141
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-drop-row-fault.accord": {
+  "before": {
+   "median_s": 0.635,
+   "times_s": [
+    0.63,
+    0.661,
+    0.635,
+    0.612,
+    0.638
+   ],
+   "obligations": 15,
+   "outcomes": {
+    "proved": 11,
+    "refuted": 4
+   }
+  },
+  "after": {
+   "median_s": 0.626,
+   "times_s": [
+    0.617,
+    0.646,
+    0.63,
+    0.625,
+    0.626
+   ],
+   "obligations": 15,
+   "outcomes": {
+    "proved": 11,
+    "refuted": 4
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-example-fault.accord": {
+  "before": {
+   "median_s": 2.66,
+   "times_s": [
+    2.66,
+    2.646,
+    2.681,
+    2.717,
+    2.609
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 16
+   }
+  },
+  "after": {
+   "median_s": 2.688,
+   "times_s": [
+    2.688,
+    2.615,
+    2.883,
+    2.735,
+    2.638
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 16
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-off-by-one-fault.accord": {
+  "before": {
+   "median_s": 0.726,
+   "times_s": [
+    0.667,
+    0.708,
+    0.726,
+    0.764,
+    0.739
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 13,
+    "refuted": 3
+   }
+  },
+  "after": {
+   "median_s": 0.711,
+   "times_s": [
+    0.699,
+    0.711,
+    0.74,
+    0.728,
+    0.696
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 13,
+    "refuted": 3
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-order-fault.accord": {
+  "before": {
+   "median_s": 0.633,
+   "times_s": [
+    0.632,
+    0.665,
+    0.675,
+    0.631,
+    0.633
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 15,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.668,
+   "times_s": [
+    0.668,
+    0.709,
+    0.88,
+    0.624,
+    0.622
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 15,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-requires-fault.accord": {
+  "before": {
+   "median_s": 0.689,
+   "times_s": [
+    0.684,
+    0.705,
+    0.663,
+    0.694,
+    0.689
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 15,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.682,
+   "times_s": [
+    0.669,
+    0.667,
+    0.701,
+    0.696,
+    0.682
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 15,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-shadowed-row-fault.accord": {
+  "before": {
+   "median_s": 0.655,
+   "times_s": [
+    0.652,
+    0.646,
+    0.655,
+    0.71,
+    0.69
+   ],
+   "obligations": 17,
+   "outcomes": {
+    "proved": 16,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.683,
+   "times_s": [
+    0.683,
+    0.652,
+    0.667,
+    0.755,
+    0.717
+   ],
+   "obligations": 17,
+   "outcomes": {
+    "proved": 16,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome-wrong-result-fault.accord": {
+  "before": {
+   "median_s": 0.659,
+   "times_s": [
+    0.662,
+    0.678,
+    0.619,
+    0.659,
+    0.644
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 14,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 0.657,
+   "times_s": [
+    0.677,
+    0.669,
+    0.64,
+    0.657,
+    0.647
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 14,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "cases/proof-outcome.accord": {
+  "before": {
+   "median_s": 2.776,
+   "times_s": [
+    2.776,
+    2.618,
+    2.653,
+    2.796,
+    2.841
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 16
+   }
+  },
+  "after": {
+   "median_s": 2.693,
+   "times_s": [
+    2.9,
+    2.64,
+    2.741,
+    2.693,
+    2.588
+   ],
+   "obligations": 16,
+   "outcomes": {
+    "proved": 16
+   }
+  },
+  "same": true
+ },
+ "cases/provider-retry-ignore-cancel-fault.accord": {
+  "before": {
+   "median_s": 0.554,
+   "times_s": [
+    0.554,
+    0.517,
+    0.508,
+    0.588,
+    0.633
+   ],
+   "obligations": 21,
+   "outcomes": {
+    "proved": 20,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.562,
+   "times_s": [
+    0.518,
+    0.508,
+    0.562,
+    0.569,
+    0.612
+   ],
+   "obligations": 21,
+   "outcomes": {
+    "proved": 20,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/provider-retry-replay-tool-fault.accord": {
+  "before": {
+   "median_s": 0.58,
+   "times_s": [
+    0.589,
+    0.58,
+    0.552,
+    0.648,
+    0.564
+   ],
+   "obligations": 22,
+   "outcomes": {
+    "proved": 21,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.574,
+   "times_s": [
+    0.564,
+    0.574,
+    0.56,
+    0.638,
+    0.615
+   ],
+   "obligations": 22,
+   "outcomes": {
+    "proved": 21,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/provider-retry.accord": {
+  "before": {
+   "median_s": 0.545,
+   "times_s": [
+    0.536,
+    0.584,
+    0.556,
+    0.516,
+    0.545
+   ],
+   "obligations": 21,
+   "outcomes": {
+    "proved": 21
+   }
+  },
+  "after": {
+   "median_s": 0.532,
+   "times_s": [
+    0.567,
+    0.528,
+    0.532,
+    0.531,
+    0.535
+   ],
+   "obligations": 21,
+   "outcomes": {
+    "proved": 21
+   }
+  },
+  "same": true
+ },
+ "cases/qualified-variant.accord": {
+  "before": {
+   "median_s": 0.14,
+   "times_s": [
+    0.14,
+    0.132,
+    0.161,
+    0.147,
+    0.131
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.133,
+   "times_s": [
+    0.137,
+    0.133,
+    0.133,
+    0.135,
+    0.132
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/record-fault.accord": {
+  "after": {
+   "median_s": 0.175,
+   "times_s": [
+    0.175,
+    0.171,
+    0.184,
+    0.177,
+    0.17
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/record-list.accord": {
+  "after": {
+   "median_s": 0.275,
+   "times_s": [
+    0.284,
+    0.27,
+    0.275,
+    0.275,
+    0.283
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  }
+ },
+ "cases/record.accord": {
+  "after": {
+   "median_s": 0.245,
+   "times_s": [
+    0.245,
+    0.246,
+    0.243,
+    0.234,
+    0.245
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  }
+ },
+ "cases/recursion-bound-fault.accord": {
+  "after": {
+   "median_s": 0.259,
+   "times_s": [
+    0.262,
+    0.254,
+    0.251,
+    0.264,
+    0.259
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/recursion-depth.accord": {
+  "after": {
+   "median_s": 0.716,
+   "times_s": [
+    0.736,
+    0.716,
+    0.705,
+    0.699,
+    0.725
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  }
+ },
+ "cases/recursion-fault.accord": {
+  "after": {
+   "median_s": 0.25,
+   "times_s": [
+    0.25,
+    0.248,
+    0.252,
+    0.246,
+    0.256
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/recursion-list.accord": {
+  "after": {
+   "median_s": 0.681,
+   "times_s": [
+    0.685,
+    0.676,
+    0.68,
+    0.681,
+    0.708
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  }
+ },
+ "cases/recursion-measure-fault.accord": {
+  "after": {
+   "median_s": 0.248,
+   "times_s": [
+    0.248,
+    0.253,
+    0.255,
+    0.247,
+    0.244
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/recursion.accord": {
+  "after": {
+   "median_s": 0.694,
+   "times_s": [
+    0.695,
+    0.694,
+    0.708,
+    0.69,
+    0.688
+   ],
+   "obligations": 5,
+   "outcomes": {
+    "proved": 5
+   }
+  }
+ },
+ "cases/requires-fault.accord": {
+  "before": {
+   "median_s": 0.1,
+   "times_s": [
+    0.101,
+    0.1,
+    0.099,
+    0.099,
+    0.106
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.101,
+   "times_s": [
+    0.099,
+    0.102,
+    0.101,
+    0.101,
+    0.101
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/requires.accord": {
+  "before": {
+   "median_s": 0.134,
+   "times_s": [
+    0.134,
+    0.139,
+    0.134,
+    0.132,
+    0.133
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.137,
+   "times_s": [
+    0.159,
+    0.137,
+    0.133,
+    0.137,
+    0.133
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/shared-variant.accord": {
+  "before": {
+   "median_s": 0.141,
+   "times_s": [
+    0.143,
+    0.133,
+    0.136,
+    0.142,
+    0.141
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.135,
+   "times_s": [
+    0.135,
+    0.134,
+    0.14,
+    0.135,
+    0.146
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/spec-fn-decreases.accord": {
+  "after": {
+   "median_s": 0.189,
+   "times_s": [
+    0.198,
+    0.197,
+    0.188,
+    0.189,
+    0.189
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  }
+ },
+ "cases/spec-fn-fault.accord": {
+  "after": {
+   "median_s": 0.116,
+   "times_s": [
+    0.123,
+    0.116,
+    0.119,
+    0.114,
+    0.111
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  }
+ },
+ "cases/spec-fn-index-fault.accord": {
+  "after": {
+   "median_s": 0.108,
+   "times_s": [
+    0.115,
+    0.107,
+    0.113,
+    0.108,
+    0.106
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/spec-fn-match.accord": {
+  "after": {
+   "median_s": 0.757,
+   "times_s": [
+    0.757,
+    0.754,
+    0.812,
+    0.856,
+    0.751
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  }
+ },
+ "cases/spec-fn-measure-fault.accord": {
+  "after": {
+   "median_s": 0.073,
+   "times_s": [
+    0.073,
+    0.073,
+    0.073,
+    0.074,
+    0.067
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  }
+ },
+ "cases/spec-fn-recursive-fault.accord": {
+  "after": {
+   "median_s": 20.426,
+   "times_s": [
+    20.487,
+    20.454,
+    20.426,
+    20.41,
+    20.41
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 7,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/spec-fn-recursive.accord": {
+  "after": {
+   "median_s": 141.34,
+   "times_s": [
+    141.415,
+    141.34,
+    141.199,
+    141.244,
+    141.43
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 7
+   }
+  }
+ },
+ "cases/spec-fn-requires-reveal.accord": {
+  "after": {
+   "median_s": 0.207,
+   "times_s": [
+    0.203,
+    0.204,
+    0.219,
+    0.207,
+    0.208
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  }
+ },
+ "cases/spec-fn.accord": {
+  "after": {
+   "median_s": 0.991,
+   "times_s": [
+    1.025,
+    0.988,
+    0.991,
+    0.99,
+    1.01
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  }
+ },
+ "cases/spec-mathematical-fault.accord": {
+  "before": {
+   "median_s": 0.137,
+   "times_s": [
+    0.137,
+    0.131,
+    0.144,
+    0.138,
+    0.131
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.133,
+   "times_s": [
+    0.132,
+    0.138,
+    0.137,
+    0.131,
+    0.133
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/spec-mathematical.accord": {
+  "before": {
+   "median_s": 0.306,
+   "times_s": [
+    0.302,
+    0.31,
+    0.306,
+    0.295,
+    0.313
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.308,
+   "times_s": [
+    0.322,
+    0.296,
+    0.308,
+    0.325,
+    0.3
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/text-accented-fault.accord": {
+  "before": {
+   "median_s": 0.106,
+   "times_s": [
+    0.106,
+    0.106,
+    0.108,
+    0.104,
+    0.099
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.106,
+   "times_s": [
+    0.106,
+    0.1,
+    0.107,
+    0.105,
+    0.108
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/text-accented.accord": {
+  "before": {
+   "median_s": 0.133,
+   "times_s": [
+    0.133,
+    0.136,
+    0.134,
+    0.133,
+    0.133
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.137,
+   "times_s": [
+    0.133,
+    0.137,
+    0.147,
+    0.139,
+    0.132
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/text-backslash.accord": {
+  "before": {
+   "median_s": 0.164,
+   "times_s": [
+    0.187,
+    0.163,
+    0.163,
+    0.164,
+    0.165
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "after": {
+   "median_s": 0.166,
+   "times_s": [
+    0.166,
+    0.165,
+    0.173,
+    0.167,
+    0.164
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  },
+  "same": true
+ },
+ "cases/text-compare-fault.accord": {
+  "before": {
+   "median_s": 0.107,
+   "times_s": [
+    0.107,
+    0.105,
+    0.106,
+    0.107,
+    0.108
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.107,
+   "times_s": [
+    0.106,
+    0.107,
+    0.109,
+    0.102,
+    0.115
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/text-compare.accord": {
+  "before": {
+   "median_s": 0.215,
+   "times_s": [
+    0.215,
+    0.216,
+    0.209,
+    0.218,
+    0.212
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "after": {
+   "median_s": 0.213,
+   "times_s": [
+    0.213,
+    0.214,
+    0.209,
+    0.209,
+    0.215
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "proved": 1
+   }
+  },
+  "same": true
+ },
+ "cases/text-length-fault.accord": {
+  "after": {
+   "median_s": 0.136,
+   "times_s": [
+    0.133,
+    0.136,
+    0.133,
+    0.146,
+    0.142
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/text-length-limit-fault.accord": {
+  "after": {
+   "median_s": 10.167,
+   "times_s": [
+    10.162,
+    10.167,
+    10.174,
+    10.161,
+    10.168
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 1,
+    "undecided": 1
+   }
+  }
+ },
+ "cases/text-length-limit.accord": {
+  "after": {
+   "median_s": 32.865,
+   "times_s": [
+    32.85,
+    32.944,
+    32.915,
+    32.848,
+    32.865
+   ],
+   "obligations": 17,
+   "outcomes": {
+    "proved": 17
+   }
+  }
+ },
+ "cases/text-length.accord": {
+  "after": {
+   "median_s": 0.134,
+   "times_s": [
+    0.14,
+    0.134,
+    0.134,
+    0.137,
+    0.134
+   ],
+   "obligations": 2,
+   "outcomes": {
+    "proved": 2
+   }
+  }
+ },
+ "cases/text-ordered-fault.accord": {
+  "after": {
+   "median_s": 0.199,
+   "times_s": [
+    0.202,
+    0.192,
+    0.198,
+    0.199,
+    0.202
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "refuted": 3
+   }
+  }
+ },
+ "cases/text-ordered-law.accord": {
+  "after": {
+   "median_s": 11.235,
+   "times_s": [
+    11.24,
+    11.229,
+    11.225,
+    11.237,
+    11.235
+   ],
+   "obligations": 1,
+   "outcomes": {
+    "undecided": 1
+   }
+  }
+ },
+ "cases/text-ordered.accord": {
+  "after": {
+   "median_s": 0.615,
+   "times_s": [
+    0.626,
+    0.615,
+    0.614,
+    0.61,
+    0.616
+   ],
+   "obligations": 4,
+   "outcomes": {
+    "proved": 4
+   }
+  }
+ },
+ "cases/variant-fields-fault.accord": {
+  "after": {
+   "median_s": 0.177,
+   "times_s": [
+    0.177,
+    0.181,
+    0.177,
+    0.172,
+    0.176
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 2,
+    "refuted": 1
+   }
+  }
+ },
+ "cases/variant-fields.accord": {
+  "after": {
+   "median_s": 0.322,
+   "times_s": [
+    0.321,
+    0.329,
+    0.322,
+    0.322,
+    0.325
+   ],
+   "obligations": 3,
+   "outcomes": {
+    "proved": 3
+   }
+  }
+ },
+ "cases/weakening-command-fault.accord": {
+  "before": {
+   "median_s": 0.896,
+   "times_s": [
+    0.864,
+    0.928,
+    0.896,
+    0.918,
+    0.884
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 7,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.885,
+   "times_s": [
+    0.885,
+    0.957,
+    0.919,
+    0.864,
+    0.873
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 7,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/weakening-existed-fault.accord": {
+  "before": {
+   "median_s": 0.436,
+   "times_s": [
+    0.439,
+    0.434,
+    0.44,
+    0.436,
+    0.434
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 7,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.435,
+   "times_s": [
+    0.435,
+    0.433,
+    0.436,
+    0.438,
+    0.428
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 7,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/weakening-matched-fault.accord": {
+  "before": {
+   "median_s": 0.399,
+   "times_s": [
+    0.399,
+    0.4,
+    0.397,
+    0.392,
+    0.426
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 6,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.408,
+   "times_s": [
+    0.412,
+    0.399,
+    0.408,
+    0.4,
+    0.409
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 6,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "cases/weakening.accord": {
+  "before": {
+   "median_s": 0.96,
+   "times_s": [
+    0.949,
+    0.972,
+    0.981,
+    0.96,
+    0.956
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "after": {
+   "median_s": 0.957,
+   "times_s": [
+    0.963,
+    0.974,
+    0.957,
+    0.956,
+    0.951
+   ],
+   "obligations": 8,
+   "outcomes": {
+    "proved": 8
+   }
+  },
+  "same": true
+ },
+ "programs/axios-retry": {
+  "before": {
+   "median_s": 1.051,
+   "times_s": [
+    1.051,
+    1.061,
+    1.023,
+    1.053,
+    1.045
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "after": {
+   "median_s": 1.051,
+   "times_s": [
+    1.035,
+    1.058,
+    1.054,
+    1.051,
+    1.032
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "same": true
+ },
+ "programs/axios-retry-status-fault": {
+  "before": {
+   "median_s": 0.516,
+   "times_s": [
+    0.52,
+    0.516,
+    0.512,
+    0.519,
+    0.504
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 5,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 0.525,
+   "times_s": [
+    0.526,
+    0.522,
+    0.517,
+    0.525,
+    0.534
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 5,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/cedar": {
+  "before": {
+   "median_s": 3.249,
+   "times_s": [
+    3.207,
+    3.415,
+    3.318,
+    3.227,
+    3.249
+   ],
+   "obligations": 51,
+   "outcomes": {
+    "proved": 51
+   }
+  },
+  "after": {
+   "median_s": 3.566,
+   "times_s": [
+    3.579,
+    3.784,
+    3.559,
+    3.566,
+    3.495
+   ],
+   "obligations": 51,
+   "outcomes": {
+    "proved": 51
+   }
+  },
+  "same": true
+ },
+ "programs/cedar-error-fault": {
+  "before": {
+   "median_s": 3.094,
+   "times_s": [
+    3.024,
+    3.121,
+    3.098,
+    3.08,
+    3.094
+   ],
+   "obligations": 52,
+   "outcomes": {
+    "proved": 51,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 3.423,
+   "times_s": [
+    3.471,
+    3.418,
+    3.423,
+    3.442,
+    3.404
+   ],
+   "obligations": 52,
+   "outcomes": {
+    "proved": 51,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/cedar-permit-overrides-fault": {
+  "before": {
+   "median_s": 3.071,
+   "times_s": [
+    3.055,
+    3.071,
+    3.192,
+    3.019,
+    3.118
+   ],
+   "obligations": 50,
+   "outcomes": {
+    "proved": 49,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 3.39,
+   "times_s": [
+    3.39,
+    3.364,
+    3.45,
+    3.388,
+    3.396
+   ],
+   "obligations": 50,
+   "outcomes": {
+    "proved": 49,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/cedar-residual-fault": {
+  "before": {
+   "median_s": 3.467,
+   "times_s": [
+    3.397,
+    3.467,
+    3.48,
+    3.473,
+    3.439
+   ],
+   "obligations": 50,
+   "outcomes": {
+    "proved": 49,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 3.811,
+   "times_s": [
+    3.738,
+    3.795,
+    3.835,
+    3.84,
+    3.811
+   ],
+   "obligations": 50,
+   "outcomes": {
+    "proved": 49,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/duplicate-name": {
+  "before": "rejected",
+  "after": "rejected",
+  "same": true
+ },
+ "programs/opossum": {
+  "before": {
+   "median_s": 0.854,
+   "times_s": [
+    0.873,
+    0.852,
+    0.875,
+    0.84,
+    0.854
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 32
+   }
+  },
+  "after": {
+   "median_s": 0.857,
+   "times_s": [
+    0.859,
+    0.837,
+    0.861,
+    0.856,
+    0.857
+   ],
+   "obligations": 32,
+   "outcomes": {
+    "proved": 32
+   }
+  },
+  "same": true
+ },
+ "programs/semver": {
+  "after": {
+   "median_s": 958.013,
+   "times_s": [
+    952.137,
+    958.013,
+    957.169,
+    960.437,
+    958.432
+   ],
+   "obligations": 47,
+   "outcomes": {
+    "proved": 47
+   }
+  }
+ },
+ "programs/semver-numeric-fault": {
+  "after": {
+   "median_s": 21.079,
+   "times_s": [
+    21.145,
+    21.172,
+    21.066,
+    21.079,
+    21.009
+   ],
+   "obligations": 7,
+   "outcomes": {
+    "proved": 4,
+    "refuted": 2,
+    "undecided": 1
+   }
+  }
+ },
+ "programs/semver-prefix-fault": {
+  "after": {
+   "median_s": 135.647,
+   "times_s": [
+    135.647,
+    134.422,
+    138.533,
+    134.318,
+    135.737
+   ],
+   "obligations": 25,
+   "outcomes": {
+    "proved": 23,
+    "refuted": 2
+   }
+  }
+ },
+ "programs/semver-skip-fault": {
+  "after": {
+   "median_s": 117.63,
+   "times_s": [
+    117.138,
+    115.665,
+    117.63,
+    117.821,
+    118.136
+   ],
+   "obligations": 26,
+   "outcomes": {
+    "proved": 25,
+    "refuted": 1
+   }
+  }
+ },
+ "programs/shared-enum": {
+  "before": {
+   "median_s": 1.452,
+   "times_s": [
+    1.395,
+    1.569,
+    1.369,
+    1.452,
+    1.935
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "after": {
+   "median_s": 1.895,
+   "times_s": [
+    2.056,
+    1.752,
+    1.797,
+    1.895,
+    1.991
+   ],
+   "obligations": 6,
+   "outcomes": {
+    "proved": 6
+   }
+  },
+  "same": true
+ },
+ "programs/tesota": {
+  "before": {
+   "median_s": 24.919,
+   "times_s": [
+    24.919,
+    24.46,
+    29.498,
+    30.741,
+    24.619
+   ],
+   "obligations": 132,
+   "outcomes": {
+    "proved": 132
+   }
+  },
+  "after": {
+   "median_s": 26.256,
+   "times_s": [
+    26.256,
+    24.897,
+    29.738,
+    27.582,
+    23.96
+   ],
+   "obligations": 132,
+   "outcomes": {
+    "proved": 132
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-gate-keeps-working-fault": {
+  "before": {
+   "median_s": 3.247,
+   "times_s": [
+    3.972,
+    3.152,
+    3.13,
+    3.265,
+    3.247
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 25,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 3.487,
+   "times_s": [
+    3.879,
+    3.281,
+    3.487,
+    3.391,
+    3.756
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 25,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-gate-preexisting-fault": {
+  "before": {
+   "median_s": 3.512,
+   "times_s": [
+    3.522,
+    3.393,
+    3.512,
+    4.139,
+    3.483
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 24,
+    "refuted": 3
+   }
+  },
+  "after": {
+   "median_s": 3.395,
+   "times_s": [
+    3.273,
+    3.424,
+    3.404,
+    3.395,
+    3.352
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 24,
+    "refuted": 3
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-gate-reader-fault": {
+  "before": {
+   "median_s": 3.339,
+   "times_s": [
+    3.275,
+    3.574,
+    3.288,
+    3.339,
+    3.556
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 26,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 3.261,
+   "times_s": [
+    3.261,
+    3.557,
+    3.169,
+    3.194,
+    3.378
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 26,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-gate-send-back-fault": {
+  "before": {
+   "median_s": 2.386,
+   "times_s": [
+    2.393,
+    2.386,
+    2.175,
+    2.273,
+    2.546
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 23,
+    "refuted": 4
+   }
+  },
+  "after": {
+   "median_s": 2.353,
+   "times_s": [
+    2.353,
+    2.166,
+    2.137,
+    2.457,
+    2.506
+   ],
+   "obligations": 27,
+   "outcomes": {
+    "proved": 23,
+    "refuted": 4
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-verdict-coverage-fault": {
+  "before": {
+   "median_s": 14.365,
+   "times_s": [
+    14.214,
+    14.801,
+    14.933,
+    14.164,
+    14.365
+   ],
+   "obligations": 76,
+   "outcomes": {
+    "proved": 74,
+    "refuted": 2
+   }
+  },
+  "after": {
+   "median_s": 15.389,
+   "times_s": [
+    15.322,
+    16.03,
+    15.389,
+    15.283,
+    15.877
+   ],
+   "obligations": 76,
+   "outcomes": {
+    "proved": 74,
+    "refuted": 2
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-verdict-opinion-fault": {
+  "before": {
+   "median_s": 21.686,
+   "times_s": [
+    21.686,
+    20.778,
+    21.806,
+    22.811,
+    20.173
+   ],
+   "obligations": 77,
+   "outcomes": {
+    "proved": 76,
+    "refuted": 1
+   }
+  },
+  "after": {
+   "median_s": 22.174,
+   "times_s": [
+    22.027,
+    22.657,
+    22.791,
+    22.174,
+    21.758
+   ],
+   "obligations": 77,
+   "outcomes": {
+    "proved": 76,
+    "refuted": 1
+   }
+  },
+  "same": true
+ },
+ "programs/tesota-verdict-stale-fault": {
+  "before": {
+   "median_s": 17.559,
+   "times_s": [
+    17.71,
+    16.938,
+    17.559,
+    19.093,
+    17.07
+   ],
+   "obligations": 77,
+   "outcomes": {
+    "proved": 74,
+    "refuted": 3
+   }
+  },
+  "after": {
+   "median_s": 18.932,
+   "times_s": [
+    18.934,
+    19.121,
+    18.811,
+    18.012,
+    18.932
+   ],
+   "obligations": 77,
+   "outcomes": {
+    "proved": 74,
+    "refuted": 3
+   }
+  },
+  "same": true
+ }
+}

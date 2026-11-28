@@ -1,0 +1,27 @@
+targets: 162; on both sides and identical: 124
+  identical, before: 1321 obligations, 151.7 s, 115 ms each
+  identical, after: 1321 obligations, 159.2 s, 120 ms each
+  identical targets whose outcomes changed: none
+  ratio after/before per target: median 1.00, from 0.89 to 1.32
+  run-to-run spread (max-min)/median: median 0.13, max 0.86
+    cases/call-guarded.accord: 0.706 s -> 0.884 s (1.25)
+    cases/open-table.accord: 0.886 s -> 1.112 s (1.26)
+    programs/shared-enum: 1.452 s -> 1.895 s (1.31)
+    cases/example-decide.accord: 0.935 s -> 1.236 s (1.32)
+on both sides, changed: 0
+before: 124 targets, 1321 obligations, 151.7 s; outcomes {'not_inductive': 1, 'proved': 1234, 'refuted': 84, 'undecided': 1, 'weak_callee': 1}
+  undecided: cases/list-weak-callee.accord (1)
+  weak_callee: cases/call-weak-contract.accord (1)
+after: 161 targets, 1542 obligations, 1616.0 s; outcomes {'not_inductive': 1, 'proved': 1429, 'refuted': 107, 'undecided': 4, 'weak_callee': 1}
+  undecided: cases/list-weak-callee.accord (1), cases/text-length-limit-fault.accord (1), cases/text-ordered-law.accord (1), programs/semver-numeric-fault (1)
+  weak_callee: cases/call-weak-contract.accord (1)
+new in after: 37 targets, 221 obligations, 1456.8 s, 6592 ms each
+slowest after:
+  programs/semver: 958.013 s, 47 obligations, runs [952.137, 958.013, 957.169, 960.437, 958.432]
+  cases/spec-fn-recursive.accord: 141.34 s, 7 obligations, runs [141.415, 141.34, 141.199, 141.244, 141.43]
+  programs/semver-prefix-fault: 135.647 s, 25 obligations, runs [135.647, 134.422, 138.533, 134.318, 135.737]
+  programs/semver-skip-fault: 117.63 s, 26 obligations, runs [117.138, 115.665, 117.63, 117.821, 118.136]
+  cases/text-length-limit.accord: 32.865 s, 17 obligations, runs [32.85, 32.944, 32.915, 32.848, 32.865]
+  programs/tesota: 26.256 s, 132 obligations, runs [26.256, 24.897, 29.738, 27.582, 23.96]
+  programs/tesota-verdict-opinion-fault: 22.174 s, 77 obligations, runs [22.027, 22.657, 22.791, 22.174, 21.758]
+  programs/semver-numeric-fault: 21.079 s, 7 obligations, runs [21.145, 21.172, 21.066, 21.079, 21.009]
