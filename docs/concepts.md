@@ -68,8 +68,10 @@ never records acceptance; that stays with the person.
     no input exists; or, for a machine's invariant or arithmetic, a
     **trace**, a run from an init that the interpreter replays;
   - **undecided:** no proof and no counterexample, with a reason: a timeout,
-    an unknown answer, or the solvers disagreeing (which is also raised as
-    an alarm);
+    an unknown answer, a solver that crashed or gave no answer, or the
+    solvers disagreeing (which is also raised as an alarm). On Linux and
+    macOS each solver's stack is capped at 256 MiB, so a solver that recurses
+    without bound crashes within seconds rather than exhausting memory;
 
   A witness or a counterexample rests on the interpreter, not on the
   solvers: it counts once the interpreter replays it, whichever solver gave
