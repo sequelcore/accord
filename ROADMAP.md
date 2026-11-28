@@ -13,6 +13,16 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-11-28, at stage 11's
+[health checkpoint](docs/design/measurements/2026-11-28-stage-11-health/README.md):
+
+- **Stage 14 splits in two.** 14a is the native backend and the validation
+  of its output; 14b is the published measurement against uutils' Rust
+  `wc`. A public claim about speed needs comparable runs and a disclosed
+  protocol, and preparing them shouldn't hold up the backend.
+- **Stages 12 to 14 keep their target dates**, now that stage 11 closed six
+  days before its own.
+
 Taken on 2026-11-19:
 
 - **Code that isn't proved is part of the language.** A general-purpose
@@ -161,7 +171,8 @@ Taken on 2026-11-07:
 | 11. Structured data | Records, sum types and `match`, recursion with `decreases`, `Text` operations beyond equality | Version comparison from [node-semver](https://github.com/npm/node-semver) (ISC) proved, and node-semver's tests for it pass with the generated module | Done ([#83](https://github.com/sequelcore/accord/issues/83)): node-semver's comparison in `conformance/programs/semver/`, proved through spec functions, its three planted faults refuted; node-semver's comparison tests pass with the generated module in place (`scripts/check-semver.sh`); [proof cost, undecided rate and solver stability](docs/design/measurements/2026-11-28-stage-11-health/README.md) |
 | 12. Complete programs | Effects (files, standard input and output, exit codes) declared in types, errors as values, a `main` | `wc` from [uutils/coreutils](https://github.com/uutils/coreutils) (MIT) written only in Accord, its effects in its types and its proofs still fail-closed; uutils' tests for `wc` pass against it | |
 | 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | |
-| 14. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass, and a published measurement against uutils' Rust `wc`, with the same algorithm and each side's safety checks stated | |
+| 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | |
+| 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | |
 | 15. Tools | A language server, a formatter, packages | Stages 11 to 14's programs maintained with them, without knowledge of the compiler | |
 
 **Public phase**, after stage 14: what needs people outside the project.
