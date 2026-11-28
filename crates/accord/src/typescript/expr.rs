@@ -5,7 +5,7 @@
 //! specification every integer is a `bigint`, since specification arithmetic
 //! is mathematical.
 
-use crate::syntax::{Arith, Enum, Expr, Function, Op, Quantifier, Type, Width};
+use crate::syntax::{Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width};
 
 /// Where an expression is evaluated.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,6 +24,11 @@ pub(super) struct Scope<'a> {
     pub functions: &'a [Function],
     /// The enums a variant may belong to.
     pub enums: &'a [Enum],
+    /// The records a value may be.
+    pub records: &'a [Record],
+    /// The parameters that a check copied into a variable named with a `$`,
+    /// which is what a `requires` reads.
+    pub renamed: &'a [String],
     /// The indices quantifiers range over here, each a `number`.
     pub indices: &'a [String],
 }
@@ -61,6 +66,49 @@ impl Scope<'_> {
         self.functions.iter().find(|f| f.name == name)
     }
 
+    /// The type of a field of a value that `owner` says it belongs to.
+    fn field_type(&self, owner: Option<&Owner>, field: &str) -> Option<&Type> {
+        let fields = match owner? {
+            Owner::Record(name) => &self.records.iter().find(|r| r.name == *name)?.fields,
+            Owner::Variant(e, variant) => {
+                self.enums.iter().find(|x| x.name == *e)?.fields_of(variant)
+            }
+        };
+        fields.iter().find(|(f, _)| f == field).map(|(_, t)| t)
+    }
+
+    /// The type of `expr`, where the writer needs it: to compare or test
+    /// a record or a variant, or to read a list.
+    pub(super) fn ty(&self, expr: &Expr) -> Option<Type> {
+        match expr {
+            Expr::Name(name, _) => self.param(name).cloned(),
+            Expr::Field(_, owner, field, _) => self.field_type(owner.as_ref(), field).cloned(),
+            Expr::Index(list, ..) => match self.ty(list)? {
+                Type::List(element) => Some(*element),
+                _ => None,
+            },
+            Expr::Call(name, ..) => self.callee(name).map(|f| f.ret.clone()),
+            Expr::Construct(owner, ..) | Expr::Variant(owner, ..) => {
+                Some(Type::Enum(owner.clone()))
+            }
+            Expr::Record(name, ..) => Some(Type::Record(name.clone())),
+            Expr::List(_, Some(element), _) => Some(Type::List(Box::new(element.clone()))),
+            Expr::If(_, then, otherwise) => self.ty(then).or_else(|| self.ty(otherwise)),
+            Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.ty(&arm.result)),
+            _ => None,
+        }
+    }
+
+    /// Whether `ty` is a record or a variant with fields, or a list of one.
+    fn structured(&self, ty: &Type) -> bool {
+        match ty {
+            Type::List(element) => self.structured(element),
+            Type::Record(_) => true,
+            Type::Enum(name) => self.enums.iter().any(|e| e.name == *name && e.has_fields()),
+            _ => false,
+        }
+    }
+
     /// The integer width of `expr`, where it has one of its own.
     fn width(&self, expr: &Expr) -> Option<Width> {
         match expr {
@@ -73,6 +121,11 @@ impl Scope<'_> {
                 _ => None,
             },
             Expr::Arith(.., site) | Expr::Neg(_, site) => site.width,
+            Expr::Field(_, owner, field, _) => match self.field_type(owner.as_ref(), field) {
+                Some(Type::Int(width)) => Some(*width),
+                _ => None,
+            },
+            Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
             Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
             Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
             _ => None,
@@ -80,18 +133,18 @@ impl Scope<'_> {
     }
 
     fn is_list(&self, expr: &Expr) -> bool {
-        match expr {
-            Expr::List(..) => true,
-            Expr::Name(name, _) => matches!(self.param(name), Some(Type::List(_))),
-            _ => false,
-        }
+        matches!(expr, Expr::List(..)) || matches!(self.ty(expr), Some(Type::List(_)))
     }
 
     /// `expr`, parenthesized when it is an operator applied to operands.
     pub(super) fn wrapped(&self, expr: &Expr, want: Option<Width>) -> String {
         let operator = match expr {
             Expr::Binary(op, ..) => *op != Op::In,
-            Expr::TextOrder(..) | Expr::Arith(..) | Expr::If(..) => true,
+            Expr::TextOrder(..)
+            | Expr::Arith(..)
+            | Expr::If(..)
+            | Expr::Match(..)
+            | Expr::Is(..) => true,
             _ => false,
         };
         let bare = self.bare(expr, want);
@@ -113,6 +166,7 @@ impl Scope<'_> {
                 format!("[{}]", items.join(", "))
             }
             Expr::Name(name, _) if self.is_index(name) => format!("BigInt({})", camel(name)),
+            Expr::Name(name, _) if self.renamed.contains(name) => format!("{}$", camel(name)),
             Expr::Name(name, _) => match (self.context, self.param(name)) {
                 (Context::Spec, Some(Type::Int(_))) => format!("BigInt({})", camel(name)),
                 _ => camel(name),
@@ -176,15 +230,117 @@ impl Scope<'_> {
             Expr::Next(..) => {
                 unreachable!("a `next` is written by a machine's body, never as a value")
             }
-            Expr::Construct(..)
-            | Expr::Record(..)
-            | Expr::Field(..)
-            | Expr::Match(..)
-            | Expr::Is(..) => unreachable!("`build` refuses structured data before writing"),
+            Expr::Construct(owner, variant, args, _) => {
+                let e = self.enums.iter().find(|e| e.name == *owner);
+                let e = e.expect("`check` resolves every variant");
+                let fields: Vec<(String, Expr)> = args
+                    .iter()
+                    .map(|(label, value)| (label.clone().unwrap_or_default(), value.clone()))
+                    .collect();
+                let owner = Owner::Variant(owner.clone(), variant.clone());
+                let tag = format!("$kind: {}, ", string(&e.text(variant)));
+                self.object(&tag, &fields, &owner)
+            }
+            Expr::Record(name, fields, _) => self.object("", fields, &Owner::Record(name.clone())),
+            Expr::Field(value, owner, field, _) => {
+                let read = format!("{}.{}", self.wrapped(value, None), camel(field));
+                match (self.context, self.field_type(owner.as_ref(), field)) {
+                    (Context::Spec, Some(Type::Int(Width::I32))) => format!("BigInt({read})"),
+                    _ => read,
+                }
+            }
+            Expr::Is(value, owner, variant) => self.is(value, owner, variant),
+            // TypeScript narrows a name or a field, not a call's result, and
+            // a call would run once per arm: such a value is bound once.
+            Expr::Match(value, arms, line) if !reference(value) => {
+                let name = format!("match{}$", self.params.len());
+                let bound = Expr::Name(name.clone(), *line);
+                let mut arms = arms.clone();
+                for arm in &mut arms {
+                    arm.test.iter_mut().for_each(|t| replace(t, value, &bound));
+                    replace(&mut arm.result, value, &bound);
+                }
+                let mut params = self.params.to_vec();
+                params.extend(self.ty(value).map(|ty| (name.clone(), ty)));
+                let inner = Scope {
+                    params: &params,
+                    ..*self
+                };
+                let body = inner.bare(&Expr::Match(Box::new(bound), arms, *line), want);
+                format!("(({name}) => {body})({})", self.bare(value, None))
+            }
+            // The arms' tests cover every variant, so the last arm needs none.
+            Expr::Match(_, arms, _) => {
+                let Some((last, earlier)) = arms.split_last() else {
+                    return String::new();
+                };
+                let mut out = self.wrapped(&last.result, want);
+                for (index, arm) in earlier.iter().rev().enumerate() {
+                    let rest = if index == 0 { out } else { format!("({out})") };
+                    let test = arm
+                        .test
+                        .as_ref()
+                        .map_or("true".to_string(), |t| self.wrapped(t, None));
+                    out = format!("{test} ? {} : {rest}", self.wrapped(&arm.result, want));
+                }
+                out
+            }
+        }
+    }
+
+    /// An object literal of `fields`, after `prefix`, each value in the
+    /// field's type.
+    fn object(&self, prefix: &str, fields: &[(String, Expr)], owner: &Owner) -> String {
+        let parts: Vec<String> = fields
+            .iter()
+            .map(|(field, value)| {
+                let want = match self.field_type(Some(owner), field) {
+                    Some(Type::Int(width)) => Some(*width),
+                    _ => None,
+                };
+                format!("{}: {}", camel(field), self.bare(value, want))
+            })
+            .collect();
+        format!("{{ {prefix}{} }}", parts.join(", "))
+    }
+
+    /// Whether `value` is the variant: its string, or an object whose
+    /// `$kind` is its value.
+    fn is(&self, value: &Expr, owner: &str, variant: &str) -> String {
+        let e = self.enums.iter().find(|e| e.name == owner);
+        let e = e.expect("`check` resolves every variant");
+        let text = string(&e.text(variant));
+        let v = self.wrapped(value, None);
+        if e.fields_of(variant).is_empty() {
+            format!("{v} === {text}")
+        } else if e.fields.iter().any(Vec::is_empty) {
+            format!("typeof {v} === \"object\" && {v}.$kind === {text}")
+        } else {
+            format!("{v}.$kind === {text}")
         }
     }
 
     fn binary(&self, op: Op, left: &Expr, right: &Expr) -> String {
+        let structured = |e: &Expr| self.ty(e).is_some_and(|t| self.structured(&t));
+        if op == Op::In && structured(left) {
+            return format!(
+                "{}.some((item) => equal$(item, {}))",
+                self.wrapped(right, None),
+                self.bare(left, None)
+            );
+        }
+        if matches!(op, Op::Eq | Op::Ne) && (structured(left) || structured(right)) {
+            let equal = format!(
+                "equal$({}, {})",
+                self.bare(left, None),
+                self.bare(right, None)
+            );
+            return if op == Op::Eq {
+                equal
+            } else {
+                format!("!{equal}")
+            };
+        }
         if op == Op::In {
             return format!(
                 "{}.includes({})",
@@ -218,6 +374,26 @@ impl Scope<'_> {
             Op::In => unreachable!("handled above"),
         };
         format!("{l} {symbol} {r}")
+    }
+}
+
+/// Whether `expr` is a name, or a field of one: what TypeScript narrows.
+fn reference(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(..) => true,
+        Expr::Field(value, ..) => reference(value),
+        _ => false,
+    }
+}
+
+/// `expr` with every occurrence of `target` replaced by `with`.
+fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
+    if expr == target {
+        *expr = with.clone();
+        return;
+    }
+    for child in expr.children_mut() {
+        replace(child, target, with);
     }
 }
 

@@ -9,12 +9,8 @@ use crate::syntax::{Expr, Quantifier, Range, Type, Width};
 impl Scope<'_> {
     /// The type of a list's elements, where it is known.
     fn element(&self, list: &Expr) -> Type {
-        let known = match list {
-            Expr::List(_, element, _) => element.clone(),
-            Expr::Name(name, _) => match self.param(name) {
-                Some(Type::List(element)) => Some((**element).clone()),
-                _ => None,
-            },
+        let known = match self.ty(list) {
+            Some(Type::List(element)) => Some(*element),
             _ => None,
         };
         // Only a width matters here, and no list holds integers.

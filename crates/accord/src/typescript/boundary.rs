@@ -6,8 +6,9 @@
 //! observer takes it first and checks it, its fields and then every
 //! invariant and helper invariant, before it checks anything else.
 
+use super::enumeration;
 use super::expr::{Context, Scope, camel, string};
-use super::{enumeration, outer};
+use super::structured::{Structured, holds_i64, outer};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
 pub(super) const TEXT_CHECK: &str = "function isText$(value: string): boolean {
@@ -64,18 +65,22 @@ function textLess$(a: string, b: string): boolean {
 
 const TEXT_RANGE: &str = "must hold only characters up to U+2FFFF, with no lone surrogates";
 
-/// A template literal that starts with `${where}: `, so a check of a state
-/// says which exported function it runs for. The message is escaped.
-fn template(message: &str) -> String {
-    let mut out = String::from("`${where$}: ");
-    for c in message.chars() {
+/// `text` escaped for a template literal.
+fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
         if matches!(c, '\\' | '`' | '$') {
             out.push('\\');
         }
         out.push(c);
     }
-    out.push('`');
     out
+}
+
+/// A template literal that starts with `${where}: `, so a check of a state
+/// says which exported function it runs for. The message is escaped.
+fn template(message: &str) -> String {
+    format!("`${{where$}}: {}`", escaped(message))
 }
 
 /// An `if` that throws `error` with the message, a literal, when `check`.
@@ -84,11 +89,129 @@ fn throw(check: &str, error: &str, message: &str) -> String {
 }
 
 /// How a check words what it found.
-struct Words<'a> {
+pub(super) struct Words<'a> {
     /// What the value is called in a message, given its variable.
-    subject: &'a dyn Fn(&str) -> String,
+    pub subject: &'a dyn Fn(&str) -> String,
     /// A message as a TypeScript literal.
-    render: &'a dyn Fn(&str) -> String,
+    pub render: &'a dyn Fn(&str) -> String,
+    /// A TypeScript string naming the value, given its variable, or one of
+    /// its elements, given also the variable that holds the element's index.
+    pub place: &'a dyn Fn(&str, Option<&str>) -> String,
+}
+
+/// The checks of the value `field` names, of type `ty`, one `if` each;
+/// whether one is of a text; and the value as the body takes it: an `i64`
+/// as a `bigint`, a record or variant checked and copied.
+pub(super) fn field_check(
+    program: &Program,
+    field: &str,
+    ty: &Type,
+    words: &Words,
+) -> (String, bool, String) {
+    let p = camel(field);
+    let subject = (words.subject)(&p);
+    let must = |what: &str| (words.render)(&format!("{subject} must be {what}"));
+    let variants = |enum_name: &str| -> String {
+        let e = enumeration(program, enum_name).expect("`check` resolves every enum");
+        let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
+        format!("[{}]", values.join(", "))
+    };
+    let mut out = String::new();
+    let mut text = false;
+    let mut value = p.clone();
+    if Structured::of(ty, program).is_some() {
+        let name = ty.name();
+        value = format!("check{name}$({}, {p})", (words.place)(&p, None));
+        return (out, text, value);
+    }
+    match ty {
+        Type::Bool => {
+            out += &throw(
+                &format!("typeof {p} !== \"boolean\""),
+                "TypeError",
+                &must("a Bool"),
+            );
+        }
+        Type::Int(width) => {
+            let label = format!("an {}", width.name());
+            out += &throw(
+                &format!("typeof {p} !== \"number\""),
+                "TypeError",
+                &must(&label),
+            );
+            out += &match width {
+                Width::I32 => throw(
+                    &format!(
+                        "!Number.isInteger({p}) || {p} < {} || {p} > {}",
+                        width.min(),
+                        width.max()
+                    ),
+                    "RangeError",
+                    &must(&label),
+                ),
+                Width::I64 => {
+                    value = format!("BigInt({p})");
+                    throw(
+                        &format!("!Number.isSafeInteger({p})"),
+                        "RangeError",
+                        &must("a safe integer"),
+                    )
+                }
+            };
+        }
+        Type::Text => {
+            text = true;
+            out += &throw(
+                &format!("typeof {p} !== \"string\""),
+                "TypeError",
+                &must("a Text"),
+            );
+            out += &throw(
+                &format!("!isText$({p})"),
+                "RangeError",
+                &(words.render)(&format!("{subject} {TEXT_RANGE}")),
+            );
+        }
+        Type::Enum(e) => {
+            out += &throw(
+                &format!("!{}.includes({p})", variants(e)),
+                "TypeError",
+                &must(&format!("a {e}")),
+            );
+        }
+        Type::Record(_) => unreachable!("a record is structured"),
+        Type::List(element) if Structured::of(element, program).is_some() => {
+            out += &throw(
+                &format!("!Array.isArray({p})"),
+                "TypeError",
+                &must(&format!("a {}", ty.name())),
+            );
+            value = format!(
+                "{p}.map((item$, index$) => check{}$({}, item$))",
+                element.name(),
+                (words.place)(&p, Some("index$"))
+            );
+        }
+        Type::List(element) => {
+            let item = match element.as_ref() {
+                Type::Bool => "typeof item === \"boolean\"".to_string(),
+                Type::Text => "typeof item === \"string\"".to_string(),
+                Type::Enum(e) => format!("{}.includes(item)", variants(e)),
+                other => unreachable!("`check` admits no List<{}>", other.name()),
+            };
+            let check = format!("!Array.isArray({p}) || !{p}.every((item) => {item})");
+            out += &throw(&check, "TypeError", &must(&format!("a {}", ty.name())));
+            if **element == Type::Text {
+                text = true;
+                out += &throw(
+                    &format!("!{p}.every(isText$)"),
+                    "RangeError",
+                    &(words.render)(&format!("{subject} {TEXT_RANGE}")),
+                );
+            }
+        }
+    }
+    (out, text, value)
 }
 
 /// The checks of `params`' types and ranges, one `if` each, and whether any
@@ -97,86 +220,9 @@ fn param_checks(program: &Program, params: &[(String, Type)], words: &Words) -> 
     let mut out = String::new();
     let mut text = false;
     for (param, ty) in params {
-        let p = camel(param);
-        let subject = (words.subject)(&p);
-        let must = |what: &str| (words.render)(&format!("{subject} must be {what}"));
-        let variants = |enum_name: &str| -> String {
-            let e = enumeration(program, enum_name).expect("`check` resolves every enum");
-            let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
-            format!("[{}]", values.join(", "))
-        };
-        match ty {
-            Type::Bool => {
-                out += &throw(
-                    &format!("typeof {p} !== \"boolean\""),
-                    "TypeError",
-                    &must("a Bool"),
-                );
-            }
-            Type::Int(width) => {
-                let label = format!("an {}", width.name());
-                out += &throw(
-                    &format!("typeof {p} !== \"number\""),
-                    "TypeError",
-                    &must(&label),
-                );
-                out += &match width {
-                    Width::I32 => throw(
-                        &format!(
-                            "!Number.isInteger({p}) || {p} < {} || {p} > {}",
-                            width.min(),
-                            width.max()
-                        ),
-                        "RangeError",
-                        &must(&label),
-                    ),
-                    Width::I64 => throw(
-                        &format!("!Number.isSafeInteger({p})"),
-                        "RangeError",
-                        &must("a safe integer"),
-                    ),
-                };
-            }
-            Type::Text => {
-                text = true;
-                out += &throw(
-                    &format!("typeof {p} !== \"string\""),
-                    "TypeError",
-                    &must("a Text"),
-                );
-                out += &throw(
-                    &format!("!isText$({p})"),
-                    "RangeError",
-                    &(words.render)(&format!("{subject} {TEXT_RANGE}")),
-                );
-            }
-            Type::Enum(e) => {
-                out += &throw(
-                    &format!("!{}.includes({p})", variants(e)),
-                    "TypeError",
-                    &must(&format!("a {e}")),
-                );
-            }
-            Type::Record(_) => unreachable!("`build` refuses records before writing"),
-            Type::List(element) => {
-                let item = match element.as_ref() {
-                    Type::Bool => "typeof item === \"boolean\"".to_string(),
-                    Type::Text => "typeof item === \"string\"".to_string(),
-                    Type::Enum(e) => format!("{}.includes(item)", variants(e)),
-                    other => unreachable!("`check` admits no List<{}>", other.name()),
-                };
-                let check = format!("!Array.isArray({p}) || !{p}.every((item) => {item})");
-                out += &throw(&check, "TypeError", &must(&format!("a {}", ty.name())));
-                if **element == Type::Text {
-                    text = true;
-                    out += &throw(
-                        &format!("!{p}.every(isText$)"),
-                        "RangeError",
-                        &(words.render)(&format!("{subject} {TEXT_RANGE}")),
-                    );
-                }
-            }
-        }
+        let (check, uses_text, _) = field_check(program, param, ty, words);
+        out += &check;
+        text |= uses_text;
     }
     (out, text)
 }
@@ -214,6 +260,7 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         &Words {
             subject: &|field| format!("state.{field}"),
             render: &template,
+            place: &|field, _| template(&format!("state.{field}")),
         },
     );
     out += &checks;
@@ -222,6 +269,8 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         context: Context::Spec,
         functions: &[],
         enums: &program.enums,
+        records: &program.records,
+        renamed: &[],
         indices: &[],
     };
     for helper in [false, true] {
@@ -272,20 +321,39 @@ pub(super) fn wrapper(
             string(&name)
         );
     }
-    let (checks, text) = param_checks(
-        program,
-        own,
-        &Words {
-            subject: &|p| p.to_string(),
-            render: &|message| string(&format!("{name}: {message}")),
+    let words = Words {
+        subject: &|p| p.to_string(),
+        render: &|message| string(&format!("{name}: {message}")),
+        place: &|p, index| match index {
+            None => string(&format!("{name}: {p}")),
+            Some(i) => format!("`{}[${{{i}}}]`", escaped(&format!("{name}: {p}"))),
         },
-    );
-    out += &checks;
+    };
+    let mut text = false;
+    // Each parameter as the body takes it, and those a check copied.
+    let mut values: Vec<String> = Vec::new();
+    let mut renamed: Vec<String> = Vec::new();
+    for (param, ty) in own {
+        let (check, uses_text, value) = field_check(program, param, ty, &words);
+        out += &check;
+        text |= uses_text;
+        if Structured::of(ty, program).is_some()
+            || matches!(ty, Type::List(e) if Structured::of(e, program).is_some())
+        {
+            out += &format!("  const {}$ = {value};\n", camel(param));
+            values.push(format!("{}$", camel(param)));
+            renamed.push(param.clone());
+        } else {
+            values.push(value);
+        }
+    }
     let spec = Scope {
         params: &function.params,
         context: Context::Spec,
         functions: &[],
         enums: &program.enums,
+        records: &program.records,
+        renamed: &renamed,
         indices: &[],
     };
     for clause in function
@@ -300,13 +368,20 @@ pub(super) fn wrapper(
             &string(&format!("{name}: {}", clause.text)),
         );
     }
-    let args: Vec<String> = function.params[if role == Some(Role::Init) { state } else { 0 }..]
+    // An event or observer passes the state's fields first; an init has none.
+    let fields = if role == Some(Role::Init) {
+        &[][..]
+    } else {
+        &function.params[..state]
+    };
+    let mut args: Vec<String> = fields
         .iter()
         .map(|(n, t)| match t {
             Type::Int(Width::I64) => format!("BigInt({})", camel(n)),
             _ => camel(n),
         })
         .collect();
+    args.extend(values);
     let call = format!("{name}$({})", args.join(", "));
     let unsafe_fields: Vec<String> = match (role, machine) {
         (Some(Role::Init | Role::Event), Some(machine)) => machine
@@ -327,6 +402,12 @@ pub(super) fn wrapper(
             &string(&format!("{name}: the result is not a safe integer")),
         );
         out += "  return Number(result);\n";
+    } else if function.machine.is_none() && holds_i64(&function.ret, program) {
+        out += &format!(
+            "  return outer{}$({}, {call});\n",
+            function.ret.name(),
+            string(&format!("{name}: the result"))
+        );
     } else if unsafe_fields.is_empty() {
         out += &format!("  return {call};\n");
     } else {

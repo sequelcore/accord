@@ -90,8 +90,37 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             ints.into_iter().map(Value::Int).collect()
         }
         Type::Text => words.iter().cloned().map(Value::Text).collect(),
-        Type::Enum(owner) => variants(owner),
-        Type::Record(_) => unreachable!("`build` refuses records"),
+        Type::Enum(owner) => {
+            let e = program
+                .enums
+                .iter()
+                .find(|e| e.name == *owner)
+                .expect("a checked enum");
+            if !e.has_fields() {
+                return variants(owner);
+            }
+            e.variants
+                .iter()
+                .zip(&e.fields)
+                .flat_map(|(variant, fields)| {
+                    structured(fields, program, words, seeded)
+                        .into_iter()
+                        .map(|f| Value::Variant(owner.clone(), variant.clone(), f))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        }
+        Type::Record(name) => {
+            let r = program
+                .records
+                .iter()
+                .find(|r| r.name == *name)
+                .expect("a checked record");
+            structured(&r.fields, program, words, seeded)
+                .into_iter()
+                .map(|f| Value::Record(name.clone(), f))
+                .collect()
+        }
         Type::List(element) => {
             let items = domain(element, program, words, seeded);
             let mut lists = vec![Value::List(Vec::new()), Value::List(items.clone())];
@@ -99,6 +128,35 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             lists
         }
     }
+}
+
+/// A few values of `fields` together: every combination of the first
+/// `FIELD_VALUES` values of each field's domain, as named fields.
+fn structured(
+    fields: &[(String, Type)],
+    program: &Program,
+    words: &[String],
+    seeded: &mut Seeded,
+) -> Vec<Vec<(String, Value)>> {
+    const FIELD_VALUES: usize = 3;
+    let mut out: Vec<Vec<(String, Value)>> = vec![Vec::new()];
+    for (field, ty) in fields {
+        let values: Vec<Value> = domain(ty, program, words, seeded)
+            .into_iter()
+            .take(FIELD_VALUES)
+            .collect();
+        out = out
+            .iter()
+            .flat_map(|prefix| {
+                values.iter().map(move |v| {
+                    let mut next = prefix.clone();
+                    next.push((field.clone(), v.clone()));
+                    next
+                })
+            })
+            .collect();
+    }
+    out
 }
 
 /// Every combination of `domains`, or a seeded sample of `LIMIT` of them.
@@ -214,6 +272,16 @@ fn literal(expr: &Expr) -> Option<Value> {
         Expr::Variant(owner, variant, _) => {
             Some(Value::Variant(owner.clone(), variant.clone(), Vec::new()))
         }
+        Expr::Construct(owner, variant, args, _) => args
+            .iter()
+            .map(|(label, value)| Some((label.clone()?, literal(value)?)))
+            .collect::<Option<_>>()
+            .map(|fields| Value::Variant(owner.clone(), variant.clone(), fields)),
+        Expr::Record(name, fields, _) => fields
+            .iter()
+            .map(|(field, value)| Some((field.clone(), literal(value)?)))
+            .collect::<Option<_>>()
+            .map(|fields| Value::Record(name.clone(), fields)),
         _ => None,
     }
 }
