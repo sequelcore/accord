@@ -8,6 +8,8 @@ pub(super) struct Parser<'a> {
     pub(super) source: Vec<&'a str>,
     pub(super) tokens: Vec<(Token, usize, usize)>,
     pub(super) pos: usize,
+    /// How deep the parser is in nested expressions.
+    pub(super) nesting: usize,
 }
 
 impl Parser<'_> {
@@ -147,6 +149,7 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
         source: source.lines().collect(),
         tokens: tokenize(source)?,
         pos: 0,
+        nesting: 0,
     };
     let mut program = Program {
         enums: Vec::new(),

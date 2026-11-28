@@ -60,7 +60,7 @@ impl Enumeration {
 
 /// Every list made of `values`, of each length up to `max`, shortest first.
 fn lists(values: &[Value], max: usize) -> Vec<Value> {
-    let mut out = vec![Value::List(Vec::new())];
+    let mut out = vec![Value::list(Vec::new())];
     let mut last: Vec<Vec<Value>> = vec![Vec::new()];
     for _ in 0..max {
         let next: Vec<Vec<Value>> = last
@@ -73,7 +73,7 @@ fn lists(values: &[Value], max: usize) -> Vec<Value> {
                 })
             })
             .collect();
-        out.extend(next.iter().cloned().map(Value::List));
+        out.extend(next.iter().cloned().map(Value::list));
         last = next;
     }
     out
@@ -244,8 +244,8 @@ mod tests {
     fn lists_come_shortest_first() {
         let tried = lists(&[Value::Bool(false), Value::Bool(true)], 2);
         assert_eq!(tried.len(), 1 + 2 + 4);
-        assert_eq!(tried[0], Value::List(Vec::new()));
-        assert_eq!(tried[1], Value::List(vec![Value::Bool(false)]));
+        assert_eq!(tried[0], Value::list(Vec::new()));
+        assert_eq!(tried[1], Value::list(vec![Value::Bool(false)]));
     }
 
     #[test]

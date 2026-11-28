@@ -16,7 +16,10 @@ impl Parser<'_> {
             "Text" => Type::Text,
             "List" => {
                 self.expect_sym("<")?;
-                let element = self.ty()?;
+                self.enter()?;
+                let element = self.ty();
+                self.nesting -= 1;
+                let element = element?;
                 self.expect_sym(">")?;
                 Type::List(Box::new(element))
             }

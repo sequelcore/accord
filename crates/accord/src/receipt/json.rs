@@ -42,7 +42,7 @@ fn value_json(value: crate::interpret::Value) -> Value {
             json!({"variant": variant, "fields": fields_json(fields)})
         }
         V::Record(_, fields) => fields_json(fields),
-        V::List(items) => items.into_iter().map(value_json).collect(),
+        V::List(items) => items.iter().cloned().map(value_json).collect(),
     }
 }
 

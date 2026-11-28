@@ -27,6 +27,11 @@ pub use solver::Solvers;
 pub use syntax::{Type, Width};
 pub use typescript::{Build, Module, build};
 
+/// The stack a check or a build needs. Every pass recurses into each
+/// expression, and an expression may nest 128 levels deep; a debug build
+/// overflowed a 1 MiB stack at 48 levels, a release build at 211.
+pub const STACK: usize = 64 << 20;
+
 /// Parameter names with the values a solver gave them, in source terms.
 pub type Inputs = Vec<(String, String)>;
 

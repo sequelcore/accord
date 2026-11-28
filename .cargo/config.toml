@@ -1,0 +1,4 @@
+[env]
+# Tests run the compiler on the threads the test harness starts, which get
+# this stack: the stack `accord` itself runs on (`accord::STACK`).
+RUST_MIN_STACK = "67108864"

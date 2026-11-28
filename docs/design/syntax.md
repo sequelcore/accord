@@ -144,6 +144,12 @@ condition can never be the first to hold.
   The interpreter, which runs examples and replays counterexamples, runs at
   most 1000 calls inside one another; an example that needs more fails.
 
+- **Nesting.** An expression or a type may nest at most 128 levels deep,
+  counting each expression inside another, each link of a chain such as
+  `a or b or c`, and each pair of parentheses as one level. A deeper one is refused when the file is
+  read (`conformance/cases/nesting-*.accord`), since every pass over it
+  recurses and could overflow the stack.
+
 ## Spec functions
 
 `spec fn` declares a function that a specification calls: a `requires`, an
