@@ -200,6 +200,36 @@ fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("`{program}` not found: put it on the PATH or set {variable}"))
 }
 
+/// The most stack a solver may take, in KiB. cvc5 1.4.2 raises its own
+/// limit and then, on a quantifier over a sequence, recurses without bound
+/// (cvc5/cvc5#13161), growing its stack until it is killed. With the hard
+/// limit capped it crashes within seconds instead, which is undecided like
+/// any crash (docs/design/measurements/2026-11-13-semver-contract).
+#[cfg(unix)]
+const STACK_KIB: u32 = 256 * 1024;
+
+/// The command that runs `program` with `args`: on Linux and macOS through
+/// `/bin/sh`, which caps its stack and then becomes it, so the solver keeps
+/// its process and its arguments are passed as they are.
+fn command(program: &PathBuf, args: &[&str]) -> Command {
+    #[cfg(unix)]
+    {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(format!("ulimit -s {STACK_KIB} && exec \"$0\" \"$@\""))
+            .arg(program)
+            .args(args);
+        command
+    }
+    #[cfg(not(unix))]
+    {
+        let mut command = Command::new(program);
+        command.args(args);
+        command
+    }
+}
+
 fn run(
     program: &PathBuf,
     args: &[&str],
@@ -207,8 +237,7 @@ fn run(
     timeout: Duration,
     params: &[String],
 ) -> Answer {
-    let spawned = Command::new(program)
-        .args(args)
+    let spawned = command(program, args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -259,6 +288,83 @@ mod tests {
     #[ignore = "started as a child process by a_solver_that_never_answers_is_killed"]
     fn never_answers() {
         std::thread::sleep(Duration::from_secs(30));
+    }
+
+    /// A stand-in for a solver that crashes before it answers.
+    #[test]
+    #[ignore = "started as a child process by a_solver_that_crashes_is_undecided"]
+    fn crashes() {
+        std::process::abort();
+    }
+
+    #[test]
+    fn a_solver_that_crashes_is_undecided() {
+        let this = std::env::current_exe().expect("the test binary's path");
+        let args = ["--ignored", "--exact", "solver::tests::crashes"];
+        let answer = super::run(&this, &args, "(check-sat)\n", Duration::from_secs(10), &[]);
+        assert_eq!(
+            answer,
+            Answer::Unknown("the solver gave no answer".to_string())
+        );
+    }
+
+    /// A stand-in for a solver that answers with the hard limit on its
+    /// stack, as `ulimit -Hs` reports it in kibibytes.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "started as a child process by the_solvers_stack_is_capped"]
+    fn reports_its_stack_limit() {
+        let limit = std::process::Command::new("/bin/sh")
+            .args(["-c", "ulimit -Hs"])
+            .output()
+            .expect("sh runs");
+        let limit = String::from_utf8_lossy(&limit.stdout).trim().to_string();
+        println!("unknown\n(:reason-unknown \"{limit}\")");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_solvers_stack_is_capped() {
+        let this = std::env::current_exe().expect("the test binary's path");
+        let args = [
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "solver::tests::reports_its_stack_limit",
+        ];
+        let answer = super::run(&this, &args, "(check-sat)\n", Duration::from_secs(10), &[]);
+        let limit = super::STACK_KIB.to_string();
+        assert!(
+            matches!(&answer, Answer::Unknown(reason) if reason.contains(&limit)),
+            "{answer:?}"
+        );
+    }
+
+    /// cvc5 1.4.2 with `--mbqi` recurses without bound on a quantifier over
+    /// a sequence (cvc5/cvc5#13161): on Windows its stack overflows, and on
+    /// Linux, uncapped, it raises its own limit and grows its stack until it
+    /// is killed, about 0.7 GB a second.
+    const RUNAWAY: &str = "(set-logic ALL)
+(declare-fun f ((Seq Int)) Int)
+(assert (forall ((s (Seq Int))) (= (f s) (seq.len s))))
+(declare-const a (Seq Int))
+(assert (> (f a) 2))
+(check-sat)
+";
+
+    #[test]
+    fn a_solver_that_exhausts_its_stack_is_stopped_and_undecided() {
+        let limit = Duration::from_secs(30);
+        let solvers = Solvers::from_env()
+            .expect("Z3 and cvc5 are available (see conformance/README.md)")
+            .with_timeout(limit);
+        let start = std::time::Instant::now();
+        let (outcome, _) =
+            solvers.decide(RUNAWAY, &[], Universal, |_| Err("not replayed".to_string()));
+        let elapsed = start.elapsed();
+        assert!(matches!(outcome, Outcome::Undecided { .. }), "{outcome:?}");
+        // Uncapped, cvc5 would run until the 30-second limit.
+        assert!(elapsed < limit / 2, "{elapsed:?}");
     }
 
     #[test]
