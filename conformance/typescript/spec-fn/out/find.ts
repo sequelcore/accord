@@ -26,5 +26,10 @@ export function find(xs: readonly boolean[], k: number): number {
 }
 
 function find$(xs: readonly boolean[], k: bigint): bigint {
-  return (k === BigInt(xs.length)) ? k : (xs[Number(k)]! ? k : find$(xs, k + 1n));
+  for (;;) {
+    if (k === BigInt(xs.length)) return k;
+    if (xs[Number(k)]!) return k;
+    k = k + 1n;
+    continue;
+  }
 }

@@ -1,8 +1,8 @@
-// expect: proved, proved, proved, refuted, proved, passed, passed
+// expect: proved, proved, proved, proved, refuted, proved, passed, passed
 // Smaller isn't enough: the measure must be non-negative at each call. Here
 // it is -1 at the call `steps(1)` makes.
 fn steps(n: i32) -> i32
-    requires n >= 0
+    requires n >= 0 and n < 1000
     decreases n - 1
     ensures result == n
 {

@@ -438,6 +438,68 @@ pub(crate) struct Function {
     pub machine: Option<Member>,
 }
 
+/// The most calls that may run inside one another, apart from a call a
+/// function makes to itself in tail position, which runs in the frame of
+/// the call it ends. Every executor holds to it: the interpreter refuses a
+/// run that needs more, and a function whose calls to itself nest has the
+/// `stack_depth` obligation, that its measure stays below it.
+pub(crate) const MAX_DEPTH: usize = 1000;
+
+impl Function {
+    /// The expressions whose value is the function's value: its body, or
+    /// each row's result; then both branches of an `if` and each arm's
+    /// result of a `match` in one of them, and so on. A call there is the
+    /// last thing the function does. The operands of `and` and `or` are
+    /// never in tail position: both are always evaluated.
+    pub fn tail_positions(&self) -> Vec<&Expr> {
+        let mut pending: Vec<&Expr> = match &self.body {
+            Body::Expr(body) => vec![body],
+            Body::Decide(rows, _) => rows.iter().map(|row| &row.result).collect(),
+        };
+        let mut out = Vec::new();
+        while let Some(expr) = pending.pop() {
+            out.push(expr);
+            match expr {
+                Expr::If(_, then, otherwise) => pending.extend([&**then, &**otherwise]),
+                Expr::Match(_, arms, _) => pending.extend(arms.iter().map(|arm| &arm.result)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Whether `expr` is a call this function makes to itself in tail
+    /// position.
+    pub fn is_tail_call(&self, expr: &Expr) -> bool {
+        self.is_self_call(expr) && self.tail_positions().iter().any(|t| std::ptr::eq(*t, expr))
+    }
+
+    fn is_self_call(&self, expr: &Expr) -> bool {
+        matches!(expr, Expr::Call(name, ..) if *name == self.name)
+    }
+
+    /// The calls the body makes to itself that aren't in tail position:
+    /// each waits for the value of the next, so they nest.
+    pub fn nested_self_calls(&self) -> Vec<&Expr> {
+        let tail = self.tail_positions();
+        let mut pending: Vec<&Expr> = match &self.body {
+            Body::Expr(body) => vec![body],
+            Body::Decide(rows, _) => rows
+                .iter()
+                .flat_map(|row| row.condition.iter().chain([&row.result]))
+                .collect(),
+        };
+        let mut out = Vec::new();
+        while let Some(expr) = pending.pop() {
+            if self.is_self_call(expr) && !tail.iter().any(|t| std::ptr::eq(*t, expr)) {
+                out.push(expr);
+            }
+            pending.extend(expr.children());
+        }
+        out
+    }
+}
+
 /// A state, the ways it starts, the events that move it, and what must hold
 /// in every state it reaches.
 #[derive(Clone, Debug)]

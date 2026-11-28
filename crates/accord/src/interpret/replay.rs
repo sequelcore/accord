@@ -5,7 +5,7 @@ use super::eval::{Env, Mode, body, first_row};
 use super::{Names, Value, admitted, broken_invariant, broken_requires, read};
 use crate::Inputs;
 use crate::obligation::{Claim, Guard, Obligation, term};
-use crate::syntax::{Expr, Function, Range};
+use crate::syntax::{Expr, Function, MAX_DEPTH, Range};
 
 /// How a solver's model of an obligation reproduces when the interpreter
 /// replays it.
@@ -89,6 +89,7 @@ fn reproduces(
             .int(measure)?;
             runs && !(0 <= new && new < old)
         }
+        Claim::Depth { measure } => env.int(measure)? >= MAX_DEPTH as i128,
         Claim::InBounds {
             index,
             guards,

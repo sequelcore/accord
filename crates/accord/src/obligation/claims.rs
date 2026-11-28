@@ -39,6 +39,9 @@ pub(crate) enum Claim<'a> {
         measure: &'a Expr,
         guards: Vec<Guard<'a>>,
     },
+    /// The function's `decreases` measure is below `MAX_DEPTH`, so the
+    /// calls it makes to itself, which nest, nest no deeper.
+    Depth { measure: &'a Expr },
     /// Where the guards hold, `index`'s index is in range; in an `ensures`,
     /// with `result` the body's value.
     InBounds {

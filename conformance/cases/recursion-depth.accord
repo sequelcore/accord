@@ -1,6 +1,8 @@
-// expect: proved, proved, proved, proved, proved, passed, failed
-// The interpreter runs at most 1000 calls inside one another. An example
-// that needs more fails rather than passing, though it would end.
+// expect: refuted, proved, proved, proved, proved, proved, passed, failed
+// Calls that aren't in tail position nest at most 1000 deep. Here nothing
+// bounds `n`, so the measure can reach 1000 and the `stack_depth`
+// obligation is refuted; an example that needs more calls fails rather than
+// passing, though it would end.
 fn steps(n: i32) -> i32
     requires n >= 0
     decreases n

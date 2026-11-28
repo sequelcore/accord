@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, refuted, proved, passed, passed
+// expect: proved, proved, proved, proved, refuted, proved, passed, passed
 // A measure that grows at the call is refuted, though the code is right and
 // every other obligation is proved.
 fn steps(n: i32) -> i32

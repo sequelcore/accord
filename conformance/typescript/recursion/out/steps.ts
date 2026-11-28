@@ -12,8 +12,8 @@ export function steps(n: number): number {
   if (!Number.isInteger(n) || n < -2147483648 || n > 2147483647) {
     throw new RangeError("steps: n must be an i32");
   }
-  if (!(BigInt(n) >= 0n)) {
-    throw new RangeError("steps: requires n >= 0");
+  if (!((BigInt(n) >= 0n) && (BigInt(n) < 1000n))) {
+    throw new RangeError("steps: requires n >= 0 and n < 1000");
   }
   return steps$(n);
 }

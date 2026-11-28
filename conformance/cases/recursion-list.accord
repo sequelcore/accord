@@ -1,7 +1,7 @@
-// expect: proved, proved, proved, proved, proved, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, passed, passed
 // A measure over a list: `length(xs) - k` shrinks as `k` walks it.
 fn count_from(xs: List<Text>, k: i64) -> i64
-    requires k >= 0 and k <= length(xs)
+    requires k >= 0 and k <= length(xs) and length(xs) < 1000
     decreases length(xs) - k
     ensures result == length(xs) - k
 {

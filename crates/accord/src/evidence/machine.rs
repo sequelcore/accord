@@ -281,6 +281,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
                     Claim::Requires { .. } => ObligationKind::Precondition,
                     Claim::InBounds { .. } => ObligationKind::Bounds,
                     Claim::Decreases { .. } => ObligationKind::Termination,
+                    Claim::Depth { .. } => ObligationKind::StackDepth,
                     Claim::Invariants => ObligationKind::Invariant,
                     Claim::Allowed => ObligationKind::Allowed,
                 },
