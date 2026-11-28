@@ -32,6 +32,8 @@ Node runs them directly.
 | Accord | TypeScript |
 | --- | --- |
 | `enum Light { Red, Amber }` | `export type Light = "red" \| "amber";`: each variant's `snake_case`, or the value it gives (`Red = "RED"`) |
+| `enum Bound { Open, Below(limit: i64) }` | `export type Bound = "open" \| { readonly $kind: "below"; readonly limit: number };`: a variant with fields is an object whose `$kind` holds its value, beside its fields in `camelCase`; a variant without fields stays its string |
+| `record Window { low: i64, high: Bound }` | `export type Window = { readonly low: number; readonly high: Bound };` |
 | `pub fn` | An exported function, named in `camelCase`, with its parameters in `camelCase` and in order |
 | `fn` without `pub` | Nothing, unless a function the module exports calls it |
 | `Bool`, `Text` | `boolean`, `string` |
@@ -89,10 +91,16 @@ beside it, as for a function:
 An `i64` field is a `number` in the state, and an event that would leave one
 that isn't a safe integer throws a `RangeError`, as a function does for its
 result. A module whose exported names, or their bodies' names, would collide, or whose exported types (enums and machines) share a name, is
-refused, and nothing is written. So is a program that declares a record or a
-variant with fields, or uses `match`, or whose `requires` calls a spec
-function: they aren't written as TypeScript yet. A spec function itself is
+refused, and nothing is written. So is a program whose `requires` calls a
+spec function: it isn't written as TypeScript yet. A spec function itself is
 never written: only specifications call it.
+
+No Accord name holds a `$`, so `$kind` never collides with a field, and an
+enum that gains its first variant with fields leaves its other values as
+they were. Inside the module an `i64` field is a `bigint`, as an `i64` is,
+so a type that holds one has a second, unexported declaration for the body,
+named with a `$`. Values aren't frozen: `readonly` in their types is the
+contract, as for lists.
 
 ## The boundary
 
@@ -102,6 +110,7 @@ each exported function checks, in order, before it runs:
 | What | Error |
 | --- | --- |
 | A `Bool` is a `boolean`; a number is a `number`; a text is a `string`; an enum value is one of its variants; a list is an array of such items | `TypeError` |
+| A record or a variant with fields is an object with every field its type declares, and no other key: the first key it doesn't declare is an error | `TypeError`, naming where: `contains: window.high.limit must be an i64` |
 | An `i32` is an integer in range; an `i64` is a safe integer (`Number.isSafeInteger`) | `RangeError` |
 | A text holds only characters up to U+2FFFF, the solvers' alphabet, with no lone surrogates | `RangeError` |
 | Each `requires` holds, evaluated with mathematical integers (`bigint`) | `RangeError`, naming the clause |
@@ -117,8 +126,13 @@ meets every invariant, then every helper invariant, evaluated with
 mathematical integers (`RangeError`, `state breaks invariant <name>: …`). An
 init has no state to check; its result meets the invariants by proof.
 
-An `i64` result that isn't a safe integer throws a `RangeError` instead of
-losing precision. So the generated function accepts fewer inputs than the
+A record or a variant with fields is read the same way: each field once, into
+a fresh copy that the body runs on, checked field by field at any depth.
+TypeScript's types let an object with extra properties through, so only this
+check rules them out.
+
+An `i64` result that isn't a safe integer, alone or as a field of a result,
+throws a `RangeError` instead of losing precision. So the generated function accepts fewer inputs than the
 proofs cover, and never runs on one they don't.
 
 ## What it trusts
