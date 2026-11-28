@@ -1,0 +1,78 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, refuted, proved, proved, proved, proved, proved, proved, proved, proved, proved
+/// One identifier of a pre-release or a build, such as `alpha` or `1` in
+/// `1.0.0-alpha.1`. A numeric identifier holds its digits without leading
+/// zeros: the adapter that parses versions strips them.
+pub enum PreId { Numeric(digits: Text), Alpha(text: Text) }
+
+/// The first index from `k` where the two lists differ, or where one of them
+/// ends.
+spec fn first_difference(a: List<PreId>, b: List<PreId>, k: i64) -> i64
+    decreases length(a) - k
+{
+    if k < 0 or k >= length(a) or k >= length(b) { k }
+    else { if a[k] != b[k] { k } else { first_difference(a: a, b: b, k: k + 1) } }
+}
+
+/// SemVer's order of two identifiers: numbers by value, numbers before words,
+/// words by their characters. Digits without leading zeros compare by value
+/// as they compare by length, then by text.
+spec fn id_lower(x: PreId, y: PreId) -> Bool
+{
+    match x {
+        | Numeric(d) => match y {
+            | Numeric(e) => length(d) < length(e) or (length(d) == length(e) and d < e)
+            | Alpha(_) => true
+        }
+        | Alpha(s) => match y { | Numeric(_) => false | Alpha(t) => s < t }
+    }
+}
+
+/// At index `i`, list `a` ends while `b` goes on, or both go on and `a`'s
+/// identifier is lower.
+spec fn lower_at(a: List<PreId>, b: List<PreId>, i: i64) -> Bool
+{
+    if i >= 0 and i < length(a) and i < length(b) { id_lower(x: a[i], y: b[i]) }
+    else { i == length(a) and i < length(b) }
+}
+
+/// Whether the lists hold the same identifiers from `k` on.
+spec fn same_from(a: List<PreId>, b: List<PreId>, k: i64) -> Bool
+{
+    first_difference(a: a, b: b, k: k) == length(a) and first_difference(a: a, b: b, k: k) == length(b)
+}
+
+/// SemVer §11: the identifiers of two versions compare one by one, and a
+/// list that ends first is lower.
+pub fn compare_identifiers(x: PreId, y: PreId) -> i32
+    ensures result >= -1 and result <= 1
+    ensures result == -1 implies id_lower(x: x, y: y)
+    ensures result == 1 implies id_lower(x: y, y: x)
+    ensures result == 0 implies x == y
+{
+    match x {
+        | Numeric(d) => match y {
+            | Numeric(e) => if length(d) < length(e) { -1 } else { if length(d) > length(e) { 1 } else { if d < e { -1 } else { if e < d { 1 } else { 0 } } } }
+            | Alpha(_) => -1
+        }
+        | Alpha(s) => match y {
+            | Numeric(_) => 1
+            | Alpha(t) => if s < t { -1 } else { if t < s { 1 } else { 0 } }
+        }
+    }
+}
+
+/// The lists compared from index `k`, which both reach.
+fn compare_lists(a: List<PreId>, b: List<PreId>, k: i64) -> i32
+    requires 0 <= k and k <= length(a) and k <= length(b)
+    decreases length(a) - k
+    ensures result >= -1 and result <= 1
+    ensures result == -1 implies lower_at(a: a, b: b, i: first_difference(a: a, b: b, k: k))
+    ensures result == 1 implies lower_at(a: b, b: a, i: first_difference(a: a, b: b, k: k))
+    ensures result == 0 implies same_from(a: a, b: b, k: k)
+{
+    if k == length(a) and k == length(b) { 0 }
+    else { if k == length(a) { -1 }
+    else { if k == length(b) { 1 }
+    else { if a[k] != b[k] { compare_identifiers(x: a[k], y: b[k]) }
+    else { if k + 1 == length(a) { 0 } else { compare_lists(a: a, b: b, k: k + 1) } } } } }
+}
