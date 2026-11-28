@@ -1,5 +1,5 @@
 pub fn steps(n: i32) -> i32
-    requires n >= 0
+    requires n >= 0 and n < 1000
     decreases n
     ensures result == n
 {

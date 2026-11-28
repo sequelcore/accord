@@ -1,0 +1,14 @@
+// expect: proved, proved, proved, proved, proved, passed
+// A call a function makes to itself as the last thing it does, in tail
+// position, runs in constant stack: this one nests 5000 deep, past the 1000
+// calls a call in any other position may nest, and it carries no
+// `stack_depth` obligation.
+fn countdown(n: i32, acc: i32) -> i32
+    requires n >= 0 and acc >= 0 and n + acc <= 2000000
+    decreases n
+    ensures result == acc + n
+{
+    if n == 0 { acc } else { countdown(n: n - 1, acc: acc + 1) }
+}
+
+example countdown(n: 5000, acc: 0) == 5000

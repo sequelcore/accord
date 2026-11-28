@@ -1,0 +1,14 @@
+// expect: refuted, proved, proved, proved, proved, proved, failed
+// The same countdown with the call moved out of tail position: its result is
+// still right, but each call now waits for the next, so the calls nest as
+// deep as `n`, which `requires` lets reach 2000000. The `stack_depth`
+// obligation, that the measure stays below 1000, is refuted.
+fn countdown(n: i32, acc: i32) -> i32
+    requires n >= 0 and acc >= 0 and n + acc <= 2000000
+    decreases n
+    ensures result == acc + n
+{
+    if n == 0 { acc } else { countdown(n: n - 1, acc: acc) + 1 }
+}
+
+example countdown(n: 5000, acc: 0) == 5000

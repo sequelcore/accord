@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 7, unstable until the first release.** `accord check <file or
+**Status: version 8, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,16 +48,16 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 7
+## JSON version 8
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 5, which had no termination obligations; there is no
+version 7, which had no stack_depth obligations; there is no
 legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 7 |
+| `receipt` | Schema version, now 8 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -91,7 +91,9 @@ Each definition has these fields:
 An obligation carries `kind` (postcondition, coverage, row_reachability,
 overflow, precondition: a call meets its callee's `requires`, bounds: an
 index is within its list, termination: a call a function makes to itself
-makes its `decreases` measure smaller and keeps it non-negative, invariant: a machine's init or event leaves a state
+makes its `decreases` measure smaller and keeps it non-negative,
+stack_depth: a function whose calls to itself nest, because one isn't in tail
+position, keeps its measure below 1000, so they nest no deeper, invariant: a machine's init or event leaves a state
 that meets every invariant and helper invariant, or allowed), `polarity`
 (existential for row reachability and allowed, otherwise universal), `clause`,
 `line`, `key`, `reused`, and `outcome`. Its key hashes the exact normalized

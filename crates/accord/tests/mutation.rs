@@ -143,7 +143,7 @@ fn a_mutant_that_breaks_the_contract_through_its_own_recursion_is_caught() {
     // `steps(n) <= n + 1` the contract gets `n + 2`.
     let loose = strength(
         "fn steps(n: i32) -> i32
-    requires n >= 0 and n <= 1000
+    requires n >= 0 and n < 1000
     decreases n
     ensures result <= n + 1
 {
@@ -166,7 +166,7 @@ fn a_mutant_that_breaks_another_obligation_is_rejected_not_surviving() {
     // real survivors.
     let loose = strength(
         "fn steps(n: i32) -> i32
-    requires n >= 0 and n <= 1000
+    requires n >= 0 and n < 1000
     decreases n
     ensures result <= n + 1
 {

@@ -166,6 +166,10 @@ pub enum ObligationKind {
     /// A call a function makes to itself makes its `decreases` measure
     /// smaller and keeps it non-negative.
     Termination,
+    /// A function whose calls to itself nest, because one isn't in tail
+    /// position, keeps its `decreases` measure below the deepest calls may
+    /// nest, so they never nest deeper.
+    StackDepth,
     /// A machine's init or event leaves it in a state that meets every
     /// invariant and helper invariant.
     Invariant,
@@ -185,6 +189,7 @@ impl ObligationKind {
             Self::Precondition => "precondition",
             Self::Bounds => "bounds",
             Self::Termination => "termination",
+            Self::StackDepth => "stack_depth",
             Self::Invariant => "invariant",
             Self::Allowed => "allowed",
         }

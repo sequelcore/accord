@@ -52,8 +52,8 @@
   "corpus/R10.accord": "f5a8a9bb2aa5979107e4ea8f8e69b9dde2040d42104aa199332f64e48c89b778",
   "corpus/R11.accord": "3a0af93be2e7685cd8cd4701df21fdfc135610377c033951fb38f3dfb76524c6",
   "corpus/R12.accord": "c907371e24d6474d4d970e53b1fb0dcfb336dbc1845b9746ec8f344d861c4832",
-  "materials.py": "e6f6380ea3eac9912bc5d71565762c1e5d2fbf717996c36fd0538101e6f5fa0a",
+  "materials.py": "467ef313bbc551de8e31a4e407042b74ac1e8850556f4de97a4c7317ba16e64c",
   "score.py": "cb0cc7c3b43fbdda746bc2aa9273fdd46140b4c6ec5cc61756bf3955830b25c0",
-  "test_materials.py": "a3184c736906e4be1758d672a0ed08716e42886fc10b390a131dc8b6c18723a4",
+  "test_materials.py": "1fc09a57ecdb8c02a4feda1a3ca6ea090d6c60fd9bf749941057e59affc14dad",
   "test_score.py": "821dfd3b9469f73362a9236d2e4478317b24bd0e9f3fbead1e436cf9a93454c6"
 }

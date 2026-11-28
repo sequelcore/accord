@@ -25,7 +25,7 @@
 //! `ensures`. An operation inside a quantifier's condition is about every
 //! index the quantifier ranges over: its script asks for one where it fails.
 
-use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Role};
+use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
 mod calls;
 mod claims;
@@ -298,6 +298,28 @@ fn obligations_of<'a>(
                 all("and", negated, "true"),
             ));
         }
+    }
+    // Calls to itself that nest are bounded by the measure: at most one more
+    // than its value at the first call. A spec function never runs as code.
+    let measure = function
+        .clauses
+        .iter()
+        .find(|c| c.kind == ClauseKind::Decreases);
+    if let Some(measure) =
+        measure.filter(|_| !function.spec && !function.nested_self_calls().is_empty())
+    {
+        out.push(obligation(
+            &format!("`{}` stays below {MAX_DEPTH}", measure.text),
+            measure.line,
+            Polarity::Universal,
+            Claim::Depth {
+                measure: &measure.expr,
+            },
+            "",
+            &[],
+            &[],
+            format!("(not (< {} {MAX_DEPTH}))", term(&measure.expr)),
+        ));
     }
     // Stable, so obligations on one line keep the order above.
     out.sort_by_key(|o| o.line);

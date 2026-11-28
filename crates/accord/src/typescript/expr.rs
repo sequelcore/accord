@@ -378,7 +378,7 @@ impl Scope<'_> {
 }
 
 /// Whether `expr` is a name, or a field of one: what TypeScript narrows.
-fn reference(expr: &Expr) -> bool {
+pub(super) fn reference(expr: &Expr) -> bool {
     match expr {
         Expr::Name(..) => true,
         Expr::Field(value, ..) => reference(value),
@@ -387,7 +387,7 @@ fn reference(expr: &Expr) -> bool {
 }
 
 /// `expr` with every occurrence of `target` replaced by `with`.
-fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
+pub(super) fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
     if expr == target {
         *expr = with.clone();
         return;

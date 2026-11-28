@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::{Value, broken_requires, meets};
 use crate::obligation::{Guard, term};
-use crate::syntax::{Arith, Body, ClauseKind, Expr, Function, Op, Owner, Quantifier, Range};
+use crate::syntax::{
+    Arith, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Owner, Quantifier, Range,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
@@ -24,10 +26,6 @@ pub(super) struct Env<'a> {
     /// How many calls run inside the one this environment belongs to.
     pub(super) depth: usize,
 }
-
-/// The most calls the interpreter runs inside one another. A run that needs
-/// more fails, whether or not it would end.
-const MAX_DEPTH: usize = 1000;
 
 /// How a run that needs more than `MAX_DEPTH` calls ends.
 const TOO_DEEP: &str = "calls inside one another";
@@ -405,13 +403,80 @@ fn deep<T: Send>(run: impl FnOnce() -> Result<T, String> + Send) -> Result<T, St
     })
 }
 
+/// What a tail position of a function gives: its value, or the arguments of
+/// a call the function makes to itself there.
+enum Tail {
+    Value(Value),
+    Again(Vec<(String, Value)>),
+}
+
+/// The function's value. A call it makes to itself in tail position runs
+/// the body again with the call's arguments, in this same frame: such calls
+/// take no stack, however many there are.
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
-    match &function.body {
-        Body::Expr(body) => env.eval(body),
-        Body::Decide(rows, _) => match first_row(function, env)? {
-            Some(index) => env.eval(&rows[index].result),
-            None => Err("no row matches".to_string()),
-        },
+    let mut names = env.names.to_vec();
+    loop {
+        let here = Env {
+            names: &names,
+            ..*env
+        };
+        let start = match &function.body {
+            Body::Expr(body) => body,
+            Body::Decide(rows, _) => match first_row(function, &here)? {
+                Some(index) => &rows[index].result,
+                None => return Err("no row matches".to_string()),
+            },
+        };
+        match here.tail(function, start)? {
+            Tail::Value(value) => return Ok(value),
+            Tail::Again(next) => names = next,
+        }
+    }
+}
+
+impl Env<'_> {
+    /// `expr`, in tail position of `function`: an `if` or a `match` passes
+    /// its tail position on; a call to `function` itself gives its
+    /// arguments, once its `requires` holds of them. When replaying a model,
+    /// the call takes the model's value instead, as any call does.
+    fn tail(&self, function: &Function, expr: &Expr) -> Result<Tail, String> {
+        match expr {
+            Expr::If(condition, then, otherwise) => {
+                let next = if self.boolean(condition)? {
+                    then
+                } else {
+                    otherwise
+                };
+                self.tail(function, next)
+            }
+            Expr::Match(value, arms, _) => {
+                for arm in arms {
+                    let holds = match &arm.test {
+                        Some(test) => self.boolean(test)?,
+                        None => true,
+                    };
+                    if holds {
+                        return self.tail(function, &arm.result);
+                    }
+                }
+                Err(format!("no arm matches `{}`", self.eval(value)?.source()))
+            }
+            Expr::Call(name, args, site)
+                if *name == function.name && (self.assumed.is_none() || function.spec) =>
+            {
+                let names = function
+                    .params
+                    .iter()
+                    .zip(args)
+                    .map(|((param, _), (_, arg))| Ok((param.clone(), self.eval(arg)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
+                if let Some(clause) = broken_requires(function, &names, self.functions)? {
+                    return Err(format!("`{}` breaks `{clause}`", site.text));
+                }
+                Ok(Tail::Again(names))
+            }
+            _ => self.eval(expr).map(Tail::Value),
+        }
     }
 }
 

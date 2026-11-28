@@ -65,10 +65,11 @@ A call runs the callee's body directly, with no boundary check, since each
 call's `requires` is proved. Every function a module's exported functions call,
 directly or not, is written into that module unexported, even when another
 file declares it: no module exports a body without its checks, and modules
-never import each other's functions. A function that calls itself is written
-as a TypeScript function that calls itself. Its termination is proved, but
-not its stack depth: deep enough recursion throws Node's `RangeError` for
-the call stack.
+never import each other's functions. A function that calls itself in tail
+position is written as a loop, `for (;;)`: the call gives the parameters it
+changes their new values, all at once, and continues, so it takes no stack.
+A call it makes anywhere else is a TypeScript call, and its depth is proved
+below 1000 (the `stack_depth` obligation), which Node's stack holds.
 
 `i32` arithmetic in `number` is exact: every operation's result is proved to
 fit `i32`, so it is well inside the integers a `number` holds exactly. `i64`
@@ -147,6 +148,6 @@ one of them ordered differently by UTF-16 unit than by code point, each
 init, event and observer, and for events and observers, states built from its
 fields' values and the integers its clauses name, most of them breaking an
 invariant or helper invariant, which the module must reject. An input that
-needs more than the interpreter's 1000 calls inside one another isn't
-compared. Agreement on those inputs is evidence, not a
+needs more than the interpreter's 1000 calls inside one another, not
+counting calls in tail position, isn't compared. Agreement on those inputs is evidence, not a
 proof.

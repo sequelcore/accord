@@ -131,6 +131,19 @@ condition can never be the first to hold.
   ends. The call is proved through the function's contract, as any call is.
   Functions that call each other are rejected, measure or not.
 
+  A call the function makes to itself as the last thing it does, in tail
+  position, runs in the frame of the call it ends, in the interpreter and
+  in the generated TypeScript, so it takes no stack: the body, both
+  branches of an `if`, each arm's result of a `match` and each row's result
+  of a `decide` are tail positions, and so are those inside them; the
+  operands of `and` and `or`, which are both always evaluated, never are. A
+  call anywhere else waits for its value, so such calls nest. A function
+  that makes one has the `stack_depth` obligation: under its `requires`,
+  its measure is below 1000, so its calls nest at most 1000 deep, the most
+  any calls may nest (`conformance/cases/recursion-tail.accord`,
+  `recursion-tail-broken-fault.accord`, `recursion-depth.accord`). A spec
+  function never runs as code and has none.
+
   ```accord
   fn steps(n: i32) -> i32
       requires n >= 0
@@ -142,7 +155,8 @@ condition can never be the first to hold.
   ```
 
   The interpreter, which runs examples and replays counterexamples, runs at
-  most 1000 calls inside one another; an example that needs more fails.
+  most 1000 calls inside one another, not counting calls in tail position;
+  an example that needs more fails.
 
 - **Nesting.** An expression or a type may nest at most 128 levels deep,
   counting each expression inside another, each link of a chain such as

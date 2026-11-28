@@ -111,6 +111,7 @@ pub(crate) fn report(
                     obligation::Claim::Requires { .. } => ObligationKind::Precondition,
                     obligation::Claim::InBounds { .. } => ObligationKind::Bounds,
                     obligation::Claim::Decreases { .. } => ObligationKind::Termination,
+                    obligation::Claim::Depth { .. } => ObligationKind::StackDepth,
                     obligation::Claim::Invariants => ObligationKind::Invariant,
                     obligation::Claim::Allowed => ObligationKind::Allowed,
                 },

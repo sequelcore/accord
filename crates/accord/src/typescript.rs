@@ -12,6 +12,7 @@ mod differential;
 mod expr;
 mod lists;
 mod structured;
+mod tail;
 
 use std::collections::BTreeMap;
 
@@ -547,6 +548,18 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         "function {} {{\n",
         signature(function, &name, &|t| inner(t, program))
     );
+    let no_row = match &function.body {
+        Body::Decide(rows, _) if rows.last().is_some_and(|row| row.condition.is_some()) => {
+            Some(format!(
+                "throw new Error({});",
+                string(&format!("{}: no row matched", camel(&function.name)))
+            ))
+        }
+        _ => None,
+    };
+    if tail::loops(function) {
+        return out + &tail::looped(&code, function, want, no_row) + "}\n";
+    }
     match &function.body {
         Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),
         Body::Decide(rows, _) => {
@@ -559,11 +572,8 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
                     None => format!("  return {result};\n"),
                 };
             }
-            if rows.last().is_some_and(|row| row.condition.is_some()) {
-                out += &format!(
-                    "  throw new Error({});\n",
-                    string(&format!("{}: no row matched", camel(&function.name)))
-                );
+            if let Some(no_row) = no_row {
+                out += &format!("  {no_row}\n");
             }
         }
     }
