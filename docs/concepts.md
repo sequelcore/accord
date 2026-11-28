@@ -62,14 +62,23 @@ never records acceptance; that stays with the person.
 - **Outcome** of an obligation, one of:
   - **proved:** both solvers proved it. An existential obligation is proved
     by a **witness**, an input for which it holds, reported in source terms;
-  - **refuted:** the solvers found a **counterexample**, concrete inputs on
-    which it fails, reported in source terms; or, for an existential
-    obligation, both proved that no input exists; or, for a machine's
-    invariant or arithmetic, a **trace**, a run from an init that the
-    interpreter replays;
+  - **refuted:** a **counterexample**, concrete inputs that meet `requires`
+    and on which the interpreter, running the code, sees it fail, reported in
+    source terms; or, for an existential obligation, both solvers proved that
+    no input exists; or, for a machine's invariant or arithmetic, a
+    **trace**, a run from an init that the interpreter replays;
   - **undecided:** no proof and no counterexample, with a reason: a timeout,
     an unknown answer, or the solvers disagreeing (which is also raised as
     an alarm);
+
+  A witness or a counterexample rests on the interpreter, not on the
+  solvers: it counts once the interpreter replays it, whichever solver gave
+  it, even one that answered unknown but printed the values it was trying.
+  Where neither solver answered `unsat` and no model settled it, the
+  compiler also tries small inputs of each parameter's type in a fixed
+  order, replayed the same way. Finding none proves nothing; the reason
+  says how many met `requires`. One solver's `sat` against the other's
+  `unsat` stays undecided, a disagreement, even if its model replays;
   - **unsupported:** the obligation uses something outside what the compiler
     can check yet;
   - **weak callee:** not proved from the contracts of the functions it calls,

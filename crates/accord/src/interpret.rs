@@ -11,11 +11,13 @@
 //! a counterexample to the code from one that rests on a callee's contract
 //! being weaker than its body.
 
+mod enumerate;
 mod eval;
 mod machine;
 mod replay;
 mod value;
 
+pub(crate) use enumerate::{Enumeration, enumerate};
 #[cfg(test)]
 pub(crate) use eval::too_deep;
 use eval::{Env, Mode, body};

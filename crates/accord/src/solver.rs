@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 mod combine;
 mod reply;
 
-use combine::{combine, confirm};
+use combine::settle;
 use reply::{Answer, parse_answer};
 
-use crate::interpret::Replay;
+use crate::interpret::{Enumeration, Replay};
 use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
 use crate::{Inputs, Outcome, Refutation};
@@ -94,6 +94,22 @@ impl Solvers {
         polarity: Polarity,
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
     ) -> (Outcome, bool) {
+        self.decide_enumerating(script, callees, params, polarity, replay, None)
+    }
+
+    /// As [`Solvers::decide_calls`], and where neither solver answered
+    /// `unsat` and no model settled it, with the small inputs `enumerate`
+    /// tries: one that it replays settles the obligation as a model would.
+    /// Finding none never proves it; the outcome says how many it tried.
+    pub(crate) fn decide_enumerating(
+        &self,
+        script: &str,
+        callees: &str,
+        params: &[String],
+        polarity: Polarity,
+        replay: impl Fn(&Inputs) -> Result<Replay, String>,
+        enumerate: Option<&dyn Fn() -> Enumeration>,
+    ) -> (Outcome, bool) {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
@@ -132,16 +148,25 @@ impl Solvers {
             self.timeout,
             params,
         );
-        let outcome = confirm(combine(&z3, &cvc5, polarity), &z3, &cvc5, replay);
+        let mut outcome = settle(&z3, &cvc5, polarity, replay);
+        let mut enumerated = false;
+        let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
+        if let (Outcome::Undecided { reason }, false) = (&outcome, unsat)
+            && let Some(enumerate) = enumerate
+        {
+            enumerated = true;
+            outcome = enumerate().outcome(reason, polarity);
+        }
         if let Some(ledger) = &self.ledger {
-            let rests_on_a_model = matches!(
-                outcome,
-                Outcome::Proved { witness: Some(_) }
-                    | Outcome::Refuted {
-                        evidence: Refutation::Counterexample(_)
-                    }
-                    | Outcome::WeakCallee { .. }
-            );
+            let rests_on_a_model = enumerated
+                || matches!(
+                    outcome,
+                    Outcome::Proved { witness: Some(_) }
+                        | Outcome::Refuted {
+                            evidence: Refutation::Counterexample(_)
+                        }
+                        | Outcome::WeakCallee { .. }
+                );
             let key = if rests_on_a_model {
                 keys[keys.len() - 1]
             } else {

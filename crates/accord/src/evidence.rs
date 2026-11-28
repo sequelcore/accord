@@ -94,12 +94,13 @@ pub(crate) fn report(
     let mut verdicts = Vec::new();
     for unit in &units {
         for o in obligation::unit_obligations(&unit.program) {
-            let (outcome, reused) = solvers.decide_calls(
+            let (outcome, reused) = solvers.decide_enumerating(
                 &o.script,
                 &unit.callee_bodies,
                 &o.params,
                 o.polarity,
                 |model| interpret::replay(&o, model),
+                Some(&|| interpret::enumerate(&o, &unit.program)),
             );
             verdicts.push(Verdict {
                 kind: match o.claim {

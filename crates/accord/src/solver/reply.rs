@@ -10,6 +10,10 @@ pub(crate) enum Answer {
     Unsat,
     /// No answer, with the reason.
     Unknown(String),
+    /// No answer, with the reason, but with the values the solver was
+    /// trying: an input the interpreter may replay, though the solver
+    /// claims nothing of it.
+    Guess(String, Vec<(String, String)>),
 }
 
 /// Reads a solver's reply: its first line, then the `get-value` list on `sat`.
@@ -19,14 +23,9 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
         Some("unsat") => Answer::Unsat,
         Some("sat") => {
             let rest: String = lines.collect::<Vec<_>>().join(" ");
-            let values = params
-                .iter()
-                .filter_map(|name| value_of(&rest, name).map(|value| (name.clone(), value)))
-                .collect::<Vec<_>>();
-            if values.len() == params.len() {
-                Answer::Sat(values)
-            } else {
-                Answer::Unknown("sat, but the counterexample couldn't be read".to_string())
+            match values(&rest, params) {
+                Some(values) => Answer::Sat(values),
+                None => Answer::Unknown("sat, but the counterexample couldn't be read".to_string()),
             }
         }
         Some("unknown") => {
@@ -35,17 +34,33 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
                 .split_once("(:reason-unknown ")
                 .and_then(|(_, r)| r.split(')').next())
                 .map(|r| r.trim().trim_matches('"'));
-            Answer::Unknown(match reason {
+            let reason = match reason {
                 Some("timeout") => "the solver ran out of time".to_string(),
                 Some(reason) if !reason.is_empty() => {
                     format!("the solver answered unknown ({reason})")
                 }
                 _ => "the solver answered unknown".to_string(),
-            })
+            };
+            // `get-value` precedes the reason; a solver without a model
+            // prints an error there instead.
+            let model = rest.split("(:reason-unknown ").next().unwrap_or_default();
+            match values(model, params).filter(|_| !params.is_empty()) {
+                Some(values) => Answer::Guess(reason, values),
+                None => Answer::Unknown(reason),
+            }
         }
         Some("timeout") => Answer::Unknown("the solver ran out of time".to_string()),
         _ => Answer::Unknown("the solver gave no answer".to_string()),
     }
+}
+
+/// The value of every one of `params` in `text`, or `None` if one is
+/// missing.
+fn values(text: &str, params: &[String]) -> Option<Vec<(String, String)>> {
+    params
+        .iter()
+        .map(|name| value_of(text, name).map(|value| (name.clone(), value)))
+        .collect()
 }
 
 /// One SMT-LIB value as `get-value` prints it.
@@ -217,12 +232,16 @@ mod tests {
     fn an_unknown_answer_says_when_the_solver_ran_out_of_time() {
         let z3 = "unknown\n(error \"model is not available\")\n(:reason-unknown \"timeout\")\n";
         let cvc5 = "unknown\n((a 0))\n(:reason-unknown timeout)\n";
-        for output in [z3, cvc5] {
-            assert_eq!(
-                parse_answer(output, &names(&["a"])),
-                Answer::Unknown("the solver ran out of time".to_string())
-            );
-        }
+        let timeout = "the solver ran out of time".to_string();
+        assert_eq!(
+            parse_answer(z3, &names(&["a"])),
+            Answer::Unknown(timeout.clone())
+        );
+        // cvc5 still prints the values it was trying: a guess to replay.
+        assert_eq!(
+            parse_answer(cvc5, &names(&["a"])),
+            Answer::Guess(timeout, vec![("a".to_string(), "0".to_string())])
+        );
         assert_eq!(
             parse_answer("unknown\n(:reason-unknown incomplete)\n", &[]),
             Answer::Unknown("the solver answered unknown (incomplete)".to_string())

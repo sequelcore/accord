@@ -1,0 +1,318 @@
+//! Small inputs to try where the solvers settle nothing (decision 6 of the
+//! 2026-11-13 second set, #83): every combination of a few values of each
+//! parameter's type, in one fixed order, up to a cap. Each is replayed as a
+//! solver's model would be, so an input found here settles an obligation
+//! exactly as a model does. Finding none proves nothing.
+
+use super::replay::{Replay, replay};
+use super::value::Value;
+use crate::obligation::{Obligation, Polarity};
+use crate::syntax::{Program, Type};
+use crate::{Inputs, Outcome, Refutation};
+
+/// The most combinations of parameters tried for one obligation.
+const MAX_INPUTS: usize = 20_000;
+/// The longest list tried, and how many values of its element type it is
+/// made of.
+const MAX_LIST: usize = 3;
+const LIST_ELEMENTS: usize = 4;
+/// How many values of each field a record or a variant is made of.
+const FIELD_VALUES: usize = 3;
+/// The texts tried: the empty one, letters, digits, and both mixed.
+const TEXTS: [&str; 8] = ["", "a", "b", "0", "1", "10", "A", "1a"];
+
+/// What enumerating small inputs for one obligation found.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Enumeration {
+    /// The first input that replays doing what the obligation is about:
+    /// breaking a universal one, or meeting an existential one.
+    pub found: Option<Inputs>,
+    /// How many inputs were tried.
+    pub tried: usize,
+    /// How many of them met every `requires`.
+    pub admitted: usize,
+}
+
+impl Enumeration {
+    /// The obligation's outcome, given why the solvers left it undecided.
+    pub(crate) fn outcome(self, reason: &str, polarity: Polarity) -> Outcome {
+        match (self.found, polarity) {
+            (Some(inputs), Polarity::Universal) => Outcome::Refuted {
+                evidence: Refutation::Counterexample(inputs),
+            },
+            (Some(inputs), Polarity::Existential) => Outcome::Proved {
+                witness: Some(inputs),
+            },
+            (None, polarity) => Outcome::Undecided {
+                reason: format!(
+                    "{reason}; of {} small inputs tried, {} met `requires` and none {}",
+                    self.tried,
+                    self.admitted,
+                    match polarity {
+                        Polarity::Universal => "breaks it",
+                        Polarity::Existential => "reaches it",
+                    }
+                ),
+            },
+        }
+    }
+}
+
+/// Every list made of `values`, of each length up to `max`, shortest first.
+fn lists(values: &[Value], max: usize) -> Vec<Value> {
+    let mut out = vec![Value::List(Vec::new())];
+    let mut last: Vec<Vec<Value>> = vec![Vec::new()];
+    for _ in 0..max {
+        let next: Vec<Vec<Value>> = last
+            .iter()
+            .flat_map(|prefix| {
+                values.iter().map(move |v| {
+                    let mut list = prefix.clone();
+                    list.push(v.clone());
+                    list
+                })
+            })
+            .collect();
+        out.extend(next.iter().cloned().map(Value::List));
+        last = next;
+    }
+    out
+}
+
+/// Every combination of one value from each of `parts`, the last varying
+/// fastest, at most `cap` of them.
+fn product(parts: &[Vec<Value>], cap: usize) -> Vec<Vec<Value>> {
+    let mut out = vec![Vec::new()];
+    for part in parts {
+        out = out
+            .iter()
+            .flat_map(|prefix| {
+                part.iter().map(move |v| {
+                    let mut combination = prefix.clone();
+                    combination.push(v.clone());
+                    combination
+                })
+            })
+            .take(cap)
+            .collect();
+    }
+    out
+}
+
+/// A few values of `ty`, the simplest first.
+fn values(ty: &Type, program: &Program) -> Vec<Value> {
+    let fields = |fields: &[(String, Type)]| {
+        let parts: Vec<Vec<Value>> = fields
+            .iter()
+            .map(|(_, t)| values(t, program).into_iter().take(FIELD_VALUES).collect())
+            .collect();
+        product(&parts, FIELD_VALUES * FIELD_VALUES * FIELD_VALUES)
+            .into_iter()
+            .map(|combination| {
+                fields
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .zip(combination)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    match ty {
+        Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        Type::Int(width) => [0, 1, -1, 2, -2, 3, width.max(), width.min()]
+            .into_iter()
+            .map(Value::Int)
+            .collect(),
+        Type::Text => TEXTS
+            .iter()
+            .map(|t| Value::Text((*t).to_string()))
+            .collect(),
+        Type::List(element) => {
+            let elements: Vec<Value> = values(element, program)
+                .into_iter()
+                .take(LIST_ELEMENTS)
+                .collect();
+            lists(&elements, MAX_LIST)
+        }
+        Type::Enum(name) => {
+            let Some(e) = program.enums.iter().find(|e| e.name == *name) else {
+                return Vec::new();
+            };
+            e.variants
+                .iter()
+                .zip(&e.fields)
+                .flat_map(|(variant, declared)| {
+                    fields(declared)
+                        .into_iter()
+                        .map(|f| Value::Variant(name.clone(), variant.clone(), f))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        }
+        Type::Record(name) => program
+            .records
+            .iter()
+            .find(|r| r.name == *name)
+            .map(|r| {
+                fields(&r.fields)
+                    .into_iter()
+                    .map(|f| Value::Record(name.clone(), f))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Each way to choose an index for every quantifier `count` deep, each below
+/// the longest list tried.
+fn indices(count: usize) -> Vec<Vec<usize>> {
+    let mut out = vec![Vec::new()];
+    for _ in 0..count {
+        out = out
+            .iter()
+            .flat_map(|prefix| {
+                (0..=MAX_LIST).map(move |i| {
+                    let mut chosen = prefix.clone();
+                    chosen.push(i);
+                    chosen
+                })
+            })
+            .collect();
+    }
+    out
+}
+
+/// Tries small inputs for `obligation`, whose function `program` declares
+/// with the types it uses, replaying each as a solver's model.
+pub(crate) fn enumerate(obligation: &Obligation, program: &Program) -> Enumeration {
+    let function = obligation.function;
+    let parts: Vec<Vec<Value>> = function
+        .params
+        .iter()
+        .map(|(_, ty)| values(ty, program))
+        .collect();
+    let bound: Vec<&String> = obligation.bound.iter().map(|(index, _)| index).collect();
+    let mut enumeration = Enumeration {
+        found: None,
+        tried: 0,
+        admitted: 0,
+    };
+    for combination in product(&parts, MAX_INPUTS) {
+        enumeration.tried += 1;
+        let inputs: Inputs = function
+            .params
+            .iter()
+            .map(|(name, _)| name.clone())
+            .zip(combination.iter().map(Value::source))
+            .collect();
+        if super::admitted(function, &inputs, obligation.functions).is_err() {
+            continue;
+        }
+        enumeration.admitted += 1;
+        for chosen in indices(bound.len()) {
+            let mut with_indices = inputs.clone();
+            with_indices.extend(
+                bound
+                    .iter()
+                    .map(|index| (*index).clone())
+                    .zip(chosen.iter().map(usize::to_string)),
+            );
+            if replay(obligation, &with_indices) == Ok(Replay::Runs) {
+                enumeration.found = Some(with_indices);
+                return enumeration;
+            }
+        }
+    }
+    enumeration
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{enumerate, lists, values};
+    use crate::interpret::Value;
+    use crate::obligation::obligations;
+    use crate::syntax::{Program, Type};
+    use crate::{check, syntax};
+
+    fn checked(source: &str) -> Program {
+        let mut program = syntax::parse(source).expect("parses");
+        check::check(&mut program, &[]).expect("checks");
+        program
+    }
+
+    #[test]
+    fn lists_come_shortest_first() {
+        let tried = lists(&[Value::Bool(false), Value::Bool(true)], 2);
+        assert_eq!(tried.len(), 1 + 2 + 4);
+        assert_eq!(tried[0], Value::List(Vec::new()));
+        assert_eq!(tried[1], Value::List(vec![Value::Bool(false)]));
+    }
+
+    #[test]
+    fn integers_include_both_ends_of_their_width() {
+        let program = checked("");
+        let tried = values(&Type::Int(crate::syntax::Width::I32), &program);
+        assert!(tried.contains(&Value::Int(i128::from(i32::MAX))));
+        assert!(tried.contains(&Value::Int(i128::from(i32::MIN))));
+    }
+
+    #[test]
+    fn a_small_input_refutes_what_it_breaks_and_only_that() {
+        let program = checked(
+            "fn all_a(xs: List<Text>) -> Bool
+    ensures result
+{
+    all w in xs: w == \"a\"
+}
+
+fn first(xs: List<Text>) -> Bool
+    requires length(xs) > 0
+    ensures result == (xs[0] == \"a\")
+{
+    xs[0] == \"a\"
+}
+",
+        );
+        let all = obligations(&program);
+        let false_one = all.iter().find(|o| o.clause == "ensures result").unwrap();
+        let found = enumerate(false_one, &program);
+        // `[]` holds; `[""]` is the first list that breaks it.
+        assert_eq!(
+            found.found,
+            Some(vec![("xs".to_string(), "[\"\"]".to_string())])
+        );
+        let true_one = all
+            .iter()
+            .find(|o| o.clause.starts_with("ensures result =="))
+            .unwrap();
+        let none = enumerate(true_one, &program);
+        assert_eq!(none.found, None);
+        // Every list but the empty one meets `requires`.
+        assert_eq!(none.admitted + 1, none.tried);
+        assert!(matches!(
+            none.outcome("Z3: ran out of time", crate::obligation::Polarity::Universal),
+            crate::Outcome::Undecided { reason } if reason.contains("met `requires` and none breaks it")
+        ));
+    }
+
+    #[test]
+    fn a_small_input_reaches_a_row() {
+        let program = checked(
+            "fn sign(n: i32) -> i32
+decide {
+    | n * n == 4 and n < 0 => -1
+    | otherwise            => 0
+}
+",
+        );
+        let all = obligations(&program);
+        let row = all
+            .iter()
+            .find(|o| o.clause.contains("n * n == 4"))
+            .unwrap();
+        assert_eq!(
+            enumerate(row, &program).found,
+            Some(vec![("n".to_string(), "-2".to_string())])
+        );
+    }
+}
