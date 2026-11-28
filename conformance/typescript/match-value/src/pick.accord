@@ -1,0 +1,14 @@
+enum Bound { Open, Below(limit: i64) }
+
+fn bound_of(n: i64) -> Bound
+{
+    if n < 0 { Open } else { Below(limit: n) }
+}
+
+pub fn cap(n: i64) -> i64
+    requires n >= 0 and n < 1000
+{
+    match bound_of(n: n) { | Open => 0 | Below(limit) => limit }
+}
+
+example cap(n: 3) == 3
