@@ -1,0 +1,125 @@
+diff --git a/classes/semver.js b/classes/semver.js
+index 5438127..440d657 100644
+--- a/classes/semver.js
++++ b/classes/semver.js
+@@ -6,6 +6,25 @@ const { safeRe: re, t } = require('../internal/re')
+ 
+ const parseOptions = require('../internal/parse-options')
+ const { compareIdentifiers } = require('../internal/identifiers')
++// Version comparison is proved in Accord and generated from
++// conformance/programs/semver; see its notice in Accord's conformance/README.md.
++const accord = require('./compare.mjs')
++
++// An identifier as the port takes it: a numeric one is its digits without
++// leading zeros, any other its text. Trusted code, not proved.
++const identifier = (id) => {
++  const text = String(id)
++  return /^[0-9]+$/.test(text)
++    ? { $kind: 'numeric', digits: text.replace(/^0+(?=[0-9])/, '') }
++    : { $kind: 'alpha', text }
++}
++const port = (version) => ({
++  major: version.major,
++  minor: version.minor,
++  patch: version.patch,
++  pre: version.prerelease.map(identifier),
++  build: version.build.map(identifier),
++})
+ 
+ const isPrereleaseIdentifier = (prerelease, identifier) => {
+   const identifiers = identifier.split('.')
+@@ -119,7 +138,7 @@ class SemVer {
+       return 0
+     }
+ 
+-    return this.compareMain(other) || this.comparePre(other)
++    return accord.compare(port(this), port(other))
+   }
+ 
+   compareMain (other) {
+@@ -127,25 +146,7 @@ class SemVer {
+       other = new SemVer(other, this.options)
+     }
+ 
+-    if (this.major < other.major) {
+-      return -1
+-    }
+-    if (this.major > other.major) {
+-      return 1
+-    }
+-    if (this.minor < other.minor) {
+-      return -1
+-    }
+-    if (this.minor > other.minor) {
+-      return 1
+-    }
+-    if (this.patch < other.patch) {
+-      return -1
+-    }
+-    if (this.patch > other.patch) {
+-      return 1
+-    }
+-    return 0
++    return accord.compareMain(port(this), port(other))
+   }
+ 
+   comparePre (other) {
+@@ -153,32 +154,7 @@ class SemVer {
+       other = new SemVer(other, this.options)
+     }
+ 
+-    // NOT having a prerelease is > having one
+-    if (this.prerelease.length && !other.prerelease.length) {
+-      return -1
+-    } else if (!this.prerelease.length && other.prerelease.length) {
+-      return 1
+-    } else if (!this.prerelease.length && !other.prerelease.length) {
+-      return 0
+-    }
+-
+-    let i = 0
+-    do {
+-      const a = this.prerelease[i]
+-      const b = other.prerelease[i]
+-      debug('prerelease compare', i, a, b)
+-      if (a === undefined && b === undefined) {
+-        return 0
+-      } else if (b === undefined) {
+-        return 1
+-      } else if (a === undefined) {
+-        return -1
+-      } else if (a === b) {
+-        continue
+-      } else {
+-        return compareIdentifiers(a, b)
+-      }
+-    } while (++i)
++    return accord.comparePre(port(this), port(other))
+   }
+ 
+   compareBuild (other) {
+@@ -186,23 +162,7 @@ class SemVer {
+       other = new SemVer(other, this.options)
+     }
+ 
+-    let i = 0
+-    do {
+-      const a = this.build[i]
+-      const b = other.build[i]
+-      debug('build compare', i, a, b)
+-      if (a === undefined && b === undefined) {
+-        return 0
+-      } else if (b === undefined) {
+-        return 1
+-      } else if (a === undefined) {
+-        return -1
+-      } else if (a === b) {
+-        continue
+-      } else {
+-        return compareIdentifiers(a, b)
+-      }
+-    } while (++i)
++    return accord.compareBuild(port(this), port(other))
+   }
+ 
+   // preminor will bump the version up to the next minor release, and immediately
