@@ -20,6 +20,15 @@ pub(super) fn check(
             format!("unknown function `{}`", example.function),
         ));
     };
+    if function.spec {
+        return Err(Diagnostic::new(
+            line,
+            format!(
+                "`{}` is a spec function: it never runs, so it has no examples",
+                function.name
+            ),
+        ));
+    }
     let args = std::mem::take(&mut example.args);
     let ordered = ordered(&function.name, &function.params, args, line)?;
     let scope = Scope {

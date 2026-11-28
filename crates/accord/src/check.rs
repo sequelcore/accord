@@ -56,7 +56,7 @@ impl Types<'_> {
 
     /// Whether `ty`'s values hold, anywhere inside, a value that `holds`
     /// accepts; `ty` itself included.
-    fn holds(&self, ty: &Type, holds: &impl Fn(&Type) -> bool) -> bool {
+    pub(super) fn holds(&self, ty: &Type, holds: &impl Fn(&Type) -> bool) -> bool {
         let mut pending = vec![ty.clone()];
         let mut seen: Vec<Type> = Vec::new();
         while let Some(ty) = pending.pop() {
@@ -285,6 +285,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             params: f.params.clone(),
             ret: f.ret.clone(),
             state: Vec::new(),
+            spec: f.spec,
         })
         .collect();
     for function in &mut program.functions {
@@ -329,8 +330,13 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     Ok(())
 }
 
-/// Checks each clause of `function` against its parameters.
-fn check_clauses(types: Types, function: &mut Function) -> Result<(), Diagnostic> {
+/// Checks each clause of `function` against its parameters. A clause may
+/// call the spec functions among `functions`; with `None`, nothing.
+fn check_clauses(
+    types: Types,
+    functions: Option<&[Signature]>,
+    function: &mut Function,
+) -> Result<(), Diagnostic> {
     let mut measured = false;
     for clause in &function.clauses {
         match clause.kind {
@@ -357,7 +363,7 @@ fn check_clauses(types: Types, function: &mut Function) -> Result<(), Diagnostic
                 params: &function.params,
                 result: None,
                 spec: true,
-                functions: None,
+                functions,
                 indexing: false,
                 bound: false,
             };
@@ -377,7 +383,7 @@ fn check_clauses(types: Types, function: &mut Function) -> Result<(), Diagnostic
             params: &function.params,
             result: (clause.kind == ClauseKind::Ensures).then_some(&function.ret),
             spec: true,
-            functions: None,
+            functions,
             indexing: clause.kind == ClauseKind::Ensures,
             bound: false,
         };
@@ -391,6 +397,35 @@ fn check_clauses(types: Types, function: &mut Function) -> Result<(), Diagnostic
     Ok(())
 }
 
+/// A spec function is its own definition, for every input: it has no
+/// `requires`, `ensures` or `open when`, and returns no list, since its
+/// encoding unfolds it only at the lists an obligation names.
+fn check_spec(types: Types, function: &Function) -> Result<(), Diagnostic> {
+    for clause in &function.clauses {
+        let what = match clause.kind {
+            ClauseKind::Requires => "`requires`: its body must be defined for every input",
+            ClauseKind::Ensures => "`ensures`: its body is its definition",
+            ClauseKind::Open => "`open when`: it has no contract to relax",
+            ClauseKind::Decreases | ClauseKind::Invariant => continue,
+        };
+        return Err(Diagnostic::new(
+            clause.line,
+            format!("a spec function has no {what}"),
+        ));
+    }
+    if types.holds(&function.ret, &|t| matches!(t, Type::List(_))) {
+        return Err(Diagnostic::new(
+            function.line,
+            format!(
+                "`{}` returns a `{}`: a spec function can't return a list yet",
+                function.name,
+                function.ret.name()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn check_function(
     types: Types,
     signatures: &[Signature],
@@ -400,12 +435,17 @@ fn check_function(
         check_type(types, ty, function.line)?;
     }
     check_type(types, &function.ret, function.line)?;
-    check_clauses(types, function)?;
+    if function.spec {
+        check_spec(types, function)?;
+    }
+    // A machine's clauses call no function yet, spec or not.
+    let callable = function.machine.is_none().then_some(signatures);
+    check_clauses(types, callable, function)?;
     let scope = Scope {
         types,
         params: &function.params,
         result: None,
-        spec: false,
+        spec: function.spec,
         functions: Some(signatures),
         indexing: true,
         bound: false,

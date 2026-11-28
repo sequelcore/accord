@@ -102,6 +102,7 @@ impl Parser<'_> {
         Ok(Function {
             name,
             public: false,
+            spec: false,
             intent,
             line,
             file: 0,

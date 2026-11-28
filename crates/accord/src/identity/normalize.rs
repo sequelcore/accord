@@ -289,6 +289,9 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         out += &format!(" (param {ty:?})");
     }
     out += &format!(" (returns {:?})", function.ret);
+    if function.spec {
+        out += " (spec)";
+    }
     if let Some(member) = function.machine {
         out += &format!(" (member {:?})", member.role);
     }

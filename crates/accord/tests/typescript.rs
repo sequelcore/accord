@@ -73,7 +73,7 @@ fn every_case_emits_exactly_its_expected_modules() {
 }
 
 #[test]
-fn structured_data_is_refused_before_anything_is_written() {
+fn what_isnt_written_yet_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
     for (source, what) in [
@@ -85,6 +85,10 @@ fn structured_data_is_refused_before_anything_is_written() {
         (
             "enum Light { Red, Green }\npub fn red(l: Light) -> Bool\n{\n    match l {\n        | Red   => true\n        | Green => false\n    }\n}\n",
             "`match`",
+        ),
+        (
+            "spec fn small(n: i64) -> Bool\n{\n    n < 10\n}\n\npub fn grow(n: i64) -> i64\n    requires small(n: n)\n{\n    n + 1\n}\n",
+            "a `requires` that calls a spec function",
         ),
     ] {
         let refused = build(&[("rule.accord".to_string(), source.to_string())], &solvers)

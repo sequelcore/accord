@@ -54,6 +54,21 @@ impl<'a> Env<'a> {
     }
 }
 
+impl<'a> Env<'a> {
+    /// An environment for a contract's clauses, which may call the spec
+    /// functions among `functions`, with mathematical integers.
+    pub(super) fn contract(
+        names: &'a [(String, Value)],
+        result: Option<&'a Value>,
+        functions: &'a [Function],
+    ) -> Env<'a> {
+        Env {
+            functions,
+            ..Env::plain(names, result, Mode::Math)
+        }
+    }
+}
+
 impl Env<'_> {
     pub(super) fn eval(&self, expr: &Expr) -> Result<Value, String> {
         match expr {
@@ -190,10 +205,11 @@ impl Env<'_> {
                     .zip(args)
                     .map(|((param, _), (_, arg))| Ok((param.clone(), self.eval(arg)?)))
                     .collect::<Result<Vec<_>, String>>()?;
-                if let Some(clause) = broken_requires(callee, &names)? {
+                if let Some(clause) = broken_requires(callee, &names, self.functions)? {
                     return Err(format!("`{}` breaks `{clause}`", site.text));
                 }
-                if let Some(assumed) = self.assumed {
+                // A spec function is its own definition: it always runs.
+                if let Some(assumed) = self.assumed.filter(|_| !callee.spec) {
                     // A call takes the model's value only where its callee's
                     // contract admits it.
                     let key = term(expr);
@@ -202,7 +218,7 @@ impl Env<'_> {
                         .find(|(t, _)| *t == key)
                         .map(|(_, v)| v.clone())
                         .ok_or(format!("the model gives `{}` no value", site.text))?;
-                    if !meets(callee, &names, &value)? {
+                    if !meets(callee, &names, &value, self.functions)? {
                         return Err(format!(
                             "the model's value of `{}` breaks its contract",
                             site.text
@@ -217,10 +233,13 @@ impl Env<'_> {
                         site.text
                     ));
                 }
+                // A spec function's integers are mathematical, wherever
+                // it is called from.
+                let mode = if callee.spec { Mode::Math } else { self.mode };
                 let env = Env {
                     names: &names,
                     result: None,
-                    mode: self.mode,
+                    mode,
                     functions: self.functions,
                     assumed: None,
                     depth,

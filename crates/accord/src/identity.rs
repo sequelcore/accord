@@ -129,6 +129,11 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     for callee in &callees[..direct] {
         text += &format!(" (callee {}{})", callee.name, canonical(callee, false));
     }
+    // A spec function is its own definition: whatever calls it, directly
+    // or through another, is proved through its body.
+    for callee in callees.iter().filter(|c| c.spec) {
+        text += &format!(" (spec {}{})", callee.name, canonical(callee, true));
+    }
     let hash = hash(&(text + ")"));
     let callee_names = renamer.functions.iter().map(|f| f.name.clone()).collect();
     let callee_bodies = if callees.is_empty() {
@@ -308,6 +313,63 @@ fn twice(n: i32) -> i32
         assert_ne!(before[0].2, after[0].2);
         assert_eq!(before[1].1, after[1].1);
         assert_eq!(before[1].2, after[1].2);
+    }
+
+    const SPEC: &str = "spec fn first_true(xs: List<Bool>, k: i64) -> i64
+    decreases length(xs) - k
+{
+    if k < 0 or k >= length(xs) { k } else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+}
+
+spec fn found(xs: List<Bool>, k: i64) -> Bool
+{
+    first_true(xs: xs, k: k) < length(xs)
+}
+
+fn find(xs: List<Bool>, k: i64) -> i64
+    requires 0 <= k and k <= length(xs)
+    decreases length(xs) - k
+    ensures result == first_true(xs: xs, k: k)
+    ensures found(xs: xs, k: k) implies result < length(xs)
+{
+    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+}
+";
+
+    #[test]
+    fn renaming_a_spec_function_changes_no_identity() {
+        let renamed = SPEC.replace("first_true", "first_set");
+        assert_eq!(without_names(SPEC), without_names(&renamed));
+    }
+
+    #[test]
+    fn a_spec_function_body_change_changes_its_callers_identity() {
+        // `found` calls `first_true`, so `find` reaches it twice.
+        let other = SPEC.replace("{ if xs[k] { k }", "{ if xs[k] { k + 1 }");
+        let (before, after) = (identities(SPEC), identities(&other));
+        for index in 0..3 {
+            assert_ne!(before[index].1, after[index].1, "{}", before[index].0);
+        }
+        let changed_found = SPEC.replace("< length(xs)\n}", "<= length(xs)\n}");
+        let after = identities(&changed_found);
+        assert_eq!(before[0].1, after[0].1);
+        assert_ne!(before[1].1, after[1].1);
+        assert_ne!(before[2].1, after[2].1);
+    }
+
+    #[test]
+    fn a_spec_function_differs_from_a_function_with_its_body() {
+        let source = "spec fn step(n: i64) -> i64
+{
+    n + 1
+}
+";
+        let code = "fn step(n: i64) -> i64
+{
+    n + 1
+}
+";
+        assert_ne!(identities(source)[0].1, identities(code)[0].1);
     }
 
     const STRUCTURED: &str = "enum Bound { Open, Below(limit: i64), Between(low: i64, high: i64) }

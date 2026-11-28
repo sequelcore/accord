@@ -70,7 +70,7 @@ fn reproduces(
             let Some((callee, names)) = arguments(obligation, &env, call)? else {
                 return Ok(false);
             };
-            runs && broken_requires(callee, &names)?.is_some()
+            runs && broken_requires(callee, &names, obligation.functions)?.is_some()
         }
         Claim::Decreases {
             call,
@@ -215,7 +215,11 @@ pub(crate) fn assumed(
 /// what the solver says they do (break a universal claim, or satisfy an
 /// existential one), or why they don't.
 pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay, String> {
-    let names = bind(obligation, inputs, admitted(obligation.function, inputs)?)?;
+    let names = bind(
+        obligation,
+        inputs,
+        admitted(obligation.function, inputs, obligation.functions)?,
+    )?;
     if reproduces(obligation, &names, None)? {
         return Ok(Replay::Runs);
     }

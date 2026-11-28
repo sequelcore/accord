@@ -13,45 +13,50 @@
 
 use std::collections::BTreeMap;
 
-use crate::syntax::{Body, Expr, Program};
+use crate::syntax::{Body, Expr, Function, Program};
 
 /// The most code points a text holds, which every script assumes.
 pub(crate) const MAX_TEXT_LENGTH: u64 = 9_007_199_254_740_991;
 
 /// Whether a unit's proofs can rest on the limit: its function, the first of
-/// `program`, takes a text's length, or a callee's contract does.
+/// `program`, takes a text's length, or a callee's contract does, or a spec
+/// function's body.
 pub(crate) fn takes_text_length(program: &Program) -> bool {
     fn measures(expr: &Expr) -> bool {
         matches!(expr, Expr::TextLength(..)) || expr.children().into_iter().any(measures)
+    }
+    fn body(function: &Function) -> Vec<&Expr> {
+        match &function.body {
+            Body::Expr(expr) => vec![expr],
+            Body::Decide(rows, _) => rows
+                .iter()
+                .flat_map(|row| row.condition.iter().chain([&row.result]))
+                .collect(),
+        }
     }
     let mut functions = program.functions.iter();
     let Some(function) = functions.next() else {
         return false;
     };
-    let body: Vec<&Expr> = match &function.body {
-        Body::Expr(expr) => vec![expr],
-        Body::Decide(rows, _) => rows
-            .iter()
-            .flat_map(|row| row.condition.iter().chain([&row.result]))
-            .collect(),
-    };
+    let specs = program.functions.iter().filter(|f| f.spec).flat_map(body);
     function
         .clauses
         .iter()
         .chain(functions.flat_map(|callee| &callee.clauses))
         .map(|clause| &clause.expr)
-        .chain(body)
+        .chain(body(function))
+        .chain(specs)
         .any(measures)
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Sexp {
+pub(super) enum Sexp {
     Atom(String),
     List(Vec<Sexp>),
 }
 
 impl Sexp {
-    fn show(&self) -> String {
+    pub(super) fn show(&self) -> String {
         match self {
             Sexp::Atom(atom) => atom.clone(),
             Sexp::List(items) => {
@@ -61,7 +66,7 @@ impl Sexp {
         }
     }
 
-    fn head(&self) -> Option<&str> {
+    pub(super) fn head(&self) -> Option<&str> {
         match self {
             Sexp::List(items) => match items.first() {
                 Some(Sexp::Atom(atom)) => Some(atom),
@@ -71,7 +76,7 @@ impl Sexp {
         }
     }
 
-    fn items(&self) -> &[Sexp] {
+    pub(super) fn items(&self) -> &[Sexp] {
         match self {
             Sexp::List(items) => items,
             Sexp::Atom(_) => &[],
@@ -81,7 +86,7 @@ impl Sexp {
 
 /// The script's top-level commands, each with the byte offset it starts at,
 /// or `None` if the script doesn't parse.
-fn parse(script: &str) -> Option<Vec<(usize, Sexp)>> {
+pub(super) fn parse(script: &str) -> Option<Vec<(usize, Sexp)>> {
     let bytes = script.as_bytes();
     let mut commands = Vec::new();
     let mut stack: Vec<(usize, Vec<Sexp>)> = Vec::new();
@@ -143,11 +148,11 @@ fn parse(script: &str) -> Option<Vec<(usize, Sexp)>> {
 }
 
 /// `define-fun`s by name: their parameters and body.
-type Definitions = BTreeMap<String, (Vec<String>, Sexp)>;
+pub(super) type Definitions = BTreeMap<String, (Vec<String>, Sexp)>;
 
 /// `expr` with every use of a definition replaced by its body, each name the
 /// body binds renamed so that no argument is captured.
-fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) -> Sexp {
+pub(super) fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) -> Sexp {
     match expr {
         Sexp::Atom(name) => match definitions.get(name) {
             Some((params, body)) if params.is_empty() => expand(body, definitions, fresh),
@@ -175,7 +180,7 @@ fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) -> Sexp {
 }
 
 /// `expr` with each name in `env` replaced, renaming what `expr` binds.
-fn substitute(expr: &Sexp, env: &BTreeMap<String, Sexp>, fresh: &mut usize) -> Sexp {
+pub(super) fn substitute(expr: &Sexp, env: &BTreeMap<String, Sexp>, fresh: &mut usize) -> Sexp {
     let items = match expr {
         Sexp::Atom(name) => return env.get(name).cloned().unwrap_or_else(|| expr.clone()),
         Sexp::List(items) => items,

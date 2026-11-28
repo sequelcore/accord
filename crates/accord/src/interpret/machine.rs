@@ -33,7 +33,8 @@ pub(crate) fn broken_invariant(
     member: &Function,
     state: &[Value],
 ) -> Result<Option<String>, String> {
-    broken(member, &fields(member, state), ClauseKind::Invariant)
+    // A machine's clauses call no function.
+    broken(member, &fields(member, state), ClauseKind::Invariant, &[])
 }
 
 /// Runs an example: its init, then its events, each in code, then whether the

@@ -29,8 +29,17 @@ pub(super) fn at_least_as_strong(
     solvers: &Solvers,
 ) -> Result<Option<Loosening>, String> {
     let (s, unit) = stronger;
-    let (w, _) = weaker;
-    let datatypes = obligation::datatypes(&unit.program);
+    let (w, weak_unit) = weaker;
+    // Each revision's spec functions are normalized apart, so one name may
+    // stand for two definitions.
+    if [unit, weak_unit]
+        .iter()
+        .any(|u| u.program.functions.iter().any(|f| f.spec))
+    {
+        return Err("a contract that calls a spec function isn't compared yet".to_string());
+    }
+    let (s_functions, w_functions) = (&unit.program.functions, &weak_unit.program.functions);
+    let datatypes = obligation::definitions(&unit.program);
     let mut prelude = format!("(set-option :produce-models true)\n(set-logic ALL)\n{datatypes}");
     for (name, ty) in &s.params {
         prelude += &format!("(declare-const {name} {})\n", obligation::sort(ty));
@@ -50,8 +59,8 @@ pub(super) fn at_least_as_strong(
         obligation::ending(&params)
     );
     let rejects = |inputs: &Inputs| -> Result<(), String> {
-        interpret::admitted(w, inputs)?;
-        match interpret::admitted(s, inputs) {
+        interpret::admitted(w, inputs, w_functions)?;
+        match interpret::admitted(s, inputs, s_functions) {
             Err(_) => Ok(()),
             Ok(_) => Err("the stronger contract accepts it too".to_string()),
         }
@@ -85,7 +94,7 @@ pub(super) fn at_least_as_strong(
         obligation::ending(&named)
     );
     let allows = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(w, inputs)?;
+        let names = interpret::admitted(w, inputs, w_functions)?;
         let raw = inputs
             .iter()
             .find(|(n, _)| n == "result")
@@ -93,8 +102,8 @@ pub(super) fn at_least_as_strong(
             .ok_or("no value for `result`")?;
         let value = interpret::read(raw, &s.ret).ok_or("an unreadable result")?;
         match (
-            interpret::meets(s, &names, &value)?,
-            interpret::meets(w, &names, &value)?,
+            interpret::meets(s, &names, &value, s_functions)?,
+            interpret::meets(w, &names, &value, w_functions)?,
         ) {
             (true, false) => Ok(()),
             _ => Err("the contracts agree there".to_string()),
