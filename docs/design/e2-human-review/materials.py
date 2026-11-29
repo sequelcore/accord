@@ -19,7 +19,9 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 KEY = json.loads((HERE / "answer-key.json").read_text(encoding="utf-8"))
-KNOWN_CODES = {f"ACC{i:04}" for i in range(1, 13)}
+# The codes the receipt reference's table lists, so a newly documented code is known.
+KNOWN_CODES = set(re.findall(r"^\| (ACC\d{4}) \|", (ROOT / "docs" / "receipt.md").read_text(encoding="utf-8"), re.M))
+assert KNOWN_CODES, "docs/receipt.md lists no diagnostic codes"
 if not __debug__:
     raise RuntimeError("material validation requires assertions enabled; omit -O")
 REQUIREMENTS = {
