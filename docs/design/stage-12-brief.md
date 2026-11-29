@@ -2,8 +2,8 @@
 
 Design brief for the maintainers, feeding the decisions
 [#96](https://github.com/sequelcore/accord/issues/96) lists as costly to
-reverse. No implementation is authorized by it; the maintainers decide each
-recommendation. Research cutoff: 2026-11-29. Accord baseline: `e2e9c28`.
+reverse. The maintainers accepted every recommendation on 2026-11-29; the
+[roadmap](../../ROADMAP.md#decisions) records them. Research cutoff: 2026-11-29. Accord baseline: `e2e9c28`.
 
 Quotes are from sources opened and read, including local checkouts at the
 commits named. An AI model's answer is a lead, never a source: each claim
