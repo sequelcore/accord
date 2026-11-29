@@ -1,0 +1,8 @@
+z3 limit 15,000,000: settled now but over the limit: 0; unsettled runs ending at the 60 s backstop: 1; solver time with a 10 s limit 673 s, with the resource limit 593 s
+cvc5 limit 1,000,000: settled now but over the limit: 0; unsettled runs ending at the 60 s backstop: 2; solver time with a 10 s limit 918 s, with the resource limit 840 s
+z3 limit 15,000,000: settled now but over the limit: 0; unsettled runs ending at the 30 s backstop: 1; solver time with a 10 s limit 673 s, with the resource limit 563 s
+cvc5 limit 1,000,000: settled now but over the limit: 0; unsettled runs ending at the 30 s backstop: 6; solver time with a 10 s limit 918 s, with the resource limit 695 s
+z3 limit 10,000,000: settled now but over the limit: 0; unsettled runs ending at the 30 s backstop: 1; solver time with a 10 s limit 673 s, with the resource limit 437 s
+cvc5 limit 1,000,000: settled now but over the limit: 0; unsettled runs ending at the 30 s backstop: 6; solver time with a 10 s limit 918 s, with the resource limit 695 s
+z3 limit 20,000,000: settled now but over the limit: 0; unsettled runs ending at the 60 s backstop: 1; solver time with a 10 s limit 673 s, with the resource limit 720 s
+cvc5 limit 3,000,000: settled now but over the limit: 0; unsettled runs ending at the 60 s backstop: 11; solver time with a 10 s limit 918 s, with the resource limit 1,602 s

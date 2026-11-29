@@ -36,6 +36,9 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
                 .map(|r| r.trim().trim_matches('"'));
             let reason = match reason {
                 Some("timeout") => "the solver ran out of time".to_string(),
+                Some("canceled" | "resourceout") => {
+                    "the solver reached its resource limit".to_string()
+                }
                 Some(reason) if !reason.is_empty() => {
                     format!("the solver answered unknown ({reason})")
                 }
@@ -210,6 +213,17 @@ mod tests {
             Answer::Unknown(_)
         ));
         assert!(matches!(parse_answer("", &[]), Answer::Unknown(_)));
+    }
+
+    #[test]
+    fn an_unknown_answer_says_when_the_solver_reached_its_resource_limit() {
+        // Z3 reports a reached `rlimit` as canceled; cvc5 a reached
+        // `--rlimit-per` as resourceout.
+        let z3 = "unknown\n(error \"model is not available\")\n(:reason-unknown \"canceled\")\n";
+        let cvc5 = "unknown\n(:reason-unknown resourceout)\n";
+        let limit = Answer::Unknown("the solver reached its resource limit".to_string());
+        assert_eq!(parse_answer(z3, &names(&["a"])), limit);
+        assert_eq!(parse_answer(cvc5, &[]), limit);
     }
 
     #[test]
