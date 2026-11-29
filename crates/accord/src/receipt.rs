@@ -12,6 +12,15 @@ pub use text::text;
 
 use crate::Standing;
 
+/// A count of explored states, as prose: "1 state", "4 states".
+pub(crate) fn states(count: usize) -> String {
+    if count == 1 {
+        "1 state".to_string()
+    } else {
+        format!("{count} states")
+    }
+}
+
 /// The receipt schema's version.
 pub const VERSION: u32 = 8;
 

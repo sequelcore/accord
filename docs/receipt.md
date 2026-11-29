@@ -130,7 +130,10 @@ that meets the invariants.
 - Where the solvers refute such an obligation from a state and no trace
   reaches it, the outcome is `not_inductive`, with the `counterexample`: that
   state and the step's parameters. It makes standing incomplete, not failed,
-  and its diagnostic is ACC0015. A helper invariant can settle it.
+  and its diagnostic is ACC0015. A helper invariant can settle it when the
+  explorer enumerated every parameter of the step. When it couldn't enumerate
+  one, no run tried the step: the text view names that parameter, and a
+  `requires` that bounds it lets the explorer try it.
 - An event is allowed in a reachable state when the explorer reaches one where
   its `requires` hold. The outcome is then proved, with the `exploration`'s
   `trace` ending in the event. It is refuted when both solvers prove that no
