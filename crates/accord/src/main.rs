@@ -216,10 +216,14 @@ fn check_error(path: &str, as_json: bool, diagnostic: Diagnostic) -> ExitCode {
     if as_json {
         println!("{}", receipt::rejection(&diagnostic, path));
     } else {
-        let place = diagnostic.file.as_ref().map_or_else(
-            || path.to_string(),
-            |file| Path::new(path).join(file).display().to_string(),
-        );
+        // A folder's diagnostic names its file within the folder; a file's
+        // own path already names it.
+        let place = match &diagnostic.file {
+            Some(file) if Path::new(path).is_dir() => {
+                Path::new(path).join(file).display().to_string()
+            }
+            _ => path.to_string(),
+        };
         if diagnostic.line == 0 {
             eprintln!(
                 "{place}: {} [{}]",

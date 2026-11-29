@@ -339,3 +339,31 @@ fn build_without_an_output_folder_is_a_usage_error() {
     let output = accord(&["build", &typescript_case("imports")]);
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn build_names_a_rejected_file_as_given_and_a_folder_s_file_within_it() {
+    let out = std::env::temp_dir().join(format!("accord-rejected-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let file = case("call-unknown");
+    let alone = accord(&["build", &file, "--out", &out.to_string_lossy()]);
+    assert_eq!(alone.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&alone.stderr);
+    assert!(
+        stderr.starts_with(&format!("{file}:4: unknown function `successor`")),
+        "{stderr}"
+    );
+
+    let folder = format!(
+        "{}/../../conformance/programs/duplicate-name",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let whole = accord(&["build", &folder, "--out", &out.to_string_lossy()]);
+    assert_eq!(whole.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&whole.stderr);
+    let place = std::path::Path::new(&folder).join("b.accord");
+    assert!(
+        stderr.starts_with(&format!("{}:2: ", place.display())),
+        "{stderr}"
+    );
+    assert!(!out.exists());
+}
