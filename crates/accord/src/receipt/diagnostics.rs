@@ -22,13 +22,16 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
             .filter(|v| v.function == d.name)
             .enumerate()
         {
-            let code = match v.outcome {
+            let code = match &v.outcome {
                 Outcome::Proved { .. } => None,
                 Outcome::Refuted { .. } => Some(C::ObligationRefuted),
                 Outcome::Undecided { .. } => Some(C::ObligationUndecided),
                 Outcome::Unsupported { .. } => Some(C::ObligationUnsupported),
                 Outcome::WeakCallee { .. } => Some(C::WeakCalleeContract),
-                Outcome::NotInductive { .. } => Some(C::NotInductive),
+                Outcome::NotInductive { unenumerated, .. } if unenumerated.is_empty() => {
+                    Some(C::NotInductive)
+                }
+                Outcome::NotInductive { .. } => Some(C::UnenumeratedParameter),
             };
             if let Some(code) = code {
                 add(

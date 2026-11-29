@@ -96,7 +96,7 @@ fn the_receipt_names_the_outcome_and_the_exploration() {
     let report = report(source);
     let json: serde_json::Value =
         serde_json::from_str(&receipt::json(&report, "pair")).expect("JSON");
-    assert_eq!(json["receipt"], 8);
+    assert_eq!(json["receipt"], 9);
     let definition = &json["definitions"][0];
     assert_eq!(definition["kind"], "machine");
     let stuck = definition["obligations"]
@@ -330,9 +330,9 @@ fn a_machine_s_hash_covers_roles_and_helpers() {
     );
 }
 
-#[test]
-fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
-    let gauge = "machine Gauge {
+/// An observer whose parameter the explorer can't enumerate, so no run tries
+/// it.
+const GAUGE: &str = "machine Gauge {
     state { on: Bool }
     init start() { next { on: true } }
     fn scaled(failures: i64) -> Bool
@@ -343,7 +343,20 @@ fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
     invariant always: on or not on
 }
 ";
-    let text = receipt::text(&report(gauge));
+
+/// A machine whose every parameter is enumerated, with an invariant that
+/// needs a helper to be inductive.
+const PAIR: &str = "machine Pair {
+    state { x: i32, y: i32 }
+    init start() { next { x: 0, y: 0 } }
+    event step() requires x < 3 { next { x: x + 1, y: y + 1 } }
+    invariant y_bounded: y <= 3
+}
+";
+
+#[test]
+fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
+    let text = receipt::text(&report(GAUGE));
     assert!(
         text.contains("the explorer couldn't enumerate `failures`"),
         "{text}"
@@ -356,15 +369,35 @@ fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
     assert!(text.contains("explored 1 state, all of them"), "{text}");
 
     // Every parameter enumerated: the solvers' state is what no run reaches.
-    let pair = "machine Pair {
-    state { x: i32, y: i32 }
-    init start() { next { x: 0, y: 0 } }
-    event step() requires x < 3 { next { x: x + 1, y: y + 1 } }
-    invariant y_bounded: y <= 3
-}
-";
-    let text = receipt::text(&report(pair));
+    let text = receipt::text(&report(PAIR));
     assert!(text.contains("a helper invariant may settle it"), "{text}");
     assert!(!text.contains("couldn't enumerate"), "{text}");
     assert!(text.contains("explored 4 states"), "{text}");
+}
+
+/// The JSON receipt's not_inductive obligation and the diagnostic it gives.
+fn not_inductive_json(source: &str, name: &str) -> (serde_json::Value, serde_json::Value) {
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report(source), name)).expect("JSON");
+    let obligation = json["definitions"][0]["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|o| o["outcome"] == "not_inductive")
+        .expect("one obligation is not inductive")
+        .clone();
+    (obligation, json["diagnostics"][0].clone())
+}
+
+#[test]
+fn the_json_receipt_names_an_unenumerated_parameter_and_routes_to_bounding_it() {
+    let (obligation, diagnostic) = not_inductive_json(GAUGE, "gauge");
+    assert_eq!(obligation["unenumerated"], serde_json::json!(["failures"]));
+    assert_eq!(diagnostic["code"], "ACC0016", "{diagnostic}");
+    assert_eq!(diagnostic["action"], "bound_parameter");
+
+    let (obligation, diagnostic) = not_inductive_json(PAIR, "pair");
+    assert_eq!(obligation["unenumerated"], serde_json::json!([]));
+    assert_eq!(diagnostic["code"], "ACC0015", "{diagnostic}");
+    assert_eq!(diagnostic["action"], "add_helper_invariant");
 }

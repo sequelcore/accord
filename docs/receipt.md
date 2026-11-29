@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 8, unstable until the first release.** `accord check <file or
+**Status: version 9, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,16 +48,17 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 8
+## JSON version 9
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 7, which had no stack_depth obligations; there is no
+version 8, which had no `unenumerated` parameters on a not_inductive outcome
+and no ACC0016; there is no
 legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 8 |
+| `receipt` | Schema version, now 9 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -129,11 +130,12 @@ that meets the invariants.
   init that breaks an invariant is a trace of one step.
 - Where the solvers refute such an obligation from a state and no trace
   reaches it, the outcome is `not_inductive`, with the `counterexample`: that
-  state and the step's parameters. It makes standing incomplete, not failed,
-  and its diagnostic is ACC0015. A helper invariant can settle it when the
-  explorer enumerated every parameter of the step. When it couldn't enumerate
-  one, no run tried the step: the text view names that parameter, and a
-  `requires` that bounds it lets the explorer try it.
+  state and the step's parameters, and `unenumerated`: the step's parameters
+  whose values the explorer couldn't enumerate, in declaration order. It makes
+  standing incomplete, not failed. With every parameter enumerated,
+  `unenumerated` is empty and the diagnostic is ACC0015: a helper invariant can
+  settle it. Otherwise no run tried the step, and the diagnostic is ACC0016: a
+  `requires` that bounds each named parameter lets the explorer try it.
 - An event is allowed in a reachable state when the explorer reaches one where
   its `requires` hold. The outcome is then proved, with the `exploration`'s
   `trace` ending in the event. It is refuted when both solvers prove that no
@@ -244,6 +246,7 @@ there is no source location. Lines are 1-based; columns are not invented.
 | ACC0013 | Obligation not proved because a callee's contract allows results its body never gives | strengthen_callee_contract |
 | ACC0014 | A function calls one that isn't verified | verify_callee |
 | ACC0015 | A machine's obligation fails from a state no run from an init was found to reach | add_helper_invariant |
+| ACC0016 | A machine's obligation isn't proved, and no run tried its step, because the step has a parameter the explorer can't enumerate | bound_parameter |
 
 Numbers identify conditions, never source lines, hashes, or particular solvers.
 They are never reassigned. Prose may change. ACC0004 supports the public Outcome

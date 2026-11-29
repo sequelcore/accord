@@ -126,9 +126,13 @@ fn verdict_json(verdict: &Verdict, definition: &Definition) -> Value {
         Outcome::Refuted {
             evidence: Refutation::Trace(steps),
         } => json!({ "outcome": "refuted", "trace": trace_json(steps, definition) }),
-        Outcome::NotInductive { inputs, .. } => json!({
+        Outcome::NotInductive {
+            inputs,
+            unenumerated,
+        } => json!({
             "outcome": "not_inductive",
             "counterexample": inputs_json(inputs, params),
+            "unenumerated": unenumerated,
         }),
         Outcome::Undecided { reason } => json!({ "outcome": "undecided", "reason": reason }),
         Outcome::Unsupported { reason } => json!({ "outcome": "unsupported", "reason": reason }),
