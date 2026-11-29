@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 
@@ -70,7 +71,11 @@ impl Ledger {
             return;
         };
         let path = self.path(script);
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+        // Unique to this write: obligations are decided on several threads,
+        // and two may store the same script at once.
+        static WRITES: AtomicU64 = AtomicU64::new(0);
+        let write = WRITES.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_extension(format!("{}.{write}.tmp", std::process::id()));
         let written = std::fs::create_dir_all(&self.dir)
             .and_then(|()| std::fs::write(&temporary, value.to_string()))
             .and_then(|()| std::fs::rename(&temporary, &path));

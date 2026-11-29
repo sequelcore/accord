@@ -16,7 +16,9 @@
 
 mod mutants;
 
-use mutants::{describe, mutate};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use mutants::{Change, describe, mutate};
 
 use crate::identity::Unit;
 use crate::interpret::{self, Replay};
@@ -84,111 +86,182 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         not_tried: 0,
         survivors: Vec::new(),
     };
-    let params: Vec<String> = original.params.iter().map(|(n, _)| n.clone()).collect();
-    let mut named = params.clone();
-    named.extend(["r0".to_string(), "r1".to_string()]);
+    let mut mutants = Vec::new();
     for n in 0.. {
         let mut mutant = original.clone();
         let Some(change) = mutate(&mut mutant, &unit.program, n) else {
             break;
         };
-        if strength.tried == CAP {
+        if mutants.len() == CAP {
             strength.not_tried += 1;
             continue;
         }
-        strength.tried += 1;
-        let (survives, differs, calls) =
-            obligation::mutant_scripts(original, &mutant, &unit.program, &datatypes);
-        let functions = &unit.program.functions;
-        // A counterexample here must be an input on which the mutant breaks
-        // the contract: as it runs, or, as the solvers judge it, with each
-        // call taking a value its callee's contract admits. A call the
-        // mutant makes to itself is judged through the contract under test.
-        let breaks = |inputs: &Inputs| -> Result<Replay, String> {
-            let names = interpret::admitted(original, inputs, functions)?;
-            if let Ok(result) = interpret::result(&mutant, &names, functions, None)
-                && !interpret::meets(original, &names, &result, functions)?
-            {
-                return Ok(Replay::Runs);
-            }
-            let assumed = interpret::assumed(&calls, functions, inputs)?;
-            let result = interpret::result(&mutant, &names, functions, Some(&assumed))?;
-            match interpret::meets(original, &names, &result, functions)? {
-                false => Ok(Replay::Assumed),
-                true => Err("the mutant meets the contract there".to_string()),
-            }
-        };
-        let mut with_calls = params.clone();
-        with_calls.extend(calls.iter().map(|(constant, _)| constant.clone()));
-        let (judged, _) = solvers.decide_calls(
-            &survives,
-            &unit.callee_bodies,
-            &with_calls,
-            Polarity::Universal,
-            breaks,
-        );
-        let contract_allows = match judged {
-            Outcome::Refuted { .. } | Outcome::WeakCallee { .. } => {
-                strength.caught += 1;
-                continue;
-            }
-            Outcome::Proved { .. } => true,
-            _ => false,
-        };
-        if rejected(&mutant, unit, &datatypes, solvers) {
-            strength.rejected += 1;
-            continue;
-        }
-        if !contract_allows {
-            strength.undecided += 1;
-            continue;
-        }
-        // The witness must be an input on which the two really differ.
-        let apart = |inputs: &Inputs| -> Result<(), String> {
-            let names = interpret::admitted(original, inputs, functions)?;
-            let (ours, theirs) = (
-                interpret::result(original, &names, functions, None)?,
-                interpret::result(&mutant, &names, functions, None)?,
-            );
-            if ours == theirs {
-                Err("the two agree there".to_string())
-            } else {
-                Ok(())
-            }
-        };
-        let (separated, _) = solvers.decide(&differs, &named, Polarity::Existential, apart);
-        match separated {
-            Outcome::Refuted {
-                evidence: Refutation::NoSuchInput,
-            } => strength.equivalent += 1,
-            Outcome::Proved {
-                witness: Some(witness),
-            } => {
-                let inputs: Inputs = witness
-                    .iter()
-                    .filter(|(n, _)| params.contains(n))
-                    .cloned()
-                    .collect();
-                let results = interpret::admitted(original, &inputs, functions).and_then(|names| {
-                    Ok((
-                        interpret::result(original, &names, functions, None)?,
-                        interpret::result(&mutant, &names, functions, None)?,
-                    ))
-                });
-                match results {
-                    Ok((ours, theirs)) => strength.survivors.push(Survivor {
-                        change: describe(&change, unit),
-                        inputs: unit.source_inputs(&inputs),
-                        original: unit.source_value(&ours.source()),
-                        mutant: unit.source_value(&theirs.source()),
-                    }),
-                    Err(_) => strength.undecided += 1,
-                }
-            }
-            _ => strength.undecided += 1,
+        mutants.push((change, mutant));
+    }
+    strength.tried = mutants.len();
+    let judged = in_parallel(&mutants, |(change, mutant)| {
+        judge_one(original, mutant, change, unit, solvers, &datatypes)
+    });
+    for verdict in judged {
+        match verdict {
+            Judged::Caught => strength.caught += 1,
+            Judged::Rejected => strength.rejected += 1,
+            Judged::Undecided => strength.undecided += 1,
+            Judged::Equivalent => strength.equivalent += 1,
+            Judged::Survived(survivor) => strength.survivors.push(survivor),
         }
     }
     Some(strength)
+}
+
+/// What became of one mutant.
+enum Judged {
+    Caught,
+    Rejected,
+    Undecided,
+    Equivalent,
+    Survived(Survivor),
+}
+
+/// Judges one mutant of `original`.
+fn judge_one(
+    original: &Function,
+    mutant: &Function,
+    change: &Change,
+    unit: &Unit,
+    solvers: &Solvers,
+    datatypes: &str,
+) -> Judged {
+    let params: Vec<String> = original.params.iter().map(|(n, _)| n.clone()).collect();
+    let mut named = params.clone();
+    named.extend(["r0".to_string(), "r1".to_string()]);
+    let (survives, differs, calls) =
+        obligation::mutant_scripts(original, mutant, &unit.program, datatypes);
+    let functions = &unit.program.functions;
+    // A counterexample here must be an input on which the mutant breaks
+    // the contract: as it runs, or, as the solvers judge it, with each
+    // call taking a value its callee's contract admits. A call the
+    // mutant makes to itself is judged through the contract under test.
+    let breaks = |inputs: &Inputs| -> Result<Replay, String> {
+        let names = interpret::admitted(original, inputs, functions)?;
+        if let Ok(result) = interpret::result(mutant, &names, functions, None)
+            && !interpret::meets(original, &names, &result, functions)?
+        {
+            return Ok(Replay::Runs);
+        }
+        let assumed = interpret::assumed(&calls, functions, inputs)?;
+        let result = interpret::result(mutant, &names, functions, Some(&assumed))?;
+        match interpret::meets(original, &names, &result, functions)? {
+            false => Ok(Replay::Assumed),
+            true => Err("the mutant meets the contract there".to_string()),
+        }
+    };
+    let mut with_calls = params.clone();
+    with_calls.extend(calls.iter().map(|(constant, _)| constant.clone()));
+    let (judged, _) = solvers.decide_calls(
+        &survives,
+        &unit.callee_bodies,
+        &with_calls,
+        Polarity::Universal,
+        breaks,
+    );
+    let contract_allows = match judged {
+        Outcome::Refuted { .. } | Outcome::WeakCallee { .. } => return Judged::Caught,
+        Outcome::Proved { .. } => true,
+        _ => false,
+    };
+    if rejected(mutant, unit, datatypes, solvers) {
+        return Judged::Rejected;
+    }
+    if !contract_allows {
+        return Judged::Undecided;
+    }
+    // The witness must be an input on which the two really differ.
+    let apart = |inputs: &Inputs| -> Result<(), String> {
+        let names = interpret::admitted(original, inputs, functions)?;
+        let (ours, theirs) = (
+            interpret::result(original, &names, functions, None)?,
+            interpret::result(mutant, &names, functions, None)?,
+        );
+        if ours == theirs {
+            Err("the two agree there".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let (separated, _) = solvers.decide(&differs, &named, Polarity::Existential, apart);
+    match separated {
+        Outcome::Refuted {
+            evidence: Refutation::NoSuchInput,
+        } => Judged::Equivalent,
+        Outcome::Proved {
+            witness: Some(witness),
+        } => {
+            let inputs: Inputs = witness
+                .iter()
+                .filter(|(n, _)| params.contains(n))
+                .cloned()
+                .collect();
+            let results = interpret::admitted(original, &inputs, functions).and_then(|names| {
+                Ok((
+                    interpret::result(original, &names, functions, None)?,
+                    interpret::result(mutant, &names, functions, None)?,
+                ))
+            });
+            match results {
+                Ok((ours, theirs)) => Judged::Survived(Survivor {
+                    change: describe(change, unit),
+                    inputs: unit.source_inputs(&inputs),
+                    original: unit.source_value(&ours.source()),
+                    mutant: unit.source_value(&theirs.source()),
+                }),
+                Err(_) => Judged::Undecided,
+            }
+        }
+        _ => Judged::Undecided,
+    }
+}
+
+/// `judge` of each item, in the items' order. Each judgment runs both
+/// solvers at once, so up to half the machine's threads judge at a time.
+fn in_parallel<T: Sync, R: Send>(items: &[T], judge: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| (n.get() / 2).max(1))
+        .min(items.len());
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let started: Vec<_> = (0..workers)
+            .filter_map(|_| {
+                std::thread::Builder::new()
+                    .stack_size(crate::STACK)
+                    .spawn_scoped(scope, || {
+                        let mut done = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(item) = items.get(index) else {
+                                return done;
+                            };
+                            done.push((index, judge(item)));
+                        }
+                    })
+                    .ok()
+            })
+            .collect();
+        for thread in started {
+            let done = thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            for (index, result) in done {
+                out[index] = Some(result);
+            }
+        }
+    });
+    // Whatever no thread took, as when none could start, is judged here.
+    out.into_iter()
+        .zip(items)
+        .map(|(result, item)| result.unwrap_or_else(|| judge(item)))
+        .collect()
 }
 
 /// Whether the compiler would refuse `mutant` as a body of the unit's
