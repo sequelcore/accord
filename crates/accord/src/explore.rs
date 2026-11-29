@@ -237,9 +237,9 @@ fn integers(name: &str, width: Width, requires: &[&Expr]) -> Option<Vec<Value>> 
     Some(values.into_iter().map(Value::Int).collect())
 }
 
-/// Every combination of arguments the member is explored with, when the
-/// values of each of its own parameters are known.
-fn instances(member: &Member) -> Option<Vec<Vec<Value>>> {
+/// The member's own parameters, each with the values it is explored with
+/// when they are known.
+fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<Value>>)> + 'a {
     let function = member.function();
     let skip = function.machine.map_or(0, |m| m.state);
     let requires: Vec<&Expr> = function
@@ -248,25 +248,44 @@ fn instances(member: &Member) -> Option<Vec<Vec<Value>>> {
         .filter(|c| c.kind == ClauseKind::Requires)
         .map(|c| &c.expr)
         .collect();
-    let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
-    for (name, ty) in &function.params[skip..] {
+    function.params[skip..].iter().map(move |(name, ty)| {
         let domain = match ty {
-            Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
-            Type::Enum(owner) => {
-                let e = member
-                    .unit
-                    .program
-                    .enums
-                    .iter()
-                    .find(|e| e.name == *owner)?;
-                e.variants
-                    .iter()
-                    .map(|v| Value::Variant(owner.clone(), v.clone(), Vec::new()))
-                    .collect()
-            }
-            Type::Int(width) => integers(name, *width, &requires)?,
-            Type::Text | Type::List(_) | Type::Record(_) => return None,
+            Type::Bool => Some(vec![Value::Bool(false), Value::Bool(true)]),
+            Type::Enum(owner) => member
+                .unit
+                .program
+                .enums
+                .iter()
+                .find(|e| e.name == *owner)
+                .map(|e| {
+                    e.variants
+                        .iter()
+                        .map(|v| Value::Variant(owner.clone(), v.clone(), Vec::new()))
+                        .collect()
+                }),
+            Type::Int(width) => integers(name, *width, &requires),
+            Type::Text | Type::List(_) | Type::Record(_) => None,
         };
+        (name.as_str(), domain)
+    })
+}
+
+/// The positions, among the member's own parameters, of those whose values
+/// the explorer can't enumerate, so it never runs the member.
+pub(crate) fn unenumerated(member: &Member) -> Vec<usize> {
+    domains(member)
+        .enumerate()
+        .filter(|(_, (_, domain))| domain.is_none())
+        .map(|(position, _)| position)
+        .collect()
+}
+
+/// Every combination of arguments the member is explored with, when the
+/// values of each of its own parameters are known.
+fn instances(member: &Member) -> Option<Vec<Vec<Value>>> {
+    let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
+    for (_, domain) in domains(member) {
+        let domain = domain?;
         if combinations.len().checked_mul(domain.len())? > MAX_STEPS {
             return None;
         }

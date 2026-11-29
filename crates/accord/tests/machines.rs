@@ -329,3 +329,42 @@ fn a_machine_s_hash_covers_roles_and_helpers() {
         hash(&base.replace("invariant i", "invariant j"))
     );
 }
+
+#[test]
+fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
+    let gauge = "machine Gauge {
+    state { on: Bool }
+    init start() { next { on: true } }
+    fn scaled(failures: i64) -> Bool
+        requires failures >= 0
+    {
+        failures * 100 > 5
+    }
+    invariant always: on or not on
+}
+";
+    let text = receipt::text(&report(gauge));
+    assert!(
+        text.contains("the explorer couldn't enumerate `failures`"),
+        "{text}"
+    );
+    assert!(
+        text.contains("bound `failures` with a `requires`"),
+        "{text}"
+    );
+    assert!(!text.contains("a helper invariant may settle it"), "{text}");
+    assert!(text.contains("explored 1 state, all of them"), "{text}");
+
+    // Every parameter enumerated: the solvers' state is what no run reaches.
+    let pair = "machine Pair {
+    state { x: i32, y: i32 }
+    init start() { next { x: 0, y: 0 } }
+    event step() requires x < 3 { next { x: x + 1, y: y + 1 } }
+    invariant y_bounded: y <= 3
+}
+";
+    let text = receipt::text(&report(pair));
+    assert!(text.contains("a helper invariant may settle it"), "{text}");
+    assert!(!text.contains("couldn't enumerate"), "{text}");
+    assert!(text.contains("explored 4 states"), "{text}");
+}

@@ -79,13 +79,23 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "It calls a function that isn't verified; its own proofs assume that function's contract.",
         ));
     }
-    if verdicts
-        .iter()
-        .any(|v| matches!(v.outcome, Outcome::NotInductive { .. }))
-    {
+    let not_inductive = verdicts.iter().filter_map(|v| match &v.outcome {
+        Outcome::NotInductive { unenumerated, .. } => Some(unenumerated.is_empty()),
+        _ => None,
+    });
+    let (mut any, mut every_enumerated) = (false, true);
+    for enumerated in not_inductive {
+        any = true;
+        every_enumerated &= enumerated;
+    }
+    if any {
         out.push((
             "not_inductive_obligation",
-            "At least one obligation was not proved because a state that meets every invariant and helper invariant leaves them, though no run from an init was found to reach it; a helper invariant may settle it.",
+            if every_enumerated {
+                "At least one obligation was not proved because a state that meets every invariant and helper invariant leaves them, though no run from an init was found to reach it; a helper invariant may settle it."
+            } else {
+                "At least one obligation was not proved because a state that meets every invariant and helper invariant leaves them, though no run from an init was found to reach it; where a step has a parameter the explorer couldn't enumerate, no run tried that step, and a `requires` that bounds the parameter lets it."
+            },
         ));
     }
     if verdicts.iter().any(|v| v.exploration.is_some()) {

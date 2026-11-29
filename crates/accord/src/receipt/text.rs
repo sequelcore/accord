@@ -35,8 +35,8 @@ fn trace_text(steps: &[TraceStep]) -> String {
 fn exploration_text(verdict: &Verdict) -> Option<String> {
     let exploration = verdict.exploration.as_ref()?;
     let mut line = format!(
-        "             explored {} states, {} (trusted, not proved)",
-        exploration.states,
+        "             explored {}, {} (trusted, not proved)",
+        super::states(exploration.states),
         if exploration.complete {
             "all of them"
         } else {
@@ -87,10 +87,27 @@ fn outcome_text(verdict: &Verdict) -> String {
         Outcome::Refuted {
             evidence: Refutation::Trace(steps),
         } => format!("refuted      {place}\n{}", trace_text(steps)),
-        Outcome::NotInductive { inputs } => format!(
+        Outcome::NotInductive {
+            inputs,
+            unenumerated,
+        } if unenumerated.is_empty() => format!(
             "not inductive {place}\n             not proved from the invariants alone: from {}, which no run from an init was found to reach; a helper invariant may settle it",
             values(inputs)
         ),
+        Outcome::NotInductive {
+            inputs,
+            unenumerated,
+        } => {
+            let names = unenumerated
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            format!(
+                "not inductive {place}\n             not proved from the invariants alone: from {}; the explorer couldn't enumerate {names}, so no run tried this step: bound {names} with a `requires`",
+                values(inputs)
+            )
+        }
         Outcome::Undecided { reason } => format!("undecided    {place}\n             {reason}"),
         Outcome::Unsupported { reason } => {
             format!("unsupported  {place}\n             {reason}")

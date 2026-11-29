@@ -86,6 +86,15 @@ fn arguments(unit: &identity::Unit, step: &Step) -> Inputs {
         .collect()
 }
 
+/// The source names of the member's own parameters at `positions`.
+fn own_names(unit: &identity::Unit, positions: &[usize]) -> Vec<String> {
+    let state = unit.source.machine.map_or(0, |m| m.state);
+    positions
+        .iter()
+        .map(|&position| unit.source.params[state + position].0.clone())
+        .collect()
+}
+
 /// Without the placeholders an init has for the state it doesn't read.
 fn own_only(unit: &identity::Unit, inputs: Inputs) -> Inputs {
     let state = unit.source.machine.map_or(0, |m| m.state);
@@ -98,8 +107,8 @@ fn own_only(unit: &identity::Unit, inputs: Inputs) -> Inputs {
 
 fn unreached(explored: &Explored) -> String {
     format!(
-        "no run from an init was found to a state that allows it: {} states explored, {}",
-        explored.states,
+        "no run from an init was found to a state that allows it: {} explored, {}",
+        crate::receipt::states(explored.states),
         if explored.complete {
             "every one of them"
         } else {
@@ -218,7 +227,10 @@ impl Context<'_> {
                 Outcome::Refuted {
                     evidence: Refutation::Counterexample(inputs),
                 },
-            ) if from_state => Outcome::NotInductive { inputs },
+            ) if from_state => Outcome::NotInductive {
+                inputs,
+                unenumerated: own_names(unit, &explore::unenumerated(&self.members[m])),
+            },
             (_, other) => other,
         };
         let consulted =

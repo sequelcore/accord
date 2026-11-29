@@ -105,11 +105,15 @@ pub enum Outcome {
     /// Not proved from the invariants alone, though the machine may be right:
     /// the solvers' counterexample starts in a state that meets every
     /// invariant and helper invariant, and no run from an init was found to
-    /// reach it. A helper invariant can settle it.
+    /// reach it. A helper invariant can settle it, unless the step has a
+    /// parameter the explorer couldn't enumerate, so no run tried the step.
     NotInductive {
         /// The state the counterexample starts in, and the parameters of the
         /// step it takes.
         inputs: Inputs,
+        /// The step's parameters whose values the explorer couldn't
+        /// enumerate; a `requires` that bounds each lets it try them.
+        unenumerated: Vec<String>,
     },
 }
 
