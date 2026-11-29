@@ -36,11 +36,14 @@ pub enum DiagnosticCode {
     /// A machine's obligation fails from a state that meets every invariant
     /// and helper invariant, and no run from an init was found to reach it.
     NotInductive,
+    /// A machine's obligation isn't proved, and no run tried its step,
+    /// because the step has a parameter the explorer can't enumerate.
+    UnenumeratedParameter,
 }
 
 impl DiagnosticCode {
     /// The entire allocated catalog, including conditions with no current source producer.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::SourceRejected,
         Self::ObligationRefuted,
         Self::ObligationUndecided,
@@ -56,6 +59,7 @@ impl DiagnosticCode {
         Self::WeakCalleeContract,
         Self::UnverifiedCallee,
         Self::NotInductive,
+        Self::UnenumeratedParameter,
     ];
 
     /// The permanent machine identifier, independent of severity and wording.
@@ -76,6 +80,7 @@ impl DiagnosticCode {
             Self::WeakCalleeContract => "ACC0013",
             Self::UnverifiedCallee => "ACC0014",
             Self::NotInductive => "ACC0015",
+            Self::UnenumeratedParameter => "ACC0016",
         }
     }
 
@@ -94,6 +99,7 @@ impl DiagnosticCode {
             Self::WeakCalleeContract => "strengthen_callee_contract",
             Self::UnverifiedCallee => "verify_callee",
             Self::NotInductive => "add_helper_invariant",
+            Self::UnenumeratedParameter => "bound_parameter",
         }
     }
 }
