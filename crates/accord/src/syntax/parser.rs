@@ -77,6 +77,18 @@ impl Parser<'_> {
         (text.to_string(), line)
     }
 
+    /// A clause's text, from token `start` to the end of the expression just
+    /// parsed when it ends on the clause's first line, so whatever follows on
+    /// that line is left out; otherwise that first line, as `rest_of_line`
+    /// gives it.
+    pub(super) fn clause_text(&self, start: usize, first_line: String) -> String {
+        if self.tokens[self.pos - 1].1 == self.tokens[start].1 {
+            self.text_since(start)
+        } else {
+            first_line
+        }
+    }
+
     /// The source text of tokens `start..self.pos`, as written when they are
     /// on one line.
     fn text_since(&self, start: usize) -> String {
