@@ -153,7 +153,8 @@ impl Parser<'_> {
 
     /// `invariant name: condition` or `helper invariant name: condition`.
     fn invariant(&mut self) -> Result<(String, Clause), Diagnostic> {
-        let (text, line) = self.rest_of_line();
+        let (first_line, line) = self.rest_of_line();
+        let start = self.pos;
         let helper = self.at_word("helper");
         if helper {
             self.pos += 1;
@@ -161,11 +162,12 @@ impl Parser<'_> {
         self.expect_word("invariant")?;
         let name = self.name()?;
         self.expect_sym(":")?;
+        let expr = self.expr()?;
         let clause = Clause {
             kind: ClauseKind::Invariant,
             helper,
-            expr: self.expr()?,
-            text,
+            expr,
+            text: self.clause_text(start, first_line),
             line,
         };
         Ok((name, clause))

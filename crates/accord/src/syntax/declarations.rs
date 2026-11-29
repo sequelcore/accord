@@ -147,7 +147,8 @@ impl Parser<'_> {
             } else {
                 ClauseKind::Open
             };
-            let (text, line) = self.rest_of_line();
+            let (first_line, line) = self.rest_of_line();
+            let start = self.pos;
             self.pos += 1;
             if kind == ClauseKind::Open {
                 self.expect_word("when")?;
@@ -157,7 +158,7 @@ impl Parser<'_> {
                 kind,
                 helper: false,
                 expr,
-                text,
+                text: self.clause_text(start, first_line),
                 line,
             });
         }

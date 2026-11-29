@@ -199,6 +199,66 @@ fn write(dir: &std::path::Path, name: &str, text: &str) -> String {
 }
 
 #[test]
+fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
+    let dir = std::env::temp_dir().join(format!("accord-one-line-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a temporary folder");
+    let file = write(
+        &dir,
+        "twice.accord",
+        "pub fn twice(total: i32) -> i32\n    requires total <= 100 and total >= 0 ensures result >= total { total + total }\n",
+    );
+    let checked = accord(&["check", &file]);
+    let out = dir.join("out");
+    let built = accord(&["build", &file, "--out", &out.to_string_lossy()]);
+    let module = std::fs::read_to_string(out.join("twice.ts"));
+    let lamp = write(
+        &dir,
+        "lamp.accord",
+        "machine Lamp {
+    state { on: Bool }
+    init start() { next { on: true } }
+    invariant always: on or not on }
+",
+    );
+    let machine = accord(&["check", &lamp]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let machine = String::from_utf8_lossy(&machine.stdout);
+    assert!(
+        machine
+            .lines()
+            .any(|l| l == "specification line 4: invariant always: on or not on"),
+        "{machine}"
+    );
+
+    let stdout = String::from_utf8_lossy(&checked.stdout);
+    let specification: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("specification"))
+        .collect();
+    assert_eq!(
+        specification,
+        [
+            "specification line 2: requires total <= 100 and total >= 0",
+            "specification line 2: ensures result >= total",
+        ],
+        "{stdout}"
+    );
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let module = module.expect("the module is written");
+    assert!(
+        module.contains("throw new RangeError(\"twice: requires total <= 100 and total >= 0\");"),
+        "{module}"
+    );
+}
+
+#[test]
 fn diff_exits_by_whether_a_contract_got_weaker() {
     let dir = std::env::temp_dir().join(format!("accord-diff-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a temporary folder");
