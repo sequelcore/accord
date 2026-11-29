@@ -1,0 +1,40 @@
+== z3: 3435 queries, 3202 settled, 233 not, 0 without a unit count
+  settled within 10 s: 3202; units max 4,733,474, p99 661,089, median 1,412
+  settled within 20 s: 3202; units max 4,733,474, p99 661,089, median 1,412
+  settled only after 10 s: 0
+  the 12 settled queries with the most units:
+    cases_text-ordered-law.accord/b084647d690b513a.smt2 sat 1.62 s 4,733,474 units
+    cases_int-compare.accord/e190868aa4312289.smt2 sat 0.40 s 4,222,028 units
+    cases_open-implies.accord/724a98b44e65f2a7.smt2 sat 0.53 s 3,219,403 units
+    programs_semver/fc2076a2e8ba694d.smt2 sat 0.60 s 1,830,786 units
+    programs_semver-prefix-fault/fc2076a2e8ba694d.smt2 sat 0.64 s 1,830,786 units
+    programs_semver-skip-fault/fc2076a2e8ba694d.smt2 sat 0.69 s 1,830,786 units
+    programs_semver/177341824fa7480d.smt2 sat 0.49 s 1,599,019 units
+    programs_semver-prefix-fault/177341824fa7480d.smt2 sat 0.52 s 1,599,019 units
+    programs_semver-skip-fault/177341824fa7480d.smt2 sat 0.46 s 1,599,019 units
+    programs_semver/428f3be2a87127fe.smt2 sat 0.73 s 1,455,683 units
+    programs_semver-prefix-fault/428f3be2a87127fe.smt2 sat 0.45 s 1,455,683 units
+    programs_semver-skip-fault/428f3be2a87127fe.smt2 sat 0.55 s 1,455,683 units
+  units per second (runs of 2 s or more, n=57): p10 1,397,333, median 2,006,728, p90 2,876,537
+  units spent by the 52 queries stopped at 20 s: min 2,161,417, median 42,488,891, max 85,072,314
+  unsettled before 20 s (unknown or crash): 181
+== cvc5: 3435 queries, 3190 settled, 245 not, 165 without a unit count
+  settled within 10 s: 3190; units max 275,673, p99 12,406, median 996
+  settled within 20 s: 3190; units max 275,673, p99 12,406, median 996
+  settled only after 10 s: 0
+  the 12 settled queries with the most units:
+    programs_semver/553292338464c05c.smt2 unsat 8.71 s 275,673 units
+    programs_semver-prefix-fault/553292338464c05c.smt2 unsat 5.57 s 275,673 units
+    programs_semver-skip-fault/553292338464c05c.smt2 unsat 6.05 s 275,673 units
+    programs_semver/f69cbc9fe8f1a63c.smt2 unsat 0.12 s 28,026 units
+    programs_semver-skip-fault/9d5e653fe5f04085.smt2 unsat 0.13 s 27,203 units
+    programs_semver/d6efd4a7cc040bae.smt2 unsat 0.10 s 22,464 units
+    programs_cedar-residual-fault/9d0a17b80703a28b.smt2 sat 0.14 s 21,976 units
+    programs_cedar/b788f5bbc99598a9.smt2 unsat 0.12 s 20,968 units
+    programs_cedar-error-fault/b788f5bbc99598a9.smt2 unsat 0.14 s 20,968 units
+    programs_cedar-permit-overrides-fault/b788f5bbc99598a9.smt2 unsat 0.13 s 20,968 units
+    cases_text-ordered-law.accord/b084647d690b513a.smt2 sat 0.11 s 19,541 units
+    programs_semver-skip-fault/e1873cee9caab632.smt2 unsat 0.08 s 19,068 units
+  units per second (runs of 2 s or more, n=83): p10 38,073, median 335,906, p90 817,538
+  units spent by the 80 queries stopped at 20 s: min 304,686, median 7,210,431, max 17,209,441
+  unsettled before 20 s (unknown or crash): 165

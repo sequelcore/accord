@@ -16,12 +16,33 @@ use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
 use crate::{Inputs, Outcome, Refutation};
 
+/// Z3's resource limit per query (its `rlimit`), in its resource units:
+/// about 3 times the most any query of the conformance suite settles in, and
+/// about 7 s of Z3's work on the calibration machine.
+const Z3_UNITS: u64 = 15_000_000;
+/// cvc5's resource limit per query (its `--rlimit-per`), in its resource
+/// units: about 3.6 times the most any query of the conformance suite
+/// settles in, and about 3 s of cvc5's work on the calibration machine at
+/// its median rate.
+const CVC5_UNITS: u64 = 1_000_000;
+/// The time limit per query, which stops a solver that stalls without
+/// spending resources. The resource limits end a query first.
+const TIME_LIMIT: Duration = Duration::from_secs(30);
+
 /// The two solvers every obligation goes to.
+///
+/// Each query ends at a resource limit, a count of the solver's own work that
+/// is the same on every run of the same solver build on the same platform,
+/// so an outcome doesn't depend on how busy the machine is, as a time limit's
+/// does. The limits are calibrated in
+/// `docs/design/measurements/2026-11-29-resource-limits`.
 #[derive(Clone, Debug)]
 pub struct Solvers {
     z3: PathBuf,
     cvc5: PathBuf,
     timeout: Duration,
+    z3_units: u64,
+    cvc5_units: u64,
     ledger: Option<Ledger>,
     mutate: bool,
 }
@@ -33,16 +54,27 @@ impl Solvers {
         Ok(Solvers {
             z3: locate("ACCORD_Z3", "z3")?,
             cvc5: locate("ACCORD_CVC5", "cvc5")?,
-            timeout: Duration::from_secs(10),
+            timeout: TIME_LIMIT,
+            z3_units: Z3_UNITS,
+            cvc5_units: CVC5_UNITS,
             ledger: None,
             mutate: false,
         })
     }
 
-    /// The same solvers with a different time limit per obligation.
+    /// The same solvers with a different time limit per query.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Solvers {
         self.timeout = timeout;
+        self
+    }
+
+    /// The same solvers with different resource limits per query, in each
+    /// solver's own units: Z3's `rlimit` and cvc5's `--rlimit-per`.
+    #[must_use]
+    pub fn with_resource_limits(mut self, z3_units: u64, cvc5_units: u64) -> Solvers {
+        self.z3_units = z3_units;
+        self.cvc5_units = cvc5_units;
         self
     }
 
@@ -128,13 +160,15 @@ impl Solvers {
         let ms = self.timeout.as_millis().max(1);
         let limit = format!("-t:{ms}");
         let per = format!("--tlimit-per={ms}");
+        let z3_units = format!("rlimit={}", self.z3_units);
+        let cvc5_units = format!("--rlimit-per={}", self.cvc5_units);
         // Both solvers run at once: a query waits for the slower one, not
         // for both one after the other.
         let (z3, cvc5) = std::thread::scope(|scope| {
             let z3 = scope.spawn(|| {
                 run(
                     &self.z3,
-                    &["-in", "-smt2", &limit],
+                    &["-in", "-smt2", &limit, &z3_units],
                     script,
                     self.timeout,
                     params,
@@ -144,7 +178,7 @@ impl Solvers {
             // input for a claim with a quantifier (docs/design/measurements).
             let cvc5 = run(
                 &self.cvc5,
-                &["--lang", "smt2", "--mbqi", &per, "-"],
+                &["--lang", "smt2", "--mbqi", &per, &cvc5_units, "-"],
                 script,
                 self.timeout,
                 params,
@@ -390,6 +424,8 @@ mod tests {
             z3: PathBuf::from("no-such-solver-z3"),
             cvc5: PathBuf::from("no-such-solver-cvc5"),
             timeout: Duration::from_secs(1),
+            z3_units: super::Z3_UNITS,
+            cvc5_units: super::CVC5_UNITS,
             ledger: None,
             mutate: false,
         };

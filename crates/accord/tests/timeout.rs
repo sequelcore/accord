@@ -44,3 +44,24 @@ fn a_solver_timeout_is_undecided_never_proved() {
     // Each solver gets the limit once, with time to start and stop.
     assert!(elapsed < limit * 2 + Duration::from_secs(3), "{elapsed:?}");
 }
+
+#[test]
+fn a_solver_that_reaches_its_resource_limit_is_undecided_whatever_the_time_left() {
+    // A long time limit and a small resource limit: the resource limit ends
+    // each solver, so the outcome doesn't depend on how busy the machine is.
+    let solvers = Solvers::from_env()
+        .expect("Z3 and cvc5 are available (see conformance/README.md)")
+        .with_timeout(Duration::from_secs(60))
+        .with_resource_limits(10_000, 10_000);
+    let start = Instant::now();
+    let report = verify(HARD, &solvers).expect("the file checks");
+    let elapsed = start.elapsed();
+    let [verdict] = report.verdicts.as_slice() else {
+        panic!("one obligation expected, got {:?}", report.verdicts);
+    };
+    let Outcome::Undecided { reason } = &verdict.outcome else {
+        panic!("expected undecided, got {:?}", verdict.outcome);
+    };
+    assert!(reason.contains("resource limit"), "{reason}");
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+}
