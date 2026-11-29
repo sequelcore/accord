@@ -122,7 +122,9 @@ never records acceptance; that stays with the person.
   table complete. Nothing else is mutated: not arithmetic operators, texts,
   lists or quantifiers themselves, though the conditions inside a quantifier
   are, so a contract's strength says nothing about those parts of a body. At most 64 mutants are tried per
-  function; the rest are counted as not tried.
+  function; the rest are counted as not tried. Mutants are judged several
+  at a time, on up to half the machine's threads, since each query runs
+  both solvers at once; the result doesn't depend on the order.
 - **Weakening:** two revisions of one contract compared: weaker, stronger,
   equivalent, incomparable or undecided, decided by the solvers. A weaker
   contract accepts fewer inputs or promises less, and is reported with what

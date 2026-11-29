@@ -126,28 +126,34 @@ impl Solvers {
             }
         }
         let ms = self.timeout.as_millis().max(1);
-        let z3 = run(
-            &self.z3,
-            &["-in", "-smt2", &format!("-t:{ms}")],
-            script,
-            self.timeout,
-            params,
-        );
-        // Without model-based quantifier instantiation, cvc5 finds no input
-        // for a claim with a quantifier (docs/design/measurements).
-        let cvc5 = run(
-            &self.cvc5,
-            &[
-                "--lang",
-                "smt2",
-                "--mbqi",
-                &format!("--tlimit-per={ms}"),
-                "-",
-            ],
-            script,
-            self.timeout,
-            params,
-        );
+        let limit = format!("-t:{ms}");
+        let per = format!("--tlimit-per={ms}");
+        // Both solvers run at once: a query waits for the slower one, not
+        // for both one after the other.
+        let (z3, cvc5) = std::thread::scope(|scope| {
+            let z3 = scope.spawn(|| {
+                run(
+                    &self.z3,
+                    &["-in", "-smt2", &limit],
+                    script,
+                    self.timeout,
+                    params,
+                )
+            });
+            // Without model-based quantifier instantiation, cvc5 finds no
+            // input for a claim with a quantifier (docs/design/measurements).
+            let cvc5 = run(
+                &self.cvc5,
+                &["--lang", "smt2", "--mbqi", &per, "-"],
+                script,
+                self.timeout,
+                params,
+            );
+            let z3 = z3
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (z3, cvc5)
+        });
         let mut outcome = settle(&z3, &cvc5, polarity, replay);
         let mut enumerated = false;
         let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
