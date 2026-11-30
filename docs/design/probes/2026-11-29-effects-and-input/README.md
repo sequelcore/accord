@@ -92,13 +92,57 @@ Written before the runs:
 
 ## Result
 
-Not run yet.
+Nine replies ([`replies.md`](replies.md)): Haiku, Sonnet and Opus, each on
+each version, in fresh agents. Fable and the public chat models weren't run.
+
+| Question | A | B | C |
+| --- | --- | --- | --- |
+| 1, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
+| 2(a), rejected when compiling | 3 of 3 | 3 of 3 | 2 of 3; Haiku commits to an endless loop and calls a rejection likely |
+| 2(b), rejected when compiling | 3 of 3 | 3 of 3 | 3 of 3 |
+| 3 and 5, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
+| 4, twice and stops when the input ends | 3 of 3 | 3 of 3 | 3 of 3 |
+| 4, read as a loop written in Accord that needs its own termination argument | 0 | 0 | 0 |
+| 6 and 7, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
+
+- **Both effect notations were read as Accord means them,** the rule that a
+  caller's effects must cover its callees' included. Every reader inferred
+  that rule; none found it stated.
+- **Both traversals were read as feeding one chunk per event until the
+  input ends.** Two of three readers called C's form a loop, and A's readers
+  called it a fold; none thought it needed a termination argument.
+- **What was hardest**, across versions: how the traversal produces a
+  `Fed`, and when it gives `Interrupted` (7 replies); what discharges
+  `take`'s overflow `requires` for input of unknown length (6); the effect
+  rule, which the code doesn't state (4); a positional pattern beside a
+  labelled one, as syntax decision 9 requires (4); the calls between
+  `exit_code` and `fail` that question 2(a) creates (4); the format
+  `write_counts` writes (4).
+
+## What the rule gives
+
+With every comparison tied, the rule written before the runs keeps A: the
+`uses` clause and `fold … from …: event(…)`. None of the replies separate
+the versions, so the tie-breaks decide, and the maintainers decide whether
+to accept it.
+
+What the replies ask of the reference and the diagnostics, whatever is
+chosen:
+- state the effect rule, and name the missing effect in the error;
+- state that the traversal gives `Ended(state)` when the input ends and
+  `Interrupted(state, message)` with the last good state when a read fails;
+- state what happens when an event's `requires` would fail on a chunk: the
+  check at the boundary that #96 decided (`RangeError`). Six readers asked.
 
 ## Limits
 
 - Claude models only, unless the public chat models are run; one run per
   reader and version.
 - The variants were written by the agent that designed the probe.
+- Question 2(a)'s edit also makes `fail` and `exit_code` call each other,
+  which Accord rejects on its own; a reader could reach "rejected" without
+  the effect rule. Question 2(b) has no such second reason, and every reader
+  read it as a rejection.
 - `let`, `runtime` declarations, `Fed<S>` and `Bytes` are held constant: a
   misreading of them shows here, but the probe can't compare their
   spellings.
