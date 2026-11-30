@@ -1,0 +1,15 @@
+// expect: proved, proved, proved, proved, proved, passed
+// A call in tail position after a `let` still runs in constant stack: this
+// one nests 5000 deep.
+fn countdown(n: i32, acc: i32) -> i32
+    requires n >= 0 and acc >= 0 and n + acc <= 2000000
+    decreases n
+    ensures result == acc + n
+{
+    if n == 0 { acc } else {
+        let next = n - 1
+        countdown(n: next, acc: acc + 1)
+    }
+}
+
+example countdown(n: 5000, acc: 0) == 5000

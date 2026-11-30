@@ -78,6 +78,23 @@ impl Scope<'_> {
         match expr {
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Text(..) => Ok(Type::Text),
+            Expr::Let(name, ty, value, rest, line) => {
+                if name == "result" || self.param(name).is_some() {
+                    return Err(Diagnostic::new(
+                        *line,
+                        format!("`{name}` is already a name here"),
+                    ));
+                }
+                let bound = self.infer(value, None)?;
+                *ty = Some(bound.clone());
+                let mut params = self.params.to_vec();
+                params.push((name.clone(), bound));
+                Scope {
+                    params: &params,
+                    ..*self
+                }
+                .infer(rest, expected)
+            }
             Expr::List(items, element, line) => {
                 let known = match expected {
                     Some(Type::List(t)) => Some((**t).clone()),
@@ -286,8 +303,7 @@ impl Scope<'_> {
             Expr::Index(list, index, site) => self.index(list, index, site.line),
             Expr::If(condition, then, otherwise) => {
                 self.condition(condition)?;
-                let a = self.infer(then, expected)?;
-                let b = self.infer(otherwise, expected.or(Some(&a)))?;
+                let (a, b) = self.pair(then, otherwise, expected)?;
                 if a == b {
                     Ok(a)
                 } else {

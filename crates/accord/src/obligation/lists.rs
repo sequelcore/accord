@@ -89,6 +89,10 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
     visit(expr, bound);
     let mut each = |inner: &'a Expr| walk(inner, bound, visit);
     match expr {
+        Expr::Let(_, _, value, rest, _) => {
+            each(value);
+            each(rest);
+        }
         Expr::Quantified(_, _, range, condition, _) => {
             each(range.list());
             walk(condition, &[bound, &[expr]].concat(), visit);

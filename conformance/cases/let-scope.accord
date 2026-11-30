@@ -1,0 +1,7 @@
+// expect: error
+// A `let`'s name is in scope only in the rest of its block.
+fn pick(a: i32, flag: Bool) -> i32
+{
+    if flag { let c = a
+        c } else { c }
+}
