@@ -92,39 +92,60 @@ Written before the runs:
 
 ## Result
 
-Nine replies ([`replies.md`](replies.md)): Haiku, Sonnet and Opus, each on
-each version, in fresh agents. Fable and the public chat models weren't run.
+Twenty-one replies ([`replies.md`](replies.md)), seven per version: Haiku,
+Sonnet and Opus in fresh agents, and ChatGPT, Gemini, DeepSeek and Qwen in
+fresh chats in the browser. Fable wasn't run.
 
 | Question | A | B | C |
 | --- | --- | --- | --- |
-| 1, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
-| 2(a), rejected when compiling | 3 of 3 | 3 of 3 | 2 of 3; Haiku commits to an endless loop and calls a rejection likely |
-| 2(b), rejected when compiling | 3 of 3 | 3 of 3 | 3 of 3 |
-| 3 and 5, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
-| 4, twice and stops when the input ends | 3 of 3 | 3 of 3 | 3 of 3 |
+| 1, as the key | 6 of 7 | 6 of 7 | 6 of 7 |
+| 2(a), rejected when compiling | 5 of 7 | 7 of 7 | 3 of 7 |
+| 2(b), rejected when compiling | 7 of 7 | 7 of 7 | 7 of 7 |
+| 3 and 5, as the key | 7 of 7 | 7 of 7 | 6 of 7 |
+| 4, twice and stops when the input ends | 7 of 7 | 7 of 7 | 7 of 7 |
 | 4, read as a loop written in Accord that needs its own termination argument | 0 | 0 | 0 |
-| 6 and 7, as the key | 3 of 3 | 3 of 3 | 3 of 3 |
+| 6 and 7, as the key | 7 of 7 | 7 of 7 | 7 of 7 |
+| 1, 2 and 6 all as the key | 5 of 7 | 6 of 7 | 3 of 7 |
 
-- **Both effect notations were read as Accord means them,** the rule that a
-  caller's effects must cover its callees' included. Every reader inferred
-  that rule; none found it stated.
+- **Every miss on question 2(a) read the edit as endless recursion** at run
+  time (ChatGPT on A and C, Qwen on A and C, Haiku and DeepSeek on C), not as
+  an edit that compiles. No reply on B did. B's list sits in the result
+  type, `-> i32 / { stderr }`, and Qwen on B read `exit_code`'s type as
+  ruling the call out.
+- **Question 1's misses were all Qwen's,** which counted only the functions
+  that call `write_err` directly, on every version. DeepSeek listed `fail`
+  and `report` first and `main` "only through them", on every version.
 - **Both traversals were read as feeding one chunk per event until the
-  input ends.** Two of three readers called C's form a loop, and A's readers
-  called it a fold; none thought it needed a termination argument.
-- **What was hardest**, across versions: how the traversal produces a
-  `Fed`, and when it gives `Interrupted` (7 replies); what discharges
-  `take`'s overflow `requires` for input of unknown length (6); the effect
-  rule, which the code doesn't state (4); a positional pattern beside a
-  labelled one, as syntax decision 9 requires (4); the calls between
-  `exit_code` and `fail` that question 2(a) creates (4); the format
-  `write_counts` writes (4).
+  input ends.** Six of C's seven readers called its form a loop, and A's
+  called it a fold; none thought it needed a termination argument. One Qwen
+  reply on C miscounted the bytes (7 for 8).
+- **What was hardest**, across versions: the traversal form, and how it
+  produces a `Fed` and when `Interrupted` (16 replies); the effect rule,
+  which the code doesn't state (8); what discharges `take`'s overflow
+  `requires` for input of unknown length (6, all Claude); a positional
+  pattern beside a labelled one, as syntax decision 9 requires (4, all
+  Claude); the calls between `exit_code` and `fail` that question 2(a)
+  creates (4 as hardest, and named in most answers to 2(a)).
+- Public models were the most confident: ChatGPT, Gemini and Qwen gave 5 on
+  most versions, including Qwen's replies with misses.
 
 ## What the rule gives
 
-With every comparison tied, the rule written before the runs keeps A: the
-`uses` clause and `fold … from …: event(…)`. None of the replies separate
-the versions, so the tie-breaks decide, and the maintainers decide whether
-to accept it.
+**The rule written before the runs gives B for the effects, by one reply,
+and keeps A's `fold` for the traversal.**
+
+- **Effects:** 6 replies on B answer questions 1, 2 and 6 as the key,
+  against 5 on A, so B's `-> T / { … }` replaces the `uses` clause. The
+  whole margin is question 2(a), whose edit also creates mutual recursion
+  (see Limits); without it, A, B and C tie at 6 of 7. A and C spell effects
+  the same way and differ by 2 replies on that question, more than A and B
+  do, so the margin is within what this probe can't tell from noise.
+- **Traversal:** questions 4 and 5 tie at 7 of 7 on A and C, and no reader
+  read either as a loop in Accord, so the tie keeps `fold`.
+
+Whether to apply the rule's effect result as written, or to set it aside
+because its margin rests on a confounded question, is the maintainers'
+decision.
 
 What the replies ask of the reference and the diagnostics, whatever is
 chosen:
@@ -136,13 +157,17 @@ chosen:
 
 ## Limits
 
-- Claude models only, unless the public chat models are run; one run per
-  reader and version.
+- One run per reader and version; seven readers per version, all models.
+  ChatGPT, Gemini and DeepSeek showed no model name, and DeepSeek has no
+  temporary chat, so its runs used new chats in the account.
 - The variants were written by the agent that designed the probe.
 - Question 2(a)'s edit also makes `fail` and `exit_code` call each other,
-  which Accord rejects on its own; a reader could reach "rejected" without
-  the effect rule. Question 2(b) has no such second reason, and every reader
-  read it as a rejection.
+  which Accord rejects on its own, though the code doesn't say so. Six
+  replies answered it as endless recursion, so it measures the effect rule
+  and the recursion together. Question 2(b) has no second reason, and every
+  reader read it as a rejection.
+- The tallies are the designing agent's scoring of condensed replies; the
+  full replies weren't kept in the repository.
 - `let`, `runtime` declarations, `Fed<S>` and `Bytes` are held constant: a
   misreading of them shows here, but the probe can't compare their
   spellings.
