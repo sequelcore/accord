@@ -120,6 +120,9 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             return refuse("`u8` or `Bytes`", function.line, function.file);
         }
     }
+    if let Some(function) = program.functions.iter().find(|f| !f.effects.is_empty()) {
+        return refuse("a function with effects", function.line, function.file);
+    }
     let members = program.machines.iter().flat_map(Machine::members);
     let spec = |expr: &Expr| {
         let mut callees = Vec::new();

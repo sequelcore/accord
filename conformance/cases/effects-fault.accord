@@ -1,0 +1,8 @@
+// expect: refuted
+// Effects change nothing about a contract: this one is wrong when `ok` is
+// false.
+fn status(ok: Bool) -> i32 / { stderr }
+    ensures result == 0
+{
+    if ok { 0 } else { 1 }
+}

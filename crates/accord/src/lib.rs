@@ -305,6 +305,9 @@ pub struct Definition {
     pub params: Vec<(String, Type)>,
     /// The result's type; a machine has none.
     pub result_type: Option<Type>,
+    /// The effects it may have, as written; none for a pure function or a
+    /// machine.
+    pub effects: Vec<String>,
     /// Source lines and text of every specification clause, including
     /// requires; for a machine, its invariants and helper invariants.
     pub specification: Vec<(usize, String)>,

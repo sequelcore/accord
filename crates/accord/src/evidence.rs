@@ -198,6 +198,12 @@ pub(crate) fn report(
                 line: unit.source.line,
                 params: unit.source.params.clone(),
                 result_type: Some(unit.source.ret.clone()),
+                effects: unit
+                    .source
+                    .effects
+                    .iter()
+                    .map(|e| e.name().to_string())
+                    .collect(),
                 specification: unit
                     .source
                     .clauses

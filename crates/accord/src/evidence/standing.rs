@@ -134,6 +134,7 @@ mod tests {
                     line: 1,
                     params: Vec::new(),
                     result_type: Some(crate::Type::Bool),
+                    effects: Vec::new(),
                     specification: Vec::new(),
                     enums: Vec::new(),
                     name: "f".to_string(),

@@ -3,7 +3,7 @@
 
 use super::parser::Parser;
 use super::token::Token;
-use super::{Body, Clause, ClauseKind, Enum, Example, Function, Record, Row, Type, Width};
+use super::{Body, Clause, ClauseKind, Effect, Enum, Example, Function, Record, Row, Type, Width};
 use crate::Diagnostic;
 
 impl Parser<'_> {
@@ -167,6 +167,46 @@ impl Parser<'_> {
         Ok(clauses)
     }
 
+    /// `/ { stdin, stdout }` after a result type: the effects, each once,
+    /// from the closed list; none when there is no `/`.
+    fn effects(&mut self) -> Result<Vec<Effect>, Diagnostic> {
+        if !self.at_sym("/") {
+            return Ok(Vec::new());
+        }
+        self.pos += 1;
+        self.expect_sym("{")?;
+        let mut effects = Vec::new();
+        while !self.at_sym("}") {
+            let line = self.line();
+            let name = self.name()?;
+            let Some(effect) = Effect::ALL.into_iter().find(|e| e.name() == name) else {
+                let names: Vec<String> = Effect::ALL
+                    .iter()
+                    .map(|e| format!("`{}`", e.name()))
+                    .collect();
+                return Err(Diagnostic::new(
+                    line,
+                    format!(
+                        "`{name}` isn't an effect: an effect is one of {}",
+                        names.join(", ")
+                    ),
+                ));
+            };
+            if effects.contains(&effect) {
+                return Err(Diagnostic::new(line, format!("`{name}` is listed twice")));
+            }
+            effects.push(effect);
+            if !self.at_sym("}") {
+                self.expect_sym(",")?;
+            }
+        }
+        if effects.is_empty() {
+            return self.error("a pure function has no effect list, not an empty one");
+        }
+        self.expect_sym("}")?;
+        Ok(effects)
+    }
+
     pub(super) fn function(&mut self) -> Result<Function, Diagnostic> {
         let line = self.line();
         self.expect_word("fn")?;
@@ -174,6 +214,7 @@ impl Parser<'_> {
         let params = self.parameters()?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
+        let effects = self.effects()?;
         let intent = self.intent()?;
         let clauses = self.clauses(&["requires", "ensures", "decreases", "open"])?;
         let body = if self.at_word("decide") {
@@ -192,6 +233,7 @@ impl Parser<'_> {
             ret,
             clauses,
             body,
+            effects,
             machine: None,
         })
     }

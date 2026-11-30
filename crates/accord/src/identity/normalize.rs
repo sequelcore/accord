@@ -303,6 +303,10 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         out += &format!(" (param {ty:?})");
     }
     out += &format!(" (returns {:?})", function.ret);
+    if !function.effects.is_empty() {
+        let names: Vec<&str> = function.effects.iter().map(|e| e.name()).collect();
+        out += &format!(" (effects {})", names.join(" "));
+    }
     if function.spec {
         out += " (spec)";
     }

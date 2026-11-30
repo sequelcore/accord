@@ -1,0 +1,11 @@
+// expect: error
+// A function with no list is pure, so it can't call one with effects.
+fn status(ok: Bool) -> i32 / { stderr }
+{
+    if ok { 0 } else { 1 }
+}
+
+fn run(ok: Bool) -> i32
+{
+    status(ok: ok)
+}

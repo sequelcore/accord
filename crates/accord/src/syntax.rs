@@ -86,6 +86,40 @@ impl Type {
     }
 }
 
+/// What a function may touch outside its own values, from a closed list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Effect {
+    Stdin,
+    Stdout,
+    Stderr,
+    Files,
+    Env,
+    Exit,
+}
+
+impl Effect {
+    pub const ALL: [Effect; 6] = [
+        Effect::Stdin,
+        Effect::Stdout,
+        Effect::Stderr,
+        Effect::Files,
+        Effect::Env,
+        Effect::Exit,
+    ];
+
+    /// The Accord spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::Stdin => "stdin",
+            Effect::Stdout => "stdout",
+            Effect::Stderr => "stderr",
+            Effect::Files => "files",
+            Effect::Env => "env",
+            Effect::Exit => "exit",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Op {
     And,
@@ -461,6 +495,8 @@ pub(crate) struct Function {
     pub file: usize,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
+    /// What it may touch, after its result type; none for a pure function.
+    pub effects: Vec<Effect>,
     pub clauses: Vec<Clause>,
     pub body: Body,
     pub machine: Option<Member>,

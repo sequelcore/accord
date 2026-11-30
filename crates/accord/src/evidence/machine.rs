@@ -345,6 +345,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         line: machine.line,
         params: machine.state.clone(),
         result_type: None,
+        effects: Vec::new(),
         specification: machine
             .invariants
             .iter()

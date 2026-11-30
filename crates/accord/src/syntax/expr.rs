@@ -140,6 +140,9 @@ impl Parser<'_> {
                 self.site(start),
             ))?;
         }
+        if self.at_sym("/") {
+            return self.error("`/` isn't supported yet");
+        }
         Ok(left)
     }
 

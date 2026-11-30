@@ -110,6 +110,7 @@ impl Parser<'_> {
             ret: Type::Bool,
             clauses,
             body,
+            effects: Vec::new(),
             machine: Some(Member { role, state: 0 }),
         })
     }

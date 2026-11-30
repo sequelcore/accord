@@ -1,0 +1,6 @@
+// expect: error
+// An effect comes from a closed list.
+fn fetch(ok: Bool) -> i32 / { network }
+{
+    0
+}

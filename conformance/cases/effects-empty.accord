@@ -1,0 +1,6 @@
+// expect: error
+// A pure function has no list, not an empty one.
+fn say(ok: Bool) -> i32 / { }
+{
+    0
+}

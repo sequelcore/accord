@@ -15,7 +15,7 @@ pub(crate) use calls::{body_callees, callees};
 use expr::Scope;
 
 use crate::Diagnostic;
-use crate::syntax::{Body, ClauseKind, Enum, Function, Program, Record, Type, Width};
+use crate::syntax::{Body, ClauseKind, Enum, Function, Machine, Program, Record, Type, Width};
 
 fn type_name(ty: &Type) -> String {
     ty.name()
@@ -319,6 +319,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
         machine::check(types, &signatures, &program.functions, machine)
             .map_err(|d| d.in_file(&file))?;
     }
+    check_effects(program).map_err(|(d, file)| d.in_file(&name(file)))?;
     let functions = &program.functions;
     for example in &mut program.examples {
         let file = name(example.file);
@@ -327,6 +328,71 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     for run in &mut program.machine_examples {
         let file = name(run.file);
         machine::check_run(types, &program.machines, run).map_err(|d| d.in_file(&file))?;
+    }
+    Ok(())
+}
+
+/// The effect rule: a function calls only functions whose effects are
+/// within its own; a spec function, a machine's member and an example touch
+/// nothing. Or the diagnostic, with the file it is in.
+fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
+    let members = program.machines.iter().flat_map(Machine::members);
+    for function in program.functions.iter().chain(members) {
+        let at = |message: String| Err((Diagnostic::new(function.line, message), function.file));
+        if !function.effects.is_empty() {
+            if function.spec {
+                return at(format!(
+                    "`{}` is a spec function, which is never run, so it has no effects",
+                    function.name
+                ));
+            }
+            if function.machine.is_some() {
+                return at(format!(
+                    "`{}` belongs to a machine, whose members are pure functions of its state",
+                    function.name
+                ));
+            }
+        }
+        let mut called = calls::body_callees(function);
+        for clause in &function.clauses {
+            calls::callees(&clause.expr, &mut called);
+        }
+        for callee in called {
+            let Some(callee) = program.functions.iter().find(|f| f.name == callee) else {
+                continue;
+            };
+            if let Some(missing) = callee
+                .effects
+                .iter()
+                .find(|e| !function.effects.contains(e))
+            {
+                return at(format!(
+                    "`{}` calls `{}`, which uses `{}`: add it to `{}`'s effects",
+                    function.name,
+                    callee.name,
+                    missing.name(),
+                    function.name
+                ));
+            }
+        }
+    }
+    for example in &program.examples {
+        if let Some(f) = program
+            .functions
+            .iter()
+            .find(|f| f.name == example.function && !f.effects.is_empty())
+        {
+            return Err((
+                Diagnostic::new(
+                    example.line,
+                    format!(
+                        "`{}` has effects, and an example runs while the program is checked",
+                        f.name
+                    ),
+                ),
+                example.file,
+            ));
+        }
     }
     Ok(())
 }

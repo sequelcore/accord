@@ -1,0 +1,21 @@
+// expect: proved, proved, proved
+// A function with effects lists them after its result type, and calls only
+// functions whose effects are within its own; a pure function is within
+// every list. Its contract is about the values it returns.
+fn code(ok: Bool) -> i32
+    ensures result == 0 or result == 1
+{
+    if ok { 0 } else { 1 }
+}
+
+fn status(ok: Bool) -> i32 / { stderr }
+    ensures result == 0 or result == 1
+{
+    code(ok: ok)
+}
+
+fn run(ok: Bool) -> i32 / { stdout, stderr }
+    ensures result == 0 or result == 1
+{
+    status(ok: ok)
+}

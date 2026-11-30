@@ -1,0 +1,6 @@
+// expect: error
+// Each effect is listed once.
+fn say(ok: Bool) -> i32 / { stdout, stdout }
+{
+    0
+}

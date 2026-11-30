@@ -1,0 +1,6 @@
+// expect: error
+// `/` lists effects after a result type; as division it isn't supported yet.
+fn half(n: i32) -> i32
+{
+    n / 2
+}
