@@ -1,0 +1,7 @@
+// expect: refuted
+// A byte may be 255.
+fn below(data: Bytes) -> Bool
+    ensures result
+{
+    all b in data: b < 255
+}

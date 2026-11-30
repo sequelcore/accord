@@ -2,7 +2,7 @@
 //! ending every script shares.
 
 use super::calls::apply;
-use super::lists::{MAX_LENGTH, contains, quantified};
+use super::lists::{MAX_LENGTH, contains, in_bounds, quantified};
 use super::specs::{reveals, spec_definitions};
 use crate::syntax::{
     Arith, Body, ClauseKind, Enum, Expr, Function, Op, Owner, Program, Role, Row, Type, Width,
@@ -14,6 +14,7 @@ pub(crate) fn sort(ty: &Type) -> String {
         Type::Int(_) => "Int".to_string(),
         Type::Text => "String".to_string(),
         Type::List(element) => format!("(Seq {})", sort(element)),
+        Type::Bytes => "(Seq Int)".to_string(),
         Type::Enum(name) | Type::Record(name) => name.clone(),
     }
 }
@@ -185,6 +186,11 @@ pub(crate) fn fits(term: &str, ty: &Type, program: &Program) -> Option<String> {
     match ty {
         Type::Int(width) => Some(in_range(term, *width)),
         Type::List(_) => Some(format!("(<= (seq.len {term}) {MAX_LENGTH})")),
+        Type::Bytes => Some(format!(
+            "(and (<= (seq.len {term}) {MAX_LENGTH}) (forall ((byte! Int)) (=> {} {})))",
+            in_bounds(term, "byte!"),
+            in_range(&format!("(seq.nth {term} byte!)"), Width::U8)
+        )),
         Type::Record(name) => {
             let record = program.records.iter().find(|r| r.name == *name)?;
             conjunction(

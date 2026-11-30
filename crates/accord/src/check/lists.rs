@@ -30,11 +30,12 @@ impl Scope<'_> {
         }
         let element = match self.infer(range.list_mut(), None)? {
             Type::List(element) => *element,
+            Type::Bytes => Type::Int(Width::U8),
             other => {
                 return Err(Diagnostic::new(
                     line,
                     format!(
-                        "`{}` ranges over a list, not a `{}`",
+                        "`{}` ranges over a list or `Bytes`, not a `{}`",
                         quantifier.name(),
                         type_name(&other)
                     ),
@@ -63,12 +64,12 @@ impl Scope<'_> {
     /// rather than a list.
     pub(super) fn length(&self, value: &mut Expr, line: usize) -> Result<bool, Diagnostic> {
         match self.infer(value, None)? {
-            Type::List(_) => Ok(false),
+            Type::List(_) | Type::Bytes => Ok(false),
             Type::Text => Ok(true),
             other => Err(Diagnostic::new(
                 line,
                 format!(
-                    "`length` needs a list or a text, not a `{}`",
+                    "`length` needs a list, `Bytes` or a text, not a `{}`",
                     type_name(&other)
                 ),
             )),
@@ -94,10 +95,14 @@ impl Scope<'_> {
         }
         let element = match self.infer(list, None)? {
             Type::List(element) => *element,
+            Type::Bytes => Type::Int(Width::U8),
             other => {
                 return Err(Diagnostic::new(
                     list.line(),
-                    format!("only a list can be indexed, not a `{}`", type_name(&other)),
+                    format!(
+                        "only a list or `Bytes` can be indexed, not a `{}`",
+                        type_name(&other)
+                    ),
                 ));
             }
         };

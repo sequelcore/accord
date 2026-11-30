@@ -1,0 +1,8 @@
+// expect: error
+// Each element of a `Bytes` literal must fit `u8`.
+fn size(data: Bytes) -> i64
+{
+    length(data)
+}
+
+example size(data: [1, 256]) == 2

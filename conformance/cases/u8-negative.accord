@@ -1,0 +1,6 @@
+// expect: error
+// A `u8` has no negative values.
+fn below_zero(a: u8) -> u8
+{
+    -1
+}

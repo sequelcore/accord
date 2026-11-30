@@ -1,0 +1,7 @@
+// expect: proved, refuted
+// A byte may be 255, so adding 1 to it can leave `u8`.
+fn next_byte(data: Bytes, k: i64) -> u8
+    requires k >= 0 and k < length(data)
+{
+    data[k] + 1
+}

@@ -140,7 +140,7 @@ pub(super) fn field_check(
                 &must(&label),
             );
             out += &match width {
-                Width::I32 => throw(
+                Width::U8 | Width::I32 => throw(
                     &format!(
                         "!Number.isInteger({p}) || {p} < {} || {p} > {}",
                         width.min(),
@@ -180,6 +180,7 @@ pub(super) fn field_check(
             );
         }
         Type::Record(_) => unreachable!("a record is structured"),
+        Type::Bytes => unreachable!("`accord build` refuses `Bytes` before writing a boundary"),
         Type::List(element) if Structured::of(element, program).is_some() => {
             out += &throw(
                 &format!("!Array.isArray({p})"),

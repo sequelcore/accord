@@ -1,0 +1,41 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, passed
+// Every byte is from 0 to 255 wherever `Bytes` comes from: a parameter, an
+// element, a record's field, and a callee's result.
+record Chunk {
+    data: Bytes,
+    last: Bool,
+}
+
+fn bounded(data: Bytes) -> Bool
+    ensures result
+{
+    all k in indices(data): data[k] >= 0 and data[k] <= 255
+}
+
+fn each(data: Bytes) -> Bool
+    ensures result
+{
+    all b in data: b <= 255
+}
+
+fn first(chunk: Chunk) -> i64
+    requires length(chunk.data) > 0
+    ensures result <= 255
+{
+    if chunk.data[0] <= 255 { 0 } else { 256 }
+}
+
+fn echo(data: Bytes) -> Bytes
+    ensures length(result) == length(data)
+{
+    data
+}
+
+fn echoed(data: Bytes) -> Bool
+    requires length(data) > 0
+    ensures result
+{
+    echo(data: data)[0] <= 255
+}
+
+example each(data: [0, 128, 255]) == true

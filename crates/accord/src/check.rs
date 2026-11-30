@@ -42,6 +42,7 @@ impl Types<'_> {
     fn parts(&self, ty: &Type) -> Vec<Type> {
         match ty {
             Type::List(element) => vec![(**element).clone()],
+            Type::Bytes => vec![Type::Int(Width::U8)],
             Type::Record(name) => self
                 .record(name)
                 .map(|r| r.fields.iter().map(|(_, t)| t.clone()).collect())
@@ -413,7 +414,7 @@ fn check_spec(types: Types, function: &Function) -> Result<(), Diagnostic> {
             format!("a spec function has no {what}"),
         ));
     }
-    if types.holds(&function.ret, &|t| matches!(t, Type::List(_))) {
+    if types.holds(&function.ret, &|t| matches!(t, Type::List(_) | Type::Bytes)) {
         return Err(Diagnostic::new(
             function.line,
             format!(

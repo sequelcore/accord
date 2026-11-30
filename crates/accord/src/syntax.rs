@@ -23,6 +23,8 @@ pub enum Type {
     Text,
     /// A list whose elements have this type.
     List(Box<Type>),
+    /// An immutable sequence of `u8`.
+    Bytes,
     /// An enum, by name. The parser reads every name it doesn't know as an
     /// enum; the checker turns a record's name into [`Type::Record`].
     Enum(String),
@@ -30,9 +32,11 @@ pub enum Type {
     Record(String),
 }
 
-/// A signed integer type's width.
+/// A fixed-width integer type's width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Width {
+    /// An unsigned 8-bit integer, a byte.
+    U8,
     /// A signed 32-bit integer.
     I32,
     /// A signed 64-bit integer.
@@ -43,6 +47,7 @@ impl Width {
     /// The Accord spelling.
     pub fn name(self) -> &'static str {
         match self {
+            Width::U8 => "u8",
             Width::I32 => "i32",
             Width::I64 => "i64",
         }
@@ -51,6 +56,7 @@ impl Width {
     /// The smallest representable value.
     pub fn min(self) -> i128 {
         match self {
+            Width::U8 => 0,
             Width::I32 => i128::from(i32::MIN),
             Width::I64 => i128::from(i64::MIN),
         }
@@ -59,6 +65,7 @@ impl Width {
     /// The largest representable value.
     pub fn max(self) -> i128 {
         match self {
+            Width::U8 => i128::from(u8::MAX),
             Width::I32 => i128::from(i32::MAX),
             Width::I64 => i128::from(i64::MAX),
         }
@@ -73,6 +80,7 @@ impl Type {
             Self::Int(width) => width.name().to_string(),
             Self::Text => "Text".to_string(),
             Self::List(element) => format!("List<{}>", element.name()),
+            Self::Bytes => "Bytes".to_string(),
             Self::Enum(name) | Self::Record(name) => name.clone(),
         }
     }

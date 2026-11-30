@@ -264,7 +264,7 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
                         .collect()
                 }),
             Type::Int(width) => integers(name, *width, &requires),
-            Type::Text | Type::List(_) | Type::Record(_) => None,
+            Type::Text | Type::List(_) | Type::Bytes | Type::Record(_) => None,
         };
         (name.as_str(), domain)
     })

@@ -11,9 +11,11 @@ impl Parser<'_> {
         let name = self.name()?;
         Ok(match name.as_str() {
             "Bool" => Type::Bool,
+            "u8" => Type::Int(Width::U8),
             "i32" => Type::Int(Width::I32),
             "i64" => Type::Int(Width::I64),
             "Text" => Type::Text,
+            "Bytes" => Type::Bytes,
             "List" => {
                 self.expect_sym("<")?;
                 self.enter()?;

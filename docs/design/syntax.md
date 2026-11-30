@@ -235,6 +235,15 @@ fn find(xs: List<Bool>, k: i64) -> i64
   wherever the index is evaluated, in code or in an `ensures`. A `requires`
   or `open when` can't index a list yet. Every list is assumed to hold at
   most 4,294,967,295 elements, as a TypeScript array does.
+- `u8`: an unsigned 8-bit integer, a byte, from 0 to 255. It is an integer
+  like `i32` and `i64`, with the same rules below, and mixes with neither.
+- `Bytes`: an immutable sequence of `u8`, written as a list literal where
+  its type is known (`[104, 105]`, `[]`); a list literal whose elements are
+  `u8` is `Bytes`, and `List<u8>` isn't a type. `length`, indexing, `==`,
+  `all`, `any` and `count` work on it as on a list, by element or by index.
+  Every byte a proof reads from it is from 0 to 255, and it holds at most
+  4,294,967,295 bytes, as a list does. `accord build` doesn't write it as
+  TypeScript yet.
 - `i32`, `i64`: signed integers of that width. Arithmetic that could leave the
   range is an obligation; the program can't overflow. The obligation holds
   under the conditions that make the operation run: only the branch of an

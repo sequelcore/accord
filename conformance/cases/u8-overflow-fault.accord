@@ -1,0 +1,6 @@
+// expect: refuted
+// Two bytes can add up past 255.
+fn add(a: u8, b: u8) -> u8
+{
+    a + b
+}

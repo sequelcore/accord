@@ -31,7 +31,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     ];
     if d.params
         .iter()
-        .any(|(_, ty)| matches!(ty, crate::Type::List(_)))
+        .any(|(_, ty)| matches!(ty, crate::Type::List(_) | crate::Type::Bytes))
     {
         out.push((
             "list_assumptions",

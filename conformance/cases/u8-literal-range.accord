@@ -1,0 +1,6 @@
+// expect: error
+// 256 doesn't fit `u8`.
+fn too_big(a: u8) -> u8
+{
+    256
+}
