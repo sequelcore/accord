@@ -1,0 +1,6 @@
+// expect: error
+// A surrogate is no character.
+fn tag(t: Text) -> Bool
+{
+    t == "\u{D800}"
+}

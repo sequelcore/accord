@@ -1,0 +1,7 @@
+// expect: error
+// An escape can't name a character past U+2FFFF, the last one the solvers'
+// string theory has.
+fn tag(t: Text) -> Bool
+{
+    t == "\u{30000}"
+}

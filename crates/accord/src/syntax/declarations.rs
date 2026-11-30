@@ -45,7 +45,7 @@ impl Parser<'_> {
             values.push(if self.at_sym("=") {
                 self.pos += 1;
                 match self.peek().cloned() {
-                    Some(Token::Str(text)) => {
+                    Some(Token::Str(text, _)) => {
                         self.pos += 1;
                         Some(text)
                     }
@@ -128,7 +128,7 @@ impl Parser<'_> {
         }
         self.pos += 1;
         match self.peek().cloned() {
-            Some(Token::Str(text)) => {
+            Some(Token::Str(text, _)) => {
                 self.pos += 1;
                 Ok(Some(text))
             }

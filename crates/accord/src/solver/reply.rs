@@ -1,6 +1,8 @@
 //! Reading a solver's reply: whether its assertions can hold, and the values
 //! `get-value` gives, in Accord source.
 
+use crate::syntax::quoted;
+
 /// What one solver said about one obligation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Answer {
@@ -166,7 +168,7 @@ fn elements(value: &Sexp) -> Option<Vec<String>> {
 fn source(value: &Sexp) -> Option<String> {
     match value {
         Sexp::Atom(atom) => Some(atom.clone()),
-        Sexp::Str(text) => Some(format!("\"{text}\"")),
+        Sexp::Str(text) => Some(quoted(text)),
         Sexp::List(items) => match items.as_slice() {
             [Sexp::Atom(minus), Sexp::Atom(n)] if minus == "-" => Some(format!("-{n}")),
             [Sexp::Atom(f), ..] if f.starts_with("seq.") || f == "as" => {
@@ -272,7 +274,7 @@ mod tests {
             both,
             Answer::Sat(vec![
                 ("a".to_string(), "\"café\"".to_string()),
-                ("b".to_string(), "\"say \"hi\"\"".to_string())
+                ("b".to_string(), r#""say \"hi\"""#.to_string())
             ])
         );
     }
@@ -283,7 +285,7 @@ mod tests {
         for output in ["sat\n((a \"x \\\"))\n", "sat\n((a \"x \\u{5c}\"))\n"] {
             assert_eq!(
                 parse_answer(output, &names(&["a"])),
-                Answer::Sat(vec![("a".to_string(), "\"x \\\"".to_string())])
+                Answer::Sat(vec![("a".to_string(), r#""x \\""#.to_string())])
             );
         }
     }

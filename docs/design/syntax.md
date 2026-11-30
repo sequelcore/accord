@@ -210,10 +210,18 @@ fn find(xs: List<Bool>, k: i64) -> i64
 
 - `Bool`: `true`, `false`.
 - `Text`: a sequence of characters, written in double quotes (`"read"`). A
-  literal ends at the next `"` on its line and has no escapes, so it can't
-  contain `"`; any other character, accented or not, stands for itself, up
-  to U+2FFFF, the last character the solvers reason about. A literal with a
-  later one is rejected. Texts are compared with `==` and `!=`, and ordered
+  literal ends at the next unescaped `"` on its line. Its escapes are `\n`
+  (line feed), `\t` (tab), `\r` (carriage return), `\"`, `\\` and
+  `\u{…}`, a code point in one to six hex digits (`"\u{1F600}"`); any other
+  backslash is an error (`conformance/cases/text-escape*.accord`). Any other
+  character, accented or not, stands for itself, up to U+2FFFF, the last
+  character the solvers reason about; a literal or an escape with a later
+  one is rejected, as is an escape that names a surrogate. A control
+  character, and one that changes the direction text is shown in (U+202A to
+  U+202E, U+2066 to U+2069), can't stand for itself: it is written as its
+  escape, so a reader sees it (`conformance/cases/text-raw-*.accord`).
+  Wherever Accord writes a text back, in a counterexample or in generated
+  TypeScript, it writes the same literal. Texts are compared with `==` and `!=`, and ordered
   with `<`, `<=`, `>` and `>=` by code point, one character at a time, a
   text before any longer one it begins. `length(text)` is an `i64`, the
   number of code points: `length("😀")` is 1. Every text is assumed to hold
@@ -629,3 +637,11 @@ reply on that question, and the maintainers applied it as written.
 15. **`let name = value` binds a name in a block,** one per line before the
     block's last expression, which is its value. It is how an effectful body
     orders its calls. A name it binds can't hide a name in scope.
+
+Accepted on 2026-11-30, for stage 12, after the
+[research](text-escapes.md) it rests on:
+
+16. **A text literal has escapes, and an unknown one is an error:** `\n`,
+    `\t`, `\r`, `\"`, `\\` and `\u{…}`, the escape SMT-LIB's strings use.
+    A control character or one that changes the direction text is shown
+    in is written only as its escape.

@@ -382,7 +382,7 @@ impl Parser<'_> {
             self.expect_sym("]")?;
             return Ok(Expr::List(items, None, line));
         }
-        if let Some(Token::Str(text)) = self.peek() {
+        if let Some(Token::Str(text, _)) = self.peek() {
             let text = text.clone();
             self.pos += 1;
             return Ok(Expr::Text(text, line));

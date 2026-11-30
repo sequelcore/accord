@@ -1,0 +1,8 @@
+// expect: refuted, proved
+// `\n` is one character, a line feed: not a backslash and an `n`.
+fn line(text: Text) -> Text
+    requires length(text) <= 100
+    ensures length(result) == length(text) + 2
+{
+    text + "\n"
+}

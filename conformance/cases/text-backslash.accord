@@ -1,11 +1,12 @@
 // expect: proved, proved, passed, passed
 // open: determined
+// A backslash is written `\\`: `"a\\u{41}"` is seven characters, not `"aA"`.
 fn is_path(name: Text) -> Bool
-    ensures result == (name == "a\u{41}")
-    ensures name == "a\u{41}" implies name != "aA"
+    ensures result == (name == "a\\u{41}")
+    ensures name == "a\\u{41}" implies name != "aA" and length(name) == 7
 {
-    name == "a\u{41}"
+    name == "a\\u{41}"
 }
 
-example is_path(name: "a\u{41}") == true
+example is_path(name: "a\\u{41}") == true
 example is_path(name: "aA") == false

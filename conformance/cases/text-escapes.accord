@@ -1,0 +1,14 @@
+// expect: proved, proved, proved, proved, passed, passed
+// Each escape stands for one character: a line feed, a tab, a carriage
+// return, a quote, a backslash, and a code point written in hex.
+fn line(text: Text) -> Text
+    requires length(text) <= 100
+    ensures length(result) == length(text) + 1
+    ensures "\n" == "\u{a}" and "\t" == "\u{9}" and "\r" == "\u{d}"
+    ensures length("\"\\") == 2 and "\u{41}" == "A" and "\u{1F600}" == "😀"
+{
+    text + "\n"
+}
+
+example line(text: "a\tb") == "a\u{9}b\u{A}"
+example line(text: "say \"hi\"") == "say \u{22}hi\u{22}\n"
