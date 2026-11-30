@@ -169,6 +169,9 @@ fn shaped(value: &Value, ty: &Type) -> bool {
         | (Value::Int(_), Type::Int(_))
         | (Value::Text(_), Type::Text) => true,
         (Value::List(items), Type::List(element)) => items.iter().all(|i| shaped(i, element)),
+        (Value::List(items), Type::Bytes) => items
+            .iter()
+            .all(|i| matches!(i, Value::Int(n) if (0..=255).contains(n))),
         (Value::Variant(owner, ..), Type::Enum(name))
         | (Value::Record(owner, _), Type::Record(name)) => owner == name,
         _ => false,

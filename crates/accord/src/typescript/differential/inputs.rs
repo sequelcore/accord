@@ -81,6 +81,7 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],
         Type::Int(width) => {
             let (low, high) = match width {
+                Width::U8 => unreachable!("`accord build` refuses `u8`"),
                 Width::I32 => (width.min(), width.max()),
                 Width::I64 => (-SAFE, SAFE),
             };
@@ -90,6 +91,7 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             ints.into_iter().map(Value::Int).collect()
         }
         Type::Text => words.iter().cloned().map(Value::Text).collect(),
+        Type::Bytes => unreachable!("`accord build` refuses `Bytes`"),
         Type::Enum(owner) => {
             let e = program
                 .enums

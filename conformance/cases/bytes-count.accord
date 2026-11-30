@@ -1,0 +1,12 @@
+// expect: proved, proved, proved, proved, passed, passed
+// Counting the newlines of a chunk, as `wc -l` does: `count` over the
+// indices of `Bytes`, with a byte compared to a literal.
+fn lines(chunk: Bytes) -> i64
+    ensures result >= 0 and result <= length(chunk)
+    ensures result == 0 implies not any k in indices(chunk): chunk[k] == 10
+{
+    count k in indices(chunk): chunk[k] == 10
+}
+
+example lines(chunk: [104, 10, 105, 10]) == 2
+example lines(chunk: []) == 0

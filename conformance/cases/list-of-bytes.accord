@@ -1,0 +1,6 @@
+// expect: error
+// `List<u8>` isn't `Bytes`: lists of integers aren't supported.
+fn size(data: List<u8>) -> i64
+{
+    length(data)
+}

@@ -1,0 +1,11 @@
+// expect: proved, proved, proved, passed, passed
+// A byte read from `Bytes` is a `u8`, from 0 to 255: adding 1 to one below
+// 255 stays in range.
+fn next_byte(data: Bytes, k: i64) -> u8
+    requires k >= 0 and k < length(data)
+{
+    if data[k] < 255 { data[k] + 1 } else { 0 }
+}
+
+example next_byte(data: [65, 66], k: 1) == 67
+example next_byte(data: [255], k: 0) == 0

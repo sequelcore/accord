@@ -7,7 +7,7 @@
 use super::replay::{Replay, replay};
 use super::value::Value;
 use crate::obligation::{Obligation, Polarity};
-use crate::syntax::{Program, Type};
+use crate::syntax::{Program, Type, Width};
 use crate::{Inputs, Outcome, Refutation};
 
 /// The most combinations of parameters tried for one obligation.
@@ -121,8 +121,16 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
         Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
         Type::Int(width) => [0, 1, -1, 2, -2, 3, width.max(), width.min()]
             .into_iter()
+            .filter(|n| (width.min()..=width.max()).contains(n))
             .map(Value::Int)
             .collect(),
+        Type::Bytes => {
+            let elements: Vec<Value> = values(&Type::Int(Width::U8), program)
+                .into_iter()
+                .take(LIST_ELEMENTS)
+                .collect();
+            lists(&elements, MAX_LIST)
+        }
         Type::Text => TEXTS
             .iter()
             .map(|t| Value::Text((*t).to_string()))

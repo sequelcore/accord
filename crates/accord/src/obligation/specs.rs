@@ -39,7 +39,7 @@ const GIVEN: &str = "q!fuel";
 /// Whether a value of `ty` holds a list, anywhere inside.
 fn holds_list(ty: &Type, program: &Program) -> bool {
     match ty {
-        Type::List(_) => true,
+        Type::List(_) | Type::Bytes => true,
         Type::Record(name) => program
             .records
             .iter()

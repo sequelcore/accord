@@ -1,0 +1,10 @@
+// expect: proved, passed, passed
+// Two `Bytes` are equal when they hold the same bytes in the same order.
+fn same(a: Bytes, b: Bytes) -> Bool
+    ensures result == (a == b)
+{
+    a == b
+}
+
+example same(a: [1, 2], b: [1, 2]) == true
+example same(a: [1, 2], b: [2, 1]) == false

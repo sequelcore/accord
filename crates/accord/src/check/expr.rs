@@ -81,6 +81,7 @@ impl Scope<'_> {
             Expr::List(items, element, line) => {
                 let known = match expected {
                     Some(Type::List(t)) => Some((**t).clone()),
+                    Some(Type::Bytes) => Some(Type::Int(Width::U8)),
                     _ => None,
                 };
                 let ty = match known {
@@ -103,7 +104,12 @@ impl Scope<'_> {
                     )?;
                 }
                 *element = Some(ty.clone());
-                Ok(Type::List(Box::new(ty)))
+                // A list of bytes is `Bytes`: `List<u8>` isn't a type.
+                Ok(if ty == Type::Int(Width::U8) {
+                    Type::Bytes
+                } else {
+                    Type::List(Box::new(ty))
+                })
             }
             Expr::Int(value, line) => match expected {
                 Some(Type::Int(width)) if self.spec || *value <= width.max() => {

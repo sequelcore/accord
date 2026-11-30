@@ -1,0 +1,11 @@
+// expect: proved, refuted, proved, proved, passed
+// The count is of carriage returns, not newlines: a chunk with a newline
+// and no carriage return counts zero.
+fn lines(chunk: Bytes) -> i64
+    ensures result >= 0 and result <= length(chunk)
+    ensures result == 0 implies not any k in indices(chunk): chunk[k] == 10
+{
+    count k in indices(chunk): chunk[k] == 13
+}
+
+example lines(chunk: [13]) == 1

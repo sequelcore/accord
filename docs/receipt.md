@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 9, unstable until the first release.** `accord check <file or
+**Status: version 10, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,17 +48,16 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 9
+## JSON version 10
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 8, which had no `unenumerated` parameters on a not_inductive outcome
-and no ACC0016; there is no
+version 9, which had no `u8` width and no `bytes` type; there is no
 legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 9 |
+| `receipt` | Schema version, now 10 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -161,7 +160,7 @@ Inputs in witnesses, counterexamples, open cases, and mutants (a machine's state
 Result values use the same shape without name. Types are:
 
 - `{"kind":"bool"}`: value is a JSON Boolean.
-- `{"kind":"integer","width":"i32"}` or i64: value is an exact decimal string,
+- `{"kind":"integer","width":"i32"}`, `u8` or `i64`: value is an exact decimal string,
   avoiding loss in clients with floating-point JSON numbers.
 - `{"kind":"text"}`: value is a JSON string without Accord quotes.
 - `{"kind":"enum","name":"Light"}`: value is a variant name; declared variants
@@ -171,6 +170,8 @@ Result values use the same shape without name. Types are:
   fields by name, each decoded.
 - `{"kind":"list","element":{"kind":"text"}}`: value is a JSON array of
   decoded element values, including an empty array.
+- `{"kind":"bytes"}`: value is a JSON array of the bytes as exact decimal
+  strings, including an empty array.
 
 Consumers can act on decoded data without parsing Accord prose or literals.
 `source` supports reproducing a case; it is not the decoded value. If a manually

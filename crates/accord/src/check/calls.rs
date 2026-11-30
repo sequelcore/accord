@@ -210,7 +210,7 @@ fn check_spec_recursion(types: Types, function: &Function) -> Result<(), Diagnos
         };
         for ((param, ty), (_, arg)) in function.params.iter().zip(args) {
             let unchanged = matches!(arg, Expr::Name(name, _) if name == param);
-            if !unchanged && types.holds(ty, &|t| matches!(t, Type::List(_))) {
+            if !unchanged && types.holds(ty, &|t| matches!(t, Type::List(_) | Type::Bytes)) {
                 return Err(Diagnostic::new(
                     function.line,
                     format!(
