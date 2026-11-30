@@ -1,0 +1,6 @@
+// expect: error
+// A spec function is never run, so it has no effects.
+spec fn noisy(n: i64) -> Bool / { stdout }
+{
+    n > 0
+}

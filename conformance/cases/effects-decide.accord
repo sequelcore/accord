@@ -1,0 +1,12 @@
+// expect: error
+// The rule holds in a decision table's rows too.
+fn status(ok: Bool) -> i32 / { stderr }
+{
+    if ok { 0 } else { 1 }
+}
+
+fn run(ok: Bool) -> i32 / { stdout }
+decide {
+    | ok        => 0
+    | otherwise => status(ok: ok)
+}

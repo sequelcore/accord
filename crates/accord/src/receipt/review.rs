@@ -11,7 +11,12 @@ pub(super) fn signature(d: &Definition) -> String {
         .map(|(name, ty)| format!("{name}: {}", ty.name()))
         .collect::<Vec<_>>()
         .join(", ");
-    format!("fn {}({params}) -> {}", d.name, result_type.name())
+    let effects = if d.effects.is_empty() {
+        String::new()
+    } else {
+        format!(" / {{ {} }}", d.effects.join(", "))
+    };
+    format!("fn {}({params}) -> {}{effects}", d.name, result_type.name())
 }
 
 pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'static str)> {

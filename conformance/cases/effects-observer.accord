@@ -1,0 +1,16 @@
+// expect: error
+// A machine's observers are pure functions of its state.
+machine Counter {
+    state {
+        total: i32,
+    }
+
+    init start() {
+        next { total: 0 }
+    }
+
+    fn shown() -> i32 / { stdout }
+    {
+        total
+    }
+}

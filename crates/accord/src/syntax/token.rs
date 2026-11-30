@@ -12,9 +12,9 @@ pub(super) enum Token {
 }
 
 /// Longer symbols first, so `->`, `<=` and the like aren't read as two.
-const SYMBOLS: [&str; 22] = [
-    "->", "=>", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "(", ")", "{", "}", "[", "]",
-    ":", ",", ".", "|",
+const SYMBOLS: [&str; 23] = [
+    "->", "=>", "==", "!=", "<=", ">=", "<", ">", "=", "+", "-", "*", "/", "(", ")", "{", "}", "[",
+    "]", ":", ",", ".", "|",
 ];
 
 pub(super) fn tokenize(source: &str) -> Result<Vec<(Token, usize, usize)>, Diagnostic> {
@@ -57,7 +57,7 @@ pub(super) fn tokenize(source: &str) -> Result<Vec<(Token, usize, usize)>, Diagn
                 .unwrap_or(rest.len());
             if len == 0 {
                 let found = rest.chars().next().unwrap_or(' ');
-                let message = if matches!(found, '/' | '%') {
+                let message = if found == '%' {
                     format!("`{found}` isn't supported yet")
                 } else {
                     format!("unexpected character `{found}`")

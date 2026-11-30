@@ -1,0 +1,9 @@
+// expect: error
+// Examples run while the program is checked, so they can't call a
+// function with effects.
+fn status(ok: Bool) -> i32 / { stderr }
+{
+    if ok { 0 } else { 1 }
+}
+
+example status(ok: true) == 0

@@ -1,0 +1,11 @@
+// expect: error
+// `run` calls `status`, which uses `stderr`, and doesn't list it.
+fn status(ok: Bool) -> i32 / { stderr }
+{
+    if ok { 0 } else { 1 }
+}
+
+fn run(ok: Bool) -> i32 / { stdout }
+{
+    status(ok: ok)
+}

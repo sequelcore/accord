@@ -317,6 +317,37 @@ fn spread(low: i32, high: i32) -> i32
   so `let a = b` followed by a line `- c` binds `b - c`.
 - An `init` or an event can't hold a `let` yet.
 
+## Effects
+
+A function that touches anything outside its own values lists what, after
+its result type; a function with no list is pure, as every function was
+before stage 12 (syntax decision 13):
+
+```accord
+fn status(ok: Bool) -> i32 / { stderr }
+    ensures result == 0 or result == 1
+{
+    if ok { 0 } else { 1 }
+}
+```
+
+- An effect is one of `stdin`, `stdout`, `stderr`, `files`, `env` and
+  `exit`, each listed once. Nothing is inferred, and there are no handlers.
+- A function calls only functions whose effects are within its own list; a
+  pure function is within every list. A call outside that is an error that
+  names the missing effect, in a body, a decision table or a clause.
+- A spec function, a machine's `init`, event or observer, and an `example`
+  touch nothing: a spec function or a machine member can't have a list, and
+  an example can't call a function that has one.
+- A function with effects has a contract about the values it returns, proved
+  as any other's. The operations that reach outside Accord, which the
+  runtime provides, arrive with slice 12e, so no function can yet do what
+  its list allows; `accord build` doesn't write a function with effects as
+  TypeScript yet.
+- A function's effects are part of its identity: listing one more changes
+  its hash, and a pure function's hash is what it was.
+- `/` is a symbol for this list; as division it isn't supported yet.
+
 ## Records, variants with fields and `match`
 
 Accepted for stage 11 ([#83](https://github.com/sequelcore/accord/issues/83)),
@@ -542,7 +573,7 @@ then found what the probe couldn't show, since its variants each had one field.
     JavaScript's `.length` and `<` use UTF-16 code units.
 
 Accepted on 2026-11-29 ([#96](https://github.com/sequelcore/accord/issues/96)),
-for stage 12. Decision 15 is implemented; 13 and 14 aren't yet. In a
+for stage 12. Decisions 13 and 15 are implemented; 14 isn't yet. In a
 [probe](probes/2026-11-29-effects-and-input/README.md), twenty-one model
 readers read three versions of a reduced `wc`. Every version was read as
 Accord means it, apart from one question whose edit also created mutual

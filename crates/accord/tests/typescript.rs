@@ -73,6 +73,25 @@ fn every_case_emits_exactly_its_expected_modules() {
 }
 
 #[test]
+fn a_function_with_effects_is_refused_before_anything_is_written() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let source = "pub fn status(ok: Bool) -> i32 / { stderr }
+{
+    if ok { 0 } else { 1 }
+}
+";
+    let refused =
+        build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect_err("refused");
+    assert!(
+        refused
+            .message
+            .contains("doesn't write a function with effects as TypeScript yet"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn bytes_are_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
