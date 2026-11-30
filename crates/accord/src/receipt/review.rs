@@ -44,6 +44,12 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "Every text is assumed to hold at most 9,007,199,254,740,991 code points, as a JavaScript string does.",
         ));
     }
+    if d.assumes_decimal_length {
+        out.push((
+            "decimal_assumptions",
+            "Each `decimal(n)` is assumed to hold at most as many characters as its width's longest value, 3 for `u8`, 11 for `i32` and 20 for `i64`: a fact of the solvers' `str.from_int` that is trusted, not proved.",
+        ));
+    }
     let verdicts: Vec<_> = report
         .verdicts
         .iter()

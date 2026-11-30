@@ -210,6 +210,7 @@ pub(crate) fn report(
                 standing,
                 unverified_callees,
                 measures_text: obligation::takes_text_length(&unit.program),
+                assumes_decimal_length: obligation::takes_decimal(&unit.program),
             }
         })
         .collect();

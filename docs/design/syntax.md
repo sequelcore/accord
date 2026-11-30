@@ -231,10 +231,10 @@ fn find(xs: List<Bool>, k: i64) -> i64
   (`conformance/cases/text-concat-limit*.accord`).
   `decimal(n)` is the decimal text of an integer of any width: digits with
   no leading zero, after `-` when `n` is negative (`decimal(-42)` is
-  `"-42"`). In code, it is an obligation that the text holds at most as
-  many characters as the width's longest value, 11 for `i32`, 20 for `i64`
-  and 3 for `u8`, which what runs after it assumes
-  (`conformance/cases/text-decimal*.accord`).
+  `"-42"`). Proofs assume its text holds at most as many characters as the
+  width's longest value, 11 for `i32`, 20 for `i64` and 3 for `u8`: a fact
+  of the solvers' `str.from_int` that is trusted, not proved, and that the
+  receipt lists (`conformance/cases/text-decimal*.accord`).
 - `List<T>`: a sequence of values of type `T`, written `["read", "grep"]`
   or `[]`. `T` is `Bool`, `Text`, an enum or a record whose values hold no
   integer and no list, however deep; lists of integers wait for a target

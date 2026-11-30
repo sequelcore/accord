@@ -1,11 +1,8 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed
 // open: determined, determined, determined
 // `decimal(n)` is an integer's decimal text: digits with no leading zero,
 // after a `-` when it is negative. SMT-LIB's `str.from_int` gives "" for a
-// negative, so Accord writes `-` before the text of `-n` itself. Each
-// `decimal` in code is an obligation that its text holds at most as many
-// characters as its width's longest value: 11 for `i32`, 20 for `i64` and 3
-// for `u8`, which what runs after it assumes.
+// negative, so Accord writes `-` before the text of `-n` itself.
 fn show(n: i32) -> Text
     ensures n == 0 implies result == "0"
     ensures n == -42 implies result == "-42"

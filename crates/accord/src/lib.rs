@@ -326,6 +326,9 @@ pub struct Definition {
     /// Whether its proofs can assume the most code points a text holds:
     /// it, or a contract it calls, takes a text's length.
     pub measures_text: bool,
+    /// Whether its proofs assume a `decimal`'s length, which is trusted:
+    /// its own code has a `decimal`.
+    pub assumes_decimal_length: bool,
 }
 
 /// Everything one check of a file established.

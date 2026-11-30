@@ -1,4 +1,4 @@
-// expect: refuted, proved, failed
+// expect: refuted, failed
 // A contract that takes SMT-LIB's `str.from_int` at its word: "" for a
 // negative.
 fn show(n: i32) -> Text

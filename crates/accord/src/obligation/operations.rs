@@ -277,10 +277,11 @@ pub(super) fn range_assumption(op: &Operation) -> Option<String> {
     Some(for_every(&op.bound, holds))
 }
 
-/// That where `op` runs, a `decimal`'s text holds at most as many
-/// characters as its width allows: an obligation of its own, assumed by
-/// what runs after it as a call's `requires` is. `None` for any other
-/// operation.
+/// That where `op` runs, a `decimal`'s text holds at most as many characters
+/// as its width's longest value: a fact of `str.from_int` that is trusted,
+/// not proved, and that the receipt lists. The solvers prove it of an `i32`
+/// but not, on every build, of an `i64`, and a join over a `decimal` needs
+/// it; `None` for any other operation.
 pub(super) fn decimal_assumption(op: &Operation) -> Option<String> {
     let Expr::Decimal(_, site) = op.expr else {
         return None;

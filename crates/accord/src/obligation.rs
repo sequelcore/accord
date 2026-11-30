@@ -39,7 +39,7 @@ mod specs;
 use calls::{call_facts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
-pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_text_length};
+pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_decimal, takes_text_length};
 use lists::list_facts;
 pub(crate) use operations::Guard;
 use operations::{
@@ -290,18 +290,9 @@ fn obligations_of<'a>(
         let guards: Vec<String> = op.guards.iter().map(guard_term).collect();
         let termination = termination_of(function, &op);
         // A spec function's integers are mathematical: its arithmetic
-        // carries no range obligation, and its `decimal`s no bound.
-        let claim = claim_of(program, op, false).filter(|(_, _, claim, _)| {
-            !(function.spec
-                && (matches!(claim, Claim::InRange { .. })
-                    || matches!(
-                        claim,
-                        Claim::TextFits {
-                            expr: Expr::Decimal(..),
-                            ..
-                        }
-                    )))
-        });
+        // carries no range obligation.
+        let claim = claim_of(program, op, false)
+            .filter(|(_, _, claim, _)| !(function.spec && matches!(claim, Claim::InRange { .. })));
         for (text, line, claim, negation) in claim.into_iter().chain(termination) {
             let mut negated = guards.clone();
             negated.push(negation);

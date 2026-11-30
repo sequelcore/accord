@@ -27,8 +27,8 @@ pub(crate) enum Claim<'a> {
         width: Width,
         guards: Vec<Guard<'a>>,
     },
-    /// Where the guards hold, the text `expr` makes, a join or a `decimal`,
-    /// holds at most `at_most` code points.
+    /// Where the guards hold, the text the join `expr` makes holds at most
+    /// `at_most` code points.
     TextFits {
         expr: &'a Expr,
         at_most: u64,
@@ -145,19 +145,6 @@ pub(super) fn claim_of<'a>(
             },
             format!("(not (<= (str.len {}) {MAX_TEXT_LENGTH}))", term(expr)),
         ),
-        Expr::Decimal(_, site) => {
-            let at_most = decimal_length(site);
-            (
-                format!("`{}` holds at most {at_most} characters", site.text),
-                site.line,
-                Claim::TextFits {
-                    expr,
-                    at_most,
-                    guards,
-                },
-                format!("(not (<= (str.len {}) {at_most}))", term(expr)),
-            )
-        }
         Expr::Call(name, _, site) if has_requires(program, expr) => {
             // The call as written starts with its callee's source name;
             // `name` may be normalized.

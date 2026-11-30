@@ -365,6 +365,9 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         measures_text: units
             .iter()
             .any(|unit| crate::obligation::takes_text_length(&unit.program)),
+        assumes_decimal_length: units
+            .iter()
+            .any(|unit| crate::obligation::takes_decimal(&unit.program)),
     };
     Checked {
         verdicts,

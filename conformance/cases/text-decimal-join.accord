@@ -1,0 +1,12 @@
+// expect: proved, proved, passed
+// wc's output joins a count's decimal text with a space. The join stays
+// within a text's length because `decimal(n)` of an `i64` holds at most 20
+// characters: a trusted fact of the solvers' `str.from_int`, which the
+// receipt lists, not an obligation.
+fn column(total: i64) -> Text
+    ensures length(result) <= 21
+{
+    decimal(total) + " "
+}
+
+example column(total: -12) == "-12 "
