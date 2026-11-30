@@ -1,0 +1,12 @@
+// Standard error and standard output are separate, each in the order
+// written.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+fn main(args: List<Text>) -> i32 / { stdout, stderr }
+{
+    let first = write_stdout(text: "out 1\n")
+    let warned = write_stderr(text: "usage: main <name>\n")
+    let second = write_stdout(text: "out 2\n")
+    if first and warned and second { 1 } else { 2 }
+}

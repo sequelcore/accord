@@ -31,6 +31,12 @@ obligations are all proved as TypeScript modules, with a check of every
 [TypeScript reference](docs/typescript.md) says what a module holds and what
 it trusts.
 
+`accord run <file or folder> [argument...]` checks a program the same way
+and runs its `main` in the interpreter, with the runtime's functions that
+write to standard output and standard error. The
+[run reference](docs/run.md) lists what the runtime provides and the exit
+codes.
+
 ## License
 
 Licensed under either of

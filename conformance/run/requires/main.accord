@@ -1,0 +1,8 @@
+// `main`'s `requires` is checked against the arguments before it runs.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn main(args: List<Text>) -> i32 / { stdout }
+    requires length(args) >= 1
+{
+    if write_stdout(text: args[0]) { 0 } else { 1 }
+}

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Value, broken_requires, meets};
+use super::{Host, Value, broken_requires, meets};
 use crate::obligation::{Guard, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
     Arith, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Owner, Quantifier, Range,
@@ -27,6 +27,9 @@ pub(super) struct Env<'a> {
     /// by the call's term: the runtime may give any value of its type, so a
     /// runtime call takes the model's whether or not `assumed` is set.
     pub(super) runtime: Option<&'a [(String, Value)]>,
+    /// When `accord run` runs the program, what gives a runtime call its
+    /// value where `runtime` and `assumed` don't.
+    pub(super) host: Option<&'a dyn Host>,
     /// How many calls run inside the one this environment belongs to.
     pub(super) depth: usize,
 }
@@ -54,6 +57,7 @@ impl<'a> Env<'a> {
             functions: &[],
             assumed: None,
             runtime: None,
+            host: None,
             depth: 0,
         }
     }
@@ -215,17 +219,21 @@ impl Env<'_> {
                 }
                 if callee.is_runtime() {
                     let key = term(expr);
-                    return self
+                    let given = self
                         .runtime
                         .into_iter()
                         .chain(self.assumed)
                         .flatten()
                         .find(|(t, _)| *t == key)
-                        .map(|(_, v)| v.clone())
-                        .ok_or(format!(
+                        .map(|(_, v)| v.clone());
+                    return match (given, self.host) {
+                        (Some(value), _) => Ok(value),
+                        (None, Some(host)) => host.call(&callee.name, &names),
+                        (None, None) => Err(format!(
                             "`{}` is the runtime's, which only `accord run` provides",
                             site.text
-                        ));
+                        )),
+                    };
                 }
                 // A spec function is its own definition: it always runs.
                 if let Some(assumed) = self.assumed.filter(|_| !callee.spec) {
@@ -262,6 +270,7 @@ impl Env<'_> {
                     functions: self.functions,
                     assumed: None,
                     runtime: None,
+                    host: self.host,
                     depth,
                 };
                 if self.depth == 0 && self.functions.iter().any(measured) {

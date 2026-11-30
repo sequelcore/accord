@@ -1,0 +1,19 @@
+// Writes each argument on its own line, in order, and exits 0; 1 when a
+// write fails.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn each(args: List<Text>, k: i64) -> i32 / { stdout }
+    requires k >= 0 and k <= length(args)
+    decreases length(args) - k
+{
+    if k == length(args) { 0 } else {
+        let line = write_stdout(text: args[k])
+        let end = write_stdout(text: "\n")
+        if line and end { each(args: args, k: k + 1) } else { 1 }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    each(args: args, k: 0)
+}

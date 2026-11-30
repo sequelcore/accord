@@ -1,0 +1,1 @@
+main.accord:1: `accord run` provides `write_stdout` as `runtime fn write_stdout(text: Text) -> Bool / { stdout }` [ACC0001]

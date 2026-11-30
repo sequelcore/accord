@@ -1,0 +1,1 @@
+main.accord: not run: an obligation isn't proved or an example didn't pass; `accord check main.accord` shows which

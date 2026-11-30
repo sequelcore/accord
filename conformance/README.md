@@ -45,6 +45,15 @@ needs Z3 and cvc5: on the `PATH` as `z3` and `cvc5`, or named by the
 `ACCORD_Z3` and `ACCORD_CVC5` environment variables. Without them the
 harness fails rather than skipping.
 
+## Running programs
+
+Each folder in [`run/`](run) is a program, `main.accord`, run by
+`accord run` with the arguments in `args`, one per line. Its exit code must
+be the one in `exit`, and its standard output and standard error must equal
+`stdout` and `stderr` byte for byte; a missing one must be empty.
+`cargo test --test run` runs each in a temporary folder
+([run reference](../docs/run.md)).
+
 ## TypeScript output
 
 Each folder in [`typescript/`](typescript) is one program in `src/`, and the

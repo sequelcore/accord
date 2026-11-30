@@ -1,0 +1,1 @@
+main.accord: argument 2 holds U+30000, beyond U+2FFFF, the last character a `Text` holds

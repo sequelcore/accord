@@ -1,0 +1,6 @@
+runtime type Chunks
+
+fn main(args: List<Text>) -> i32
+{
+    0
+}

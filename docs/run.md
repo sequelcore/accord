@@ -1,0 +1,80 @@
+# Running a program: `accord run`
+
+**Status: unstable until the first release.**
+
+```
+accord run <file or folder> [argument...]
+```
+
+`accord run` checks a program as `accord build` does, and then runs its
+`main` in the interpreter, with each argument after the file or folder as one
+`Text`. The program's exit code is `main`'s result.
+
+```accord
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    if write_stdout(text: "hello\n") { 0 } else { 1 }
+}
+```
+
+## When it runs
+
+It runs `main` only when every obligation is proved and every example passes;
+otherwise it runs nothing, says so on standard error, and exits 1 when
+something failed or 3 when something wasn't proved, as `accord build` does.
+An open case doesn't stop it. Proofs are kept in the ledger beside the file,
+as `accord check` keeps them, so a program that hasn't changed starts without
+deciding them again.
+
+The program must have `fn main(args: List<Text>) -> i32`, with any effects;
+without one, or with another signature, the source is rejected.
+
+## What the runtime provides
+
+A program declares each runtime function it calls
+([runtime declarations](design/syntax.md#runtime-declarations)), and
+`accord run` provides these, each exactly as declared here, parameter name
+included:
+
+| Declaration | What it does |
+| --- | --- |
+| `runtime fn write_stdout(text: Text) -> Bool / { stdout }` | Writes `text` to standard output, as UTF-8, and gives whether it was written |
+| `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
+
+Each write reaches its stream before the call returns, so the two streams
+interleave in the order the program writes them. A runtime function or a
+`runtime type` it doesn't provide, or one declared with another signature, is
+rejected before anything runs. `accord check` accepts any runtime
+declaration: only `run` knows what its runtime provides.
+
+## The boundary
+
+The proofs assume `main` is called by checked code. The command line isn't,
+so before `main` runs:
+
+- each argument must be valid Unicode and hold only characters up to
+  U+2FFFF, the solvers' alphabet;
+- `main`'s `requires` must hold of the arguments.
+
+`main`'s result must be an exit code, from 0 to 255; one outside that range
+gives no exit code. Each of these failures, and a run the interpreter can't
+finish, says why on standard error and exits 4.
+
+| Code | Meaning |
+| --- | --- |
+| `main`'s result | `main` ran and gave it |
+| 1 | Not run: an obligation refuted or an example failed |
+| 3 | Not run: an obligation undecided or unsupported |
+| 2 | Usage error |
+| 4 | Source rejected, input unreadable, solvers unavailable, an argument or `main`'s `requires` rejected, or `main` gave no exit code |
+
+A program's own exit code can be 1, 2, 3 or 4 too: standard error says
+which it is, since `accord run` writes there only when it doesn't run `main`
+or `main` gives no exit code.
+
+## What it trusts
+
+The interpreter and the runtime's functions are trusted, not proved: the
+receipt lists each function that calls the runtime as `runtime_trusted`.

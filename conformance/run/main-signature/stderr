@@ -1,0 +1,1 @@
+main.accord:1: `accord run` runs `fn main(args: List<Text>) -> i32`, with any effects [ACC0001]
