@@ -1,0 +1,9 @@
+pub fn spread(low: i32, high: i32) -> i32
+    requires low <= high and high - low <= 1000
+    ensures result == (high - low) * 2
+{
+    let width = high - low
+    width + width
+}
+
+example spread(low: 1, high: 4) == 6

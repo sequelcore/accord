@@ -1,0 +1,21 @@
+// expect: proved, proved, passed, passed
+// Each `let` reads the ones before it, in a `match` row and an `if` branch,
+// and a block can stand wherever an expression can.
+enum Size { Small, Sized(n: i32) }
+
+fn area(size: Size, scale: i32) -> i32
+    requires scale >= 0 and scale <= 100
+    ensures result >= 0
+{
+    match size {
+        | Small    => 0
+        | Sized(n) => {
+            let side = if n < 0 { 0 } else { if n > 100 { 100 } else { n } }
+            let scaled = side * scale
+            scaled
+        }
+    }
+}
+
+example area(size: Sized(n: 3), scale: 2) == 6
+example area(size: Small, scale: 7) == 0

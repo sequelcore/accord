@@ -94,6 +94,10 @@ impl Scope<'_> {
             Expr::Record(name, ..) => Some(Type::Record(name.clone())),
             Expr::List(_, Some(element), _) => Some(Type::List(Box::new(element.clone()))),
             Expr::If(_, then, otherwise) => self.ty(then).or_else(|| self.ty(otherwise)),
+            Expr::Let(name, ty, _, rest, _) => self
+                .binding(name, ty.as_ref())
+                .0
+                .with(|scope| scope.ty(rest)),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.ty(&arm.result)),
             _ => None,
         }
@@ -128,12 +132,34 @@ impl Scope<'_> {
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
             Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
             Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
+            Expr::Let(name, ty, _, rest, _) => self
+                .binding(name, ty.as_ref())
+                .0
+                .with(|scope| scope.width(rest)),
             _ => None,
         }
     }
 
     fn is_list(&self, expr: &Expr) -> bool {
         matches!(expr, Expr::List(..)) || matches!(self.ty(expr), Some(Type::List(_)))
+    }
+
+    /// The parameters in scope after `let name`, whose value has type `ty`,
+    /// and the integer width that value is written in.
+    pub(super) fn binding(&self, name: &str, ty: Option<&Type>) -> (Bound<'_>, Option<Width>) {
+        let mut params = self.params.to_vec();
+        params.extend(ty.map(|ty| (name.to_string(), ty.clone())));
+        let width = match ty {
+            Some(Type::Int(width)) => Some(*width),
+            _ => None,
+        };
+        (
+            Bound {
+                scope: self,
+                params,
+            },
+            width,
+        )
     }
 
     /// `expr`, parenthesized when it is an operator applied to operands.
@@ -196,6 +222,15 @@ impl Scope<'_> {
                 self.wrapped(then, want),
                 self.wrapped(otherwise, want)
             ),
+            Expr::Let(name, ty, value, rest, _) => {
+                let (inner, value_want) = self.binding(name, ty.as_ref());
+                format!(
+                    "(({}) => {})({})",
+                    camel(name),
+                    inner.with(|scope| scope.bare(rest, want)),
+                    self.bare(value, value_want)
+                )
+            }
             Expr::Binary(op, left, right) => self.binary(*op, left, right),
             Expr::Call(name, args, _) => {
                 let params = self.callee(name).map_or(&[][..], |f| &f.params);
@@ -403,6 +438,22 @@ pub(super) fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
     }
     for child in expr.children_mut() {
         replace(child, target, with);
+    }
+}
+
+/// A scope with one more name: a `let`'s.
+pub(super) struct Bound<'a> {
+    scope: &'a Scope<'a>,
+    params: Vec<(String, Type)>,
+}
+
+impl Bound<'_> {
+    /// Runs `f` with the scope that holds the name.
+    pub(super) fn with<T>(&self, f: impl FnOnce(&Scope) -> T) -> T {
+        f(&Scope {
+            params: &self.params,
+            ..*self.scope
+        })
     }
 }
 

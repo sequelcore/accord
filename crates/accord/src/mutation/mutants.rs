@@ -105,6 +105,9 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
         Expr::Arith(_, left, right, _) | Expr::Concat(left, right, _) => {
             mutate_expr(left, n).or_else(|| mutate_expr(right, n))
         }
+        // A unit's `let` is read through the copies of its value in the rest
+        // (the normalizer), so a change to the value alone changes nothing.
+        Expr::Let(_, _, _, rest, _) => mutate_expr(rest, n),
         Expr::List(items, ..) => items.iter_mut().find_map(|item| mutate_expr(item, n)),
         Expr::Call(_, args, _) => args.iter_mut().find_map(|(_, arg)| mutate_expr(arg, n)),
         Expr::Quantified(_, _, range, condition, _) => {

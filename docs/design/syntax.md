@@ -291,7 +291,31 @@ result only what the callee's `ensures` say. Changing a callee's body alone
 leaves its callers' proofs current; changing its contract doesn't.
 
 Blocks are expressions: the last expression is the block's value. There is no
-`return`: an early exit is a decision table.
+`return`: an early exit is a decision table. A block can stand wherever an
+expression can, such as a `match` row, and can open with `let`s:
+
+```accord
+fn spread(low: i32, high: i32) -> i32
+    requires low <= high and high - low <= 1000
+{
+    let width = high - low
+    width + width
+}
+```
+
+- `let name = value` names `value` for the rest of its block; each `let`
+  reads the ones before it. A block ends in its value, after its `let`s.
+- The value's type is its own: a `let` gives its value no context, so
+  `let n = 5` is an error, as a literal with no type around it is.
+- The name can't hide a name in scope (a parameter, `result`, an earlier
+  `let`, a quantifier's or a pattern's), and is in scope only in the rest of
+  its block. `let` is a reserved word.
+- A `let`'s value runs once, whether or not its name is read, and its
+  obligations hold where it is written. Proofs read the value wherever the
+  name is, so renaming a `let` changes no evidence.
+- A line that starts with an operator continues the expression before it,
+  so `let a = b` followed by a line `- c` binds `b - c`.
+- An `init` or an event can't hold a `let` yet.
 
 ## Records, variants with fields and `match`
 
@@ -518,7 +542,7 @@ then found what the probe couldn't show, since its variants each had one field.
     JavaScript's `.length` and `<` use UTF-16 code units.
 
 Accepted on 2026-11-29 ([#96](https://github.com/sequelcore/accord/issues/96)),
-for stage 12, not implemented. In a
+for stage 12. Decision 15 is implemented; 13 and 14 aren't yet. In a
 [probe](probes/2026-11-29-effects-and-input/README.md), twenty-one model
 readers read three versions of a reduced `wc`. Every version was read as
 Accord means it, apart from one question whose edit also created mutual

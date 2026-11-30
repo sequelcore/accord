@@ -74,6 +74,11 @@ changes their new values, all at once, and continues, so it takes no stack.
 A call it makes anywhere else is a TypeScript call, and its depth is proved
 below 1000 (the `stack_depth` obligation), which Node's stack holds.
 
+A `let` is an arrow function called once with its value,
+`((width) => width + width)(high - low)`, so the value runs once; in a
+function written as a loop, a `let` on the way to a tail position is a
+`const`.
+
 `i32` arithmetic in `number` is exact: every operation's result is proved to
 fit `i32`, so it is well inside the integers a `number` holds exactly. `i64`
 arithmetic runs in `bigint`.

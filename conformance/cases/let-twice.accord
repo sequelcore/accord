@@ -1,0 +1,8 @@
+// expect: error
+// A `let` can't hide an earlier one.
+fn pick(a: i32, b: i32) -> i32
+{
+    let c = a
+    let c = b
+    c
+}

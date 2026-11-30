@@ -152,6 +152,10 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
             callees(then, out);
             callees(otherwise, out);
         }
+        Expr::Let(_, _, value, rest, _) => {
+            callees(value, out);
+            callees(rest, out);
+        }
         Expr::List(items, ..) => items.iter().for_each(|item| callees(item, out)),
         Expr::Quantified(_, _, range, condition, _) => {
             callees(range.list(), out);

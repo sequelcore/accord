@@ -182,6 +182,29 @@ impl Parser<'_> {
         }
     }
 
+    /// `{ let name = value ... result }`: each `let` names a value for the
+    /// rest of the block, and the block's value is its last expression.
+    pub(super) fn block(&mut self) -> Result<Expr, Diagnostic> {
+        self.expect_sym("{")?;
+        let mut lets = Vec::new();
+        while self.at_word("let") {
+            let line = self.line();
+            self.pos += 1;
+            let name = self.name()?;
+            self.expect_sym("=")?;
+            lets.push((name, self.expr()?, line));
+        }
+        if self.at_sym("}") {
+            return self.error("a block ends in its value, after its `let`s");
+        }
+        let mut out = self.expr()?;
+        self.expect_sym("}")?;
+        for (name, value, line) in lets.into_iter().rev() {
+            out = Expr::Let(name, None, Box::new(value), Box::new(out), line);
+        }
+        Ok(out)
+    }
+
     /// `match value { | Pattern => result ... }`.
     fn matched(&mut self) -> Result<Expr, Diagnostic> {
         let line = self.line();
@@ -326,18 +349,17 @@ impl Parser<'_> {
         if self.at_word("if") {
             self.pos += 1;
             let condition = self.expr()?;
-            self.expect_sym("{")?;
-            let then = self.expr()?;
-            self.expect_sym("}")?;
+            let then = self.block()?;
             self.expect_word("else")?;
-            self.expect_sym("{")?;
-            let otherwise = self.expr()?;
-            self.expect_sym("}")?;
+            let otherwise = self.block()?;
             return Ok(Expr::If(
                 Box::new(condition),
                 Box::new(then),
                 Box::new(otherwise),
             ));
+        }
+        if self.at_sym("{") {
+            return self.block();
         }
         if self.at_word("true") || self.at_word("false") {
             let value = self.at_word("true");

@@ -177,6 +177,17 @@ impl<'a> Renamer<'a> {
                     self.expr(&mut arm.result, params);
                 }
             }
+            // A proof reads a `let`'s value wherever its name is: the name
+            // can't hide another, so no other binding is in the way, and it
+            // never reaches a script or a hash. The value stays where it was
+            // written too, so its obligations hold once, whether or not the
+            // name is read.
+            Expr::Let(name, _, value, rest, _) => {
+                inline(rest, name, value);
+                name.clear();
+                self.expr(value, params);
+                self.expr(rest, params);
+            }
             Expr::Not(inner) | Expr::Neg(inner, _) => self.expr(inner, params),
             Expr::Binary(_, left, right)
             | Expr::TextOrder(_, left, right)
@@ -328,4 +339,15 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         }
     }
     out
+}
+
+/// `expr` with every `name` it reads replaced by `value`.
+fn inline(expr: &mut Expr, name: &str, value: &Expr) {
+    if matches!(expr, Expr::Name(n, _) if n == name) {
+        *expr = value.clone();
+        return;
+    }
+    for child in expr.children_mut() {
+        inline(child, name, value);
+    }
 }

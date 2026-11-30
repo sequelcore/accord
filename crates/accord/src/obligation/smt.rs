@@ -20,6 +20,8 @@ pub(crate) fn sort(ty: &Type) -> String {
 }
 pub(crate) fn term(expr: &Expr) -> String {
     match expr {
+        // The rest holds the value wherever the name was (the normalizer).
+        Expr::Let(_, _, _, rest, _) => term(rest),
         Expr::Bool(value) => value.to_string(),
         Expr::Int(value, _) => number(*value),
         Expr::Text(text, _) => string(text),

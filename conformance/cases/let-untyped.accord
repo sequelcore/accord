@@ -1,0 +1,7 @@
+// expect: error
+// A literal takes its type from its context, and a `let` gives it none.
+fn five(a: i32) -> i32
+{
+    let n = 5
+    n
+}
