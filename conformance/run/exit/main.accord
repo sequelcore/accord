@@ -1,0 +1,5 @@
+// The exit code is `main`'s result.
+fn main(args: List<Text>) -> i32
+{
+    if length(args) == 0 { 3 } else { 0 }
+}

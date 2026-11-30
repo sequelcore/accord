@@ -348,10 +348,9 @@ fn status(ok: Bool) -> i32 / { stderr }
   touch nothing: a spec function or a machine member can't have a list, and
   an example can't call a function that has one.
 - A function with effects has a contract about the values it returns, proved
-  as any other's. The operations that reach outside Accord, which the
-  runtime provides, arrive with slice 12e, so no function can yet do what
-  its list allows; `accord build` doesn't write a function with effects as
-  TypeScript yet.
+  as any other's. The operations that reach outside Accord are the
+  runtime's ([below](#runtime-declarations)); `accord build` doesn't write a
+  function with effects as TypeScript yet.
 - A function's effects are part of its identity: listing one more changes
   its hash, and a pure function's hash is what it was.
 - `/` is a symbol for this list; as division it isn't supported yet.
@@ -382,7 +381,10 @@ runtime fn open_file(path: Text) -> Opened / { files }
   calls it, directly or not, as `runtime_trusted`, and doesn't count a
   runtime function as an unverified callee.
 - A spec function, a clause and an `example` can't call the runtime, which
-  only `accord run` provides (slice 12f); a counterexample through a
+  only [`accord run`](../run.md) provides, with `main` as the one entry
+  point: `fn main(args: List<Text>) -> i32`, with any effects, whose result
+  is the exit code. `run` provides `write_stdout` and `write_stderr` so far,
+  and rejects a declaration it doesn't provide. A counterexample through a
   runtime call replays with the solver's value for it, since the runtime
   may give any value of its type.
 - `runtime` is a reserved word, and a runtime declaration can't be `pub`.

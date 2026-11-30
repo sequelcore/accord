@@ -1,0 +1,1 @@
+main.accord: no `fn main(args: List<Text>) -> i32` to run [ACC0001]

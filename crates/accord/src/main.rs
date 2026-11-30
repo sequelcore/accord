@@ -5,16 +5,20 @@ use std::process::ExitCode;
 use std::path::Path;
 
 use accord::{
-    Diagnostic, DiagnosticCode, Solvers, Standing, build, diff, receipt, verify, verify_folder,
+    Diagnostic, DiagnosticCode, Execution, Solvers, Standing, build, diff, receipt, verify,
+    verify_folder,
 };
 
-const USAGE: &str = "usage: accord check <file or folder> [--json]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord --version";
+const USAGE: &str = "usage: accord check <file or folder> [--json]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// `check`'s exit code follows the file's standing: 0 verified; 1 failed (an
 /// obligation refuted or an example failed); 3 incomplete or unverified
 /// (nothing failed, but something wasn't proved or nothing was checked).
 /// `build`'s: 0 every module written; 1 failed and 3 not every obligation
 /// proved, as for `check`, with nothing written.
+/// `run`'s: the exit code `main` gives, once every obligation is proved and
+/// every example passes; otherwise 1 and 3, as for `build`, with nothing
+/// run, and 4 when `main` couldn't be run or gave no exit code.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
 /// function was removed; 3 nothing proved weaker, but something couldn't be
 /// compared. For both, 2 is a usage error, a folder given to `diff` included,
@@ -36,7 +40,24 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut given = std::env::args_os().skip(1);
+    if given.next().is_some_and(|command| command == "run") {
+        return match given.next() {
+            Some(path) => run_main(&path.to_string_lossy(), given),
+            None => {
+                eprintln!("{USAGE}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    let Some(args) = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().ok())
+        .collect::<Option<Vec<String>>>()
+    else {
+        eprintln!("accord: an argument isn't valid Unicode\n{USAGE}");
+        return ExitCode::from(2);
+    };
     match args.as_slice() {
         [flag] if flag == "--version" || flag == "-V" => {
             println!("accord {}", env!("CARGO_PKG_VERSION"));
@@ -148,6 +169,68 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
     }
 }
 
+/// Where the ledger for `target` sits: beside it, as a cache nobody commits.
+fn ledger(target: &Path) -> std::path::PathBuf {
+    if target.is_dir() {
+        target.to_path_buf()
+    } else {
+        target.parent().unwrap_or(Path::new("")).to_path_buf()
+    }
+    .join(".accord")
+}
+
+/// Runs a file, or a folder as one program: its `main`, on `args`, once
+/// every obligation is proved and every example passes.
+fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let mut texts = Vec::new();
+    for (index, arg) in args.enumerate() {
+        match arg.into_string() {
+            Ok(text) => texts.push(text),
+            Err(_) => {
+                eprintln!("{path}: argument {} isn't valid Unicode", index + 1);
+                return ExitCode::from(4);
+            }
+        }
+    }
+    let target = Path::new(path);
+    let sources = match sources(target, true) {
+        Ok(sources) => sources,
+        Err(error) => return unreadable(path, &error),
+    };
+    let solvers = match Solvers::from_env() {
+        Ok(solvers) => solvers.with_ledger(&ledger(target)),
+        Err(message) => {
+            return check_error(
+                path,
+                false,
+                Diagnostic {
+                    code: DiagnosticCode::SolverUnavailable,
+                    file: None,
+                    line: 0,
+                    message,
+                },
+            );
+        }
+    };
+    match accord::run(&sources, &texts, &solvers) {
+        Err(diagnostic) => check_error(path, false, diagnostic),
+        Ok(Execution::NotRun(report)) => {
+            eprintln!(
+                "{path}: not run: an obligation isn't proved or an example didn't pass; `accord check {path}` shows which"
+            );
+            match report.standing {
+                Standing::Failed => ExitCode::from(1),
+                _ => ExitCode::from(3),
+            }
+        }
+        Ok(Execution::Exited(code)) => ExitCode::from(code),
+        Ok(Execution::Stopped(reason)) => {
+            eprintln!("{path}: {reason}");
+            ExitCode::from(4)
+        }
+    }
+}
+
 /// Checks a file on its own, or a folder as one program: every `.accord` file
 /// in it sees the others' declarations.
 fn check(path: &str, as_json: bool) -> ExitCode {
@@ -167,15 +250,8 @@ fn check(path: &str, as_json: bool) -> ExitCode {
             );
         }
     };
-    // The ledger sits beside what's checked, as a cache nobody commits.
-    let ledger = if target.is_dir() {
-        target.to_path_buf()
-    } else {
-        target.parent().unwrap_or(Path::new("")).to_path_buf()
-    }
-    .join(".accord");
     let solvers = match Solvers::from_env() {
-        Ok(solvers) => solvers.with_ledger(&ledger).with_mutation(),
+        Ok(solvers) => solvers.with_ledger(&ledger(target)).with_mutation(),
         Err(message) => {
             return check_error(
                 path,

@@ -1,0 +1,4 @@
+fn start(args: List<Text>) -> i32
+{
+    0
+}

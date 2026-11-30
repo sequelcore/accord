@@ -35,6 +35,7 @@ fn reproduces(
         functions: obligation.functions,
         assumed,
         runtime,
+        host: None,
         depth: 0,
     };
     Ok(match &obligation.claim {
@@ -185,6 +186,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             functions: obligation.functions,
             assumed: None,
             runtime: None,
+            host: None,
             depth: 0,
         };
         let items = env.list(range.list())?;

@@ -71,6 +71,35 @@ pub(crate) fn execute(
         functions,
         assumed: None,
         runtime: None,
+        host: None,
+        depth: 0,
+    };
+    body(function, &env)
+}
+
+/// What `accord run` provides: the runtime's functions, run for real.
+pub(crate) trait Host: Sync {
+    /// The value runtime function `name` gives for `args`, its parameters
+    /// with their values, or why it gives none.
+    fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String>;
+}
+
+/// Runs `function` in code on `names`, with `host` giving each runtime
+/// call its value. Its `requires` is the caller's to check.
+pub(crate) fn launch(
+    function: &Function,
+    names: &[(String, Value)],
+    functions: &[Function],
+    host: &dyn Host,
+) -> Result<Value, String> {
+    let env = Env {
+        names,
+        result: None,
+        mode: Mode::Code,
+        functions,
+        assumed: None,
+        runtime: None,
+        host: Some(host),
         depth: 0,
     };
     body(function, &env)
@@ -151,6 +180,7 @@ pub(crate) fn result(
         functions,
         assumed,
         runtime: None,
+        host: None,
         depth: 0,
     };
     body(function, &env)

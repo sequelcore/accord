@@ -1,0 +1,9 @@
+// A program runs only when every obligation is proved and every example
+// passes: this one writes nothing.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn main(args: List<Text>) -> i32 / { stdout }
+    ensures result == 0
+{
+    if write_stdout(text: "ran\n") { 0 } else { 1 }
+}
