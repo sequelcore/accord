@@ -326,6 +326,9 @@ pub struct Definition {
     /// The functions it calls, directly or not, that aren't verified; its
     /// own proofs assume their contracts.
     pub unverified_callees: Vec<String>,
+    /// The runtime's functions it calls, directly or not, which are trusted:
+    /// its proofs know only their results' types.
+    pub runtime_callees: Vec<String>,
     /// Whether its proofs can assume the most code points a text holds:
     /// it, or a contract it calls, takes a text's length.
     pub measures_text: bool,
@@ -386,6 +389,7 @@ pub fn verify_folder(
 fn program_of(files: &[(String, String)]) -> Result<(syntax::Program, Vec<String>), Diagnostic> {
     let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
     let mut program = syntax::Program {
+        runtime_types: Vec::new(),
         enums: Vec::new(),
         records: Vec::new(),
         functions: Vec::new(),
@@ -395,6 +399,7 @@ fn program_of(files: &[(String, String)]) -> Result<(syntax::Program, Vec<String
     };
     for (index, (name, source)) in files.iter().enumerate() {
         let mut part = syntax::parse(source).map_err(|d| d.in_file(name))?;
+        part.runtime_types.iter_mut().for_each(|t| t.file = index);
         part.enums.iter_mut().for_each(|e| e.file = index);
         part.records.iter_mut().for_each(|r| r.file = index);
         part.functions.iter_mut().for_each(|f| f.file = index);
@@ -403,6 +408,7 @@ fn program_of(files: &[(String, String)]) -> Result<(syntax::Program, Vec<String
         part.machine_examples
             .iter_mut()
             .for_each(|e| e.file = index);
+        program.runtime_types.extend(part.runtime_types);
         program.enums.extend(part.enums);
         program.records.extend(part.records);
         program.functions.extend(part.functions);

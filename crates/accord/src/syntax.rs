@@ -30,6 +30,8 @@ pub enum Type {
     Enum(String),
     /// A record, by name.
     Record(String),
+    /// A `runtime type`, by name: a value only the runtime makes.
+    Runtime(String),
 }
 
 /// A fixed-width integer type's width.
@@ -81,7 +83,7 @@ impl Type {
             Self::Text => "Text".to_string(),
             Self::List(element) => format!("List<{}>", element.name()),
             Self::Bytes => "Bytes".to_string(),
-            Self::Enum(name) | Self::Record(name) => name.clone(),
+            Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name.clone(),
         }
     }
 }
@@ -149,6 +151,10 @@ pub(crate) struct Site {
     pub width: Option<Width>,
     pub text: String,
     pub line: usize,
+    /// For a call to a `runtime fn`, the call's place among the function's
+    /// runtime calls, which the normalizer sets: each runtime call gives a
+    /// value of its own, and the copies a `let` makes share their call's.
+    pub call: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -458,6 +464,8 @@ pub(crate) enum Body {
     Expr(Expr),
     /// A decision table, with the line of `decide`.
     Decide(Vec<Row>, usize),
+    /// None: a `runtime fn`, which the runtime provides.
+    Runtime,
 }
 
 /// What a function is to the machine that declares it.
@@ -510,6 +518,11 @@ pub(crate) struct Function {
 pub(crate) const MAX_DEPTH: usize = 1000;
 
 impl Function {
+    /// Whether the runtime provides it: a `runtime fn`.
+    pub fn is_runtime(&self) -> bool {
+        matches!(self.body, Body::Runtime)
+    }
+
     /// The expressions whose value is the function's value: its body, or
     /// each row's result; then both branches of an `if` and each arm's
     /// result of a `match` in one of them, and so on. A call there is the
@@ -517,6 +530,7 @@ impl Function {
     /// never in tail position: both are always evaluated.
     pub fn tail_positions(&self) -> Vec<&Expr> {
         let mut pending: Vec<&Expr> = match &self.body {
+            Body::Runtime => Vec::new(),
             Body::Expr(body) => vec![body],
             Body::Decide(rows, _) => rows.iter().map(|row| &row.result).collect(),
         };
@@ -548,6 +562,7 @@ impl Function {
     pub fn nested_self_calls(&self) -> Vec<&Expr> {
         let tail = self.tail_positions();
         let mut pending: Vec<&Expr> = match &self.body {
+            Body::Runtime => Vec::new(),
             Body::Expr(body) => vec![body],
             Body::Decide(rows, _) => rows
                 .iter()
@@ -645,6 +660,14 @@ impl Enum {
 }
 
 /// `record Name { field: Type, ... }`: a value made of named fields.
+/// `runtime type Name`: a type whose values only the runtime makes.
+#[derive(Clone, Debug)]
+pub(crate) struct RuntimeType {
+    pub name: String,
+    pub line: usize,
+    pub file: usize,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
     pub name: String,
@@ -687,6 +710,7 @@ pub(crate) struct Example {
 /// Everything declared in one file, in source order within each kind.
 #[derive(Clone, Debug)]
 pub(crate) struct Program {
+    pub runtime_types: Vec<RuntimeType>,
     pub enums: Vec<Enum>,
     pub records: Vec<Record>,
     pub functions: Vec<Function>,

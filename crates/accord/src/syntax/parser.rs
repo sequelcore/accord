@@ -1,7 +1,7 @@
 //! The parser: tokens to a [`Program`].
 
 use super::token::{Token, tokenize};
-use super::{Program, Site};
+use super::{Program, RuntimeType, Site};
 use crate::Diagnostic;
 
 pub(super) struct Parser<'a> {
@@ -119,6 +119,7 @@ impl Parser<'_> {
             width: None,
             text: self.text_since(start),
             line: self.tokens[start].1,
+            call: None,
         }
     }
 }
@@ -154,6 +155,7 @@ pub(super) fn is_keyword(word: &str) -> bool {
             | "indices"
             | "match"
             | "let"
+            | "runtime"
     )
 }
 
@@ -166,6 +168,7 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
         nesting: 0,
     };
     let mut program = Program {
+        runtime_types: Vec::new(),
         enums: Vec::new(),
         records: Vec::new(),
         functions: Vec::new(),
@@ -180,7 +183,26 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
         if public {
             parser.pos += 1;
         }
-        if parser.at_word("enum") {
+        if parser.at_word("runtime") {
+            if public {
+                return parser.error(
+                    "a runtime declaration can't be `pub`: the runtime provides it to the program",
+                );
+            }
+            let line = parser.line();
+            parser.pos += 1;
+            if parser.at_word("type") {
+                parser.pos += 1;
+                let name = parser.name()?;
+                program.runtime_types.push(RuntimeType {
+                    name,
+                    line,
+                    file: 0,
+                });
+            } else {
+                program.functions.push(parser.runtime_function()?);
+            }
+        } else if parser.at_word("enum") {
             program.enums.push(parser.enumeration()?);
         } else if parser.at_word("record") {
             program.records.push(parser.record()?);

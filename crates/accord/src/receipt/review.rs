@@ -49,6 +49,12 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "Every text is assumed to hold at most 9,007,199,254,740,991 code points, as a JavaScript string does.",
         ));
     }
+    if !d.runtime_callees.is_empty() {
+        out.push((
+            "runtime_trusted",
+            "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call.",
+        ));
+    }
     if d.assumes_decimal_length {
         out.push((
             "decimal_assumptions",

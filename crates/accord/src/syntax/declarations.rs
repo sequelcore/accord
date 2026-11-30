@@ -207,6 +207,42 @@ impl Parser<'_> {
         Ok(effects)
     }
 
+    /// `runtime fn name(params) -> Type / { effects }`, after `runtime`: a
+    /// signature with no clauses and no body, which the runtime provides.
+    pub(super) fn runtime_function(&mut self) -> Result<Function, Diagnostic> {
+        let line = self.line();
+        self.expect_word("fn")?;
+        let name = self.name()?;
+        let params = self.parameters()?;
+        self.expect_sym("->")?;
+        let ret = self.ty()?;
+        let effects = self.effects()?;
+        let intent = self.intent()?;
+        if self.at_sym("{") {
+            return self.error("a runtime function has no body: the runtime provides it");
+        }
+        if ["requires", "ensures", "decreases", "open"]
+            .iter()
+            .any(|word| self.at_word(word))
+        {
+            return self.error("a runtime function has no contract: a caller knows only its type");
+        }
+        Ok(Function {
+            name,
+            public: false,
+            spec: false,
+            intent,
+            line,
+            file: 0,
+            params,
+            ret,
+            effects,
+            clauses: Vec::new(),
+            body: Body::Runtime,
+            machine: None,
+        })
+    }
+
     pub(super) fn function(&mut self) -> Result<Function, Diagnostic> {
         let line = self.line();
         self.expect_word("fn")?;

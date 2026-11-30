@@ -52,6 +52,11 @@ impl Scope<'_> {
                         line,
                         "both sides of a comparison need the same type",
                     ))
+                } else if let Type::Runtime(name) = &l {
+                    Err(Diagnostic::new(
+                        line,
+                        format!("`{name}` is a runtime type, whose values Accord can't compare"),
+                    ))
                 } else if ordered && !matches!(l, Type::Int(_) | Type::Text) {
                     Err(Diagnostic::new(
                         line,

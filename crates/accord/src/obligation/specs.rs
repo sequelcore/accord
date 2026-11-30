@@ -55,7 +55,7 @@ fn holds_list(ty: &Type, program: &Program) -> bool {
                     .flatten()
                     .any(|(_, t)| holds_list(t, program))
             }),
-        Type::Bool | Type::Int(_) | Type::Text => false,
+        Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => false,
     }
 }
 
@@ -88,6 +88,7 @@ fn unfolded(f: &Function, renamed: &BTreeMap<String, String>) -> String {
     // `apply` writes the name as the head, so it may carry the fuel.
     let call = format!("{}.fuel {GIVEN}", f.name);
     match &mut f.body {
+        Body::Runtime => {}
         Body::Expr(body) => adapt(body, renamed, &f.name.clone(), &call),
         Body::Decide(rows, _) => {
             for row in rows {

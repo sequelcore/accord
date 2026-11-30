@@ -12,6 +12,28 @@ use crate::{
     openness, syntax,
 };
 
+/// The value a model gives each runtime call of `o`, named by the call as
+/// written and its place among the function's runtime calls.
+fn runtime_values(unit: &identity::Unit, o: &obligation::Obligation, model: &Inputs) -> Inputs {
+    o.calls
+        .iter()
+        .filter_map(|(constant, call)| {
+            let syntax::Expr::Call(name, _, site) = call else {
+                return None;
+            };
+            let callee = o
+                .functions
+                .iter()
+                .find(|f| f.name == *name && f.is_runtime())?;
+            let value = model.iter().find(|(n, _)| n == constant)?.1.clone();
+            Some((
+                format!("{} #{}", site.text, site.call? + 1),
+                unit.source_typed_value(&value, &callee.ret),
+            ))
+        })
+        .collect()
+}
+
 /// What the solvers established about `o`, in source terms: a model's call
 /// values are kept only to show what a weak callee contract allowed.
 fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcome) -> Outcome {
@@ -22,6 +44,12 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
             .filter(|(name, _)| is_param(name))
             .cloned()
             .collect()
+    };
+    let model = match &outcome {
+        Outcome::Refuted {
+            evidence: Refutation::Counterexample(inputs),
+        } => inputs.clone(),
+        _ => Inputs::new(),
     };
     let outcome = match outcome {
         Outcome::Proved {
@@ -57,7 +85,19 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
         }
         other => other,
     };
-    unit.source_outcome(outcome)
+    // The runtime may give any value of its type, so a counterexample
+    // through it names the value each runtime call gave, after the inputs.
+    match unit.source_outcome(outcome) {
+        Outcome::Refuted {
+            evidence: Refutation::Counterexample(mut inputs),
+        } => {
+            inputs.extend(runtime_values(unit, o, &model));
+            Outcome::Refuted {
+                evidence: Refutation::Counterexample(inputs),
+            }
+        }
+        other => other,
+    }
 }
 
 /// Everything a check establishes about a checked program's functions: all
@@ -175,6 +215,12 @@ pub(crate) fn report(
             .find(|(n, _)| n == name)
             .map_or(Standing::Unverified, |(_, s)| *s)
     };
+    let runtime = |name: &str| {
+        program
+            .functions
+            .iter()
+            .any(|f| f.name == name && f.is_runtime())
+    };
     let definitions: Vec<Definition> = units
         .iter()
         .map(|unit| {
@@ -183,7 +229,14 @@ pub(crate) fn report(
                 .iter()
                 // A function that calls itself has its own standing already.
                 .filter(|name| **name != unit.source.name)
+                .filter(|name| !runtime(name))
                 .filter(|name| standing_of_name(name) != Standing::Verified)
+                .cloned()
+                .collect();
+            let runtime_callees: Vec<String> = unit
+                .callees
+                .iter()
+                .filter(|name| runtime(name))
                 .cloned()
                 .collect();
             let mut standing = standing_of_name(&unit.source.name);
@@ -215,6 +268,7 @@ pub(crate) fn report(
                 hash: unit.hash.clone(),
                 standing,
                 unverified_callees,
+                runtime_callees,
                 measures_text: obligation::takes_text_length(&unit.program),
                 assumes_decimal_length: obligation::takes_decimal(&unit.program),
             }
@@ -249,6 +303,7 @@ pub(crate) fn report(
         definition.unverified_callees = checked
             .callees
             .into_iter()
+            .filter(|name| !runtime(name))
             .filter(|name| standing_of_name(name) != Standing::Verified)
             .collect();
         definition.standing = standing_of(checked.verdicts.iter(), checked.runs.iter(), None);

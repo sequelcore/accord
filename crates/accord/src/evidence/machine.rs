@@ -28,6 +28,7 @@ pub(super) struct Checked {
 /// invariants they assume.
 fn callee_view(program: &Program, machine: &Machine) -> Program {
     Program {
+        runtime_types: program.runtime_types.clone(),
         enums: program.enums.clone(),
         records: program.records.clone(),
         functions: machine.functions(&program.functions),
@@ -363,6 +364,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         hash,
         standing: Standing::Unverified,
         unverified_callees: Vec::new(),
+        runtime_callees: Vec::new(),
         measures_text: units
             .iter()
             .any(|unit| crate::obligation::takes_text_length(&unit.program)),

@@ -78,7 +78,7 @@ def check(binary, path):
 
 
 def validate_wire(report):
-    assert report["receipt"] == 10 and report["status"] == "checked", "unknown receipt contract"
+    assert report["receipt"] == 11 and report["status"] == "checked", "unknown receipt contract"
     for finding in report["diagnostics"]:
         assert finding["code"] in KNOWN_CODES, "unknown diagnostic code"
         assert report_pointer(report, finding["evidence"]) is not None

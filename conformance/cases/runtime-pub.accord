@@ -1,0 +1,3 @@
+// expect: error
+// A runtime function isn't exported: the runtime provides it to the program.
+pub runtime fn read_byte() -> u8 / { stdin }

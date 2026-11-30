@@ -248,6 +248,10 @@ fn generated_modules_agree_with_the_interpreter() {
         let Ok((program, names)) = crate::program_of(&files) else {
             continue;
         };
+        // What `accord build` refuses, it never writes.
+        if super::check_writable(&program, &names).is_err() {
+            continue;
+        }
         let report = crate::report(&program, None, &names, &solvers);
         if !super::proved(&report) {
             continue;

@@ -25,6 +25,9 @@ pub(super) fn looped(
     let indent = "    ";
     let mut out = "  for (;;) {\n".to_string();
     match &function.body {
+        Body::Runtime => {
+            unreachable!("`accord build` refuses a program with a runtime declaration")
+        }
         Body::Expr(body) => out += &statement(code, function, body, want, indent),
         Body::Decide(rows, _) => {
             for row in rows {

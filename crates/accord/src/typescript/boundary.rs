@@ -181,6 +181,9 @@ pub(super) fn field_check(
         }
         Type::Record(_) => unreachable!("a record is structured"),
         Type::Bytes => unreachable!("`accord build` refuses `Bytes` before writing a boundary"),
+        Type::Runtime(_) => {
+            unreachable!("`accord build` refuses a program with a runtime declaration")
+        }
         Type::List(element) if Structured::of(element, program).is_some() => {
             out += &throw(
                 &format!("!Array.isArray({p})"),

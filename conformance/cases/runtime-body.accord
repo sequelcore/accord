@@ -1,0 +1,6 @@
+// expect: error
+// A runtime function has no body: the runtime provides it.
+runtime fn read_byte() -> u8 / { stdin }
+{
+    0
+}

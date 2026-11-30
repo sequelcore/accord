@@ -51,7 +51,7 @@ impl Types<'_> {
                 .enumeration(name)
                 .map(|e| e.fields.iter().flatten().map(|(_, t)| t.clone()).collect())
                 .unwrap_or_default(),
-            Type::Bool | Type::Int(_) | Type::Text => Vec::new(),
+            Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => Vec::new(),
         }
     }
 
@@ -84,12 +84,15 @@ impl Types<'_> {
 
 /// `ty` with each name of a record read as the record's type: the parser
 /// reads every name it doesn't know as an enum's.
-fn resolve(ty: &mut Type, records: &[Record]) {
+fn resolve(ty: &mut Type, records: &[Record], runtime: &[String]) {
     match ty {
         Type::Enum(name) if records.iter().any(|r| r.name == *name) => {
             *ty = Type::Record(std::mem::take(name));
         }
-        Type::List(element) => resolve(element, records),
+        Type::Enum(name) if runtime.contains(name) => {
+            *ty = Type::Runtime(std::mem::take(name));
+        }
+        Type::List(element) => resolve(element, records, runtime),
         _ => {}
     }
 }
@@ -97,6 +100,11 @@ fn resolve(ty: &mut Type, records: &[Record]) {
 /// Reads every record's name in `program`'s declared types as the record's.
 fn resolve_records(program: &mut Program) {
     let records = program.records.clone();
+    let runtime: Vec<String> = program
+        .runtime_types
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
     let mut slots: Vec<&mut Type> = Vec::new();
     for e in &mut program.enums {
         slots.extend(e.fields.iter_mut().flatten().map(|(_, t)| t));
@@ -119,7 +127,7 @@ fn resolve_records(program: &mut Program) {
         slots.push(&mut f.ret);
     }
     for ty in slots {
-        resolve(ty, &records);
+        resolve(ty, &records, &runtime);
     }
 }
 
@@ -213,7 +221,9 @@ fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
     match ty {
         Type::List(element) => {
             check_type(types, element, line)?;
-            if types.holds(element, &|t| matches!(t, Type::Int(_) | Type::List(_))) {
+            if types.holds(element, &|t| {
+                matches!(t, Type::Int(_) | Type::List(_) | Type::Runtime(_))
+            }) {
                 return Err(Diagnostic::new(
                     line,
                     format!("lists of `{}` aren't supported yet", type_name(element)),
@@ -259,6 +269,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
         enums: &program.enums,
         records: &program.records,
     };
+    check_runtime_types(program)?;
     check_declared(types)
         .and_then(|()| check_enums(&program.enums))
         .map_err(|d| {
@@ -332,6 +343,25 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     Ok(())
 }
 
+/// Each runtime type's name once, and none an enum's or a record's.
+fn check_runtime_types(program: &Program) -> Result<(), Diagnostic> {
+    for (index, t) in program.runtime_types.iter().enumerate() {
+        let taken = t.name == "Bool"
+            || program.runtime_types[..index]
+                .iter()
+                .any(|o| o.name == t.name)
+            || program.enums.iter().any(|e| e.name == t.name)
+            || program.records.iter().any(|r| r.name == t.name);
+        if taken {
+            return Err(Diagnostic::new(
+                t.line,
+                format!("`{}` is declared more than once", t.name),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The effect rule: a function calls only functions whose effects are
 /// within its own; a spec function, a machine's member and an example touch
 /// nothing. Or the diagnostic, with the file it is in.
@@ -353,10 +383,29 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
                 ));
             }
         }
-        let mut called = calls::body_callees(function);
+        let runtime = |name: &String| {
+            program
+                .functions
+                .iter()
+                .any(|f| f.name == *name && f.is_runtime())
+        };
+        let mut in_clauses = Vec::new();
         for clause in &function.clauses {
-            calls::callees(&clause.expr, &mut called);
+            calls::callees(&clause.expr, &mut in_clauses);
         }
+        let body = calls::body_callees(function);
+        if let Some(callee) = in_clauses
+            .iter()
+            .chain(body.iter().filter(|_| function.spec))
+            .find(|name| runtime(name))
+        {
+            return at(format!(
+                "`{}` calls `{callee}`, which the runtime provides, where only Accord's own definitions can run: a spec function or a clause",
+                function.name
+            ));
+        }
+        let mut called = body;
+        called.extend(in_clauses);
         for callee in called {
             let Some(callee) = program.functions.iter().find(|f| f.name == callee) else {
                 continue;
@@ -377,6 +426,22 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
         }
     }
     for example in &program.examples {
+        if let Some(f) = program
+            .functions
+            .iter()
+            .find(|f| f.name == example.function && f.is_runtime())
+        {
+            return Err((
+                Diagnostic::new(
+                    example.line,
+                    format!(
+                        "`{}` is the runtime's, and an example runs while the program is checked, without it",
+                        f.name
+                    ),
+                ),
+                example.file,
+            ));
+        }
         if let Some(f) = program
             .functions
             .iter()
@@ -519,6 +584,7 @@ fn check_function(
     };
     let message = "the body's type isn't the function's return type";
     match &mut function.body {
+        Body::Runtime => {}
         Body::Expr(body) => scope.value(body, &function.ret, message)?,
         Body::Decide(rows, _) => {
             for row in rows {

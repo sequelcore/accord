@@ -104,6 +104,9 @@ pub(super) fn outer(ty: &Type) -> String {
         Type::Text => "string".to_string(),
         Type::List(element) => format!("readonly {}[]", outer(element)),
         Type::Bytes => "Uint8Array".to_string(),
+        Type::Runtime(_) => {
+            unreachable!("`accord build` refuses a program with a runtime declaration")
+        }
         Type::Enum(name) | Type::Record(name) => name.clone(),
     }
 }

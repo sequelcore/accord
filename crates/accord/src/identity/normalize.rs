@@ -282,6 +282,7 @@ impl<'a> Renamer<'a> {
     /// Normalizes the body of `function`, whose source parameters are `params`.
     pub(super) fn body(&mut self, function: &mut Function, params: &[(String, Type)]) {
         match &mut function.body {
+            Body::Runtime => {}
             Body::Expr(body) => self.expr(body, params),
             Body::Decide(rows, _) => {
                 for row in rows {
@@ -303,6 +304,9 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         out += &format!(" (param {ty:?})");
     }
     out += &format!(" (returns {:?})", function.ret);
+    if function.is_runtime() {
+        out += " (runtime)";
+    }
     if !function.effects.is_empty() {
         let names: Vec<&str> = function.effects.iter().map(|e| e.name()).collect();
         out += &format!(" (effects {})", names.join(" "));
@@ -329,6 +333,7 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         return out;
     }
     match &function.body {
+        Body::Runtime => {}
         Body::Expr(body) => out += &format!(" (body {})", crate::obligation::term(body)),
         Body::Decide(rows, _) => {
             out += " (decide";

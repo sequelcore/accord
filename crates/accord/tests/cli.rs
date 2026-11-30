@@ -69,7 +69,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 10);
+    assert_eq!(receipt["receipt"], 11);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -437,4 +437,26 @@ fn build_names_a_rejected_file_as_given_and_a_folder_s_file_within_it() {
         "{stderr}"
     );
     assert!(!out.exists());
+}
+
+#[test]
+fn a_caller_of_the_runtime_is_verified_and_lists_it_as_trusted() {
+    let output = accord(&["check", &case("runtime-let"), "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
+    let same = &receipt["definitions"][0];
+    assert_eq!(same["name"], "same");
+    assert_eq!(same["standing"], "verified");
+    assert_eq!(same["signature"], "fn same() -> Bool / { stdin }");
+    let limits = same["not_proved"].as_array().expect("limits");
+    assert!(
+        limits.iter().any(|l| l["kind"] == "runtime_trusted"),
+        "{limits:?}"
+    );
 }

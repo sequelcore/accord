@@ -19,7 +19,7 @@ mod source;
 use normalize::{Renamer, canonical};
 use sha2::{Digest, Sha256};
 
-use crate::syntax::{Enum, Function, Program, Record};
+use crate::syntax::{Body, Enum, Expr, Function, Program, Record};
 
 /// One function, normalized, with what's needed to read results back.
 pub(crate) struct Unit<'a> {
@@ -63,6 +63,7 @@ pub(crate) fn units(program: &Program) -> Vec<Unit<'_>> {
     program
         .functions
         .iter()
+        .filter(|source| !source.is_runtime())
         .map(|source| unit(program, source))
         .collect()
 }
@@ -78,6 +79,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         functions: Vec::new(),
     };
     let mut function = renamer.contract(source);
+    number_runtime_calls(program, &mut function);
     renamer.body(&mut function, &source.params);
     // A function that calls itself takes the name its calls give it, so
     // they name it rather than a copy of its contract.
@@ -109,6 +111,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized.name = format!("f{index}");
             callees.push(normalized);
         }
+        number_runtime_calls(program, &mut callees[index]);
         renamer.body(&mut callees[index], &callee.params);
         index += 1;
     }
@@ -150,6 +153,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     functions.extend(callees);
     Unit {
         program: Program {
+            runtime_types: program.runtime_types.clone(),
             enums,
             records,
             functions,
@@ -163,6 +167,40 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         callees: callee_names,
         callee_bodies,
         hash,
+    }
+}
+
+/// Numbers each call to a `runtime fn` in `function`'s body, in order, before
+/// its names are normalized: each such call gives a value of its own, which a
+/// script keeps apart by its number, and the copies of a `let`'s value keep
+/// their call's.
+fn number_runtime_calls(program: &Program, function: &mut Function) {
+    fn number(program: &Program, expr: &mut Expr, next: &mut usize) {
+        if let Expr::Call(name, _, site) = expr
+            && program
+                .functions
+                .iter()
+                .any(|f| f.name == *name && f.is_runtime())
+        {
+            site.call = Some(*next);
+            *next += 1;
+        }
+        for child in expr.children_mut() {
+            number(program, child, next);
+        }
+    }
+    let mut next = 0;
+    match &mut function.body {
+        Body::Runtime => {}
+        Body::Expr(body) => number(program, body, &mut next),
+        Body::Decide(rows, _) => {
+            for row in rows {
+                if let Some(condition) = &mut row.condition {
+                    number(program, condition, &mut next);
+                }
+                number(program, &mut row.result, &mut next);
+            }
+        }
     }
 }
 

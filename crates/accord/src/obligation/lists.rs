@@ -134,6 +134,7 @@ fn each_expr<'a>(functions: &[&'a Function], visit: &mut impl FnMut(&'a Expr, &[
             walk(&clause.expr, &[], visit);
         }
         match &function.body {
+            Body::Runtime => {}
             Body::Expr(body) => walk(body, &[], visit),
             Body::Decide(rows, _) => {
                 for row in rows {

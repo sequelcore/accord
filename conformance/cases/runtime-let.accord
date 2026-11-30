@@ -1,0 +1,10 @@
+// expect: proved
+// A `let` names one call's value, so its name is equal to itself.
+runtime fn read_byte() -> u8 / { stdin }
+
+fn same() -> Bool / { stdin }
+    ensures result
+{
+    let b = read_byte()
+    b == b
+}

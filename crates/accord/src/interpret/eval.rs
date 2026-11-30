@@ -23,6 +23,10 @@ pub(super) struct Env<'a> {
     /// When replaying a model, each call's value as the model gives it, by
     /// the call's term; a call then takes that value instead of running.
     pub(super) assumed: Option<&'a [(String, Value)]>,
+    /// When replaying a model, the value it gives each call to the runtime,
+    /// by the call's term: the runtime may give any value of its type, so a
+    /// runtime call takes the model's whether or not `assumed` is set.
+    pub(super) runtime: Option<&'a [(String, Value)]>,
     /// How many calls run inside the one this environment belongs to.
     pub(super) depth: usize,
 }
@@ -49,6 +53,7 @@ impl<'a> Env<'a> {
             mode,
             functions: &[],
             assumed: None,
+            runtime: None,
             depth: 0,
         }
     }
@@ -208,6 +213,20 @@ impl Env<'_> {
                 if let Some(clause) = broken_requires(callee, &names, self.functions)? {
                     return Err(format!("`{}` breaks `{clause}`", site.text));
                 }
+                if callee.is_runtime() {
+                    let key = term(expr);
+                    return self
+                        .runtime
+                        .into_iter()
+                        .chain(self.assumed)
+                        .flatten()
+                        .find(|(t, _)| *t == key)
+                        .map(|(_, v)| v.clone())
+                        .ok_or(format!(
+                            "`{}` is the runtime's, which only `accord run` provides",
+                            site.text
+                        ));
+                }
                 // A spec function is its own definition: it always runs.
                 if let Some(assumed) = self.assumed.filter(|_| !callee.spec) {
                     // A call takes the model's value only where its callee's
@@ -242,6 +261,7 @@ impl Env<'_> {
                     mode,
                     functions: self.functions,
                     assumed: None,
+                    runtime: None,
                     depth,
                 };
                 if self.depth == 0 && self.functions.iter().any(measured) {
@@ -439,6 +459,12 @@ pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
             ..*env
         };
         let start = match &function.body {
+            Body::Runtime => {
+                return Err(format!(
+                    "`{}` is the runtime's, which only `accord run` provides",
+                    function.name
+                ));
+            }
             Body::Expr(body) => body,
             Body::Decide(rows, _) => match first_row(function, &here)? {
                 Some(index) => &rows[index].result,
