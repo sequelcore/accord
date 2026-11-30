@@ -1,0 +1,6 @@
+// expect: error
+// A tab is written `\t`: a control character can't stand for itself.
+fn tag(t: Text) -> Bool
+{
+    t == "a	b"
+}

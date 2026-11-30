@@ -1,0 +1,6 @@
+// expect: error
+// `\u{` takes one to six hex digits, then `}`.
+fn tag(t: Text) -> Bool
+{
+    t == "\u{0000041}"
+}

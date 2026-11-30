@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 11, unstable until the first release.** `accord check <file or
+**Status: version 12, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,11 +48,11 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 11
+## JSON version 12
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 10, which had no `runtime` type; there is no
-legacy-format switch. `accord diff` retains its separately
+version 11, whose text `source` wrote a quote, a backslash or a control
+character raw; there is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
@@ -158,6 +158,8 @@ failed. Passing an example proves no universal property.
 
 Inputs in witnesses, counterexamples, open cases, and mutants (a machine's state fields and the parameters of the init or event) have a parameter
 `name`, structured `type`, decoded `value`, exact `source` spelling, and `valid`.
+A text's `source` is its Accord literal, with the escapes a literal uses:
+`"say \"hi\"\n"`.
 A counterexample through the runtime also names the value each runtime call
 gave, after the parameters, by the call as written and its place among the
 function's runtime calls: `read_byte() #2`.

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::syntax::Type;
+use crate::syntax::{Type, literal, quoted};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Value {
@@ -39,7 +39,7 @@ impl Value {
         match self {
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
-            Value::Text(t) => format!("\"{t}\""),
+            Value::Text(t) => quoted(t),
             Value::List(items) => format!(
                 "[{}]",
                 items
@@ -56,8 +56,6 @@ impl Value {
 }
 
 /// Reads one value as [`Value::source`] writes it, from `text` at `at`.
-/// A text ends at a quote that the end or `,`, `)`, `]` or `}` follows, so
-/// a quote inside one stays part of it.
 struct Reader<'a> {
     text: &'a str,
     at: usize,
@@ -113,17 +111,8 @@ impl Reader<'_> {
     fn value(&mut self) -> Option<Value> {
         self.skip_space();
         if self.eat("\"") {
-            let rest = self.rest();
-            let end = rest.char_indices().find(|(i, c)| {
-                *c == '"'
-                    && rest[i + 1..]
-                        .trim_start()
-                        .chars()
-                        .next()
-                        .is_none_or(|next| matches!(next, ',' | ')' | ']' | '}'))
-            })?;
-            let text = rest[..end.0].to_string();
-            self.at += end.0 + 1;
+            let (text, used) = literal(self.rest()).ok()?;
+            self.at += used;
             return Some(Value::Text(text));
         }
         if self.eat("[") {

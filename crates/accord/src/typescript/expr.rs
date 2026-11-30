@@ -5,7 +5,9 @@
 //! specification every integer is a `bigint`, since specification arithmetic
 //! is mathematical.
 
-use crate::syntax::{Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width};
+use crate::syntax::{
+    Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
+};
 
 /// Where an expression is evaluated.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,9 +51,12 @@ pub(super) fn camel(name: &str) -> String {
     out
 }
 
-/// A text as a TypeScript string literal.
+/// A text as a TypeScript string literal. Each of Accord's escapes means
+/// the same in TypeScript, so it is the text's Accord literal: a control
+/// character, or one that changes the direction text is shown in, is
+/// written as an escape, never raw.
 pub(super) fn string(text: &str) -> String {
-    serde_json::to_string(text).expect("a string serializes")
+    quoted(text)
 }
 
 impl Scope<'_> {

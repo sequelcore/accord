@@ -1,14 +1,16 @@
 //! Splits source text into words, symbols and strings, each with its line
 //! and column. `//` starts a comment, except inside a string.
 
+use super::text::literal;
 use crate::Diagnostic;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Token {
     Word(String),
     Sym(&'static str),
-    /// A string literal's contents, without its quotes. It has no escapes.
-    Str(String),
+    /// A string literal: the text it stands for, with its escapes read, and
+    /// how many bytes it takes in the source, quotes included.
+    Str(String, usize),
 }
 
 /// Longer symbols first, so `->`, `<=` and the like aren't read as two.
@@ -30,21 +32,10 @@ pub(super) fn tokenize(source: &str) -> Result<Vec<(Token, usize, usize)>, Diagn
                 break;
             }
             if let Some(inner) = rest.strip_prefix('"') {
-                let Some(end) = inner.find('"') else {
-                    return Err(Diagnostic::new(line, "a string must end on its line"));
-                };
-                // SMT-LIB's strings hold characters up to U+2FFFF only.
-                if let Some(c) = inner[..end].chars().find(|c| u32::from(*c) > 0x2FFFF) {
-                    return Err(Diagnostic::new(
-                        line,
-                        format!(
-                            "a text can't hold U+{:X}: the solvers reason about characters up to U+2FFFF",
-                            u32::from(c)
-                        ),
-                    ));
-                }
-                tokens.push((Token::Str(inner[..end].to_string()), line, at));
-                rest = &inner[end + 1..];
+                let (text, used) =
+                    literal(inner).map_err(|message| Diagnostic::new(line, message))?;
+                tokens.push((Token::Str(text, used + 1), line, at));
+                rest = &inner[used..];
                 continue;
             }
             if let Some(sym) = SYMBOLS.iter().find(|s| rest.starts_with(**s)) {

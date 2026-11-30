@@ -8,9 +8,11 @@ mod declarations;
 mod expr;
 mod machines;
 mod parser;
+mod text;
 mod token;
 
 pub(crate) use parser::parse;
+pub(crate) use text::{literal, quoted};
 
 /// A type supported by Accord's checked functions.
 #[derive(Clone, Debug, PartialEq)]

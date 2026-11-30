@@ -55,7 +55,10 @@ safe, since each operand is proved not to overflow whatever the other's value.
 `length` and its order count and compare code points, as the proofs do, not
 UTF-16 units as JavaScript's `.length` and `<` do: the module calls its own
 `textLength$` and `textLess$`, so `length("😀")` is `1n` and `"ｚ"` (U+FF5A)
-comes before `"😀"` (U+1F600). `a + b` on texts is JavaScript's `a + b`,
+comes before `"😀"` (U+1F600). A text literal is written with Accord's
+own escapes, each of which means the same in TypeScript, so a control
+character or one that changes the direction text is shown in is an escape
+in the module too, never raw. `a + b` on texts is JavaScript's `a + b`,
 which joins them as Accord does, and `decimal(n)` is `String(n)`, which
 writes an `i32`'s `number` and an `i64`'s `bigint` as the same digits,
 after a `-` when `n` is negative. An index a

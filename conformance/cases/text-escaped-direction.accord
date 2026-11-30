@@ -1,0 +1,7 @@
+// expect: proved
+// Written as an escape, a direction character is visible and allowed.
+fn tag(t: Text) -> Bool
+    ensures length("\u{202E}") == 1
+{
+    t == "a\u{202E}b"
+}

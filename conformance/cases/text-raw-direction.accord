@@ -1,0 +1,7 @@
+// expect: error
+// A character that changes the direction text is shown in is written as
+// an escape, `\u{202E}`, so a reader sees it.
+fn tag(t: Text) -> Bool
+{
+    t == "a‮b"
+}

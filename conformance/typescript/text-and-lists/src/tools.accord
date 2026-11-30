@@ -8,10 +8,10 @@ pub fn reader(tool: Text, readers: List<Text>, verdicts: List<Verdict>) -> Bool
 }
 
 pub fn trusted(tool: Text, flags: List<Bool>) -> Bool
-    ensures result implies tool in ["read", "dé\jà"] and flags == [true]
-    ensures tool in ["read", "dé\jà"] and flags == [true] implies result
+    ensures result implies tool in ["read", "dé\\jà"] and flags == [true]
+    ensures tool in ["read", "dé\\jà"] and flags == [true] implies result
 {
-    tool in ["read", "dé\jà"] and flags == [true]
+    tool in ["read", "dé\\jà"] and flags == [true]
 }
 
 example reader(tool: "ls", readers: ["ls"], verdicts: []) == true

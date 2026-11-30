@@ -1,0 +1,17 @@
+pub fn line(text: Text) -> Text
+    requires length(text) <= 1000000 and text != "\u{202E}"
+    ensures result == text + "\n"
+{
+    text + "\n"
+}
+
+pub fn cell(a: Text, b: Text) -> Text
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == a + "\t" + b + "\\\"\r"
+    ensures length(result) == length(a) + length(b) + 4
+{
+    a + "\t" + b + "\\\"\r"
+}
+
+example line(text: "a") == "a\u{A}"
+example cell(a: "x", b: "y") == "x\ty\\\"\r"

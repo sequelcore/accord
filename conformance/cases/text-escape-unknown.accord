@@ -1,0 +1,6 @@
+// expect: error
+// `\q` is no escape; an unknown escape is an error, never itself.
+fn tag(t: Text) -> Bool
+{
+    t == "a\qb"
+}

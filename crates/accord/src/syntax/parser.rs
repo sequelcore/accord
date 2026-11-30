@@ -1,7 +1,7 @@
 //! The parser: tokens to a [`Program`].
 
 use super::token::{Token, tokenize};
-use super::{Program, RuntimeType, Site};
+use super::{Program, RuntimeType, Site, quoted};
 use crate::Diagnostic;
 
 pub(super) struct Parser<'a> {
@@ -96,7 +96,7 @@ impl Parser<'_> {
         let len = |token: &Token| match token {
             Token::Word(w) => w.len(),
             Token::Sym(s) => s.len(),
-            Token::Str(s) => s.len() + 2,
+            Token::Str(_, width) => *width,
         };
         match (tokens.first(), tokens.last()) {
             (Some(first), Some(last)) if first.1 == last.1 => {
@@ -107,7 +107,7 @@ impl Parser<'_> {
                 .map(|t| match &t.0 {
                     Token::Word(w) => w.clone(),
                     Token::Sym(s) => (*s).to_string(),
-                    Token::Str(s) => format!("\"{s}\""),
+                    Token::Str(s, _) => quoted(s),
                 })
                 .collect::<Vec<_>>()
                 .join(" "),
