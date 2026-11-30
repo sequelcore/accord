@@ -13,6 +13,32 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-11-29, from the
+[stage 12 brief](docs/design/stage-12-brief.md) ([#96](https://github.com/sequelcore/accord/issues/96)):
+
+- **`wc`'s scope:** 35 of uutils' 40 `wc` test functions: `-c`, `-l`,
+  `-w`, `-m` and `-L`, totals, `--files0-from`, and the `LC_ALL` and
+  `POSIXLY_CORRECT` cases. Out: SIMD debug output, a file-descriptor limit,
+  `/proc` and a feature-gated test, which test uutils' implementation, not
+  `wc`'s behavior. `-L` needs a generated Unicode width table.
+- **Effects are declared, never inferred.** A function is pure by default,
+  or names what it touches from a closed list (`stdin`, `stdout`,
+  `stderr`, `files`, `env`, `exit`), and calls only functions whose list is
+  within its own. No effect handlers and no effect polymorphism.
+- **Errors are values:** stage 11 variants matched with `match`, with no
+  `try` operator. The exit code is a pure function of the run's outcome,
+  proved like any other.
+- **Bytes:** a `u8` integer type, encoded as a bounded `Int` as `i32` and
+  `i64` are, and `Bytes`, an immutable sequence of `u8` packed at run time.
+  No bitwise operations until a target needs them.
+- **Code that isn't proved, in stage 12, is the runtime's.** Each runtime
+  operation is declared in Accord source as one, with its types and effects
+  and no `ensures`, so a verified caller assumes only its type, and the
+  receipt lists it as trusted. A call from the runtime into Accord is a
+  boundary.
+- **The interpreter runs `wc` first**; the generated TypeScript then runs
+  the same tests, compared against it.
+
 Taken on 2026-11-28, at stage 11's
 [health checkpoint](docs/design/measurements/2026-11-28-stage-11-health/README.md):
 
