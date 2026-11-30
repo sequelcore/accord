@@ -494,3 +494,29 @@ then found what the probe couldn't show, since its variants each had one field.
 12. **`length` and `<` on `Text` count and compare code points,** as the
     solvers do; the generated TypeScript uses its own helper, since
     JavaScript's `.length` and `<` use UTF-16 code units.
+
+Accepted on 2026-11-29 ([#96](https://github.com/sequelcore/accord/issues/96)),
+for stage 12, not implemented. In a
+[probe](probes/2026-11-29-effects-and-input/README.md), twenty-one model
+readers read three versions of a reduced `wc`. Every version was read as
+Accord means it, apart from one question whose edit also created mutual
+recursion; the rule written before the runs chose the effect list by one
+reply on that question, and the maintainers applied it as written.
+
+13. **A function's effects follow its result type,** `-> i32 / { stdin,
+    stdout }`, from the closed list of the
+    [native code constraints](native-code-constraints.md) (row 2). A
+    function without a list is pure. A function may call only functions
+    whose effects are within its own list, and an error names the effect
+    that is missing. An event and an observer take no list.
+14. **The runtime feeds input to a machine with `fold`:**
+    `fold chunk in chunks from Counter.start(): take(chunk: chunk)` starts
+    the machine with the `init`, applies the event once per chunk until the
+    input ends, and gives `Ended(state)`, or `Interrupted(state, message)`
+    with the state after the last chunk when a read fails. The repetition is
+    the runtime's, not a loop in Accord, so it needs no `decreases`. When a
+    chunk would break the event's `requires`, the check at the boundary
+    fails with `RangeError`.
+15. **`let name = value` binds a name in a block,** one per line before the
+    block's last expression, which is its value. It is how an effectful body
+    orders its calls. A name it binds can't hide a name in scope.

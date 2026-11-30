@@ -143,9 +143,14 @@ and keeps A's `fold` for the traversal.**
 - **Traversal:** questions 4 and 5 tie at 7 of 7 on A and C, and no reader
   read either as a loop in Accord, so the tie keeps `fold`.
 
-Whether to apply the rule's effect result as written, or to set it aside
-because its margin rests on a confounded question, is the maintainers'
-decision.
+## Decision
+
+The maintainers applied the rule as written on 2026-11-29, since setting
+aside a rule written before the runs would let the result choose it:
+effects after the result type, `/ { … }`, and `fold` for the traversal.
+They also accepted `let name = value`, which every version held constant and
+no reader named as hard. All three are
+[syntax decisions 13 to 15](../../syntax.md#decisions).
 
 What the replies ask of the reference and the diagnostics, whatever is
 chosen:
