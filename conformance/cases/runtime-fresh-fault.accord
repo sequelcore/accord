@@ -1,0 +1,10 @@
+// expect: refuted
+// Each call to the runtime is its own: two reads of a byte may differ, so
+// nothing proves them equal.
+runtime fn read_byte() -> u8 / { stdin }
+
+fn same() -> Bool / { stdin }
+    ensures result
+{
+    read_byte() == read_byte()
+}

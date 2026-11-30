@@ -1,0 +1,8 @@
+// expect: error
+// A spec function is its own definition, so it can't call the runtime.
+runtime fn width(text: Text) -> i64
+
+spec fn wide(text: Text) -> Bool
+{
+    width(text: text) > 10
+}

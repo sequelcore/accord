@@ -142,6 +142,7 @@ mod tests {
                     hash: String::new(),
                     standing,
                     unverified_callees: Vec::new(),
+                    runtime_callees: Vec::new(),
                     measures_text: false,
                     assumes_decimal_length: false,
                 })

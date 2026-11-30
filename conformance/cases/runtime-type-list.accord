@@ -1,0 +1,8 @@
+// expect: error
+// A list can't hold a runtime type's values yet.
+runtime type Chunks
+
+fn none(all_chunks: List<Chunks>) -> Bool
+{
+    length(all_chunks) == 0
+}

@@ -142,6 +142,7 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
 /// Applies the `n`th change to `function`'s body.
 pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -> Option<Change> {
     match &mut function.body {
+        Body::Runtime => None,
         Body::Expr(body) => mutate_expr(body, &mut n),
         Body::Decide(rows, _) => {
             // Adjacent rows swapped; `otherwise` stays last.

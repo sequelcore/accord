@@ -25,6 +25,7 @@ fn reproduces(
     obligation: &Obligation,
     names: &Names,
     assumed: Option<&[(String, Value)]>,
+    runtime: Option<&[(String, Value)]>,
 ) -> Result<bool, String> {
     let function = obligation.function;
     let env = Env {
@@ -33,6 +34,7 @@ fn reproduces(
         mode: Mode::Math,
         functions: obligation.functions,
         assumed,
+        runtime,
         depth: 0,
     };
     Ok(match &obligation.claim {
@@ -129,7 +131,7 @@ fn reproduces(
 /// Whether `obligation`'s universal claim fails on `names`, which give a value
 /// to every parameter of its function, with each call running.
 pub(crate) fn fails(obligation: &Obligation, names: &Names) -> Result<bool, String> {
-    reproduces(obligation, names, None)
+    reproduces(obligation, names, None, None)
 }
 
 /// The function `call` names, with its parameters named by the arguments'
@@ -182,6 +184,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             mode: Mode::Math,
             functions: obligation.functions,
             assumed: None,
+            runtime: None,
             depth: 0,
         };
         let items = env.list(range.list())?;
@@ -232,14 +235,28 @@ pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay,
         inputs,
         admitted(obligation.function, inputs, obligation.functions)?,
     )?;
-    if reproduces(obligation, &names, None)? {
+    // The runtime may give any value of its type, so a model's values for
+    // runtime calls are values the program can meet: with them, the code runs.
+    let runtime = assumed(&obligation.calls, obligation.functions, inputs).map(|values| {
+        values
+            .into_iter()
+            .filter(|(key, _)| {
+                obligation.calls.iter().any(|(_, call)| {
+                    term(call) == *key
+                        && matches!(call, Expr::Call(name, ..)
+                            if obligation.functions.iter().any(|f| f.name == *name && f.is_runtime()))
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    if reproduces(obligation, &names, None, runtime.as_deref().ok())? {
         return Ok(Replay::Runs);
     }
     if obligation.calls.is_empty() {
         return Err("the interpreter disagrees".to_string());
     }
     let assumed = assumed(&obligation.calls, obligation.functions, inputs)?;
-    if reproduces(obligation, &names, Some(&assumed))? {
+    if reproduces(obligation, &names, Some(&assumed), None)? {
         Ok(Replay::Assumed)
     } else {
         Err("the interpreter disagrees".to_string())

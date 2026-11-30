@@ -79,7 +79,12 @@ pub(crate) fn declarations(program: &Program, names: &[String]) -> String {
             with_result.join(" "),
             clauses(ClauseKind::Ensures)
         );
-        let sorts: Vec<String> = f.params.iter().map(|(_, ty)| sort(ty)).collect();
+        let mut sorts: Vec<String> = f.params.iter().map(|(_, ty)| sort(ty)).collect();
+        // A runtime call's value is the runtime's, one per call: its last
+        // argument is the call's number.
+        if f.is_runtime() {
+            sorts.push("Int".to_string());
+        }
         out += &format!("(declare-fun {name} ({}) {ret})\n", sorts.join(" "));
     }
     out

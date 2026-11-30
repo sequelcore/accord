@@ -1,0 +1,5 @@
+// expect: error
+// Examples run while the program is checked, without the runtime.
+runtime fn width(text: Text) -> i64
+
+example width(text: "abc") == 3

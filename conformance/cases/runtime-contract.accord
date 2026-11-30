@@ -1,0 +1,4 @@
+// expect: error
+// A runtime function has no contract: a caller knows only its type.
+runtime fn read_byte() -> u8 / { stdin }
+    ensures result < 128

@@ -59,6 +59,7 @@ fn literals(program: &Program) -> Vec<String> {
             .iter()
             .for_each(|c| texts(&c.expr, &mut found));
         match &function.body {
+            Body::Runtime => {}
             Body::Expr(e) => texts(e, &mut found),
             Body::Decide(rows, _) => {
                 for row in rows {
@@ -84,6 +85,7 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             .collect()
     };
     match ty {
+        Type::Runtime(_) => unreachable!("`accord build` refuses a runtime declaration"),
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],
         Type::Int(width) => {
             let (low, high) = match width {

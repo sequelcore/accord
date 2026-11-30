@@ -15,6 +15,7 @@ pub(crate) fn sort(ty: &Type) -> String {
         Type::Text => "String".to_string(),
         Type::List(element) => format!("(Seq {})", sort(element)),
         Type::Bytes => "(Seq Int)".to_string(),
+        Type::Runtime(name) => format!("rt.{name}"),
         Type::Enum(name) | Type::Record(name) => name.clone(),
     }
 }
@@ -74,7 +75,11 @@ pub(crate) fn term(expr: &Expr) -> String {
                 term(otherwise)
             )
         }
-        Expr::Call(name, args, _) => apply(name, args.iter().map(|(_, a)| term(a)).collect()),
+        Expr::Call(name, args, site) => {
+            let mut args: Vec<String> = args.iter().map(|(_, a)| term(a)).collect();
+            args.extend(site.call.map(|call| call.to_string()));
+            apply(name, args)
+        }
         Expr::Quantified(quantifier, name, range, condition, _) => {
             quantified(*quantifier, name, range, condition)
         }
@@ -193,6 +198,7 @@ fn decide_term(rows: &[Row]) -> String {
 pub(crate) fn fits(term: &str, ty: &Type, program: &Program) -> Option<String> {
     let conjunction = |parts: Vec<String>| (!parts.is_empty()).then(|| all("and", parts, "true"));
     match ty {
+        Type::Runtime(_) => None,
         Type::Int(width) => Some(in_range(term, *width)),
         Type::List(_) => Some(format!("(<= (seq.len {term}) {MAX_LENGTH})")),
         Type::Bytes => Some(format!(
@@ -279,6 +285,7 @@ pub(crate) fn ending(names: &[String]) -> String {
 pub(crate) fn value(function: &Function) -> (String, Option<String>) {
     let transition = function.machine.is_some_and(|m| m.role != Role::Observer);
     match &function.body {
+        Body::Runtime => unreachable!("a runtime function is never a unit's function"),
         Body::Expr(_) if transition => (String::new(), None),
         Body::Expr(body) => (term(body), None),
         Body::Decide(rows, _) => (
@@ -298,6 +305,7 @@ fn next_terms(function: &Function) -> Vec<String> {
     let count = function.machine.map_or(0, |m| m.state);
     (0..count)
         .map(|field| match &function.body {
+            Body::Runtime => unreachable!("the parser gives a machine's member a body"),
             Body::Expr(body) => next_term(body, field),
             Body::Decide(rows, _) => {
                 let Some((last, earlier)) = rows.split_last() else {
@@ -383,10 +391,20 @@ pub(crate) fn definitions(program: &Program) -> String {
 fn datatypes(program: &Program) -> String {
     let (plain, structured): (Vec<&Enum>, Vec<&Enum>) =
         program.enums.iter().partition(|e| !e.has_fields());
-    let mut out: String = plain
+    let mut out: String = program
+        .runtime_types
+        .iter()
+        .map(|t| {
+            format!(
+                "(declare-sort {} 0)\n",
+                sort(&Type::Runtime(t.name.clone()))
+            )
+        })
+        .collect();
+    out += &plain
         .iter()
         .map(|e| format!("(declare-datatype {} {})\n", e.name, constructors(e)))
-        .collect();
+        .collect::<String>();
     let mut names: Vec<&str> = structured.iter().map(|e| e.name.as_str()).collect();
     let mut bodies: Vec<String> = structured.iter().map(|e| constructors(e)).collect();
     for record in &program.records {

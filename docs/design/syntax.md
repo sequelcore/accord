@@ -348,6 +348,38 @@ fn status(ok: Bool) -> i32 / { stderr }
   its hash, and a pure function's hash is what it was.
 - `/` is a symbol for this list; as division it isn't supported yet.
 
+## Runtime declarations
+
+What Accord can't write, the runtime provides (brief decision 5): reading
+input, writing output, opening files. Each operation is declared in Accord
+source, with its types and effects and nothing else:
+
+```accord
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+```
+
+- `runtime type Name` is a type whose values only the runtime makes. Accord
+  passes them along, in parameters, fields and variants, and can't compare
+  them or hold them in a list yet. Ordinary enums and records carry what the
+  runtime returns.
+- `runtime fn` has a signature and effects, an `intent` if wanted, and no
+  contract and no body. A caller knows only its result's type: each call is
+  a value of its own, so two reads of a byte may differ, while the copies a
+  `let` makes of one call are that call's value.
+- Nothing about the runtime is proved. The receipt lists each function that
+  calls it, directly or not, as `runtime_trusted`, and doesn't count a
+  runtime function as an unverified callee.
+- A spec function, a clause and an `example` can't call the runtime, which
+  only `accord run` provides (slice 12f); a counterexample through a
+  runtime call replays with the solver's value for it, since the runtime
+  may give any value of its type.
+- `runtime` is a reserved word, and a runtime declaration can't be `pub`.
+  `accord build` doesn't write one as TypeScript yet.
+
 ## Records, variants with fields and `match`
 
 Accepted for stage 11 ([#83](https://github.com/sequelcore/accord/issues/83)),

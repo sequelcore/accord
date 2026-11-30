@@ -1,0 +1,27 @@
+// expect: proved, proved
+// The runtime provides what Accord can't write: a `runtime type` is a value
+// only the runtime makes, and a `runtime fn` has a type and effects but no
+// body and no contract, so a caller knows only its result's type. Ordinary
+// enums carry what it returns.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+
+runtime fn read_byte() -> u8 / { stdin }
+
+fn status(path: Text) -> i32 / { files }
+    ensures result == 0 or result == 1
+{
+    match open_file(path: path) {
+        | File(chunks)     => 0
+        | Missing(message) => 1
+    }
+}
+
+fn byte_or_zero(ok: Bool) -> u8 / { stdin }
+    ensures result <= 255
+{
+    if ok { read_byte() } else { 0 }
+}

@@ -1,0 +1,10 @@
+// expect: error
+// A runtime type's values are the runtime's, and Accord can't compare them.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+fn same() -> Bool / { stdin }
+{
+    stdin_chunks() == stdin_chunks()
+}

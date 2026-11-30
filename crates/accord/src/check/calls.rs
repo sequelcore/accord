@@ -177,6 +177,7 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
 pub(crate) fn body_callees(function: &Function) -> Vec<String> {
     let mut out = Vec::new();
     match &function.body {
+        Body::Runtime => {}
         Body::Expr(body) => callees(body, &mut out),
         Body::Decide(rows, _) => {
             for row in rows {

@@ -70,6 +70,7 @@ pub(crate) fn execute(
         mode: Mode::Code,
         functions,
         assumed: None,
+        runtime: None,
         depth: 0,
     };
     body(function, &env)
@@ -149,6 +150,7 @@ pub(crate) fn result(
         mode: Mode::Math,
         functions,
         assumed,
+        runtime: None,
         depth: 0,
     };
     body(function, &env)

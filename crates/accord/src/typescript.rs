@@ -120,6 +120,12 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             return refuse("`u8` or `Bytes`", function.line, function.file);
         }
     }
+    if let Some(declared) = program.runtime_types.first() {
+        return refuse("a runtime declaration", declared.line, declared.file);
+    }
+    if let Some(function) = program.functions.iter().find(|f| f.is_runtime()) {
+        return refuse("a runtime declaration", function.line, function.file);
+    }
     if let Some(function) = program.functions.iter().find(|f| !f.effects.is_empty()) {
         return refuse("a function with effects", function.line, function.file);
     }
@@ -485,6 +491,9 @@ fn transition_core(
         machine.name
     );
     match &function.body {
+        Body::Runtime => {
+            unreachable!("`accord build` refuses a program with a runtime declaration")
+        }
         Body::Expr(body) => out += &transition(&code, machine, body, "  "),
         Body::Decide(rows, _) => {
             for row in rows {
@@ -591,6 +600,9 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         return out + &tail::looped(&code, function, want, no_row) + "}\n";
     }
     match &function.body {
+        Body::Runtime => {
+            unreachable!("`accord build` refuses a program with a runtime declaration")
+        }
         Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),
         Body::Decide(rows, _) => {
             for row in rows {

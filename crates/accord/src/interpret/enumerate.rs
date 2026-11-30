@@ -118,6 +118,8 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
             .collect::<Vec<_>>()
     };
     match ty {
+        // Only the runtime makes one.
+        Type::Runtime(_) => Vec::new(),
         Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
         Type::Int(width) => [0, 1, -1, 2, -2, 3, width.max(), width.min()]
             .into_iter()

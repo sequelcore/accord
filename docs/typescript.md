@@ -101,8 +101,9 @@ An `i64` field is a `number` in the state, and an event that would leave one
 that isn't a safe integer throws a `RangeError`, as a function does for its
 result. A module whose exported names, or their bodies' names, would collide, or whose exported types (enums and machines) share a name, is
 refused, and nothing is written. So is a program whose `requires` calls a
-spec function, that uses `u8` or `Bytes`, or that has a function with
-effects: none of them is written as TypeScript yet. A spec function itself is never written: only specifications
+spec function, that uses `u8` or `Bytes`, that has a function with effects,
+or that has a runtime declaration: none of them is written as TypeScript
+yet. A spec function itself is never written: only specifications
 call it.
 
 No Accord name holds a `$`, so `$kind` never collides with a field, and an

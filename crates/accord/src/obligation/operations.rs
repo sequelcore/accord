@@ -310,6 +310,7 @@ pub(super) fn assumption(program: &Program, op: &Operation) -> Option<String> {
 pub(super) fn body_operations(function: &Function) -> Vec<Operation<'_>> {
     let mut ops = Vec::new();
     match &function.body {
+        Body::Runtime => {}
         Body::Expr(body) => operations(body, &[], &[], &mut ops),
         Body::Decide(rows, _) => {
             for (index, row) in rows.iter().enumerate() {

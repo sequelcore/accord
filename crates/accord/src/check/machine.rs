@@ -78,6 +78,7 @@ pub(super) fn check(
         check_function(types, &signatures, observer)?;
     }
     check_recursion(&Program {
+        runtime_types: Vec::new(),
         enums: Vec::new(),
         records: Vec::new(),
         functions: functions
@@ -197,6 +198,7 @@ fn check_body(
     };
     let name = member.name.clone();
     match &mut member.body {
+        Body::Runtime => unreachable!("the parser gives a machine's member a body"),
         Body::Expr(body) => step(&scope, state, init.then_some(&name), body),
         Body::Decide(rows, _) => {
             for row in rows {

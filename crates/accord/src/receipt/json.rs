@@ -29,6 +29,7 @@ fn type_json(ty: &Type) -> Value {
         Type::Record(name) => json!({"kind": "record", "name": name}),
         Type::List(element) => json!({"kind": "list", "element": type_json(element)}),
         Type::Bytes => json!({"kind": "bytes"}),
+        Type::Runtime(name) => json!({"kind": "runtime", "name": name}),
     }
 }
 

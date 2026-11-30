@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 10, unstable until the first release.** `accord check <file or
+**Status: version 11, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,16 +48,16 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 10
+## JSON version 11
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 9, which had no `u8` width and no `bytes` type; there is no
+version 10, which had no `runtime` type; there is no
 legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 10 |
+| `receipt` | Schema version, now 11 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -158,6 +158,9 @@ failed. Passing an example proves no universal property.
 
 Inputs in witnesses, counterexamples, open cases, and mutants (a machine's state fields and the parameters of the init or event) have a parameter
 `name`, structured `type`, decoded `value`, exact `source` spelling, and `valid`.
+A counterexample through the runtime also names the value each runtime call
+gave, after the parameters, by the call as written and its place among the
+function's runtime calls: `read_byte() #2`.
 Result values use the same shape without name. Types are:
 
 - `{"kind":"bool"}`: value is a JSON Boolean.
@@ -173,6 +176,8 @@ Result values use the same shape without name. Types are:
   decoded element values, including an empty array.
 - `{"kind":"bytes"}`: value is a JSON array of the bytes as exact decimal
   strings, including an empty array.
+- `{"kind":"runtime","name":"Chunks"}`: a `runtime type`, whose values only
+  the runtime makes; no witness holds one.
 
 Consumers can act on decoded data without parsing Accord prose or literals.
 `source` supports reproducing a case; it is not the decoded value. If a manually
