@@ -1,0 +1,8 @@
+// expect: refuted
+// A `let` runs whether or not its name is read, so its value's arithmetic
+// is checked even when nothing reads it.
+fn first(a: i32, b: i32) -> i32
+{
+    let sum = a + b
+    a
+}

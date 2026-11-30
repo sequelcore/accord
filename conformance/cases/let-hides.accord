@@ -1,0 +1,7 @@
+// expect: error
+// A `let` can't hide a parameter.
+fn pick(a: i32, b: i32) -> i32
+{
+    let a = b
+    a
+}

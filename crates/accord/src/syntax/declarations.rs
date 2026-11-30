@@ -179,10 +179,7 @@ impl Parser<'_> {
         let body = if self.at_word("decide") {
             self.decide(Self::expr)?
         } else {
-            self.expect_sym("{")?;
-            let body = self.expr()?;
-            self.expect_sym("}")?;
-            Body::Expr(body)
+            Body::Expr(self.block()?)
         };
         Ok(Function {
             name,

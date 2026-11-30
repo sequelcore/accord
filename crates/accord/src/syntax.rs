@@ -164,6 +164,10 @@ pub(crate) enum Expr {
     Field(Box<Expr>, Option<Owner>, String, usize),
     /// `match value { | Pattern => result ... }`, with its line.
     Match(Box<Expr>, Vec<Arm>, usize),
+    /// `let name = value` and the rest of its block, which reads `name`:
+    /// the name, the value's type once the checker knows it, the value, the
+    /// rest, and the line of the `let`.
+    Let(String, Option<Type>, Box<Expr>, Box<Expr>, usize),
     /// Whether the value is the named variant of the named enum. Only the
     /// checker writes one: the condition under which a `match` arm runs.
     Is(Box<Expr>, String, String),
@@ -234,6 +238,7 @@ impl Expr {
             | Expr::Record(_, _, line)
             | Expr::Field(.., line)
             | Expr::Match(_, _, line)
+            | Expr::Let(.., line)
             | Expr::Length(_, line)
             | Expr::TextLength(_, line) => *line,
             Expr::Arith(.., site)
@@ -266,6 +271,7 @@ impl Expr {
             | Expr::Arith(_, left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
+            Expr::Let(_, _, value, rest, _) => vec![value, rest],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
                 args.iter().map(|(_, arg)| arg).collect()
             }
@@ -302,6 +308,7 @@ impl Expr {
             | Expr::Arith(_, left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
+            Expr::Let(_, _, value, rest, _) => vec![value, rest],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
                 args.iter_mut().map(|(_, arg)| arg).collect()
             }
@@ -470,6 +477,7 @@ impl Function {
             match expr {
                 Expr::If(_, then, otherwise) => pending.extend([&**then, &**otherwise]),
                 Expr::Match(_, arms, _) => pending.extend(arms.iter().map(|arm| &arm.result)),
+                Expr::Let(_, _, _, rest, _) => pending.push(rest),
                 _ => {}
             }
         }

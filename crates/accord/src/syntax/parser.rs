@@ -152,6 +152,7 @@ pub(super) fn is_keyword(word: &str) -> bool {
             | "length"
             | "indices"
             | "match"
+            | "let"
     )
 }
 

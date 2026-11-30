@@ -57,6 +57,21 @@ fn operations<'a>(
         operations(inner, guards, bound, out);
     };
     match expr {
+        // The value's operations run once, where it is written; the copies
+        // the normalizer put in the rest carry the same obligations, which
+        // already hold there, under fewer conditions.
+        Expr::Let(_, _, value, rest, _) => {
+            let start = out.len();
+            each(value, out);
+            let once: Vec<String> = out[start..].iter().map(|op| term(op.expr)).collect();
+            let mut inner = Vec::new();
+            operations(rest, guards, bound, &mut inner);
+            out.extend(
+                inner
+                    .into_iter()
+                    .filter(|op| !once.contains(&term(op.expr))),
+            );
+        }
         Expr::Arith(_, left, right, _)
         | Expr::Binary(_, left, right)
         | Expr::TextOrder(_, left, right)
@@ -132,6 +147,18 @@ pub(super) fn spec_indexes<'a>(
         .concat()
     };
     match expr {
+        Expr::Let(_, _, value, rest, _) => {
+            let start = out.len();
+            spec_indexes(value, guards, bound, out);
+            let once: Vec<String> = out[start..].iter().map(|op| term(op.expr)).collect();
+            let mut inner = Vec::new();
+            spec_indexes(rest, guards, bound, &mut inner);
+            out.extend(
+                inner
+                    .into_iter()
+                    .filter(|op| !once.contains(&term(op.expr))),
+            );
+        }
         Expr::Binary(op @ (Op::Implies | Op::And | Op::Or), left, right) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, &after(left, *op != Op::Or), bound, out);

@@ -1,0 +1,6 @@
+// expect: error
+// A block ends in its value.
+fn pick(a: i32) -> i32
+{
+    let c = a
+}

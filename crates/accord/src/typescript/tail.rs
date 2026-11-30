@@ -96,6 +96,14 @@ fn statement(
             out + &statement(code, function, &last.result, want, indent)
         }
         Expr::Call(name, args, _) if *name == function.name => again(code, function, args, indent),
+        Expr::Let(name, ty, value, rest, _) => {
+            let (inner, value_want) = code.binding(name, ty.as_ref());
+            format!(
+                "{indent}const {} = {};\n",
+                camel(name),
+                code.bare(value, value_want)
+            ) + &inner.with(|scope| statement(scope, function, rest, want, indent))
+        }
         _ => format!("{indent}return {};\n", code.bare(expr, want)),
     }
 }
@@ -109,7 +117,7 @@ fn guarded(
     want: Option<Width>,
     indent: &str,
 ) -> String {
-    let returns = !matches!(then, Expr::If(..) | Expr::Match(..))
+    let returns = !matches!(then, Expr::If(..) | Expr::Match(..) | Expr::Let(..))
         && !matches!(then, Expr::Call(name, ..) if *name == function.name);
     if returns {
         return format!(

@@ -252,6 +252,15 @@ impl Env<'_> {
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
             }
+            Expr::Let(name, _, value, rest, _) => {
+                let mut names = self.names.to_vec();
+                names.push((name.clone(), self.eval(value)?));
+                Env {
+                    names: &names,
+                    ..*self
+                }
+                .eval(rest)
+            }
             Expr::Length(list, _) => Ok(Value::Int(self.list(list)?.len() as i128)),
             Expr::TextLength(text, _) => Ok(Value::Int(self.text(text)?.chars().count() as i128)),
             // UTF-8 orders strings by their code points, so Rust's order on
@@ -460,6 +469,15 @@ impl Env<'_> {
                     }
                 }
                 Err(format!("no arm matches `{}`", self.eval(value)?.source()))
+            }
+            Expr::Let(name, _, value, rest, _) => {
+                let mut names = self.names.to_vec();
+                names.push((name.clone(), self.eval(value)?));
+                Env {
+                    names: &names,
+                    ..*self
+                }
+                .tail(function, rest)
             }
             Expr::Call(name, args, site)
                 if *name == function.name && (self.assumed.is_none() || function.spec) =>
