@@ -89,7 +89,9 @@ Each definition has these fields:
 | `not_proved[]` | Limits, each with a stable kind and explanatory message |
 
 An obligation carries `kind` (postcondition, coverage, row_reachability,
-overflow, precondition: a call meets its callee's `requires`, bounds: an
+overflow: an arithmetic operation in code stays within its type, a join of
+texts within the most code points a text holds, and a `decimal` within the
+characters of its width's longest value, precondition: a call meets its callee's `requires`, bounds: an
 index is within its list, termination: a call a function makes to itself
 makes its `decreases` measure smaller and keeps it non-negative,
 stack_depth: a function whose calls to itself nest, because one isn't in tail

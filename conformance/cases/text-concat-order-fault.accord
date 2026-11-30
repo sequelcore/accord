@@ -1,0 +1,10 @@
+// expect: refuted, proved, failed
+// `+` on texts doesn't commute: "ab" isn't "ba".
+fn join(a: Text, b: Text) -> Text
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == b + a
+{
+    a + b
+}
+
+example join(a: "a", b: "b") == "ba"

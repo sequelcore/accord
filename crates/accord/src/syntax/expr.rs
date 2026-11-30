@@ -309,6 +309,14 @@ impl Parser<'_> {
             self.expect_sym(")")?;
             return Ok(Expr::Length(Box::new(list), line));
         }
+        if self.at_word("decimal") {
+            let start = self.pos;
+            self.pos += 1;
+            self.expect_sym("(")?;
+            let value = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Expr::Decimal(Box::new(value), self.site(start)));
+        }
         if self.at_sym("(") {
             self.pos += 1;
             let inner = self.expr()?;

@@ -173,6 +173,13 @@ pub(crate) enum Expr {
     /// `<`, `<=`, `>` or `>=` between texts, which compares code points in
     /// order. Only the checker writes one, from a comparison of texts.
     TextOrder(Op, Box<Expr>, Box<Expr>),
+    /// `a + b` between texts: `a` followed by `b`. Only the checker writes
+    /// one, from a `+` whose operands are `Text`; it keeps the `+`'s site
+    /// for the obligation that the text it makes fits in a `Text`.
+    Concat(Box<Expr>, Box<Expr>, Site),
+    /// `decimal(n)`: an integer's decimal text, and where it is. The checker
+    /// sets the width of `n`, which bounds how long the text is.
+    Decimal(Box<Expr>, Site),
 }
 
 /// What a field belongs to.
@@ -237,6 +244,8 @@ impl Expr {
             | Expr::Length(_, line)
             | Expr::TextLength(_, line) => *line,
             Expr::Arith(.., site)
+            | Expr::Concat(.., site)
+            | Expr::Decimal(_, site)
             | Expr::Neg(_, site)
             | Expr::Call(.., site)
             | Expr::Index(.., site) => site.line,
@@ -259,11 +268,13 @@ impl Expr {
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
             | Expr::TextLength(inner, _)
+            | Expr::Decimal(inner, _)
             | Expr::Field(inner, ..)
             | Expr::Is(inner, ..) => vec![inner],
             Expr::Binary(_, left, right)
             | Expr::TextOrder(_, left, right)
             | Expr::Arith(_, left, right, _)
+            | Expr::Concat(left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
@@ -295,11 +306,13 @@ impl Expr {
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
             | Expr::TextLength(inner, _)
+            | Expr::Decimal(inner, _)
             | Expr::Field(inner, ..)
             | Expr::Is(inner, ..) => vec![inner],
             Expr::Binary(_, left, right)
             | Expr::TextOrder(_, left, right)
             | Expr::Arith(_, left, right, _)
+            | Expr::Concat(left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {

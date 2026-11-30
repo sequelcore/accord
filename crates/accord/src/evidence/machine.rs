@@ -289,7 +289,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
                     Claim::Ensures(_) => ObligationKind::Postcondition,
                     Claim::Covered => ObligationKind::Coverage,
                     Claim::Reaches(_) => ObligationKind::RowReachability,
-                    Claim::InRange { .. } => ObligationKind::Overflow,
+                    Claim::InRange { .. } | Claim::TextFits { .. } => ObligationKind::Overflow,
                     Claim::Requires { .. } => ObligationKind::Precondition,
                     Claim::InBounds { .. } => ObligationKind::Bounds,
                     Claim::Decreases { .. } => ObligationKind::Termination,

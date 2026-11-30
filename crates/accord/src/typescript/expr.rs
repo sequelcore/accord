@@ -142,6 +142,7 @@ impl Scope<'_> {
             Expr::Binary(op, ..) => *op != Op::In,
             Expr::TextOrder(..)
             | Expr::Arith(..)
+            | Expr::Concat(..)
             | Expr::If(..)
             | Expr::Match(..)
             | Expr::Is(..) => true,
@@ -216,6 +217,14 @@ impl Scope<'_> {
             }
             Expr::Length(list, _) => self.length(list),
             Expr::TextLength(text, _) => format!("textLength$({})", self.bare(text, None)),
+            Expr::Concat(left, right, _) => {
+                format!(
+                    "{} + {}",
+                    self.wrapped(left, None),
+                    self.wrapped(right, None)
+                )
+            }
+            Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
             Expr::TextOrder(op, left, right) => {
                 let (a, b) = (self.bare(left, None), self.bare(right, None));
                 match op {

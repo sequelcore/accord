@@ -102,13 +102,17 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
                 .or_else(|| mutate_expr(otherwise, n))
         }
         Expr::Not(inner) | Expr::Neg(inner, _) => mutate_expr(inner, n),
-        Expr::Arith(_, left, right, _) => mutate_expr(left, n).or_else(|| mutate_expr(right, n)),
+        Expr::Arith(_, left, right, _) | Expr::Concat(left, right, _) => {
+            mutate_expr(left, n).or_else(|| mutate_expr(right, n))
+        }
         Expr::List(items, ..) => items.iter_mut().find_map(|item| mutate_expr(item, n)),
         Expr::Call(_, args, _) => args.iter_mut().find_map(|(_, arg)| mutate_expr(arg, n)),
         Expr::Quantified(_, _, range, condition, _) => {
             mutate_expr(range.list_mut(), n).or_else(|| mutate_expr(condition, n))
         }
-        Expr::Length(list, _) | Expr::TextLength(list, _) => mutate_expr(list, n),
+        Expr::Length(list, _) | Expr::TextLength(list, _) | Expr::Decimal(list, _) => {
+            mutate_expr(list, n)
+        }
         Expr::Next(fields, _) => fields
             .iter_mut()
             .find_map(|(_, value)| mutate_expr(value, n)),

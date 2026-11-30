@@ -161,7 +161,8 @@ pub enum ObligationKind {
     Coverage,
     /// Some admitted input reaches this row first.
     RowReachability,
-    /// An executable arithmetic operation stays within its type.
+    /// An executable arithmetic operation stays within its type, or a join
+    /// of texts within the most code points a `Text` holds.
     Overflow,
     /// A call meets its callee's `requires`.
     Precondition,

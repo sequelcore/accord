@@ -65,6 +65,17 @@ fn reproduces(
             width,
             guards,
         } => runs(&env, guards)? && !(width.min()..=width.max()).contains(&env.int(expr)?),
+        Claim::TextFits {
+            expr,
+            at_most,
+            guards,
+        } => {
+            runs(&env, guards)?
+                && match env.eval(expr)? {
+                    Value::Text(text) => text.chars().count() as u64 > *at_most,
+                    _ => return Err("a join or a `decimal` is a `Text`".to_string()),
+                }
+        }
         Claim::Requires { call, guards } => {
             let runs = runs(&env, guards)?;
             let Some((callee, names)) = arguments(obligation, &env, call)? else {

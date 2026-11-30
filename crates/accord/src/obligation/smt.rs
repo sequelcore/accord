@@ -78,6 +78,13 @@ pub(crate) fn term(expr: &Expr) -> String {
         }
         Expr::Length(list, _) => format!("(seq.len {})", term(list)),
         Expr::TextLength(text, _) => format!("(str.len {})", term(text)),
+        Expr::Concat(left, right, _) => format!("(str.++ {} {})", term(left), term(right)),
+        // `str.from_int` gives "" for a negative, so a negative is `-`
+        // followed by the text of its absolute value.
+        Expr::Decimal(value, _) => {
+            let n = term(value);
+            format!("(ite (< {n} 0) (str.++ \"-\" (str.from_int (- {n}))) (str.from_int {n}))")
+        }
         // `a > b` is `b < a`, and `a >= b` is `b <= a`.
         Expr::TextOrder(op, left, right) => {
             let (l, r) = (term(left), term(right));

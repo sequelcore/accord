@@ -178,6 +178,17 @@ fn check_exits_1_and_says_why_when_an_example_fails() {
 }
 
 #[test]
+fn joining_a_text_and_an_integer_names_both_types() {
+    let output = accord(&["check", &case("text-concat-mixed")]);
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(":6: `word + n` mixes `Text` and `i32`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn check_exits_4_and_names_the_line_when_the_file_is_rejected() {
     let output = accord(&["check", &case("unknown-name")]);
     assert_eq!(output.status.code(), Some(4));

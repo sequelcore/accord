@@ -39,11 +39,12 @@ mod specs;
 use calls::{call_facts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
-pub(crate) use lengths::{limit_lengths, takes_text_length};
+pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_text_length};
 use lists::list_facts;
 pub(crate) use operations::Guard;
 use operations::{
-    Operation, assumption, body_operations, for_some, guard_term, range_assumption, spec_indexes,
+    Operation, assumption, body_operations, decimal_assumption, for_some, guard_term,
+    range_assumption, spec_indexes,
 };
 pub(crate) use scripts::{mutant_scripts, open_script};
 pub(crate) use smt::{all, definitions, ending, fits, sort, term};
@@ -104,7 +105,15 @@ fn obligations_of<'a>(
         .map(|(name, _)| name.clone())
         .collect();
     params.extend(named_calls.iter().map(|(constant, _)| constant.clone()));
-    let assumptions: Vec<Option<String>> = ops.iter().map(|op| assumption(program, op)).collect();
+    // A spec function's integers are mathematical, so no width bounds its
+    // `decimal`s.
+    let assumptions: Vec<Option<String>> = ops
+        .iter()
+        .map(|op| {
+            assumption(program, op)
+                .or_else(|| (!function.spec).then(|| decimal_assumption(op)).flatten())
+        })
+        .collect();
     let before =
         |index: usize| -> Vec<String> { assumptions[..index].iter().flatten().cloned().collect() };
     let every = before(assumptions.len());
@@ -281,9 +290,18 @@ fn obligations_of<'a>(
         let guards: Vec<String> = op.guards.iter().map(guard_term).collect();
         let termination = termination_of(function, &op);
         // A spec function's integers are mathematical: its arithmetic
-        // carries no range obligation.
-        let claim = claim_of(program, op, false)
-            .filter(|(_, _, claim, _)| !(function.spec && matches!(claim, Claim::InRange { .. })));
+        // carries no range obligation, and its `decimal`s no bound.
+        let claim = claim_of(program, op, false).filter(|(_, _, claim, _)| {
+            !(function.spec
+                && (matches!(claim, Claim::InRange { .. })
+                    || matches!(
+                        claim,
+                        Claim::TextFits {
+                            expr: Expr::Decimal(..),
+                            ..
+                        }
+                    )))
+        });
         for (text, line, claim, negation) in claim.into_iter().chain(termination) {
             let mut negated = guards.clone();
             negated.push(negation);

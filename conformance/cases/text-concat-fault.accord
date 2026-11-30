@@ -1,0 +1,11 @@
+// expect: proved, refuted, proved, failed
+// A contract that counts UTF-16 units: four for "😀" twice.
+fn joined_width(a: Text, b: Text) -> i64
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == length(a) + length(b)
+    ensures (a == "😀" and b == "😀") implies result == 4
+{
+    length(a + b)
+}
+
+example joined_width(a: "😀", b: "😀") == 4

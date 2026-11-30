@@ -29,8 +29,14 @@ fn texts(expr: &Expr, found: &mut Vec<String>) {
     match expr {
         Expr::Text(text, _) if !found.contains(text) => found.push(text.clone()),
         Expr::List(items, ..) => items.iter().for_each(|i| texts(i, found)),
-        Expr::Not(inner) | Expr::Neg(inner, _) | Expr::TextLength(inner, _) => texts(inner, found),
-        Expr::Binary(_, l, r) | Expr::TextOrder(_, l, r) | Expr::Arith(_, l, r, _) => {
+        Expr::Not(inner)
+        | Expr::Neg(inner, _)
+        | Expr::TextLength(inner, _)
+        | Expr::Decimal(inner, _) => texts(inner, found),
+        Expr::Binary(_, l, r)
+        | Expr::TextOrder(_, l, r)
+        | Expr::Arith(_, l, r, _)
+        | Expr::Concat(l, r, _) => {
             texts(l, found);
             texts(r, found);
         }
@@ -195,7 +201,10 @@ fn combinations(domains: &[Vec<Value>], seeded: &mut Seeded) -> Vec<Vec<Value>> 
 fn integers(expr: &Expr, found: &mut Vec<i128>) {
     match expr {
         Expr::Int(n, _) if !found.contains(n) => found.push(*n),
-        Expr::Not(inner) | Expr::Neg(inner, _) => integers(inner, found),
+        Expr::Not(inner)
+        | Expr::Neg(inner, _)
+        | Expr::TextLength(inner, _)
+        | Expr::Decimal(inner, _) => integers(inner, found),
         Expr::Binary(_, l, r) | Expr::Arith(_, l, r, _) => {
             integers(l, found);
             integers(r, found);
