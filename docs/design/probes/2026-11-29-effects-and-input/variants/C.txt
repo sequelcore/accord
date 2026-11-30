@@ -1,0 +1,99 @@
+/// Bytes the runtime reads from an input, one chunk at a time, until the input ends.
+runtime type Chunks
+
+/// How feeding an input to a machine ended: the input ended, or reading it failed.
+runtime enum Fed<S> { Ended(state: S), Interrupted(state: S, message: Text) }
+
+/// The file at a path, opened for reading, or why it couldn't be.
+runtime enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+/// Whether a write reached its output.
+runtime enum Written { Done, Failed(message: Text) }
+
+/// Standard input.
+runtime fn stdin_chunks() -> Chunks
+    uses stdin
+
+/// Opens the file at path.
+runtime fn open_file(path: Text) -> Opened
+    uses files
+
+/// Writes the two counts to standard output, as wc does.
+runtime fn write_counts(lines: i64, bytes: i64) -> Written
+    uses stdout
+
+/// Writes a message to standard error.
+runtime fn write_err(text: Text) -> Written
+    uses stderr
+
+/// The lines and bytes of one input, counted one chunk at a time.
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+/// wc's exit status: 0 when the input was read and every write reached its output, otherwise 1.
+fn exit_code(read_ok: Bool, writes: List<Written>) -> i32
+    ensures result == 0 implies read_ok
+    ensures result == 0 or result == 1
+{
+    if read_ok and (all w in writes: w == Done) { 0 } else { 1 }
+}
+
+/// Reports an input that couldn't be opened.
+fn fail(message: Text) -> i32
+    uses stderr
+{
+    let warned = write_err(text: message)
+    exit_code(read_ok: false, writes: [warned])
+}
+
+/// Prints the counts, and the error if reading stopped early, and returns the exit code.
+fn report(fed: Fed<Counter>) -> i32
+    uses stdout, stderr
+{
+    match fed {
+        | Ended(counts) => {
+            let written = write_counts(lines: counts.lines, bytes: counts.bytes)
+            exit_code(read_ok: true, writes: [written])
+        }
+        | Interrupted(state: counts, message: m) => {
+            let written = write_counts(lines: counts.lines, bytes: counts.bytes)
+            let warned = write_err(text: m)
+            exit_code(read_ok: false, writes: [written, warned])
+        }
+    }
+}
+
+/// Counts the lines and bytes of the file the first argument names, or of standard input when there is no argument.
+fn main(args: List<Text>) -> i32
+    uses stdin, stdout, stderr, files
+{
+    let source = if length(args) == 0 { File(chunks: stdin_chunks()) } else { open_file(path: args[0]) }
+    match source {
+        | File(chunks) => {
+            let fed = for chunk in chunks from Counter.start() {
+                take(chunk: chunk)
+            }
+            report(fed: fed)
+        }
+        | Missing(message) => fail(message: message)
+    }
+}

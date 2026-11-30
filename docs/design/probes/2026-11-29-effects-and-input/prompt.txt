@@ -1,0 +1,17 @@
+Below is code in a programming language you have probably never seen. Don't search the web or look anything up; answer only from reading it.
+
+{code}
+
+The program runs as a command-line program. Its runtime calls main with the command-line arguments and exits with the code main returns. In the questions, `\n` is a newline, one byte.
+
+1. Which functions in this program can write to standard error?
+2. (a) If the `else` branch of exit_code is changed from `1` to `fail(message: "write failed")`, what happens? (b) If `files` is removed from main's {effects}, what happens?
+3. (a) With no arguments, standard input is `one\ntwo\n` and arrives in two chunks, `one\n` and `two\n`. Which two numbers does the program print, and what is its exit code? (b) With the argument `missing.txt`, a file that doesn't exist, what does it write, and to where, and what is its exit code?
+4. In 3(a), how many times does take run? What repeats it, and what makes the repetition stop?
+5. With no arguments, standard input delivers the chunk `one\n` and then reading fails with the message `read error`. What does the program print, and to where, and what is its exit code?
+6. Can take read standard input or write anything? Why?
+7. Beyond its type, what does main know about the value stdin_chunks returns? Is anything about it proved?
+8. How confident are you in your answers, from 1 (a guess) to 5 (certain)?
+9. Which part was hardest to read, and why?
+
+Answer each question separately and briefly.
