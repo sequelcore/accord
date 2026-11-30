@@ -10,6 +10,10 @@
 //! it every claim would be proved. So each use of a `define-fun` is expanded
 //! first, and a length inside a quantifier whose guard isn't the familiar
 //! shape gets no limit at all.
+//!
+//! Nor is it stated of a join, `str.++`: two texts within the limit can join
+//! into one beyond it, which is what a join's own obligation is about. The
+//! limit is stated of each text the join is made of instead.
 
 use std::collections::BTreeMap;
 
@@ -18,12 +22,31 @@ use crate::syntax::{Body, Expr, Function, Program};
 /// The most code points a text holds, which every script assumes.
 pub(crate) const MAX_TEXT_LENGTH: u64 = 9_007_199_254_740_991;
 
+/// Whether a unit's function, the first of `program`, assumes the trusted
+/// length of a `decimal` in its code.
+pub(crate) fn takes_decimal(program: &Program) -> bool {
+    fn decimal(expr: &Expr) -> bool {
+        matches!(expr, Expr::Decimal(..)) || expr.children().into_iter().any(decimal)
+    }
+    let Some(function) = program.functions.first().filter(|f| !f.spec) else {
+        return false;
+    };
+    match &function.body {
+        Body::Expr(expr) => decimal(expr),
+        Body::Decide(rows, _) => rows
+            .iter()
+            .flat_map(|row| row.condition.iter().chain([&row.result]))
+            .any(decimal),
+    }
+}
+
 /// Whether a unit's proofs can rest on the limit: its function, the first of
-/// `program`, takes a text's length, or a callee's contract does, or a spec
-/// function's body.
+/// `program`, takes a text's length or joins texts, or a callee's contract
+/// does, or a spec function's body.
 pub(crate) fn takes_text_length(program: &Program) -> bool {
     fn measures(expr: &Expr) -> bool {
-        matches!(expr, Expr::TextLength(..)) || expr.children().into_iter().any(measures)
+        matches!(expr, Expr::TextLength(..) | Expr::Concat(..))
+            || expr.children().into_iter().any(measures)
     }
     fn body(function: &Function) -> Vec<&Expr> {
         match &function.body {
@@ -245,9 +268,9 @@ enum Frame {
 fn sites(expr: &Sexp, frames: &mut Vec<Frame>, found: &mut Vec<(Sexp, Vec<Frame>)>) {
     let items = expr.items();
     match (expr.head(), items.get(1), items.get(2)) {
-        (Some("str.len"), ..) => {
-            found.push((expr.clone(), frames.clone()));
-            items.iter().skip(1).for_each(|i| sites(i, frames, found));
+        (Some("str.len"), Some(text), None) => {
+            measured(text, frames, found);
+            sites(text, frames, found);
         }
         (Some("forall" | "exists"), Some(bindings), Some(body)) => {
             // A quantifier over an index guards it as `(=> in-range ...)` or
@@ -284,6 +307,62 @@ fn sites(expr: &Sexp, frames: &mut Vec<Frame>, found: &mut Vec<(Sexp, Vec<Frame>
         }
         _ => items.iter().for_each(|i| sites(i, frames, found)),
     }
+}
+
+/// Each length of `text` the limit can be stated of, with the frames around
+/// it: `text`'s own, or where it is a join, a choice between texts or a name
+/// a `let` binds to one of those, the lengths of the texts it is made of. A
+/// join anywhere else inside `text`, such as in a field read of a record
+/// built from one, leaves its length unlimited.
+fn measured(text: &Sexp, frames: &[Frame], found: &mut Vec<(Sexp, Vec<Frame>)>) {
+    let items = text.items();
+    if let Some((at, value)) = bound(text, frames)
+        && joins(value, &frames[..at])
+    {
+        return measured(value, &frames[..at], found);
+    }
+    match text.head() {
+        _ if !joins(text, frames) => found.push((length_of(text), frames.to_vec())),
+        Some("str.++") => items
+            .iter()
+            .skip(1)
+            .for_each(|part| measured(part, frames, found)),
+        Some("ite") if items.len() == 4 => items
+            .iter()
+            .skip(2)
+            .for_each(|branch| measured(branch, frames, found)),
+        _ => {}
+    }
+}
+
+/// The value the innermost `let` of `frames` binds `name` to, if any, with
+/// the number of frames outside that `let`.
+fn bound<'a>(name: &Sexp, frames: &'a [Frame]) -> Option<(usize, &'a Sexp)> {
+    let Sexp::Atom(name) = name else {
+        return None;
+    };
+    frames.iter().enumerate().rev().find_map(|(at, frame)| {
+        let Frame::Let(bindings) = frame else {
+            return None;
+        };
+        bindings.items().iter().find_map(|b| match b.items() {
+            [Sexp::Atom(n), value] if n == name => Some((at, value)),
+            _ => None,
+        })
+    })
+}
+
+/// Whether `expr` joins texts anywhere inside it, through the names the
+/// `let`s of `frames` bind.
+fn joins(expr: &Sexp, frames: &[Frame]) -> bool {
+    if let Some((at, value)) = bound(expr, frames) {
+        return joins(value, &frames[..at]);
+    }
+    expr.head() == Some("str.++") || expr.items().iter().any(|e| joins(e, frames))
+}
+
+fn length_of(text: &Sexp) -> Sexp {
+    Sexp::List(vec![Sexp::Atom("str.len".to_string()), text.clone()])
 }
 
 /// That `length` is at most the limit, under `frames`.
@@ -421,6 +500,62 @@ mod tests {
     #[test]
     fn leaves_a_quantifier_over_texts_unlimited() {
         let script = "(assert (forall ((s String)) (=> (> (str.len s) 3) (> (str.len s) 2))))\n(check-sat)\n";
+        assert_eq!(limit_lengths(script), script);
+    }
+
+    #[test]
+    fn limits_the_texts_a_join_is_made_of_never_the_join() {
+        let script = "(declare-const a String)
+(declare-const b String)
+(assert (not (<= (str.len (str.++ a b)) 9007199254740991)))
+(check-sat)
+";
+        let limited = limit_lengths(script);
+        assert!(
+            limited.contains(&format!("(assert (<= (str.len a) {LIMIT}))")),
+            "{limited}"
+        );
+        assert!(
+            limited.contains(&format!("(assert (<= (str.len b) {LIMIT}))")),
+            "{limited}"
+        );
+        assert!(
+            !limited.contains(&format!(
+                "(<= (str.len (str.++ a b)) {LIMIT}))
+(check"
+            )),
+            "{limited}"
+        );
+    }
+
+    #[test]
+    fn limits_a_name_bound_to_a_join_by_its_parts() {
+        let script = "(declare-const a String)
+(assert (let ((w (str.++ a \"-\"))) (> (str.len (ite (= a \"\") w a)) 0)))
+(check-sat)
+";
+        let limited = limit_lengths(script);
+        let facts: Vec<&str> = limited.lines().filter(|l| l.contains(LIMIT)).collect();
+        assert!(
+            facts.contains(&format!("(assert (<= (str.len a) {LIMIT}))").as_str()),
+            "{limited}"
+        );
+        assert!(
+            facts
+                .iter()
+                .all(|f| ["(str.len w)", "(str.len (ite", "(str.len (str.++"]
+                    .iter()
+                    .all(|joined| !f.contains(joined))),
+            "{limited}"
+        );
+    }
+
+    #[test]
+    fn leaves_a_join_inside_another_term_unlimited() {
+        let script = "(declare-const a String)
+(assert (> (str.len (str.substr (str.++ a a) 0 1)) 0))
+(check-sat)
+";
         assert_eq!(limit_lengths(script), script);
     }
 

@@ -1,0 +1,6 @@
+// expect: error
+// `decimal` takes an integer, not a text.
+fn show(word: Text) -> Text
+{
+    decimal(word)
+}

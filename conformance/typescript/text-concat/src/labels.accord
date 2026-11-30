@@ -1,0 +1,25 @@
+pub fn join(a: Text, b: Text) -> Text
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == a + b
+    ensures length(result) == length(a) + length(b)
+{
+    a + b
+}
+
+pub fn line(total: i64, name: Text) -> Text
+    requires length(name) <= 1000000
+    ensures result == decimal(total) + " " + name
+{
+    decimal(total) + " " + name
+}
+
+pub fn tag(n: i32) -> Text
+    requires length(decimal(n)) <= 3
+    ensures result == "#" + decimal(n)
+{
+    "#" + decimal(n)
+}
+
+example join(a: "😀", b: "😀") == "😀😀"
+example line(total: -12, name: "words") == "-12 words"
+example tag(n: -5) == "#-5"

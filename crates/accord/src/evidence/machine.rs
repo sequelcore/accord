@@ -289,7 +289,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
                     Claim::Ensures(_) => ObligationKind::Postcondition,
                     Claim::Covered => ObligationKind::Coverage,
                     Claim::Reaches(_) => ObligationKind::RowReachability,
-                    Claim::InRange { .. } => ObligationKind::Overflow,
+                    Claim::InRange { .. } | Claim::TextFits { .. } => ObligationKind::Overflow,
                     Claim::Requires { .. } => ObligationKind::Precondition,
                     Claim::InBounds { .. } => ObligationKind::Bounds,
                     Claim::Decreases { .. } => ObligationKind::Termination,
@@ -365,6 +365,9 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         measures_text: units
             .iter()
             .any(|unit| crate::obligation::takes_text_length(&unit.program)),
+        assumes_decimal_length: units
+            .iter()
+            .any(|unit| crate::obligation::takes_decimal(&unit.program)),
     };
     Checked {
         verdicts,

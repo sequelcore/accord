@@ -3,6 +3,7 @@
 //! and indexing in code, and indexing in an `ensures`.
 
 use super::calls::{has_requires, requires_of};
+use super::claims::decimal_length;
 use super::lists::{at_index, in_bounds, index_name};
 use super::smt::{all, in_range, term};
 use crate::syntax::{Arm, Body, Expr, Function, Op, Owner, Program};
@@ -36,11 +37,17 @@ fn arm_guards<'a>(guards: &[Guard<'a>], arm: &'a Arm) -> Vec<Guard<'a>> {
     });
     out
 }
-/// Whether an operation is an arithmetic operation, a call or an index.
+/// Whether an operation is an arithmetic operation, a join of texts, a
+/// `decimal`, a call or an index.
 fn carries_obligation(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Arith(..) | Expr::Neg(..) | Expr::Call(..) | Expr::Index(..)
+        Expr::Arith(..)
+            | Expr::Concat(..)
+            | Expr::Decimal(..)
+            | Expr::Neg(..)
+            | Expr::Call(..)
+            | Expr::Index(..)
     )
 }
 /// Every arithmetic operation, call and index in `expr`, in the order they
@@ -73,6 +80,7 @@ fn operations<'a>(
             );
         }
         Expr::Arith(_, left, right, _)
+        | Expr::Concat(left, right, _)
         | Expr::Binary(_, left, right)
         | Expr::TextOrder(_, left, right)
         | Expr::Index(left, right, _) => {
@@ -82,7 +90,8 @@ fn operations<'a>(
         Expr::Neg(inner, _)
         | Expr::Not(inner)
         | Expr::Length(inner, _)
-        | Expr::TextLength(inner, _) => each(inner, out),
+        | Expr::TextLength(inner, _)
+        | Expr::Decimal(inner, _) => each(inner, out),
         Expr::Call(_, args, _) => args.iter().for_each(|(_, arg)| each(arg, out)),
         Expr::List(items, ..) => items.iter().for_each(|item| each(item, out)),
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
@@ -173,6 +182,7 @@ pub(super) fn spec_indexes<'a>(
             spec_indexes(condition, guards, &[bound, &[expr]].concat(), out);
         }
         Expr::Arith(_, left, right, _)
+        | Expr::Concat(left, right, _)
         | Expr::Binary(_, left, right)
         | Expr::TextOrder(_, left, right)
         | Expr::Index(left, right, _) => {
@@ -182,7 +192,8 @@ pub(super) fn spec_indexes<'a>(
         Expr::Neg(inner, _)
         | Expr::Not(inner)
         | Expr::Length(inner, _)
-        | Expr::TextLength(inner, _) => {
+        | Expr::TextLength(inner, _)
+        | Expr::Decimal(inner, _) => {
             spec_indexes(inner, guards, bound, out);
         }
         Expr::List(items, ..) => items
@@ -263,6 +274,24 @@ pub(super) fn range_assumption(op: &Operation) -> Option<String> {
     let width = site.width?;
     let guards = all("and", op.guards.iter().map(guard_term).collect(), "true");
     let holds = format!("(=> {guards} {})", in_range(&term(op.expr), width));
+    Some(for_every(&op.bound, holds))
+}
+
+/// That where `op` runs, a `decimal`'s text holds at most as many characters
+/// as its width's longest value: a fact of `str.from_int` that is trusted,
+/// not proved, and that the receipt lists. The solvers prove it of an `i32`
+/// but not, on every build, of an `i64`, and a join over a `decimal` needs
+/// it; `None` for any other operation.
+pub(super) fn decimal_assumption(op: &Operation) -> Option<String> {
+    let Expr::Decimal(_, site) = op.expr else {
+        return None;
+    };
+    let guards = all("and", op.guards.iter().map(guard_term).collect(), "true");
+    let holds = format!(
+        "(=> {guards} (<= (str.len {}) {}))",
+        term(op.expr),
+        decimal_length(site)
+    );
     Some(for_every(&op.bound, holds))
 }
 

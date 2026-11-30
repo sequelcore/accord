@@ -1,0 +1,17 @@
+// expect: undecided, undecided
+// Two texts of 2^53 - 1 code points each join into one longer than a text
+// holds, so a `+` with nothing to bound its operands isn't proved. Refuting
+// it would take a text of more than 4.5 * 10^15 code points, which no solver
+// gives as a model. The limit is assumed of each text a program is given or
+// computes, never of a join in a specification, so the second claim isn't
+// proved by the assumption either.
+fn join(a: Text, b: Text) -> Text
+{
+    a + b
+}
+
+fn short(a: Text, b: Text) -> Bool
+    ensures result implies length(a + b) <= 9007199254740991
+{
+    true
+}

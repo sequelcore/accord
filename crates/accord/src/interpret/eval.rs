@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{Value, broken_requires, meets};
-use crate::obligation::{Guard, term};
+use crate::obligation::{Guard, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
     Arith, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Owner, Quantifier, Range,
 };
@@ -263,6 +263,15 @@ impl Env<'_> {
             }
             Expr::Length(list, _) => Ok(Value::Int(self.list(list)?.len() as i128)),
             Expr::TextLength(text, _) => Ok(Value::Int(self.text(text)?.chars().count() as i128)),
+            // In code, the text a join makes must fit in a `Text`.
+            Expr::Concat(left, right, site) => {
+                let joined = self.text(left)? + &self.text(right)?;
+                if self.mode == Mode::Code && joined.chars().count() as u64 > MAX_TEXT_LENGTH {
+                    return Err(format!("`{}` is longer than a `Text` holds", site.text));
+                }
+                Ok(Value::Text(joined))
+            }
+            Expr::Decimal(value, _) => Ok(Value::Text(self.int(value)?.to_string())),
             // UTF-8 orders strings by their code points, so Rust's order on
             // `str` is the order of code points.
             Expr::TextOrder(op, left, right) => {

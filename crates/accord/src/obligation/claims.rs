@@ -1,10 +1,11 @@
 //! What each obligation claims, and the claim an operation carries.
 
 use super::calls::{has_requires, requires_of};
+use super::lengths::MAX_TEXT_LENGTH;
 use super::lists::in_bounds;
 use super::operations::{Guard, Operation};
 use super::smt::{in_range, term};
-use crate::syntax::{ClauseKind, Expr, Function, Program, Width};
+use crate::syntax::{ClauseKind, Expr, Function, Program, Site, Width};
 
 /// What an obligation states, for admitted inputs (every `requires` holds).
 pub(crate) enum Claim<'a> {
@@ -24,6 +25,13 @@ pub(crate) enum Claim<'a> {
     InRange {
         expr: &'a Expr,
         width: Width,
+        guards: Vec<Guard<'a>>,
+    },
+    /// Where the guards hold, the text the join `expr` makes holds at most
+    /// `at_most` code points.
+    TextFits {
+        expr: &'a Expr,
+        at_most: u64,
         guards: Vec<Guard<'a>>,
     },
     /// Where the guards hold, the callee's `requires` holds of `call`'s
@@ -91,6 +99,17 @@ pub(super) fn termination_of<'a>(
     ))
 }
 
+/// The most characters `decimal(n)` gives for an `n` of its width: those
+/// of the width's least or greatest value, whichever is longer.
+pub(super) fn decimal_length(site: &Site) -> u64 {
+    let Some(width) = site.width else {
+        // `check` sets every width before obligations are generated.
+        unreachable!("`decimal` without a width: `{}`", site.text)
+    };
+    let digits = |n: i128| n.to_string().len() as u64;
+    digits(width.min()).max(digits(width.max()))
+}
+
 /// What an operation claims, with its clause and line, and the claim's
 /// negation; `None` for one that claims nothing.
 pub(super) fn claim_of<'a>(
@@ -116,6 +135,16 @@ pub(super) fn claim_of<'a>(
                 format!("(not {})", in_range(&term(expr), width)),
             )
         }
+        Expr::Concat(.., site) => (
+            format!("`{}` stays within `Text`'s length", site.text),
+            site.line,
+            Claim::TextFits {
+                expr,
+                at_most: MAX_TEXT_LENGTH,
+                guards,
+            },
+            format!("(not (<= (str.len {}) {MAX_TEXT_LENGTH}))", term(expr)),
+        ),
         Expr::Call(name, _, site) if has_requires(program, expr) => {
             // The call as written starts with its callee's source name;
             // `name` may be normalized.

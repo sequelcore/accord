@@ -100,7 +100,8 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
         Expr::Not(inner)
         | Expr::Neg(inner, _)
         | Expr::Length(inner, _)
-        | Expr::TextLength(inner, _) => each(inner),
+        | Expr::TextLength(inner, _)
+        | Expr::Decimal(inner, _) => each(inner),
         Expr::Construct(..)
         | Expr::Record(..)
         | Expr::Field(..)
@@ -109,6 +110,7 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
         Expr::Binary(_, left, right)
         | Expr::TextOrder(_, left, right)
         | Expr::Arith(_, left, right, _)
+        | Expr::Concat(left, right, _)
         | Expr::Index(left, right, _) => {
             each(left);
             each(right);

@@ -142,6 +142,7 @@ mod tests {
                     standing,
                     unverified_callees: Vec::new(),
                     measures_text: false,
+                    assumes_decimal_length: false,
                 })
                 .collect();
             file_standing(&definitions)

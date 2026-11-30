@@ -102,7 +102,9 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
                 .or_else(|| mutate_expr(otherwise, n))
         }
         Expr::Not(inner) | Expr::Neg(inner, _) => mutate_expr(inner, n),
-        Expr::Arith(_, left, right, _) => mutate_expr(left, n).or_else(|| mutate_expr(right, n)),
+        Expr::Arith(_, left, right, _) | Expr::Concat(left, right, _) => {
+            mutate_expr(left, n).or_else(|| mutate_expr(right, n))
+        }
         // A unit's `let` is read through the copies of its value in the rest
         // (the normalizer), so a change to the value alone changes nothing.
         Expr::Let(_, _, _, rest, _) => mutate_expr(rest, n),
@@ -111,7 +113,9 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
         Expr::Quantified(_, _, range, condition, _) => {
             mutate_expr(range.list_mut(), n).or_else(|| mutate_expr(condition, n))
         }
-        Expr::Length(list, _) | Expr::TextLength(list, _) => mutate_expr(list, n),
+        Expr::Length(list, _) | Expr::TextLength(list, _) | Expr::Decimal(list, _) => {
+            mutate_expr(list, n)
+        }
         Expr::Next(fields, _) => fields
             .iter_mut()
             .find_map(|(_, value)| mutate_expr(value, n)),

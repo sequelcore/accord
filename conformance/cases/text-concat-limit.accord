@@ -1,0 +1,9 @@
+// expect: proved, proved
+// Two texts of at most 2^52 - 1 code points each join into one of at most
+// 2^53 - 2, within the 2^53 - 1 a text holds.
+fn join(a: Text, b: Text) -> Text
+    requires length(a) <= 4503599627370495 and length(b) <= 4503599627370495
+    ensures length(result) == length(a) + length(b)
+{
+    a + b
+}

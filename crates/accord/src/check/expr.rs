@@ -5,7 +5,7 @@ use super::Types;
 use super::calls::Signature;
 use super::type_name;
 use crate::Diagnostic;
-use crate::syntax::{Expr, Type, Width};
+use crate::syntax::{Arith, Expr, Type, Width};
 
 pub(super) struct Scope<'a> {
     pub types: Types<'a>,
@@ -173,16 +173,64 @@ impl Scope<'_> {
                     )),
                 }
             }
-            Expr::Arith(_, left, right, site) => match self.pair(left, right, expected)? {
+            Expr::Arith(arith, left, right, site) => match self.pair(left, right, expected)? {
                 (Type::Int(l), Type::Int(r)) if l == r => {
                     site.width = Some(l);
                     Ok(Type::Int(l))
+                }
+                (Type::Text, Type::Text) if *arith == Arith::Add => {
+                    let blank = || Box::new(Expr::Bool(false));
+                    *expr = Expr::Concat(
+                        std::mem::replace(left, blank()),
+                        std::mem::replace(right, blank()),
+                        site.clone(),
+                    );
+                    Ok(Type::Text)
+                }
+                (l, r) if *arith == Arith::Add && (l == Type::Text || r == Type::Text) => {
+                    Err(Diagnostic::new(
+                        site.line,
+                        format!(
+                            "`{}` mixes `{}` and `{}`: `+` joins two texts or adds two integers of one type",
+                            site.text,
+                            type_name(&l),
+                            type_name(&r),
+                        ),
+                    ))
                 }
                 _ => Err(Diagnostic::new(
                     site.line,
                     format!("both sides of `{}` need the same integer type", site.text),
                 )),
             },
+            Expr::Concat(left, right, site) => {
+                for side in [left, right] {
+                    self.value(
+                        side,
+                        &Type::Text,
+                        &format!("both sides of `{}` need to be texts", site.text),
+                    )?;
+                }
+                Ok(Type::Text)
+            }
+            Expr::Decimal(value, site) => {
+                // A literal's type isn't known from `decimal`: it is an `i64`.
+                let ty = if self.needs_context(value) {
+                    self.infer(value, Some(&Type::Int(Width::I64)))?
+                } else {
+                    self.infer(value, None)?
+                };
+                match ty {
+                    Type::Int(width) => {
+                        site.width = Some(width);
+                        Ok(Type::Text)
+                    }
+                    other => Err(Diagnostic::new(
+                        site.line,
+                        format!("`decimal` needs an integer, not a `{}`", type_name(&other)),
+                    )),
+                }
+            }
             Expr::Name(name, line) => {
                 if name == "result" {
                     return self.result.cloned().ok_or_else(|| {

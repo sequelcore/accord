@@ -223,6 +223,18 @@ fn find(xs: List<Bool>, k: i64) -> i64
   (`conformance/cases/text-length-limit*.accord`). cvc5 proves no order law on
   texts, such as that of two texts one comes first, so an obligation that
   rests on one is undecided (`conformance/cases/text-ordered-law.accord`).
+  `a + b` joins two texts, and `length(a + b)` is `length(a) + length(b)`,
+  in code points (`conformance/cases/text-concat.accord`). In code, a join
+  is an obligation that its text holds at most 2^53 − 1 code points, as
+  arithmetic is that it stays within its type: the limit is assumed of each
+  text a join is made of, never of the join
+  (`conformance/cases/text-concat-limit*.accord`).
+  `decimal(n)` is the decimal text of an integer of any width: digits with
+  no leading zero, after `-` when `n` is negative (`decimal(-42)` is
+  `"-42"`). Proofs assume its text holds at most as many characters as the
+  width's longest value, 11 for `i32`, 20 for `i64` and 3 for `u8`: a fact
+  of the solvers' `str.from_int` that is trusted, not proved, and that the
+  receipt lists (`conformance/cases/text-decimal*.accord`).
 - `List<T>`: a sequence of values of type `T`, written `["read", "grep"]`
   or `[]`. `T` is `Bool`, `Text`, an enum or a record whose values hold no
   integer and no list, however deep; lists of integers wait for a target
@@ -265,10 +277,11 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
 | Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` on integers and texts; `in` from an element to a list |
-| Arithmetic | `+`, `-`, `*`, and `-` before a value; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
+| Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
 | Choice | `if condition { a } else { b }`, always with `else` |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
 | Length and index | `length(list)`, `length(text)`, `list[k]` |
+| Text | `a + b` joins two texts; `decimal(n)` is an integer's decimal text |
 | Records and variants | `Name { field: value, … }`, `value.field`, `Variant(field: value, …)`, `match value { \| Pattern => result … }` |
 | Call | `name(label: value, …)`; labels are required when the function has more than one parameter. A body or a decision table can call any function of its program; a specification and an example's arguments can't yet. A function can't call itself, directly or through others |
 

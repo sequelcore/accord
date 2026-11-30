@@ -1,0 +1,24 @@
+// expect: proved, proved, proved, proved, proved, passed, passed, passed
+// open: determined, determined
+// `+` joins two texts, and `length` counts code points, so the lengths add
+// up across U+FFFF: "😀" (U+1F600) is one code point, though UTF-16 spells
+// it in two units. Each `+` in code is an obligation that the text it makes
+// stays within the 2^53 - 1 code points a text holds.
+fn join(a: Text, b: Text) -> Text
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == a + b
+    ensures length(result) == length(a) + length(b)
+{
+    a + b
+}
+
+fn joined_width(a: Text, b: Text) -> i64
+    requires length(a) <= 1000000 and length(b) <= 1000000
+    ensures result == length(a) + length(b)
+{
+    length(a + b)
+}
+
+example join(a: "😀", b: "a") == "😀a"
+example join(a: "", b: "café") == "café"
+example joined_width(a: "😀", b: "😀") == 2

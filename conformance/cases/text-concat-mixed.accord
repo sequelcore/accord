@@ -1,0 +1,7 @@
+// expect: error
+// `+` joins two texts or adds two integers of one type, never a text and
+// an integer: the error names both types.
+fn label(word: Text, n: i32) -> Text
+{
+    word + n
+}
