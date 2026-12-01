@@ -413,6 +413,15 @@ impl Scope<'_> {
                 format!("!{equal}")
             };
         }
+        // A `Uint8Array` holds `number`s, and in a specification a byte is
+        // a `bigint`.
+        if op == Op::In && matches!(self.ty(right), Some(Type::Bytes)) {
+            return format!(
+                "{}.includes({})",
+                self.wrapped(right, None),
+                self.code().bare(left, Some(Width::U8))
+            );
+        }
         if op == Op::In {
             return format!(
                 "{}.includes({})",

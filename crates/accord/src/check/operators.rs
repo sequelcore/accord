@@ -3,7 +3,7 @@
 use super::expr::Scope;
 use super::type_name;
 use crate::Diagnostic;
-use crate::syntax::{Expr, Op, Type};
+use crate::syntax::{Expr, Op, Type, Width};
 
 impl Scope<'_> {
     /// The type of `left op right`, and whether it orders texts.
@@ -20,26 +20,36 @@ impl Scope<'_> {
         };
         match op {
             Op::In => {
+                // The list that holds an element of this type: a list of
+                // `u8` is `Bytes`.
+                let holding = |element: &Type| {
+                    if *element == Type::Int(Width::U8) {
+                        Type::Bytes
+                    } else {
+                        Type::List(Box::new(element.clone()))
+                    }
+                };
                 let (element, list) = if self.needs_context(right) {
                     let element = self.infer(left, None)?;
-                    let list = Type::List(Box::new(element.clone()));
+                    let list = holding(&element);
                     (element, self.infer(right, Some(&list))?)
                 } else {
                     let list = self.infer(right, None)?;
                     let element = match &list {
                         Type::List(t) => Some((**t).clone()),
+                        Type::Bytes => Some(Type::Int(Width::U8)),
                         _ => None,
                     };
                     (self.infer(left, element.as_ref())?, list)
                 };
-                if list == Type::List(Box::new(element.clone())) {
+                if list == holding(&element) {
                     Ok((Type::Bool, false))
                 } else {
                     Err(Diagnostic::new(
                         line,
                         format!(
-                            "`in` needs a list of `{}` on its right",
-                            type_name(&element)
+                            "`in` needs a `{}` on its right",
+                            type_name(&holding(&element))
                         ),
                     ))
                 }
