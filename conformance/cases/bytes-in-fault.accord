@@ -1,0 +1,10 @@
+// expect: refuted, passed
+// The list leaves out the tab, so a tab isn't a space here, and the
+// contract that says it is fails.
+fn is_space(byte: u8) -> Bool
+    ensures result == (byte == 9 or byte == 10 or byte == 13 or byte == 32)
+{
+    byte in [10, 13, 32]
+}
+
+example is_space(byte: 32) == true

@@ -260,7 +260,8 @@ fn find(xs: List<Bool>, k: i64) -> i64
 - `Bytes`: an immutable sequence of `u8`, written as a list literal where
   its type is known (`[104, 105]`, `[]`); a list literal whose elements are
   `u8` is `Bytes`, and `List<u8>` isn't a type. `length`, indexing, `==`,
-  `all`, `any` and `count` work on it as on a list, by element or by index.
+  `in`, `all`, `any` and `count` work on it as on a list, by element or by
+  index: `byte in [9, 10, 13, 32]` asks whether `byte` is one of them.
   Every byte a proof reads from it is from 0 to 255, and it holds at most
   4,294,967,295 bytes, as a list does. `accord build` writes it as a
   `Uint8Array` ([TypeScript output](../typescript.md)).

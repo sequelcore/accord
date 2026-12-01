@@ -27,6 +27,19 @@ pub fn crlf(data: Bytes) -> Bool
     data == [13, 10]
 }
 
+/// Whether `data` holds a newline.
+pub fn has_newline(data: Bytes) -> Bool
+{
+    10 in data
+}
+
+/// Whether a control byte is whitespace.
+pub fn is_space(byte: u8) -> Bool
+    requires byte < 32 or byte in [32, 127]
+{
+    byte in [9, 10, 11, 12, 13, 32]
+}
+
 /// The length of a line ending that must not be a lone newline.
 pub fn ending_length(data: Bytes) -> i64
     requires data != [10]
