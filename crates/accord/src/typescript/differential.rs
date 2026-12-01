@@ -54,6 +54,9 @@ fn to_json(value: &Value, enums: &[Enum]) -> Json {
             .map(|(field, value)| (camel(field), to_json(value, enums)))
             .collect::<serde_json::Map<String, Json>>()
             .into(),
+        Value::Runtime(..) => {
+            unreachable!("no module the differential test runs takes a runtime value")
+        }
     }
 }
 
@@ -66,7 +69,7 @@ fn holds_unsafe(value: &Value) -> bool {
         Value::Variant(_, _, fields) | Value::Record(_, fields) => {
             fields.iter().any(|(_, v)| holds_unsafe(v))
         }
-        Value::Bool(_) | Value::Text(_) => false,
+        Value::Bool(_) | Value::Text(_) | Value::Runtime(..) => false,
     }
 }
 

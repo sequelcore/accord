@@ -25,6 +25,14 @@ impl Parser<'_> {
                 self.expect_sym(">")?;
                 Type::List(Box::new(element))
             }
+            // What a `fold` over the machine gives, which the checker
+            // declares as an enum.
+            "Fed" if self.at_sym("<") => {
+                self.pos += 1;
+                let machine = self.name()?;
+                self.expect_sym(">")?;
+                Type::Enum(super::fed(&machine))
+            }
             _ => Type::Enum(name),
         })
     }

@@ -1,10 +1,10 @@
 //! `accord run`: a checked program's `main`, run by the interpreter with the
 //! runtime's functions implemented in Rust.
 
-use std::io::Write;
+use std::io::{Read, Write};
 
 use crate::interpret::{Host, Value, broken_requires, launch};
-use crate::syntax::{Effect, Function, Program, Type, Width};
+use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Outcome, Report, Run, Solvers};
 
 /// How a run ended.
@@ -28,20 +28,35 @@ struct Provided {
     effects: &'static [Effect],
 }
 
-const PROVIDED: [Provided; 2] = [
-    Provided {
-        name: "write_stdout",
-        params: &[("text", Type::Text)],
-        ret: Type::Bool,
-        effects: &[Effect::Stdout],
-    },
-    Provided {
-        name: "write_stderr",
-        params: &[("text", Type::Text)],
-        ret: Type::Bool,
-        effects: &[Effect::Stderr],
-    },
-];
+/// The runtime types ccord run provides: the chunks of an input, which a
+/// `fold` reads.
+const TYPES: [&str; 1] = ["Chunks"];
+
+fn provided() -> [Provided; 3] {
+    [
+        Provided {
+            name: "write_stdout",
+            params: &[("text", Type::Text)],
+            ret: Type::Bool,
+            effects: &[Effect::Stdout],
+        },
+        Provided {
+            name: "write_stderr",
+            params: &[("text", Type::Text)],
+            ret: Type::Bool,
+            effects: &[Effect::Stderr],
+        },
+        Provided {
+            name: "stdin_chunks",
+            params: &[],
+            ret: Type::Runtime(TYPES[0].to_string()),
+            effects: &[Effect::Stdin],
+        },
+    ]
+}
+
+/// How many bytes a chunk holds at most.
+const CHUNK: usize = 64 * 1024;
 
 impl Provided {
     fn matches(&self, function: &Function) -> bool {
@@ -81,8 +96,46 @@ impl Provided {
 /// program wrote them.
 struct Std;
 
+/// A reason from the operating system as a `Text`, which holds characters
+/// up to U+2FFFF.
+fn as_text(error: &std::io::Error) -> String {
+    error
+        .to_string()
+        .chars()
+        .map(|c| {
+            if u32::from(c) > 0x2FFFF {
+                '\u{FFFD}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 impl Host for Std {
+    fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String> {
+        if !matches!(chunks, Value::Runtime(_, which) if which == "stdin") {
+            return Err("`accord run` reads only the chunks `stdin_chunks` gives".to_string());
+        }
+        let mut buffer = vec![0; CHUNK];
+        let mut input = std::io::stdin().lock();
+        loop {
+            match input.read(&mut buffer) {
+                Ok(0) => return Ok(None),
+                Ok(read) => {
+                    buffer.truncate(read);
+                    return Ok(Some(buffer));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(as_text(&error)),
+            }
+        }
+    }
+
     fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String> {
+        if name == "stdin_chunks" {
+            return Ok(Value::Runtime(TYPES[0].to_string(), "stdin".to_string()));
+        }
         let text = match args {
             [(_, Value::Text(text))] => text.as_bytes(),
             _ => return Err(format!("`{name}` was given the wrong arguments")),
@@ -113,15 +166,26 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
-    if let Some(declared) = program.runtime_types.first() {
+    if let Some(declared) = program
+        .runtime_types
+        .iter()
+        .find(|t| !TYPES.contains(&t.name.as_str()))
+    {
         return reject(
             declared.line,
             declared.file,
             format!("`accord run` provides no runtime type `{}`", declared.name),
         );
     }
-    for function in program.functions.iter().filter(|f| f.is_runtime()) {
-        match PROVIDED.iter().find(|p| p.name == function.name) {
+    let provided = provided();
+    // A `fold`'s traversal is the runtime's too, but the program declares
+    // none: only its machine.
+    let declared = program
+        .functions
+        .iter()
+        .filter(|f| matches!(f.body, Body::Runtime));
+    for function in declared {
+        match provided.iter().find(|p| p.name == function.name) {
             None => {
                 return reject(
                     function.line,

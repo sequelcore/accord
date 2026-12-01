@@ -226,6 +226,56 @@ pub(crate) enum Expr {
     /// `decimal(n)`: an integer's decimal text, and where it is. The checker
     /// sets the width of `n`, which bounds how long the text is.
     Decimal(Box<Expr>, Site),
+    /// `fold chunk in chunks from Machine.init(…): event(chunk: chunk)`. The
+    /// checker turns each into a call of the function [`Body::Fold`] gives,
+    /// so no later pass sees one.
+    Fold(Box<Fold>),
+}
+
+/// A `fold` as written: the runtime starts `machine` with `init`, then
+/// applies `event` to each chunk `source` gives until the input ends.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Fold {
+    /// The name each chunk is bound to.
+    pub chunk: String,
+    pub source: Expr,
+    /// The source's type, once the checker knows it.
+    pub source_type: Option<Type>,
+    pub machine: String,
+    pub init: String,
+    pub init_args: Vec<(Option<String>, Expr)>,
+    pub event: String,
+    pub event_args: Vec<(Option<String>, Expr)>,
+    pub site: Site,
+}
+
+/// The variants of `Fed<M>`, the type a `fold` gives: the input ended, or a
+/// read failed, each with the state reached.
+pub(crate) const ENDED: &str = "Ended";
+pub(crate) const INTERRUPTED: &str = "Interrupted";
+
+/// The name of the type a `fold` over `machine` gives.
+pub(crate) fn fed(machine: &str) -> String {
+    format!("Fed<{machine}>")
+}
+
+/// The name of the traversal a `fold` becomes, which no declaration can
+/// have: `fold(Chunks, Counter.start, take)`.
+pub(crate) fn traversal_name(source: &str, machine: &str, init: &str, event: &str) -> String {
+    format!("fold({source}, {machine}.{init}, {event})")
+}
+
+/// Whether `name` is a `fold`'s traversal.
+pub(crate) fn is_traversal(name: &str) -> bool {
+    name.starts_with("fold(")
+}
+
+/// What a `fold` runs: `machine`'s `init`, then its `event` once per chunk.
+#[derive(Clone, Debug)]
+pub(crate) struct Traversal {
+    pub machine: Machine,
+    pub init: String,
+    pub event: String,
 }
 
 /// What a field belongs to.
@@ -296,6 +346,7 @@ impl Expr {
             | Expr::Neg(_, site)
             | Expr::Call(.., site)
             | Expr::Index(.., site) => site.line,
+            Expr::Fold(fold) => fold.site.line,
             Expr::Not(inner) | Expr::Is(inner, ..) => inner.line(),
             Expr::Binary(_, left, _) | Expr::TextOrder(_, left, _) | Expr::If(left, _, _) => {
                 left.line()
@@ -340,6 +391,10 @@ impl Expr {
                 }
                 out
             }
+            Expr::Fold(fold) => std::iter::once(&fold.source)
+                .chain(fold.init_args.iter().map(|(_, arg)| arg))
+                .chain(fold.event_args.iter().map(|(_, arg)| arg))
+                .collect(),
         }
     }
 
@@ -378,6 +433,18 @@ impl Expr {
                     out.push(&mut arm.result);
                 }
                 out
+            }
+            Expr::Fold(fold) => {
+                let Fold {
+                    source,
+                    init_args,
+                    event_args,
+                    ..
+                } = &mut **fold;
+                std::iter::once(source)
+                    .chain(init_args.iter_mut().map(|(_, arg)| arg))
+                    .chain(event_args.iter_mut().map(|(_, arg)| arg))
+                    .collect()
             }
         }
     }
@@ -468,6 +535,11 @@ pub(crate) enum Body {
     Decide(Vec<Row>, usize),
     /// None: a `runtime fn`, which the runtime provides.
     Runtime,
+    /// The runtime's traversal a `fold` becomes: its parameters are the
+    /// init's, then the chunks; its `requires` is the init's, and its
+    /// `ensures` that the state it gives meets the machine's invariants and
+    /// helper invariants, which is trusted, not proved.
+    Fold(Box<Traversal>),
 }
 
 /// What a function is to the machine that declares it.
@@ -520,9 +592,10 @@ pub(crate) struct Function {
 pub(crate) const MAX_DEPTH: usize = 1000;
 
 impl Function {
-    /// Whether the runtime provides it: a `runtime fn`.
+    /// Whether the runtime provides it: a `runtime fn`, or the traversal a
+    /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
-        matches!(self.body, Body::Runtime)
+        matches!(self.body, Body::Runtime | Body::Fold(_))
     }
 
     /// The expressions whose value is the function's value: its body, or
@@ -532,7 +605,7 @@ impl Function {
     /// never in tail position: both are always evaluated.
     pub fn tail_positions(&self) -> Vec<&Expr> {
         let mut pending: Vec<&Expr> = match &self.body {
-            Body::Runtime => Vec::new(),
+            Body::Runtime | Body::Fold(_) => Vec::new(),
             Body::Expr(body) => vec![body],
             Body::Decide(rows, _) => rows.iter().map(|row| &row.result).collect(),
         };
@@ -564,7 +637,7 @@ impl Function {
     pub fn nested_self_calls(&self) -> Vec<&Expr> {
         let tail = self.tail_positions();
         let mut pending: Vec<&Expr> = match &self.body {
-            Body::Runtime => Vec::new(),
+            Body::Runtime | Body::Fold(_) => Vec::new(),
             Body::Expr(body) => vec![body],
             Body::Decide(rows, _) => rows
                 .iter()

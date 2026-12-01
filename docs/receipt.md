@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 12, unstable until the first release.** `accord check <file or
+**Status: version 13, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes. Both report
 only checks actually performed; neither records human approval.
@@ -48,16 +48,15 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 12
+## JSON version 13
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 11, whose text `source` wrote a quote, a backslash or a control
-character raw; there is no legacy-format switch. `accord diff` retains its separately
+version 12, which had no `fold_trusted` limit; there is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 11 |
+| `receipt` | Schema version, now 13 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -162,7 +161,8 @@ A text's `source` is its Accord literal, with the escapes a literal uses:
 `"say \"hi\"\n"`.
 A counterexample through the runtime also names the value each runtime call
 gave, after the parameters, by the call as written and its place among the
-function's runtime calls: `read_byte() #2`.
+function's runtime calls: `read_byte() #2`. A `fold` is one of them, with the
+`Fed<M>` it gives as its value.
 Result values use the same shape without name. Types are:
 
 - `{"kind":"bool"}`: value is a JSON Boolean.
@@ -225,7 +225,9 @@ limits such as excluded inputs, absent examples, missing postconditions,
 refuted/undecided/unsupported obligations, obligations blocked by a weak callee
 contract, unverified callees, the assumptions about lists (their greatest
 length and `count`'s axioms) and about texts (their greatest length, where
-a proof takes one), failed examples, open cases, declared
+a proof takes one), calls to the runtime (`runtime_trusted`) and the rule a
+`fold` rests on, that the state it gives meets the machine's invariants
+(`fold_trusted`), failed examples, open cases, declared
 freedoms, unrun or incomplete mutation analysis, and surviving mutants. These
 are scope statements, not additional solver proofs or approvals.
 

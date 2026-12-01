@@ -49,10 +49,20 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "Every text is assumed to hold at most 9,007,199,254,740,991 code points, as a JavaScript string does.",
         ));
     }
-    if !d.runtime_callees.is_empty() {
+    let (folds, provided): (Vec<&String>, Vec<&String>) = d
+        .runtime_callees
+        .iter()
+        .partition(|name| crate::syntax::is_traversal(name));
+    if !provided.is_empty() {
         out.push((
             "runtime_trusted",
             "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call.",
+        ));
+    }
+    if !folds.is_empty() {
+        out.push((
+            "fold_trusted",
+            "It feeds input to a machine with `fold`, which the runtime runs: its proofs assume that the state a `fold` gives meets the machine's invariants and helper invariants, a rule that is trusted, not proved. It rests on the machine's own obligations and on the runtime checking each chunk against the event's `requires`.",
         ));
     }
     if d.assumes_decimal_length {

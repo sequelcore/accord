@@ -157,3 +157,19 @@ fn a_requires_that_calls_a_spec_function_is_refused_before_anything_is_written()
         "{refused:?}"
     );
 }
+
+#[test]
+fn what_a_fold_gives_is_refused_before_anything_is_written() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let source = "machine Tally {\n    state {\n        n: i64,\n    }\n\n    init start() {\n        next { n: 0 }\n    }\n}\n\npub fn report(fed: Fed<Tally>) -> i64\n{\n    match fed {\n        | Ended(t)                         => t.n\n        | Interrupted(state: t, message: _) => t.n\n    }\n}\n";
+    let refused =
+        build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect_err("refused");
+    assert!(
+        refused
+            .message
+            .contains("doesn't write a `Fed<Tally>` as TypeScript yet"),
+        "{}",
+        refused.message
+    );
+}

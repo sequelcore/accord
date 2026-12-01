@@ -3,7 +3,7 @@
 
 use super::operations::{Operation, for_every};
 use super::smt::{all, fits, sort, term};
-use crate::syntax::{ClauseKind, Expr, Function, Program};
+use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Traversal};
 
 /// `name` applied to `args`; a function of no arguments is a constant.
 pub(super) fn apply(name: &str, args: Vec<String>) -> String {
@@ -24,6 +24,13 @@ fn callee<'a>(program: &'a Program, call: &Expr) -> Option<(&'a Function, Vec<St
         .iter()
         .find(|f| f.name == *name && !f.spec)?;
     Some((function, args.iter().map(|(_, a)| term(a)).collect()))
+}
+/// The traversal a call runs, when it is a `fold`'s.
+pub(crate) fn traversal_of<'a>(program: &'a Program, call: &Expr) -> Option<&'a Traversal> {
+    match &callee(program, call)?.0.body {
+        Body::Fold(traversal) => Some(traversal),
+        _ => None,
+    }
 }
 /// Whether the function a call names has a `requires`.
 pub(crate) fn has_requires(program: &Program, call: &Expr) -> bool {

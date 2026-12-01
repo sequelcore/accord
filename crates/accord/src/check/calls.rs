@@ -19,6 +19,9 @@ pub(super) struct Signature {
     /// A spec function, which only specifications and other spec functions
     /// call.
     pub spec: bool,
+    /// Whether a call may touch the world: the function has effects, or the
+    /// runtime provides it.
+    pub effectful: bool,
 }
 
 impl Scope<'_> {
@@ -126,6 +129,7 @@ pub(super) fn ordered(
 /// The names of the functions `expr` calls, inner calls first, each once.
 pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
     match expr {
+        Expr::Fold(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
         Expr::Call(name, args, _) => {
             for (_, arg) in args {
                 callees(arg, out);
@@ -177,7 +181,7 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
 pub(crate) fn body_callees(function: &Function) -> Vec<String> {
     let mut out = Vec::new();
     match &function.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => callees(body, &mut out),
         Body::Decide(rows, _) => {
             for row in rows {
@@ -239,6 +243,7 @@ pub(super) fn check_recursion(program: &Program) -> Result<(), Diagnostic> {
     let types = Types {
         enums: &program.enums,
         records: &program.records,
+        machines: &program.machines,
     };
     for function in &program.functions {
         if function.spec {

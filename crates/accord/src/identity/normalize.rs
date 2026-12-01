@@ -118,6 +118,7 @@ impl<'a> Renamer<'a> {
 
     fn expr(&mut self, expr: &mut Expr, params: &[(String, Type)]) {
         match expr {
+            Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
             Expr::Name(name, _) if name != "result" => {
                 if let Some(index) = params.iter().position(|(n, _)| n == name) {
                     *name = format!("p{index}");
@@ -282,7 +283,7 @@ impl<'a> Renamer<'a> {
     /// Normalizes the body of `function`, whose source parameters are `params`.
     pub(super) fn body(&mut self, function: &mut Function, params: &[(String, Type)]) {
         match &mut function.body {
-            Body::Runtime => {}
+            Body::Runtime | Body::Fold(_) => {}
             Body::Expr(body) => self.expr(body, params),
             Body::Decide(rows, _) => {
                 for row in rows {
@@ -333,7 +334,7 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         return out;
     }
     match &function.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => out += &format!(" (body {})", crate::obligation::term(body)),
         Body::Decide(rows, _) => {
             out += " (decide";

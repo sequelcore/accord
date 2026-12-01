@@ -4,8 +4,10 @@
 use std::sync::Arc;
 
 use super::eval::{Env, Mode};
-use super::{Names, Value, broken, execute};
-use crate::syntax::{ClauseKind, Expr, Function, Machine, MachineExample};
+use super::{Host, Names, Value, broken, broken_requires, execute};
+use crate::syntax::{
+    ClauseKind, ENDED, Expr, Function, INTERRUPTED, Machine, MachineExample, Traversal, fed,
+};
 
 /// The state `member` ends in, as the value of each field in order, when run
 /// in code on `names`: its own parameters, and for an event the state.
@@ -37,6 +39,81 @@ pub(crate) fn broken_invariant(
 ) -> Result<Option<String>, String> {
     // A machine's clauses call no function.
     broken(member, &fields(member, state), ClauseKind::Invariant, &[])
+}
+
+/// Runs a `fold`'s traversal on `names`, the init's arguments and then the
+/// chunks: the init, then the event on each chunk `host` gives, each in
+/// code, until the input ends or a read fails. A chunk the event's
+/// `requires` doesn't admit stops the run, as the check at a boundary does;
+/// `written` is the `fold` as written.
+pub(super) fn traverse(
+    traversal: &Traversal,
+    names: &Names,
+    functions: &[Function],
+    host: &dyn Host,
+    written: &str,
+) -> Result<Value, String> {
+    let machine = &traversal.machine;
+    let functions = machine.functions(functions);
+    let member = |pool: &[Function], name: &str| {
+        pool.iter()
+            .find(|f| f.name == name)
+            .cloned()
+            .ok_or(format!("`{name}` isn't a member of `{}`", machine.name))
+    };
+    let (init, event) = (
+        member(&machine.inits, &traversal.init)?,
+        member(&machine.events, &traversal.event)?,
+    );
+    let Some(((_, chunks), given)) = names.split_last() else {
+        return Err("a `fold` reads chunks".to_string());
+    };
+    let Some((chunk, _)) = event.params.get(machine.state.len()) else {
+        return Err(format!("`{}` takes no chunk", event.name));
+    };
+    let at = |why: String| format!("`{written}`: {why}");
+    let mut state = transition(&init, &given.to_vec(), &functions).map_err(at)?;
+    let give = |variant: &str, state: &[Value], mut fields: Names| {
+        let record = Value::Record(machine.name.clone(), fields_of(machine, state));
+        fields.insert(0, ("state".to_string(), record));
+        Value::Variant(fed(&machine.name), variant.to_string(), fields)
+    };
+    let mut read = 0usize;
+    loop {
+        match host.chunk(chunks) {
+            Ok(Some(bytes)) => {
+                read += 1;
+                let mut names = fields(&event, &state);
+                let bytes = bytes.into_iter().map(|b| Value::Int(b.into())).collect();
+                names.push((chunk.clone(), Value::list(bytes)));
+                if let Some(clause) = broken_requires(&event, &names, &functions)? {
+                    return Err(at(format!(
+                        "chunk {read} breaks `{clause}` of `{}`",
+                        event.name
+                    )));
+                }
+                state = transition(&event, &names, &functions).map_err(at)?;
+            }
+            Ok(None) => return Ok(give(ENDED, &state, Vec::new())),
+            Err(message) => {
+                return Ok(give(
+                    INTERRUPTED,
+                    &state,
+                    vec![("message".to_string(), Value::Text(message))],
+                ));
+            }
+        }
+    }
+}
+
+/// The machine's fields, each with its value in `state`.
+fn fields_of(machine: &Machine, state: &[Value]) -> Names {
+    machine
+        .state
+        .iter()
+        .map(|(field, _)| field.clone())
+        .zip(state.iter().cloned())
+        .collect()
 }
 
 /// Runs an example: its init, then its events, each in code, then whether the
@@ -91,5 +168,112 @@ pub(crate) fn run(
             "it doesn't hold after the run: {}",
             after.join(", ")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use crate::interpret::{Host, Value, launch};
+    use crate::{check, syntax};
+
+    /// A runtime whose input gives `reads`, in order, then ends; it counts
+    /// how many times the program asks for the input.
+    struct Input {
+        reads: Mutex<Vec<Result<Vec<u8>, String>>>,
+        opened: Mutex<usize>,
+    }
+
+    impl Host for Input {
+        fn call(&self, name: &str, _: &[(String, Value)]) -> Result<Value, String> {
+            assert_eq!(name, "stdin_chunks");
+            *self.opened.lock().expect("unpoisoned") += 1;
+            Ok(Value::Runtime("Chunks".to_string(), "stdin".to_string()))
+        }
+
+        fn chunk(&self, _: &Value) -> Result<Option<Vec<u8>>, String> {
+            let mut reads = self.reads.lock().expect("unpoisoned");
+            if reads.is_empty() {
+                return Ok(None);
+            }
+            reads.remove(0).map(Some)
+        }
+    }
+
+    const COUNT: &str = "runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 3
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant within: 0 <= lines and lines <= bytes and bytes <= 3
+}
+
+fn main(args: List<Text>) -> i64 / { stdin }
+{
+    match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {
+        | Ended(counts)                         => counts.lines * 10 + counts.bytes
+        | Interrupted(state: counts, message: m) => 0 - (counts.lines * 10 + counts.bytes)
+    }
+}
+";
+
+    /// `main`'s value on `reads`, and how many times it asked for the input.
+    fn run(reads: Vec<Result<Vec<u8>, String>>) -> (Result<Value, String>, usize) {
+        let mut program = syntax::parse(COUNT).expect("parses");
+        check::check(&mut program, &[]).expect("checks");
+        let main = program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("declared");
+        let input = Input {
+            reads: Mutex::new(reads),
+            opened: Mutex::new(0),
+        };
+        let args = vec![("args".to_string(), Value::list(Vec::new()))];
+        let value = launch(main, &args, &program.functions, &input);
+        let opened = *input.opened.lock().expect("unpoisoned");
+        (value, opened)
+    }
+
+    #[test]
+    fn a_fold_applies_the_event_to_each_chunk_until_the_input_ends() {
+        let (value, opened) = run(vec![Ok(b"a\n".to_vec()), Ok(b"b".to_vec())]);
+        assert_eq!(value, Ok(Value::Int(13)));
+        assert_eq!(opened, 1, "a `match` reads the input once");
+    }
+
+    #[test]
+    fn a_failed_read_gives_the_state_after_the_last_chunk() {
+        let (value, _) = run(vec![Ok(b"\n".to_vec()), Err("disk".to_string())]);
+        assert_eq!(value, Ok(Value::Int(-11)));
+    }
+
+    #[test]
+    fn a_chunk_the_event_refuses_stops_the_run() {
+        let (value, _) = run(vec![Ok(b"ab".to_vec()), Ok(b"cd".to_vec())]);
+        let reason = value.expect_err("the second chunk breaks `take`'s `requires`");
+        assert!(
+            reason.ends_with("chunk 2 breaks `requires bytes + length(chunk) <= 3` of `take`"),
+            "{reason}"
+        );
     }
 }

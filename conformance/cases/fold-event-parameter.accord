@@ -1,0 +1,26 @@
+// expect: error
+// The event a `fold` applies takes one parameter: the chunk, a `Bytes`.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Steps {
+    state {
+        n: i64,
+    }
+
+    init start() {
+        next { n: 0 }
+    }
+
+    event step(by: i64)
+        requires by >= 0 and n + by <= 100
+    {
+        next { n: n + by }
+    }
+}
+
+fn steps() -> Fed<Steps> / { stdin }
+{
+    fold chunk in stdin_chunks() from Steps.start(): step(by: chunk)
+}

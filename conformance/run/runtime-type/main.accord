@@ -1,4 +1,4 @@
-runtime type Chunks
+runtime type Clock
 
 fn main(args: List<Text>) -> i32
 {

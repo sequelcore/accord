@@ -82,6 +82,10 @@ pub(crate) trait Host: Sync {
     /// The value runtime function `name` gives for `args`, its parameters
     /// with their values, or why it gives none.
     fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String>;
+
+    /// The next chunk of `chunks`, a runtime type's value; `None` once its
+    /// input has ended, or why reading it failed.
+    fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String>;
 }
 
 /// Runs `function` in code on `names`, with `host` giving each runtime

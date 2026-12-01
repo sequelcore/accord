@@ -187,6 +187,7 @@ impl Scope<'_> {
     /// representation of `want`.
     pub(super) fn bare(&self, expr: &Expr, want: Option<Width>) -> String {
         match expr {
+            Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
             Expr::Bool(b) => b.to_string(),
             Expr::Int(n, _) => match (self.context, want) {
                 (Context::Spec, _) | (Context::Code, Some(Width::I64)) => format!("{n}n"),

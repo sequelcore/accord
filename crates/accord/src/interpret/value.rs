@@ -17,6 +17,9 @@ pub(crate) enum Value {
     /// A record: its name, and its fields, each with its name, in their
     /// declared order.
     Record(String, Vec<(String, Value)>),
+    /// A value of a runtime type, which only the runtime makes: the type,
+    /// and which value it is, as the runtime or a solver names it.
+    Runtime(String, String),
 }
 
 /// Fields as Accord writes them: `name: value`, separated by commas.
@@ -51,6 +54,7 @@ impl Value {
             Value::Variant(owner, name, fields) if fields.is_empty() => format!("{owner}.{name}"),
             Value::Variant(owner, name, fields) => format!("{owner}.{name}({})", labelled(fields)),
             Value::Record(name, fields) => format!("{name} {{ {} }}", labelled(fields)),
+            Value::Runtime(_, which) => which.clone(),
         }
     }
 }
@@ -162,7 +166,8 @@ fn shaped(value: &Value, ty: &Type) -> bool {
             .iter()
             .all(|i| matches!(i, Value::Int(n) if (0..=255).contains(n))),
         (Value::Variant(owner, ..), Type::Enum(name))
-        | (Value::Record(owner, _), Type::Record(name)) => owner == name,
+        | (Value::Record(owner, _), Type::Record(name))
+        | (Value::Runtime(owner, _), Type::Runtime(name)) => owner == name,
         _ => false,
     }
 }
@@ -176,6 +181,12 @@ pub(crate) fn read(value: &str, ty: &Type) -> Option<Value> {
             .strip_prefix('"')
             .and_then(|v| v.strip_suffix('"'))
             .map(|v| Value::Text(v.to_string()));
+    }
+    // A runtime type's value is whatever the solver calls it.
+    if let Type::Runtime(name) = ty {
+        let which = value.trim();
+        return (!which.is_empty() && !which.contains(char::is_whitespace))
+            .then(|| Value::Runtime(name.clone(), which.to_string()));
     }
     let mut reader = Reader { text: value, at: 0 };
     let read = reader.value()?;

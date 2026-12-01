@@ -1,0 +1,32 @@
+// expect: error
+// A spec function is never run, so it can't read the runtime's input.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+spec fn lines(chunks: Chunks) -> Bool
+{
+    fold chunk in chunks from Counter.start(): take(chunk: chunk) == fold chunk in chunks from Counter.start(): take(chunk: chunk)
+}

@@ -1,6 +1,6 @@
 //! What each obligation claims, and the claim an operation carries.
 
-use super::calls::{has_requires, requires_of};
+use super::calls::{has_requires, requires_of, traversal_of};
 use super::lengths::MAX_TEXT_LENGTH;
 use super::lists::in_bounds;
 use super::operations::{Guard, Operation};
@@ -147,8 +147,12 @@ pub(super) fn claim_of<'a>(
         ),
         Expr::Call(name, _, site) if has_requires(program, expr) => {
             // The call as written starts with its callee's source name;
-            // `name` may be normalized.
-            let callee = site.text.split('(').next().unwrap_or(name).trim();
+            // `name` may be normalized. A `fold` meets its init's.
+            let init =
+                traversal_of(program, expr).map(|t| format!("{}.{}", t.machine.name, t.init));
+            let callee = init
+                .as_deref()
+                .unwrap_or_else(|| site.text.split('(').next().unwrap_or(name).trim());
             (
                 format!("`{}` meets `{callee}`'s requires", site.text),
                 site.line,

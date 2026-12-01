@@ -59,7 +59,7 @@ fn literals(program: &Program) -> Vec<String> {
             .iter()
             .for_each(|c| texts(&c.expr, &mut found));
         match &function.body {
-            Body::Runtime => {}
+            Body::Runtime | Body::Fold(_) => {}
             Body::Expr(e) => texts(e, &mut found),
             Body::Decide(rows, _) => {
                 for row in rows {

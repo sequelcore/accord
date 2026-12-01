@@ -326,6 +326,31 @@ impl Scope<'_> {
             }
             Expr::Record(name, fields, line) => self.record_value(name, fields, *line),
             Expr::Field(value, owner, field, line) => self.field(value, owner, field, *line),
+            // A `match` reads its value in each arm's test and fields, so a
+            // value that may touch the world is named once, by a `let` no
+            // source can write, and read through its name.
+            Expr::Match(value, _, line) if self.effectful(value) => {
+                let line = *line;
+                let name = format!(
+                    "match!{}",
+                    self.params
+                        .iter()
+                        .filter(|(n, _)| n.starts_with("match!"))
+                        .count()
+                );
+                let Expr::Match(value, arms, _) = std::mem::replace(expr, Expr::Bool(false)) else {
+                    unreachable!("matched above")
+                };
+                let read = Expr::Name(name.clone(), line);
+                *expr = Expr::Let(
+                    name,
+                    None,
+                    value,
+                    Box::new(Expr::Match(Box::new(read), arms, line)),
+                    line,
+                );
+                self.infer(expr, expected)
+            }
             Expr::Match(value, arms, line) => self.matched(value, arms, expected, *line),
             Expr::Is(..) => Ok(Type::Bool),
             Expr::Quantified(quantifier, name, range, condition, line) => {
@@ -349,6 +374,7 @@ impl Scope<'_> {
                 "`next` can only end an init or an event",
             )),
             Expr::Index(list, index, site) => self.index(list, index, site.line),
+            Expr::Fold(fold) => self.fold(fold),
             Expr::If(condition, then, otherwise) => {
                 self.condition(condition)?;
                 let (a, b) = self.pair(then, otherwise, expected)?;
@@ -362,6 +388,19 @@ impl Scope<'_> {
                 }
             }
         }
+    }
+
+    /// Whether evaluating `expr` may touch the world: it holds a `fold`, or
+    /// a call to a function with effects or that the runtime provides.
+    fn effectful(&self, expr: &Expr) -> bool {
+        let here = match expr {
+            Expr::Fold(_) => true,
+            Expr::Call(name, ..) => self
+                .functions
+                .is_some_and(|functions| functions.iter().any(|f| f.name == *name && f.effectful)),
+            _ => false,
+        };
+        here || expr.children().into_iter().any(|c| self.effectful(c))
     }
 
     pub(super) fn has_variant(&self, owner: &str, name: &str) -> bool {
