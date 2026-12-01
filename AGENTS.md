@@ -41,6 +41,13 @@ the `ACCORD_Z3` and `ACCORD_CVC5` values to export; CI runs the same script.
 Node runs the generated TypeScript; `ACCORD_NODE` names it when it isn't on
 the `PATH`. Without them, the tests fail rather than skipping.
 
+Node strips types without checking them, so CI also typechecks the
+generated TypeScript with the compiler `scripts/typecheck` pins: `npm ci
+--prefix scripts/typecheck`, then `scripts/typecheck/node_modules/.bin/tsc -p
+scripts/typecheck` for `conformance/typescript`'s expected modules, and
+`ACCORD_TSC` set to that `tsc` for every module the differential test writes.
+Without `ACCORD_TSC` the differential test doesn't typecheck.
+
 CI runs fmt, clippy and the tests (`.github/workflows/ci.yml`); run them
 locally before every push, and push only a finished change: every push runs
 CI and holds up review. Linux runs on every push and is the required check.

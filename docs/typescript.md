@@ -66,7 +66,9 @@ after a `-` when `n` is negative. An index a
 quantifier ranges over is the callback's `number`, read as a `bigint`
 except where it indexes an array. `list[k]` is `list[k]!`: every index is
 proved within its list, so a module typechecks under
-`noUncheckedIndexedAccess`.
+`noUncheckedIndexedAccess`. CI typechecks every module Accord's tests
+generate with TypeScript 7.0.2, under `strict` and the stricter settings in
+`scripts/typecheck/tsconfig.json`.
 
 A call runs the callee's body directly, with no boundary check, since each
 call's `requires` is proved. Every function a module's exported functions call,

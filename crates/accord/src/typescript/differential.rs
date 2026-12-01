@@ -15,7 +15,8 @@
 //! An input the boundary must refuse is expected to throw: a broken
 //! `requires` or an `i64` that isn't a safe integer throws a `RangeError`.
 //! Node must be on the `PATH`, or named by `ACCORD_NODE`; without it the
-//! test fails rather than skipping.
+//! test fails rather than skipping. When `ACCORD_TSC` names a TypeScript
+//! compiler, as in CI, every module is also typechecked.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -264,6 +265,33 @@ fn programs() -> Vec<(String, Vec<(String, String)>)> {
     found
 }
 
+/// Typechecks every module under `root` with the compiler `ACCORD_TSC`
+/// names, under the settings in `scripts/typecheck`, when it names one: Node
+/// strips types without checking them. CI names it.
+fn typecheck(root: &Path) {
+    let Ok(tsc) = std::env::var("ACCORD_TSC") else {
+        return;
+    };
+    let settings = conformance().join("../scripts/typecheck/tsconfig.json");
+    assert!(settings.is_file(), "{} exists", settings.display());
+    let config = json!({
+        "extends": settings.display().to_string(),
+        "include": ["**/*.ts"],
+    });
+    let config_path = root.join("tsconfig.json");
+    std::fs::write(&config_path, config.to_string()).expect("written");
+    let output = Command::new(&tsc)
+        .arg("-p")
+        .arg(&config_path)
+        .output()
+        .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
+    assert!(
+        output.status.success(),
+        "the generated modules don't typecheck:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 #[test]
 fn generated_modules_agree_with_the_interpreter() {
     let solvers =
@@ -357,6 +385,7 @@ fn generated_modules_agree_with_the_interpreter() {
         }
     }
     assert!(built > 0, "no program built");
+    typecheck(&root);
     let runner = root.join("runner.mjs");
     std::fs::write(&runner, RUNNER).expect("written");
     let calls_file = root.join("calls.json");
