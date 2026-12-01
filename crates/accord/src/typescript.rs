@@ -21,9 +21,7 @@ use crate::syntax::{Body, ClauseKind, Enum, Expr, Function, Machine, Program, Ro
 use crate::{Diagnostic, Outcome, Report, Run, Solvers};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
-use structured::{
-    Structured, checker, declarations, holds_bytes, holds_i64, inner, outer_copy, reached,
-};
+use structured::{Structured, checker, declarations, holds_i64, inner, outer_copy, reached};
 
 const HEADER: &str = "// Every obligation of these functions is proved. This TypeScript is not
 // proved equivalent to them: Accord tests its code generator against its
@@ -95,31 +93,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         )
         .in_file(names.get(file).map_or("", String::as_str)))
     };
-    let bytes = |ty: &Type| holds_bytes(ty, program);
-    for record in &program.records {
-        if record.fields.iter().any(|(_, ty)| bytes(ty)) {
-            return refuse("`u8` or `Bytes`", record.line, record.file);
-        }
-    }
-    for e in &program.enums {
-        if e.fields.iter().flatten().any(|(_, ty)| bytes(ty)) {
-            return refuse("`u8` or `Bytes`", e.line, e.file);
-        }
-    }
-    for function in program
-        .functions
-        .iter()
-        .chain(program.machines.iter().flat_map(Machine::members))
-    {
-        let mut types = function
-            .params
-            .iter()
-            .map(|(_, ty)| ty)
-            .chain([&function.ret]);
-        if types.any(bytes) {
-            return refuse("`u8` or `Bytes`", function.line, function.file);
-        }
-    }
     if let Some(declared) = program.runtime_types.first() {
         return refuse("a runtime declaration", declared.line, declared.file);
     }

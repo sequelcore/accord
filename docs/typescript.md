@@ -37,9 +37,10 @@ Node runs them directly.
 | `pub fn` | An exported function, named in `camelCase`, with its parameters in `camelCase` and in order |
 | `fn` without `pub` | Nothing, unless a function the module exports calls it |
 | `Bool`, `Text` | `boolean`, `string` |
-| `i32` | `number` |
+| `u8`, `i32` | `number` |
 | `i64` | `number` for the caller, `bigint` inside |
 | `List<T>` | `readonly T[]` |
+| `Bytes` | `Uint8Array`, and a list of bytes such as `[13, 10]` is `new Uint8Array([13, 10])` |
 | `requires` | A check on entry |
 | `pub machine M` | A type, a state check, and an exported function for each init, event and observer, below |
 | `machine` without `pub` | Nothing |
@@ -49,7 +50,7 @@ Inside, a decision table is an `if` chain in row order. Where no row is
 `otherwise`, the chain ends in a `throw` that proved coverage makes
 unreachable. `and` and `or` are `&&` and `||`; both evaluation orders are
 safe, since each operand is proved not to overflow whatever the other's value.
-`in` is `.includes()`. Lists compare element by element. `all`, `any` and
+`in` is `.includes()`. Lists and `Bytes` compare element by element. `all`, `any` and
 `count` are `every`, `some` and `filter(…).length`, `length(list)` is
 `list.length`, and both are `bigint`s, since they are `i64`s. A text's
 `length` and its order count and compare code points, as the proofs do, not
@@ -82,8 +83,8 @@ A `let` is an arrow function called once with its value,
 function written as a loop, a `let` on the way to a tail position is a
 `const`.
 
-`i32` arithmetic in `number` is exact: every operation's result is proved to
-fit `i32`, so it is well inside the integers a `number` holds exactly. `i64`
+`u8` and `i32` arithmetic in `number` is exact: every operation's result is proved to
+fit its width, so it is well inside the integers a `number` holds exactly. `i64`
 arithmetic runs in `bigint`.
 
 ## Machines
@@ -104,7 +105,7 @@ An `i64` field is a `number` in the state, and an event that would leave one
 that isn't a safe integer throws a `RangeError`, as a function does for its
 result. A module whose exported names, or their bodies' names, would collide, or whose exported types (enums and machines) share a name, is
 refused, and nothing is written. So is a program whose `requires` calls a
-spec function, that uses `u8` or `Bytes`, that has a function with effects,
+spec function, that has a function with effects,
 or that has a runtime declaration: none of them is written as TypeScript
 yet. A spec function itself is never written: only specifications
 call it.
@@ -123,9 +124,9 @@ each exported function checks, in order, before it runs:
 
 | What | Error |
 | --- | --- |
-| A `Bool` is a `boolean`; a number is a `number`; a text is a `string`; an enum value is one of its variants; a list is an array of such items | `TypeError` |
+| A `Bool` is a `boolean`; a number is a `number`; a text is a `string`; an enum value is one of its variants; a list is an array of such items; a `Bytes` is a `Uint8Array` (including a Node `Buffer`), whose elements are bytes already | `TypeError` |
 | A record or a variant with fields is an object with every field its type declares, and no other key: the first key it doesn't declare is an error | `TypeError`, naming where: `contains: window.high.limit must be an i64` |
-| An `i32` is an integer in range; an `i64` is a safe integer (`Number.isSafeInteger`) | `RangeError` |
+| A `u8` or an `i32` is an integer in range; an `i64` is a safe integer (`Number.isSafeInteger`) | `RangeError` |
 | A text holds only characters up to U+2FFFF, the solvers' alphabet, with no lone surrogates | `RangeError` |
 | Each `requires` holds, evaluated with mathematical integers (`bigint`) | `RangeError`, naming the clause |
 

@@ -11,9 +11,11 @@ impl Scope<'_> {
     fn element(&self, list: &Expr) -> Type {
         let known = match self.ty(list) {
             Some(Type::List(element)) => Some(*element),
+            Some(Type::Bytes) => Some(Type::Int(Width::U8)),
             _ => None,
         };
-        // Only a width matters here, and no list holds integers.
+        // Only a width matters here, and no list holds integers: only
+        // `Bytes` does.
         known.unwrap_or(Type::Bool)
     }
 

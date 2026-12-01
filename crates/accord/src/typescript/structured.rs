@@ -86,16 +86,6 @@ pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
     }
 }
 
-/// Whether a value of `ty` holds a `u8` or `Bytes`, anywhere inside.
-pub(super) fn holds_bytes(ty: &Type, program: &Program) -> bool {
-    match ty {
-        Type::Int(Width::U8) | Type::Bytes => true,
-        Type::List(element) => holds_bytes(element, program),
-        other => Structured::of(other, program)
-            .is_some_and(|s| s.field_types().iter().any(|t| holds_bytes(t, program))),
-    }
-}
-
 /// A type as the exported function's caller sees it.
 pub(super) fn outer(ty: &Type) -> String {
     match ty {

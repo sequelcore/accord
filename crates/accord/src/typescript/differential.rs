@@ -27,34 +27,61 @@ mod inputs;
 use super::expr::camel;
 use crate::Solvers;
 use crate::interpret::{self, Value};
-use crate::syntax::{Enum, Function, Machine, Role, Type, Width};
+use crate::syntax::{Function, Machine, Program, Role, Type, Width};
 use inputs::{SAFE, Seeded, inputs, member_inputs};
 
-fn to_json(value: &Value, enums: &[Enum]) -> Json {
-    match value {
-        Value::Bool(b) => json!(b),
-        Value::Int(n) => i64::try_from(*n).map_or_else(|_| json!(n.to_string()), |n| json!(n)),
-        Value::Text(t) => json!(t),
-        Value::List(items) => Json::Array(items.iter().map(|v| to_json(v, enums)).collect()),
-        Value::Variant(owner, name, fields) => {
-            let e = enums.iter().find(|e| e.name == *owner);
-            let text = e.expect("a variant of a declared enum").text(name);
+/// The type of `field` among `fields`.
+fn field_type<'a>(fields: &'a [(String, Type)], field: &str) -> &'a Type {
+    let found = fields.iter().find(|(f, _)| f == field);
+    &found.expect("a field its type declares").1
+}
+
+/// `value`, of type `ty`, as the JSON the runner reads. A `Bytes` is
+/// `{"$bytes": [...]}`, which the runner turns into a `Uint8Array` and back:
+/// JSON has no such value, and no Accord name holds a `$`.
+fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
+    match (value, ty) {
+        (Value::List(items), Type::Bytes) => {
+            let bytes = items
+                .iter()
+                .map(|v| to_json(v, &Type::Int(Width::U8), program));
+            json!({ "$bytes": bytes.collect::<Vec<_>>() })
+        }
+        (Value::List(items), Type::List(element)) => {
+            Json::Array(items.iter().map(|v| to_json(v, element, program)).collect())
+        }
+        (Value::Bool(b), _) => json!(b),
+        (Value::Int(n), _) => i64::try_from(*n).map_or_else(|_| json!(n.to_string()), |n| json!(n)),
+        (Value::Text(t), _) => json!(t),
+        (Value::Variant(owner, name, fields), _) => {
+            let e = program.enums.iter().find(|e| e.name == *owner);
+            let e = e.expect("a variant of a declared enum");
+            let text = e.text(name);
             if fields.is_empty() {
                 return json!(text);
             }
             let mut object = serde_json::Map::new();
             object.insert("$kind".to_string(), json!(text));
             for (field, value) in fields {
-                object.insert(camel(field), to_json(value, enums));
+                let ty = field_type(e.fields_of(name), field);
+                object.insert(camel(field), to_json(value, ty, program));
             }
             object.into()
         }
-        Value::Record(_, fields) => fields
-            .iter()
-            .map(|(field, value)| (camel(field), to_json(value, enums)))
-            .collect::<serde_json::Map<String, Json>>()
-            .into(),
-        Value::Runtime(..) => {
+        (Value::Record(name, fields), _) => {
+            let r = program.records.iter().find(|r| r.name == *name);
+            let types = &r.expect("a value of a declared record").fields;
+            fields
+                .iter()
+                .map(|(field, value)| {
+                    let ty = field_type(types, field);
+                    (camel(field), to_json(value, ty, program))
+                })
+                .collect::<serde_json::Map<String, Json>>()
+                .into()
+        }
+        (Value::List(_), other) => unreachable!("a list given as a `{}`", other.name()),
+        (Value::Runtime(..), _) => {
             unreachable!("no module the differential test runs takes a runtime value")
         }
     }
@@ -79,7 +106,7 @@ fn expected(
     function: &Function,
     names: &interpret::Names,
     functions: &[Function],
-    enums: &[Enum],
+    program: &Program,
 ) -> Option<Json> {
     let unsafe_i64 = |ty: &Type, v: &Value| {
         *ty == Type::Int(Width::I64) && matches!(v, Value::Int(n) if n.abs() > SAFE)
@@ -99,7 +126,7 @@ fn expected(
     }
     match interpret::result(function, names, functions, None) {
         Ok(result) if holds_unsafe(&result) => Some(json!({"error": "RangeError"})),
-        Ok(result) => Some(json!({"ok": to_json(&result, enums)})),
+        Ok(result) => Some(json!({"ok": to_json(&result, &function.ret, program)})),
         Err(reason) if interpret::too_deep(&reason) => None,
         Err(reason) => panic!(
             "{}: no result for an admitted input: {reason}",
@@ -109,12 +136,12 @@ fn expected(
 }
 
 /// A state as the object the module takes and returns.
-fn state_json(machine: &Machine, values: &[Value], enums: &[Enum]) -> Json {
+fn state_json(machine: &Machine, values: &[Value], program: &Program) -> Json {
     machine
         .state
         .iter()
         .zip(values)
-        .map(|((field, _), value)| (camel(field), to_json(value, enums)))
+        .map(|((field, ty), value)| (camel(field), to_json(value, ty, program)))
         .collect::<serde_json::Map<String, Json>>()
         .into()
 }
@@ -128,7 +155,7 @@ fn expected_member(
     state: &[Value],
     args: &[Value],
     functions: &[Function],
-    enums: &[Enum],
+    program: &Program,
 ) -> Json {
     let skip = member.machine.map_or(0, |m| m.state);
     let role = member.machine.map(|m| m.role);
@@ -162,7 +189,7 @@ fn expected_member(
     if role == Some(Role::Observer) {
         return match interpret::result(member, &names, functions, None) {
             Ok(result) if unsafe_i64(&member.ret, &result) => json!({"error": "RangeError"}),
-            Ok(result) => json!({"ok": to_json(&result, enums)}),
+            Ok(result) => json!({"ok": to_json(&result, &member.ret, program)}),
             Err(reason) => panic!("{}: no result for an admitted state: {reason}", member.name),
         };
     }
@@ -176,7 +203,7 @@ fn expected_member(
         {
             json!({"error": "RangeError"})
         }
-        Ok(next) => json!({"ok": state_json(machine, &next, enums)}),
+        Ok(next) => json!({"ok": state_json(machine, &next, program)}),
         Err(reason) => panic!("{}: no state for an admitted state: {reason}", member.name),
     }
 }
@@ -279,15 +306,18 @@ fn generated_modules_agree_with_the_interpreter() {
                     .map(|(n, _)| n.clone())
                     .zip(args.iter().cloned())
                     .collect();
-                let Some(want) = expected(function, &names, &program.functions, &program.enums)
-                else {
+                let Some(want) = expected(function, &names, &program.functions, &program) else {
                     continue;
                 };
                 wanted.push((name.clone(), function.name.clone(), want));
                 calls.push(json!({
                     "module": module.display().to_string(),
                     "name": camel(&function.name),
-                    "args": args.iter().map(|a| to_json(a, &program.enums)).collect::<Vec<_>>(),
+                    "args": args
+                        .iter()
+                        .zip(&function.params)
+                        .map(|(a, (_, ty))| to_json(a, ty, &program))
+                        .collect::<Vec<_>>(),
                 }));
             }
         }
@@ -305,13 +335,18 @@ fn generated_modules_agree_with_the_interpreter() {
                     wanted.push((
                         name.clone(),
                         member.name.clone(),
-                        expected_member(machine, member, &state, &args, &callable, &program.enums),
+                        expected_member(machine, member, &state, &args, &callable, &program),
                     ));
                     let mut given: Vec<Json> = Vec::new();
                     if reads {
-                        given.push(state_json(machine, &state, &program.enums));
+                        given.push(state_json(machine, &state, &program));
                     }
-                    given.extend(args.iter().map(|a| to_json(a, &program.enums)));
+                    let own = &member.params[member.machine.map_or(0, |m| m.state)..];
+                    given.extend(
+                        args.iter()
+                            .zip(own)
+                            .map(|(a, (_, ty))| to_json(a, ty, &program)),
+                    );
                     calls.push(json!({
                         "module": module.display().to_string(),
                         "name": camel(&member.name),
@@ -366,7 +401,12 @@ fn generated_modules_agree_with_the_interpreter() {
 const RUNNER: &str = r#"import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const calls = JSON.parse(readFileSync(process.argv[2], "utf8"));
+// A `Bytes` travels as `{"$bytes": [...]}`, which JSON can hold.
+const revive = (key, value) =>
+  value !== null && typeof value === "object" && Array.isArray(value.$bytes) ? new Uint8Array(value.$bytes) : value;
+const encode = (key, value) => (value instanceof Uint8Array ? { $bytes: Array.from(value) } : value);
+
+const calls = JSON.parse(readFileSync(process.argv[2], "utf8"), revive);
 const results = [];
 for (const call of calls) {
   const module = await import(pathToFileURL(call.module).href);
@@ -376,5 +416,5 @@ for (const call of calls) {
     results.push({ error: error.constructor.name });
   }
 }
-process.stdout.write(JSON.stringify(results));
+process.stdout.write(JSON.stringify(results, encode));
 "#;

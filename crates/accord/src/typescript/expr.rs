@@ -67,6 +67,15 @@ impl Scope<'_> {
             .map(|(_, ty)| ty)
     }
 
+    /// This scope in code, where a byte is a `number` even in a
+    /// specification, since a `Uint8Array` holds `number`s.
+    fn code(&self) -> Scope<'_> {
+        Scope {
+            context: Context::Code,
+            ..*self
+        }
+    }
+
     fn callee(&self, name: &str) -> Option<&Function> {
         self.functions.iter().find(|f| f.name == name)
     }
@@ -90,6 +99,7 @@ impl Scope<'_> {
             Expr::Field(_, owner, field, _) => self.field_type(owner.as_ref(), field).cloned(),
             Expr::Index(list, ..) => match self.ty(list)? {
                 Type::List(element) => Some(*element),
+                Type::Bytes => Some(Type::Int(Width::U8)),
                 _ => None,
             },
             Expr::Call(name, ..) => self.callee(name).map(|f| f.ret.clone()),
@@ -97,6 +107,7 @@ impl Scope<'_> {
                 Some(Type::Enum(owner.clone()))
             }
             Expr::Record(name, ..) => Some(Type::Record(name.clone())),
+            Expr::List(_, Some(Type::Int(Width::U8)), _) => Some(Type::Bytes),
             Expr::List(_, Some(element), _) => Some(Type::List(Box::new(element.clone()))),
             Expr::If(_, then, otherwise) => self.ty(then).or_else(|| self.ty(otherwise)),
             Expr::Let(name, ty, _, rest, _) => self
@@ -145,8 +156,9 @@ impl Scope<'_> {
         }
     }
 
+    /// Whether `expr` is a list or `Bytes`, which compare element by element.
     fn is_list(&self, expr: &Expr) -> bool {
-        matches!(expr, Expr::List(..)) || matches!(self.ty(expr), Some(Type::List(_)))
+        matches!(expr, Expr::List(..)) || matches!(self.ty(expr), Some(Type::List(_) | Type::Bytes))
     }
 
     /// The parameters in scope after `let name`, whose value has type `ty`,
@@ -194,6 +206,14 @@ impl Scope<'_> {
                 (Context::Code, _) => n.to_string(),
             },
             Expr::Text(text, _) => string(text),
+            // A list of `u8`s is `Bytes`, and its bytes are numbers.
+            Expr::List(items, Some(Type::Int(Width::U8)), _) => {
+                let items: Vec<String> = items
+                    .iter()
+                    .map(|i| self.code().bare(i, Some(Width::U8)))
+                    .collect();
+                format!("new Uint8Array([{}])", items.join(", "))
+            }
             Expr::List(items, ..) => {
                 let items: Vec<String> = items.iter().map(|i| self.bare(i, None)).collect();
                 format!("[{}]", items.join(", "))
@@ -295,7 +315,9 @@ impl Scope<'_> {
             Expr::Field(value, owner, field, _) => {
                 let read = format!("{}.{}", self.wrapped(value, None), camel(field));
                 match (self.context, self.field_type(owner.as_ref(), field)) {
-                    (Context::Spec, Some(Type::Int(Width::I32))) => format!("BigInt({read})"),
+                    (Context::Spec, Some(Type::Int(Width::U8 | Width::I32))) => {
+                        format!("BigInt({read})")
+                    }
                     _ => read,
                 }
             }
