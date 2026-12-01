@@ -77,6 +77,34 @@ function crlf$(data: Uint8Array): boolean {
   return data.length === new Uint8Array([13, 10]).length && data.every((item, index) => item === new Uint8Array([13, 10])[index]);
 }
 
+export function hasNewline(data: Uint8Array): boolean {
+  if (!(data instanceof Uint8Array)) {
+    throw new TypeError("hasNewline: data must be a Bytes");
+  }
+  return hasNewline$(data);
+}
+
+function hasNewline$(data: Uint8Array): boolean {
+  return data.includes(10);
+}
+
+export function isSpace(byte: number): boolean {
+  if (typeof byte !== "number") {
+    throw new TypeError("isSpace: byte must be a u8");
+  }
+  if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
+    throw new RangeError("isSpace: byte must be a u8");
+  }
+  if (!((BigInt(byte) < 32n) || new Uint8Array([32, 127]).includes(byte))) {
+    throw new RangeError("isSpace: requires byte < 32 or byte in [32, 127]");
+  }
+  return isSpace$(byte);
+}
+
+function isSpace$(byte: number): boolean {
+  return new Uint8Array([9, 10, 11, 12, 13, 32]).includes(byte);
+}
+
 export function endingLength(data: Uint8Array): number {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError("endingLength: data must be a Bytes");

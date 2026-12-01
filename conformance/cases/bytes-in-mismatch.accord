@@ -1,0 +1,6 @@
+// expect: error
+// A `Bytes` holds `u8`s, so an `i64` can't be one of them.
+fn has(data: Bytes, n: i64) -> Bool
+{
+    n in data
+}
