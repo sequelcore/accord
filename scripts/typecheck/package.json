@@ -1,0 +1,8 @@
+{
+  "name": "accord-typecheck",
+  "private": true,
+  "description": "The TypeScript compiler that typechecks the modules accord build writes",
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

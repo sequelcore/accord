@@ -38,7 +38,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Node strips types without checking them.
+      - name: Install the pinned TypeScript compiler
+        run: npm ci --prefix scripts/typecheck
+      - name: Typecheck the expected TypeScript modules
+        run: scripts/typecheck/node_modules/.bin/tsc -p scripts/typecheck
       - run: cargo test --workspace --locked
+        env:
+          ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
       - name: Validate the draft review materials and scorer
         run: |
           python3 docs/design/e2-human-review/score.py --self-test
