@@ -1,7 +1,9 @@
 //! `accord run`: a checked program's `main`, run by the interpreter with the
 //! runtime's functions implemented in Rust.
 
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::sync::Mutex;
 
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
@@ -28,11 +30,25 @@ struct Provided {
     effects: &'static [Effect],
 }
 
-/// The runtime types ccord run provides: the chunks of an input, which a
+/// The runtime types `accord run` provides: the chunks of an input, which a
 /// `fold` reads.
 const TYPES: [&str; 1] = ["Chunks"];
 
-fn provided() -> [Provided; 3] {
+/// The enum `open_file` gives, which the program declares: its name, and
+/// each variant with its fields.
+const OPENED: &str = "Opened";
+
+fn opened() -> [(&'static str, Vec<(&'static str, Type)>); 2] {
+    [
+        (
+            "File",
+            vec![("chunks", Type::Runtime(TYPES[0].to_string()))],
+        ),
+        ("Missing", vec![("message", Type::Text)]),
+    ]
+}
+
+fn provided() -> [Provided; 4] {
     [
         Provided {
             name: "write_stdout",
@@ -52,7 +68,51 @@ fn provided() -> [Provided; 3] {
             ret: Type::Runtime(TYPES[0].to_string()),
             effects: &[Effect::Stdin],
         },
+        Provided {
+            name: "open_file",
+            params: &[("path", Type::Text)],
+            ret: Type::Enum(OPENED.to_string()),
+            effects: &[Effect::Files],
+        },
     ]
+}
+
+/// `enum Opened` as `accord run` gives it.
+fn opened_declaration() -> String {
+    let variants = opened()
+        .iter()
+        .map(|(variant, fields)| {
+            let fields = fields
+                .iter()
+                .map(|(name, ty)| format!("{name}: {}", ty.name()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{variant}({fields})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("enum {OPENED} {{ {variants} }}")
+}
+
+/// Whether the program's `enum Opened` is the one `accord run` gives.
+fn opened_matches(declared: &crate::syntax::Enum) -> bool {
+    let want = opened();
+    declared.variants.len() == want.len()
+        && declared
+            .variants
+            .iter()
+            .zip(&declared.fields)
+            .zip(&want)
+            .all(|((variant, fields), (want_variant, want_fields))| {
+                variant == want_variant
+                    && fields.len() == want_fields.len()
+                    && fields
+                        .iter()
+                        .zip(want_fields)
+                        .all(|((name, ty), (want_name, want_ty))| {
+                            name == want_name && ty == want_ty
+                        })
+            })
 }
 
 /// How many bytes a chunk holds at most.
@@ -93,8 +153,46 @@ impl Provided {
 
 /// The real standard output and standard error. Each write reaches its
 /// stream before the call returns, so the two interleave in the order the
-/// program wrote them.
-struct Std;
+/// program wrote them. It also holds the files `open_file` opened, which a
+/// `Chunks` names by its index here.
+#[derive(Default)]
+struct Std {
+    files: Mutex<Vec<File>>,
+}
+
+/// What a `Chunks` of a file holds before the file's index in `Std`.
+const FILE: &str = "file ";
+
+fn file_chunks(index: usize) -> String {
+    format!("{FILE}{index}")
+}
+
+/// Why a file can't be opened, in words the same on every system for the
+/// usual reasons, and else the operating system's.
+fn open_failure(error: &std::io::Error) -> String {
+    match error.kind() {
+        ErrorKind::NotFound => "no such file".to_string(),
+        ErrorKind::PermissionDenied => "permission denied".to_string(),
+        ErrorKind::IsADirectory => "a folder, not a file".to_string(),
+        _ => as_text(error),
+    }
+}
+
+/// The next chunk `input` gives, `None` at its end.
+fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(None),
+            Ok(read) => {
+                buffer.truncate(read);
+                return Ok(Some(buffer));
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(as_text(&error)),
+        }
+    }
+}
 
 /// A reason from the operating system as a `Text`, which holds characters
 /// up to U+2FFFF.
@@ -114,27 +212,56 @@ fn as_text(error: &std::io::Error) -> String {
 
 impl Host for Std {
     fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String> {
-        if !matches!(chunks, Value::Runtime(_, which) if which == "stdin") {
-            return Err("`accord run` reads only the chunks `stdin_chunks` gives".to_string());
+        let Value::Runtime(_, which) = chunks else {
+            return Err("a `fold` was given something other than `Chunks`".to_string());
+        };
+        if which == "stdin" {
+            return next_chunk(&mut std::io::stdin().lock());
         }
-        let mut buffer = vec![0; CHUNK];
-        let mut input = std::io::stdin().lock();
-        loop {
-            match input.read(&mut buffer) {
-                Ok(0) => return Ok(None),
-                Ok(read) => {
-                    buffer.truncate(read);
-                    return Ok(Some(buffer));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(as_text(&error)),
-            }
+        let mut files = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = which
+            .strip_prefix(FILE)
+            .and_then(|n| n.parse::<usize>().ok());
+        match index.and_then(|index| files.get_mut(index)) {
+            Some(file) => next_chunk(file),
+            None => Err(format!("`accord run` gave no chunks `{which}`")),
         }
     }
 
     fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String> {
         if name == "stdin_chunks" {
             return Ok(Value::Runtime(TYPES[0].to_string(), "stdin".to_string()));
+        }
+        if name == "open_file" {
+            let [(_, Value::Text(path))] = args else {
+                return Err("`open_file` was given the wrong arguments".to_string());
+            };
+            let variant = |name: &str, field: &str, value: Value| {
+                Value::Variant(
+                    OPENED.to_string(),
+                    name.to_string(),
+                    vec![(field.to_string(), value)],
+                )
+            };
+            return Ok(match File::open(path) {
+                Ok(file) => {
+                    let mut files = self
+                        .files
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let which = file_chunks(files.len());
+                    files.push(file);
+                    variant(
+                        "File",
+                        "chunks",
+                        Value::Runtime(TYPES[0].to_string(), which),
+                    )
+                }
+                Err(error) => variant("Missing", "message", Value::Text(open_failure(&error))),
+            });
         }
         let text = match args {
             [(_, Value::Text(text))] => text.as_bytes(),
@@ -210,6 +337,22 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             Some(_) => {}
         }
     }
+    // `open_file`'s result is an enum the program declares, so it must be
+    // the one the runtime gives.
+    let opens = program.functions.iter().any(|f| f.name == "open_file");
+    let declared = program.enums.iter().find(|e| e.name == OPENED);
+    if let (true, Some(declared)) = (opens, declared)
+        && !opened_matches(declared)
+    {
+        return reject(
+            declared.line,
+            declared.file,
+            format!(
+                "`accord run` provides `open_file`'s result as `{}`",
+                opened_declaration()
+            ),
+        );
+    }
     let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
         return Err(Diagnostic::new(
             0,
@@ -274,14 +417,16 @@ pub fn run(
         }
         Err(reason) => return Ok(Execution::Stopped(reason)),
     }
-    Ok(match launch(main, &given, &program.functions, &Std) {
-        Ok(Value::Int(code)) => match u8::try_from(code) {
-            Ok(code) => Execution::Exited(code),
-            Err(_) => Execution::Stopped(format!(
-                "`main` gave {code}, which isn't an exit code: those run from 0 to 255"
-            )),
+    Ok(
+        match launch(main, &given, &program.functions, &Std::default()) {
+            Ok(Value::Int(code)) => match u8::try_from(code) {
+                Ok(code) => Execution::Exited(code),
+                Err(_) => Execution::Stopped(format!(
+                    "`main` gave {code}, which isn't an exit code: those run from 0 to 255"
+                )),
+            },
+            Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
+            Err(reason) => Execution::Stopped(reason),
         },
-        Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
-        Err(reason) => Execution::Stopped(reason),
-    })
+    )
 }

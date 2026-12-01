@@ -1,0 +1,108 @@
+// `wc -c -l [file]`: the lines and bytes of a file, or of standard input
+// when no file is named, each right-aligned to 7 columns as wc writes them,
+// lines first, then the file's name. `-l` asks for the lines and `-c` for
+// the bytes; neither asks for both.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+/// `text` with spaces before it, to `width` characters.
+fn padded(text: Text, width: i64) -> Text
+    requires width <= 20 and length(text) <= 20
+    decreases width - length(text)
+    ensures length(result) <= 20
+{
+    if length(text) >= width { text } else { padded(text: " " + text, width: width) }
+}
+
+/// The counts asked for, as one line, with the name after them.
+fn counts_line(lines: i64, bytes: i64, show_lines: Bool, show_bytes: Bool, name: Text) -> Text
+    requires length(name) <= 1000
+{
+    let l = padded(text: decimal(lines), width: 7)
+    let b = padded(text: decimal(bytes), width: 7)
+    let counts = if show_lines and show_bytes { l + " " + b } else { if show_lines { l } else { b } }
+    if name == "" { counts + "\n" } else { counts + " " + name + "\n" }
+}
+
+/// Counts what `chunks` holds and writes the line; reading needs no effect
+/// of its own, since `chunks` was opened already.
+fn report(chunks: Chunks, show_lines: Bool, show_bytes: Bool, name: Text) -> i32 / { stdout, stderr }
+    requires length(name) <= 1000
+{
+    match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+        | Ended(counts) => {
+            let line = counts_line(lines: counts.lines, bytes: counts.bytes, show_lines: show_lines, show_bytes: show_bytes, name: name)
+            if write_stdout(text: line) { 0 } else { 1 }
+        }
+        | Interrupted(state: counts, message: m) => {
+            let line = counts_line(lines: counts.lines, bytes: counts.bytes, show_lines: show_lines, show_bytes: show_bytes, name: name)
+            let written = write_stdout(text: line)
+            let start = write_stderr(text: "wc: ")
+            let reason = write_stderr(text: m)
+            let end = write_stderr(text: "\n")
+            1
+        }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
+{
+    let options = count a in args: a == "-l" or a == "-c"
+    let both = options == 0
+    let show_lines = both or "-l" in args
+    let show_bytes = both or "-c" in args
+    if options == length(args) {
+        report(chunks: stdin_chunks(), show_lines: show_lines, show_bytes: show_bytes, name: "")
+    } else {
+        if options == length(args) - 1 and args[length(args) - 1] != "-l" and args[length(args) - 1] != "-c" {
+            let path = args[length(args) - 1]
+            if length(path) <= 1000 {
+                match open_file(path: path) {
+                    | File(chunks) => report(chunks: chunks, show_lines: show_lines, show_bytes: show_bytes, name: path)
+                    | Missing(message) => {
+                        let start = write_stderr(text: "wc: ")
+                        let named = write_stderr(text: path)
+                        let colon = write_stderr(text: ": ")
+                        let reason = write_stderr(text: message)
+                        let end = write_stderr(text: "\n")
+                        1
+                    }
+                }
+            } else {
+                let warned = write_stderr(text: "wc: the file's name is too long\n")
+                1
+            }
+        } else {
+            let warned = write_stderr(text: "wc: the options are -l and -c, then at most one file\n")
+            1
+        }
+    }
+}

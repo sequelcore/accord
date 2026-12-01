@@ -1,6 +1,7 @@
 //! `accord run`: each case in `conformance/run` is a program, `main.accord`,
 //! with the arguments it is given (`args`, one per line) and its standard
-//! input (`stdin`, empty when missing), and the exit code
+//! input (`stdin`, empty when missing), run in a folder that holds the files
+//! in its `files` folder, and the exit code
 //! (`exit`), standard output (`stdout`) and standard error (`stderr`) it
 //! must give; a missing `stdout` or `stderr` must be empty.
 
@@ -34,6 +35,13 @@ fn every_case_runs_as_expected() {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("a temporary folder");
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
+        if let Ok(files) = fs::read_dir(case.join("files")) {
+            for file in files {
+                let file = file.expect("readable entry").path();
+                let name = file.file_name().expect("a name");
+                fs::copy(&file, dir.join(name)).expect("a case's file copied");
+            }
+        }
         let args = read(&case.join("args"));
         let mut child = Command::new(env!("CARGO_BIN_EXE_accord"))
             .current_dir(&dir)

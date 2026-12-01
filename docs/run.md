@@ -44,6 +44,19 @@ included:
 | `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
 | `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](design/syntax.md#feeding-input-to-a-machine-fold) |
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
+| `runtime fn open_file(path: Text) -> Opened / { files }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
+
+`open_file`'s result is an enum the program declares, exactly as:
+
+```accord
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+```
+
+`Missing`'s message is `no such file`, `permission denied` or `a folder, not
+a file` for those reasons, the same on every system, and the operating
+system's reason for any other. Reading a file's chunks needs no effect: the
+effect was checked when it was opened
+([`fold`](design/syntax.md#feeding-input-to-a-machine-fold)).
 
 Each write reaches its stream before the call returns, so the two streams
 interleave in the order the program writes them. A runtime function or a
