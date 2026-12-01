@@ -383,8 +383,9 @@ runtime fn open_file(path: Text) -> Opened / { files }
 - A spec function, a clause and an `example` can't call the runtime, which
   only [`accord run`](../run.md) provides, with `main` as the one entry
   point: `fn main(args: List<Text>) -> i32`, with any effects, whose result
-  is the exit code. `run` provides `write_stdout` and `write_stderr` so far,
-  and rejects a declaration it doesn't provide. A counterexample through a
+  is the exit code. `run` provides the declarations
+  [its reference](../run.md#what-the-runtime-provides) lists, and rejects
+  one it doesn't provide. A counterexample through a
   runtime call replays with the solver's value for it, since the runtime
   may give any value of its type.
 - `runtime` is a reserved word, and a runtime declaration can't be `pub`.
@@ -564,8 +565,13 @@ fn lines() -> i64 / { stdin }
   it; a chunk that breaks it stops the run. The receipt lists each function
   that holds a `fold`, directly or not, as `fold_trusted`.
 - A `fold` reads input, so only an ordinary function with effects can hold
-  one, the effects of what its chunks come from, such as `stdin`: not a spec
-  function, a clause, a machine's member or an example.
+  one: not a spec function, a clause, a machine's member or an example.
+- Holding the chunks is the permission to read them. The effect is checked
+  where they are opened: `stdin_chunks()` needs `stdin`, `open_file` needs
+  `files`. A function that is given chunks may read them whatever its
+  effects, so a function declaring only `stdout` can count the lines of a
+  file another function opened. One `Chunks` type serves every source, so
+  one `fold` reads standard input or a file.
 - A `match` on a value that may touch the world, a `fold` or a call to a
   function with effects, evaluates it once, as a `let` would.
 - `fold` is a reserved word; `from` isn't. `accord build` doesn't write a

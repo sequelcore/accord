@@ -51,8 +51,10 @@ Each folder in [`run/`](run) is a program, `main.accord`, run by
 `accord run` with the arguments in `args`, one per line, and `stdin` as its
 standard input. Its exit code must
 be the one in `exit`, and its standard output and standard error must equal
-`stdout` and `stderr` byte for byte; a missing file is empty. The `wc-*` cases
-are stage 12's checkpoint, `wc -c -l` on standard input.
+`stdout` and `stderr` byte for byte; a missing file is empty. A case's `files`
+folder holds the files it reads, copied beside `main.accord` before it runs.
+The `wc-*` cases are stage 12's checkpoint, `wc -c -l` on standard input or
+on a file.
 `cargo test --test run` runs each in a temporary folder
 ([run reference](../docs/run.md)).
 
