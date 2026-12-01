@@ -1,11 +1,13 @@
 //! `accord run`: each case in `conformance/run` is a program, `main.accord`,
-//! with the arguments it is given (`args`, one per line), and the exit code
+//! with the arguments it is given (`args`, one per line) and its standard
+//! input (`stdin`, empty when missing), and the exit code
 //! (`exit`), standard output (`stdout`) and standard error (`stderr`) it
 //! must give; a missing `stdout` or `stderr` must be empty.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn read(path: &Path) -> String {
     match fs::read_to_string(path) {
@@ -33,13 +35,22 @@ fn every_case_runs_as_expected() {
         fs::create_dir_all(&dir).expect("a temporary folder");
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
         let args = read(&case.join("args"));
-        let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_accord"))
             .current_dir(&dir)
             .arg("run")
             .arg("main.accord")
             .args(args.lines())
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .expect("the accord binary runs");
+        let input = read(&case.join("stdin"));
+        let mut stdin = child.stdin.take().expect("a piped standard input");
+        // A program may stop before it reads all of it.
+        let _ = stdin.write_all(input.as_bytes());
+        drop(stdin);
+        let output = child.wait_with_output().expect("the run ends");
         let _ = fs::remove_dir_all(&dir);
         let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
         let stderr = String::from_utf8(output.stderr).expect("UTF-8 errors");

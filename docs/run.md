@@ -42,6 +42,8 @@ included:
 | --- | --- |
 | `runtime fn write_stdout(text: Text) -> Bool / { stdout }` | Writes `text` to standard output, as UTF-8, and gives whether it was written |
 | `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
+| `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](design/syntax.md#feeding-input-to-a-machine-fold) |
+| `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
 
 Each write reaches its stream before the call returns, so the two streams
 interleave in the order the program writes them. A runtime function or a
@@ -58,9 +60,12 @@ so before `main` runs:
   U+2FFFF, the solvers' alphabet;
 - `main`'s `requires` must hold of the arguments.
 
+While `main` runs, each chunk a `fold` reads must meet the event's
+`requires` before the event takes it.
+
 `main`'s result must be an exit code, from 0 to 255; one outside that range
-gives no exit code. Each of these failures, and a run the interpreter can't
-finish, says why on standard error and exits 4.
+gives no exit code. Each of these failures, a chunk the event refuses, and a
+run the interpreter can't finish, says why on standard error and exits 4.
 
 | Code | Meaning |
 | --- | --- |
@@ -68,7 +73,7 @@ finish, says why on standard error and exits 4.
 | 1 | Not run: an obligation refuted or an example failed |
 | 3 | Not run: an obligation undecided or unsupported |
 | 2 | Usage error |
-| 4 | Source rejected, input unreadable, solvers unavailable, an argument or `main`'s `requires` rejected, or `main` gave no exit code |
+| 4 | Source rejected, input unreadable, solvers unavailable, an argument, `main`'s `requires` or a chunk rejected, or `main` gave no exit code |
 
 A program's own exit code can be 1, 2, 3 or 4 too: standard error says
 which it is, since `accord run` writes there only when it doesn't run `main`
@@ -77,4 +82,5 @@ or `main` gives no exit code.
 ## What it trusts
 
 The interpreter and the runtime's functions are trusted, not proved: the
-receipt lists each function that calls the runtime as `runtime_trusted`.
+receipt lists each function that calls the runtime as `runtime_trusted`, and
+each that holds a `fold` as `fold_trusted`.

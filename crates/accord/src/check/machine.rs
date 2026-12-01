@@ -60,6 +60,7 @@ pub(super) fn check(
         ret: observer.ret.clone(),
         state: state.clone(),
         spec: false,
+        effectful: false,
     }));
     for init in &mut machine.inits {
         // An init doesn't read the state: its fields are placeholders, added
@@ -198,7 +199,7 @@ fn check_body(
     };
     let name = member.name.clone();
     match &mut member.body {
-        Body::Runtime => unreachable!("the parser gives a machine's member a body"),
+        Body::Runtime | Body::Fold(_) => unreachable!("the parser gives a machine's member a body"),
         Body::Expr(body) => step(&scope, state, init.then_some(&name), body),
         Body::Decide(rows, _) => {
             for row in rows {

@@ -1,0 +1,36 @@
+// expect: proved, proved, proved, proved, proved, proved, proved
+// A `fold` starts its machine with the init, so the init's `requires`
+// must hold of the arguments it is given, as a call's must.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Total {
+    state {
+        sum: i64,
+    }
+
+    init from_start(start: i64)
+        requires start >= 0 and start <= 100
+    {
+        next { sum: start }
+    }
+
+    event add(chunk: Bytes)
+        requires sum + length(chunk) <= 9223372036854775807
+    {
+        next { sum: sum + length(chunk) }
+    }
+
+    invariant non_negative: sum >= 0
+}
+
+fn total(start: i64) -> i64 / { stdin }
+    requires start >= 0 and start <= 100
+    ensures result >= 0
+{
+    match fold chunk in stdin_chunks() from Total.from_start(start: start): add(chunk: chunk) {
+        | Ended(t)                         => t.sum
+        | Interrupted(state: t, message: _) => t.sum
+    }
+}

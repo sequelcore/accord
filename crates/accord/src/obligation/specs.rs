@@ -88,7 +88,7 @@ fn unfolded(f: &Function, renamed: &BTreeMap<String, String>) -> String {
     // `apply` writes the name as the head, so it may carry the fuel.
     let call = format!("{}.fuel {GIVEN}", f.name);
     match &mut f.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => adapt(body, renamed, &f.name.clone(), &call),
         Body::Decide(rows, _) => {
             for row in rows {

@@ -89,6 +89,7 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
     visit(expr, bound);
     let mut each = |inner: &'a Expr| walk(inner, bound, visit);
     match expr {
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         Expr::Let(_, _, value, rest, _) => {
             each(value);
             each(rest);
@@ -134,7 +135,7 @@ fn each_expr<'a>(functions: &[&'a Function], visit: &mut impl FnMut(&'a Expr, &[
             walk(&clause.expr, &[], visit);
         }
         match &function.body {
-            Body::Runtime => {}
+            Body::Runtime | Body::Fold(_) => {}
             Body::Expr(body) => walk(body, &[], visit),
             Body::Decide(rows, _) => {
                 for row in rows {

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::machine::traverse;
 use super::{Host, Value, broken_requires, meets};
 use crate::obligation::{Guard, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
@@ -81,6 +82,7 @@ impl<'a> Env<'a> {
 impl Env<'_> {
     pub(super) fn eval(&self, expr: &Expr) -> Result<Value, String> {
         match expr {
+            Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Int(n, _) => Ok(Value::Int(*n)),
             Expr::Text(t, _) => Ok(Value::Text(t.clone())),
@@ -228,7 +230,12 @@ impl Env<'_> {
                         .map(|(_, v)| v.clone());
                     return match (given, self.host) {
                         (Some(value), _) => Ok(value),
-                        (None, Some(host)) => host.call(&callee.name, &names),
+                        (None, Some(host)) => match &callee.body {
+                            Body::Fold(traversal) => {
+                                traverse(traversal, &names, self.functions, host, &site.text)
+                            }
+                            _ => host.call(&callee.name, &names),
+                        },
                         (None, None) => Err(format!(
                             "`{}` is the runtime's, which only `accord run` provides",
                             site.text
@@ -468,7 +475,7 @@ pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
             ..*env
         };
         let start = match &function.body {
-            Body::Runtime => {
+            Body::Runtime | Body::Fold(_) => {
                 return Err(format!(
                     "`{}` is the runtime's, which only `accord run` provides",
                     function.name

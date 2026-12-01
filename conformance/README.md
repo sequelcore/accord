@@ -48,9 +48,11 @@ harness fails rather than skipping.
 ## Running programs
 
 Each folder in [`run/`](run) is a program, `main.accord`, run by
-`accord run` with the arguments in `args`, one per line. Its exit code must
+`accord run` with the arguments in `args`, one per line, and `stdin` as its
+standard input. Its exit code must
 be the one in `exit`, and its standard output and standard error must equal
-`stdout` and `stderr` byte for byte; a missing one must be empty.
+`stdout` and `stderr` byte for byte; a missing file is empty. The `wc-*` cases
+are stage 12's checkpoint, `wc -c -l` on standard input.
 `cargo test --test run` runs each in a temporary folder
 ([run reference](../docs/run.md)).
 

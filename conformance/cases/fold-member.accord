@@ -1,0 +1,44 @@
+// expect: error
+// A machine's member is a pure function of its state, so it can't feed input to another machine.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+machine Outer {
+    state {
+        seen: i64,
+    }
+
+    init begin() {
+        next { seen: 0 }
+    }
+
+    event step(chunks: Chunks) {
+        next { seen: match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+            | Ended(counts)                         => counts.lines
+            | Interrupted(state: counts, message: _) => counts.lines
+        } }
+    }
+}

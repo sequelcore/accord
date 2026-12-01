@@ -71,6 +71,7 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
         return Some(Change::NotIn(line));
     }
     match expr {
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         Expr::Binary(op, left, right) | Expr::TextOrder(op, left, right) => {
             if let Some(to) = swap(*op)
                 && at(n)
@@ -142,7 +143,7 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
 /// Applies the `n`th change to `function`'s body.
 pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -> Option<Change> {
     match &mut function.body {
-        Body::Runtime => None,
+        Body::Runtime | Body::Fold(_) => None,
         Body::Expr(body) => mutate_expr(body, &mut n),
         Body::Decide(rows, _) => {
             // Adjacent rows swapped; `otherwise` stays last.

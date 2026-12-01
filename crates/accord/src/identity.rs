@@ -191,7 +191,7 @@ fn number_runtime_calls(program: &Program, function: &mut Function) {
     }
     let mut next = 0;
     match &mut function.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => number(program, body, &mut next),
         Body::Decide(rows, _) => {
             for row in rows {

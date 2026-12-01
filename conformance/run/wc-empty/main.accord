@@ -1,0 +1,73 @@
+// `wc -c -l` on standard input: its lines and bytes, each right-aligned
+// to 7 columns as wc writes them, lines first. `-l` asks for the lines and
+// `-c` for the bytes; neither asks for both.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+/// `text` with spaces before it, to `width` characters.
+fn padded(text: Text, width: i64) -> Text
+    requires width <= 20 and length(text) <= 20
+    decreases width - length(text)
+    ensures length(result) <= 20
+{
+    if length(text) >= width { text } else { padded(text: " " + text, width: width) }
+}
+
+/// The counts asked for, as one line.
+fn counts_line(lines: i64, bytes: i64, show_lines: Bool, show_bytes: Bool) -> Text
+{
+    let l = padded(text: decimal(lines), width: 7)
+    let b = padded(text: decimal(bytes), width: 7)
+    if show_lines and show_bytes { l + " " + b + "\n" } else { if show_lines { l + "\n" } else { b + "\n" } }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout, stderr }
+{
+    if all a in args: a == "-l" or a == "-c" {
+        let both = length(args) == 0
+        let show_lines = both or "-l" in args
+        let show_bytes = both or "-c" in args
+        match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {
+            | Ended(counts) => {
+                let line = counts_line(lines: counts.lines, bytes: counts.bytes, show_lines: show_lines, show_bytes: show_bytes)
+                if write_stdout(text: line) { 0 } else { 1 }
+            }
+            | Interrupted(state: counts, message: m) => {
+                let line = counts_line(lines: counts.lines, bytes: counts.bytes, show_lines: show_lines, show_bytes: show_bytes)
+                let written = write_stdout(text: line)
+                let start = write_stderr(text: "wc: ")
+                let reason = write_stderr(text: m)
+                let end = write_stderr(text: "\n")
+                1
+            }
+        }
+    } else {
+        let warned = write_stderr(text: "wc: the options are -l and -c\n")
+        1
+    }
+}

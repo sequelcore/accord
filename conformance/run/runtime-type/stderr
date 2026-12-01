@@ -1,1 +1,1 @@
-main.accord:1: `accord run` provides no runtime type `Chunks` [ACC0001]
+main.accord:1: `accord run` provides no runtime type `Clock` [ACC0001]

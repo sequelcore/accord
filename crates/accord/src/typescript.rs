@@ -126,6 +126,10 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
     if let Some(function) = program.functions.iter().find(|f| f.is_runtime()) {
         return refuse("a runtime declaration", function.line, function.file);
     }
+    // What a `fold` gives, which the checker declares.
+    if let Some(e) = program.enums.iter().find(|e| e.name.starts_with("Fed<")) {
+        return refuse(&format!("a `{}`", e.name), e.line, e.file);
+    }
     if let Some(function) = program.functions.iter().find(|f| !f.effects.is_empty()) {
         return refuse("a function with effects", function.line, function.file);
     }
@@ -491,7 +495,7 @@ fn transition_core(
         machine.name
     );
     match &function.body {
-        Body::Runtime => {
+        Body::Runtime | Body::Fold(_) => {
             unreachable!("`accord build` refuses a program with a runtime declaration")
         }
         Body::Expr(body) => out += &transition(&code, machine, body, "  "),
@@ -600,7 +604,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         return out + &tail::looped(&code, function, want, no_row) + "}\n";
     }
     match &function.body {
-        Body::Runtime => {
+        Body::Runtime | Body::Fold(_) => {
             unreachable!("`accord build` refuses a program with a runtime declaration")
         }
         Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),

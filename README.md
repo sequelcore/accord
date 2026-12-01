@@ -33,7 +33,7 @@ it trusts.
 
 `accord run <file or folder> [argument...]` checks a program the same way
 and runs its `main` in the interpreter, with the runtime's functions that
-write to standard output and standard error. The
+write to standard output and standard error and read standard input. The
 [run reference](docs/run.md) lists what the runtime provides and the exit
 codes.
 

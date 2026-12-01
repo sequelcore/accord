@@ -264,7 +264,14 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
                         .collect()
                 }),
             Type::Int(width) => integers(name, *width, &requires),
-            Type::Text | Type::List(_) | Type::Bytes | Type::Record(_) | Type::Runtime(_) => None,
+            // A few chunks: none, a newline, and a byte at each end.
+            Type::Bytes => Some(
+                [&[][..], &[10], &[0], &[255]]
+                    .iter()
+                    .map(|bytes| Value::list(bytes.iter().map(|b| Value::Int(*b)).collect()))
+                    .collect(),
+            ),
+            Type::Text | Type::List(_) | Type::Record(_) | Type::Runtime(_) => None,
         };
         (name.as_str(), domain)
     })

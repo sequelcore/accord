@@ -22,7 +22,7 @@ pub(crate) fn states(count: usize) -> String {
 }
 
 /// The receipt schema's version.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 impl Standing {
     /// The standing's name, as the receipt writes it.

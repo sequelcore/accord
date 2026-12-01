@@ -1,0 +1,32 @@
+// Each chunk is checked against the event's `requires` before the event
+// takes it: the first chunk here holds more than the machine admits, so the
+// run stops there.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Small {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 4
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant at_most_four: 0 <= bytes and bytes <= 4
+}
+
+fn main(args: List<Text>) -> i32 / { stdin }
+{
+    match fold chunk in stdin_chunks() from Small.start(): take(chunk: chunk) {
+        | Ended(s)                         => 0
+        | Interrupted(state: s, message: _) => 1
+    }
+}

@@ -21,6 +21,7 @@ pub(crate) fn sort(ty: &Type) -> String {
 }
 pub(crate) fn term(expr: &Expr) -> String {
     match expr {
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         // The rest holds the value wherever the name was (the normalizer).
         Expr::Let(_, _, _, rest, _) => term(rest),
         Expr::Bool(value) => value.to_string(),
@@ -285,7 +286,9 @@ pub(crate) fn ending(names: &[String]) -> String {
 pub(crate) fn value(function: &Function) -> (String, Option<String>) {
     let transition = function.machine.is_some_and(|m| m.role != Role::Observer);
     match &function.body {
-        Body::Runtime => unreachable!("a runtime function is never a unit's function"),
+        Body::Runtime | Body::Fold(_) => {
+            unreachable!("a runtime function is never a unit's function")
+        }
         Body::Expr(_) if transition => (String::new(), None),
         Body::Expr(body) => (term(body), None),
         Body::Decide(rows, _) => (
@@ -305,7 +308,9 @@ fn next_terms(function: &Function) -> Vec<String> {
     let count = function.machine.map_or(0, |m| m.state);
     (0..count)
         .map(|field| match &function.body {
-            Body::Runtime => unreachable!("the parser gives a machine's member a body"),
+            Body::Runtime | Body::Fold(_) => {
+                unreachable!("the parser gives a machine's member a body")
+            }
             Body::Expr(body) => next_term(body, field),
             Body::Decide(rows, _) => {
                 let Some((last, earlier)) = rows.split_last() else {

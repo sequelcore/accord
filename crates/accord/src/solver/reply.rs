@@ -171,6 +171,12 @@ fn source(value: &Sexp) -> Option<String> {
         Sexp::Str(text) => Some(quoted(text)),
         Sexp::List(items) => match items.as_slice() {
             [Sexp::Atom(minus), Sexp::Atom(n)] if minus == "-" => Some(format!("-{n}")),
+            // A runtime type's value, which cvc5 writes with its sort.
+            [Sexp::Atom(a), Sexp::Atom(value), Sexp::Atom(sort)]
+                if a == "as" && sort.starts_with("rt.") =>
+            {
+                Some(value.clone())
+            }
             [Sexp::Atom(f), ..] if f.starts_with("seq.") || f == "as" => {
                 elements(value).map(|items| format!("[{}]", items.join(", ")))
             }

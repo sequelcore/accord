@@ -32,7 +32,7 @@ pub(crate) fn takes_decimal(program: &Program) -> bool {
         return false;
     };
     match &function.body {
-        Body::Runtime => false,
+        Body::Runtime | Body::Fold(_) => false,
         Body::Expr(expr) => decimal(expr),
         Body::Decide(rows, _) => rows
             .iter()
@@ -51,7 +51,7 @@ pub(crate) fn takes_text_length(program: &Program) -> bool {
     }
     fn body(function: &Function) -> Vec<&Expr> {
         match &function.body {
-            Body::Runtime => Vec::new(),
+            Body::Runtime | Body::Fold(_) => Vec::new(),
             Body::Expr(expr) => vec![expr],
             Body::Decide(rows, _) => rows
                 .iter()

@@ -4,7 +4,7 @@
 
 use super::parser::Parser;
 use super::token::Token;
-use super::{Arith, Arm, Binding, Expr, MAX_NESTING, Op, Quantifier, Range};
+use super::{Arith, Arm, Binding, Expr, Fold, MAX_NESTING, Op, Quantifier, Range};
 use crate::Diagnostic;
 
 impl Parser<'_> {
@@ -318,11 +318,51 @@ impl Parser<'_> {
         ))
     }
 
+    /// `fold chunk in chunks from Machine.init(…): event(…)`: the chunks are
+    /// as far as a sum goes, as a quantifier's list is.
+    fn fold(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
+        self.pos += 1;
+        let chunk = self.name()?;
+        self.expect_word("in")?;
+        let source = self.additive()?;
+        self.expect_word("from")?;
+        let machine = self.name()?;
+        self.expect_sym(".")?;
+        let init = self.name()?;
+        if !self.at_sym("(") {
+            return self.error(format!(
+                "expected `(`: `{machine}.{init}(…)` starts the machine"
+            ));
+        }
+        let init_args = self.arguments()?;
+        self.expect_sym(":")?;
+        let event = self.name()?;
+        if !self.at_sym("(") {
+            return self.error(format!("expected `(`: `{event}(…)` takes each chunk"));
+        }
+        let event_args = self.arguments()?;
+        Ok(Expr::Fold(Box::new(Fold {
+            chunk,
+            source,
+            source_type: None,
+            machine,
+            init,
+            init_args,
+            event,
+            event_args,
+            site: self.site(start),
+        })))
+    }
+
     fn atom(&mut self) -> Result<Expr, Diagnostic> {
         for quantifier in [Quantifier::All, Quantifier::Any, Quantifier::Count] {
             if self.at_word(quantifier.name()) {
                 return self.quantified(quantifier);
             }
+        }
+        if self.at_word("fold") {
+            return self.fold();
         }
         if self.at_word("match") {
             return self.matched();

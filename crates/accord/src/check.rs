@@ -5,6 +5,7 @@
 mod calls;
 mod example;
 mod expr;
+mod fold;
 mod lists;
 mod machine;
 mod operators;
@@ -26,6 +27,8 @@ fn type_name(ty: &Type) -> String {
 pub(super) struct Types<'a> {
     pub enums: &'a [Enum],
     pub records: &'a [Record],
+    /// The machines a `fold` may feed.
+    pub machines: &'a [Machine],
 }
 
 impl Types<'_> {
@@ -231,9 +234,8 @@ fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
             }
             Ok(())
         }
-        Type::Enum(name) if types.enumeration(name).is_none() => {
-            Err(Diagnostic::new(line, format!("unknown type `{name}`")))
-        }
+        Type::Enum(name) if types.enumeration(name).is_none() => Err(fold::unknown(name, line)
+            .unwrap_or_else(|| Diagnostic::new(line, format!("unknown type `{name}`")))),
         _ => Ok(()),
     }
 }
@@ -264,10 +266,12 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             .find(|(l, _)| *l == line)
             .map_or(0, |(_, file)| file)
     };
+    fold::declare(program);
     resolve_records(program);
     let types = Types {
         enums: &program.enums,
         records: &program.records,
+        machines: &program.machines,
     };
     check_runtime_types(program)?;
     check_declared(types)
@@ -285,9 +289,18 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             .map_or(0, |f| f.file);
         d.in_file(&name(file))
     })?;
+    fold::check_members(&program.machines).map_err(|d| {
+        let file = program
+            .machines
+            .iter()
+            .find(|m| m.members().any(|f| f.line == d.line))
+            .map_or(0, |m| m.file);
+        d.in_file(&name(file))
+    })?;
     let types = Types {
         enums: &program.enums,
         records: &program.records,
+        machines: &program.machines,
     };
     let signatures: Vec<Signature> = program
         .functions
@@ -298,6 +311,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             ret: f.ret.clone(),
             state: Vec::new(),
             spec: f.spec,
+            effectful: !f.effects.is_empty() || f.is_runtime(),
         })
         .collect();
     for function in &mut program.functions {
@@ -325,12 +339,24 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             .in_file(&name(machine.file)));
         }
     }
+    // A machine's members can't hold a `fold` (`fold::check_members`).
+    let types = Types {
+        enums: &program.enums,
+        records: &program.records,
+        machines: &[],
+    };
     for machine in &mut program.machines {
         let file = name(machine.file);
         machine::check(types, &signatures, &program.functions, machine)
             .map_err(|d| d.in_file(&file))?;
     }
     check_effects(program).map_err(|(d, file)| d.in_file(&name(file)))?;
+    fold::lower(program);
+    let types = Types {
+        enums: &program.enums,
+        records: &program.records,
+        machines: &program.machines,
+    };
     let functions = &program.functions;
     for example in &mut program.examples {
         let file = name(example.file);
@@ -369,6 +395,13 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
     let members = program.machines.iter().flat_map(Machine::members);
     for function in program.functions.iter().chain(members) {
         let at = |message: String| Err((Diagnostic::new(function.line, message), function.file));
+        // The chunks a `fold` reads came with the effect that gave them.
+        if function.effects.is_empty() && !function.spec && fold::holds_fold(function) {
+            return at(format!(
+                "`{}` holds a `fold`, which reads input: give it the effects of what it reads, such as `stdin`",
+                function.name
+            ));
+        }
         if !function.effects.is_empty() {
             if function.spec {
                 return at(format!(
@@ -563,10 +596,23 @@ fn check_function(
     signatures: &[Signature],
     function: &mut Function,
 ) -> Result<(), Diagnostic> {
-    for (_, ty) in &function.params {
+    for ty in function
+        .params
+        .iter()
+        .map(|(_, ty)| ty)
+        .chain([&function.ret])
+    {
         check_type(types, ty, function.line)?;
+        if let Some(machine) = fold::bare_state(types, ty) {
+            return Err(Diagnostic::new(
+                function.line,
+                format!(
+                    "`{}` takes or gives the state of `{machine}`, which is a type only inside `Fed<{machine}>`",
+                    function.name
+                ),
+            ));
+        }
     }
-    check_type(types, &function.ret, function.line)?;
     if function.spec {
         check_spec(types, function)?;
     }
@@ -584,7 +630,7 @@ fn check_function(
     };
     let message = "the body's type isn't the function's return type";
     match &mut function.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => scope.value(body, &function.ret, message)?,
         Body::Decide(rows, _) => {
             for row in rows {

@@ -525,6 +525,52 @@ pub machine ProviderRetry {
       gives phase == Calling and calls == 2
   ```
 
+## Feeding input to a machine: `fold`
+
+Accepted for stage 12 ([decision 14](#decisions)). The runtime reads an
+input one chunk at a time and gives each chunk to a machine's event:
+
+```accord
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+fn lines() -> i64 / { stdin }
+    ensures result >= 0
+{
+    match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {
+        | Ended(counts)                          => counts.lines
+        | Interrupted(state: counts, message: _) => counts.lines
+    }
+}
+```
+
+- `fold chunk in chunks from M.init(…): event(chunk: chunk)` starts the
+  machine `M` with the init, its arguments given as a call's, then applies
+  the event to each chunk in order until the input ends. `chunks` is a value
+  of a runtime type, and each chunk is `Bytes`. The event takes one
+  parameter, a `Bytes`, and is given the chunk itself.
+- It gives a `Fed<M>`: `Ended(state: M)` when the input ended, or
+  `Interrupted(state: M, message: Text)`, with the state after the last chunk,
+  when a read failed. Inside `Fed<M>`, `M` is a record of the machine's
+  fields; a machine's state is a type nowhere else.
+- The repetition is the runtime's, not a loop in Accord, so it needs no
+  `decreases`. The init's `requires` must hold of its arguments, an obligation
+  of the function the `fold` is in, as a call's is.
+- A proof knows of the state a `fold` gives only that it meets every
+  invariant and helper invariant, whichever way the input ended. That rule is
+  trusted, not proved: it rests on the machine's own obligations and on the
+  runtime checking each chunk against the event's `requires` before applying
+  it; a chunk that breaks it stops the run. The receipt lists each function
+  that holds a `fold`, directly or not, as `fold_trusted`.
+- A `fold` reads input, so only an ordinary function with effects can hold
+  one, the effects of what its chunks come from, such as `stdin`: not a spec
+  function, a clause, a machine's member or an example.
+- A `match` on a value that may touch the world, a `fold` or a call to a
+  function with effects, evaluates it once, as a `let` would.
+- `fold` is a reserved word; `from` isn't. `accord build` doesn't write a
+  program with a `fold` yet.
+
 ## Files and folders
 
 A file is a program on its own. A folder is one program too: every `.accord`
@@ -615,7 +661,7 @@ then found what the probe couldn't show, since its variants each had one field.
     JavaScript's `.length` and `<` use UTF-16 code units.
 
 Accepted on 2026-11-29 ([#96](https://github.com/sequelcore/accord/issues/96)),
-for stage 12. Decisions 13 and 15 are implemented; 14 isn't yet. In a
+for stage 12, and implemented. In a
 [probe](probes/2026-11-29-effects-and-input/README.md), twenty-one model
 readers read three versions of a reduced `wc`. Every version was read as
 Accord means it, apart from one question whose edit also created mutual

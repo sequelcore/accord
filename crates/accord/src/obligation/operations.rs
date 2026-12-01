@@ -64,6 +64,7 @@ fn operations<'a>(
         operations(inner, guards, bound, out);
     };
     match expr {
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         // The value's operations run once, where it is written; the copies
         // the normalizer put in the rest carry the same obligations, which
         // already hold there, under fewer conditions.
@@ -156,6 +157,7 @@ pub(super) fn spec_indexes<'a>(
         .concat()
     };
     match expr {
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         Expr::Let(_, _, value, rest, _) => {
             let start = out.len();
             spec_indexes(value, guards, bound, out);
@@ -310,7 +312,7 @@ pub(super) fn assumption(program: &Program, op: &Operation) -> Option<String> {
 pub(super) fn body_operations(function: &Function) -> Vec<Operation<'_>> {
     let mut ops = Vec::new();
     match &function.body {
-        Body::Runtime => {}
+        Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => operations(body, &[], &[], &mut ops),
         Body::Decide(rows, _) => {
             for (index, row) in rows.iter().enumerate() {
