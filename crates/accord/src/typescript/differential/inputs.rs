@@ -89,17 +89,33 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],
         Type::Int(width) => {
             let (low, high) = match width {
-                Width::U8 => unreachable!("`accord build` refuses `u8`"),
-                Width::I32 => (width.min(), width.max()),
+                Width::U8 | Width::I32 => (width.min(), width.max()),
                 Width::I64 => (-SAFE, SAFE),
             };
             let mut ints = vec![low, low + 1, -1, 0, 1, high - 1, high];
             ints.extend((0..3).map(|_| seeded.int(-1000, 1000)));
             ints.extend((0..2).map(|_| seeded.int(low, high)));
+            // A `u8` the boundary refuses never reaches the body.
+            ints.retain(|n| (low..=high).contains(n));
             ints.into_iter().map(Value::Int).collect()
         }
         Type::Text => words.iter().cloned().map(Value::Text).collect(),
-        Type::Bytes => unreachable!("`accord build` refuses `Bytes`"),
+        // The empty input, a line, each end of the byte range and a seeded
+        // sample of bytes.
+        Type::Bytes => {
+            let mut sample: Vec<i128> = (0..6).map(|_| seeded.int(0, 256)).collect();
+            sample.push(10);
+            [
+                vec![],
+                vec![10],
+                vec![0, 255],
+                vec![104, 10, 105, 13, 10],
+                sample,
+            ]
+            .into_iter()
+            .map(|bytes| Value::list(bytes.into_iter().map(Value::Int).collect()))
+            .collect()
+        }
         Type::Enum(owner) => {
             let e = program
                 .enums

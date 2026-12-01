@@ -133,7 +133,8 @@ pub(super) fn field_check(
             );
         }
         Type::Int(width) => {
-            let label = format!("an {}", width.name());
+            let article = if *width == Width::U8 { "a" } else { "an" };
+            let label = format!("{article} {}", width.name());
             out += &throw(
                 &format!("typeof {p} !== \"number\""),
                 "TypeError",
@@ -180,7 +181,14 @@ pub(super) fn field_check(
             );
         }
         Type::Record(_) => unreachable!("a record is structured"),
-        Type::Bytes => unreachable!("`accord build` refuses `Bytes` before writing a boundary"),
+        // A `Uint8Array` holds only bytes, so its elements need no check.
+        Type::Bytes => {
+            out += &throw(
+                &format!("!({p} instanceof Uint8Array)"),
+                "TypeError",
+                &must("a Bytes"),
+            );
+        }
         Type::Runtime(_) => {
             unreachable!("`accord build` refuses a program with a runtime declaration")
         }

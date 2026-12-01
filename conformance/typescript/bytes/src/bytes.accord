@@ -1,0 +1,89 @@
+// `u8` and `Bytes`: a byte is a `number` and `Bytes` a `Uint8Array`, for the
+// caller and inside the module.
+
+/// How many of `data`'s bytes are newlines.
+pub fn newlines(data: Bytes) -> i64
+    ensures result >= 0 and result <= length(data)
+{
+    count k in indices(data): data[k] == 10
+}
+
+/// The first byte, or `fallback` when there is none.
+pub fn first(data: Bytes, fallback: u8) -> u8
+{
+    if length(data) > 0 { data[0] } else { fallback }
+}
+
+/// Whether every byte is ASCII, below `limit`.
+pub fn below(data: Bytes, limit: u8) -> Bool
+    requires limit <= 128
+{
+    all b in data: b < limit
+}
+
+/// Whether `data` is a CRLF line ending.
+pub fn crlf(data: Bytes) -> Bool
+{
+    data == [13, 10]
+}
+
+/// The length of a line ending that must not be a lone newline.
+pub fn ending_length(data: Bytes) -> i64
+    requires data != [10]
+{
+    length(data)
+}
+
+/// `byte` and the next, when it has one.
+pub fn step(byte: u8) -> u8
+    requires byte < 255
+    ensures result == byte + 1
+{
+    byte + 1
+}
+
+pub record Chunk {
+    data: Bytes,
+    last: Bool,
+}
+
+/// A chunk's size, counting one more for the end of the input.
+pub fn size(chunk: Chunk) -> i64
+{
+    if chunk.last { length(chunk.data) + 1 } else { length(chunk.data) }
+}
+
+/// A chunk of one newline.
+pub fn newline_chunk() -> Chunk
+{
+    Chunk { data: [10], last: false }
+}
+
+pub machine Counter {
+    state {
+        lines: i64,
+        bytes: i64,
+        last: u8,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0, last: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000000
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+            last: if length(chunk) > 0 { chunk[length(chunk) - 1] } else { last },
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+    invariant ascii_or_not: last <= 255
+}
+
+example newlines(data: [104, 10, 105, 10]) == 2
+example first(data: [], fallback: 7) == 7
+example crlf(data: [13, 10]) == true

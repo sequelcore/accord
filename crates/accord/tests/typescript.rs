@@ -123,27 +123,6 @@ fn a_function_with_effects_is_refused_before_anything_is_written() {
 }
 
 #[test]
-fn bytes_are_refused_before_anything_is_written() {
-    let solvers =
-        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    let sources = [
-        "pub fn size(data: Bytes) -> i64\n{\n    length(data)\n}\n",
-        "pub fn low(a: u8) -> Bool\n{\n    a < 10\n}\n",
-        "record Chunk {\n    data: Bytes,\n    last: Bool,\n}\n\npub fn last(chunk: Chunk) -> Bool\n{\n    chunk.last\n}\n",
-    ];
-    for source in sources {
-        let refused = build(&[("rule.accord".to_string(), source.to_string())], &solvers)
-            .expect_err("refused");
-        assert!(
-            refused
-                .message
-                .contains("doesn't write `u8` or `Bytes` as TypeScript yet"),
-            "{refused:?}"
-        );
-    }
-}
-
-#[test]
 fn a_requires_that_calls_a_spec_function_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");

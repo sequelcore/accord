@@ -262,8 +262,8 @@ fn find(xs: List<Bool>, k: i64) -> i64
   `u8` is `Bytes`, and `List<u8>` isn't a type. `length`, indexing, `==`,
   `all`, `any` and `count` work on it as on a list, by element or by index.
   Every byte a proof reads from it is from 0 to 255, and it holds at most
-  4,294,967,295 bytes, as a list does. `accord build` doesn't write it as
-  TypeScript yet.
+  4,294,967,295 bytes, as a list does. `accord build` writes it as a
+  `Uint8Array` ([TypeScript output](../typescript.md)).
 - `i32`, `i64`: signed integers of that width. Arithmetic that could leave the
   range is an obligation; the program can't overflow. The obligation holds
   under the conditions that make the operation run: only the branch of an
