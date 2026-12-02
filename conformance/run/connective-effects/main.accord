@@ -1,0 +1,11 @@
+// Both sides of `and` and `or` run, as every operand does in Accord, even
+// where the first already decides the result: each write happens.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let first = false and write_stdout(text: "and\n")
+    let second = true or write_stdout(text: "or\n")
+    let third = false implies write_stdout(text: "implies\n")
+    if first or not second or not third { 1 } else { 0 }
+}

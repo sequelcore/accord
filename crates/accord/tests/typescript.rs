@@ -55,10 +55,12 @@ fn every_case_emits_exactly_its_expected_modules() {
                     "{}: emitted, expected a refusal",
                     case.display()
                 );
-                let got: Vec<(String, String)> = modules
+                // By name, as the expected modules are read.
+                let mut got: Vec<(String, String)> = modules
                     .into_iter()
                     .map(|module| (module.name, module.source))
                     .collect();
+                got.sort();
                 let want = files(&expected, "ts");
                 let names = |all: &[(String, String)]| -> Vec<String> {
                     all.iter().map(|(name, _)| name.clone()).collect()
@@ -73,51 +75,36 @@ fn every_case_emits_exactly_its_expected_modules() {
 }
 
 #[test]
-fn a_runtime_declaration_is_refused_before_anything_is_written() {
+fn a_runtime_declaration_the_runtime_lacks_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    for source in [
-        "runtime type Chunks
-
-pub fn yes(ok: Bool) -> Bool
-{
-    ok
-}
-",
-        "runtime fn width(text: Text) -> i64
-
-pub fn yes(ok: Bool) -> Bool
-{
-    ok
-}
-",
+    for (source, says) in [
+        (
+            "runtime type Clock\n\npub fn yes(ok: Bool) -> Bool\n{\n    ok\n}\n",
+            "`accord build` provides no runtime type `Clock`",
+        ),
+        (
+            "runtime fn width(text: Text) -> i64\n\npub fn yes(ok: Bool) -> Bool\n{\n    ok\n}\n",
+            "`accord build` provides no runtime function `width`",
+        ),
     ] {
         let refused = build(&[("rule.accord".to_string(), source.to_string())], &solvers)
             .expect_err("refused");
-        assert!(
-            refused
-                .message
-                .contains("doesn't write a runtime declaration as TypeScript yet"),
-            "{refused:?}"
-        );
+        assert!(refused.message.contains(says), "{refused:?}");
     }
 }
 
 #[test]
-fn a_function_with_effects_is_refused_before_anything_is_written() {
+fn a_call_with_effects_inside_a_quantifier_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    let source = "pub fn status(ok: Bool) -> i32 / { stderr }
-{
-    if ok { 0 } else { 1 }
-}
-";
+    let source = "runtime fn write_stdout(text: Text) -> Bool / { stdout }\n\npub fn all_written(lines: List<Text>) -> Bool / { stdout }\n{\n    all line in lines: write_stdout(text: line)\n}\n";
     let refused =
         build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect_err("refused");
     assert!(
-        refused
-            .message
-            .contains("doesn't write a function with effects as TypeScript yet"),
+        refused.message.contains(
+            "doesn't write a call with effects inside `all`, `any` or `count` as TypeScript yet"
+        ),
         "{refused:?}"
     );
 }
@@ -138,17 +125,31 @@ fn a_requires_that_calls_a_spec_function_is_refused_before_anything_is_written()
 }
 
 #[test]
-fn what_a_fold_gives_is_refused_before_anything_is_written() {
+fn what_a_fold_gives_is_written_with_a_name_typescript_spells() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
     let source = "machine Tally {\n    state {\n        n: i64,\n    }\n\n    init start() {\n        next { n: 0 }\n    }\n}\n\npub fn report(fed: Fed<Tally>) -> i64\n{\n    match fed {\n        | Ended(t)                         => t.n\n        | Interrupted(state: t, message: _) => t.n\n    }\n}\n";
+    let built =
+        build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect("written");
+    let modules = built.modules.expect("every obligation proved");
+    let module = &modules[0].source;
+    assert!(
+        module.contains("export function report(fed: Fed$Tally): number"),
+        "{module}"
+    );
+}
+
+#[test]
+fn a_fold_whose_machine_shares_a_name_with_a_function_is_refused() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let source = "runtime type Chunks\n\nruntime fn stdin_chunks() -> Chunks / { stdin }\n\nmachine Tally {\n    state {\n        n: i64,\n    }\n\n    init start() {\n        next { n: 0 }\n    }\n\n    event take(chunk: Bytes)\n        requires n + length(chunk) <= 1000\n    {\n        next { n: n + length(chunk) }\n    }\n}\n\nfn start() -> i64\n{\n    0\n}\n\npub fn size() -> i64 / { stdin }\n{\n    match fold chunk in stdin_chunks() from Tally.start(): take(chunk: chunk) {\n        | Ended(t) => t.n + start()\n        | Interrupted(state: t, message: _) => t.n\n    }\n}\n";
     let refused =
         build(&[("rule.accord".to_string(), source.to_string())], &solvers).expect_err("refused");
     assert!(
         refused
             .message
-            .contains("doesn't write a `Fed<Tally>` as TypeScript yet"),
-        "{}",
-        refused.message
+            .contains("`start$` is declared twice in the module this file becomes"),
+        "{refused:?}"
     );
 }

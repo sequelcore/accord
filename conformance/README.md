@@ -54,7 +54,11 @@ be the one in `exit`, and its standard output and standard error must equal
 `stdout` and `stderr` byte for byte; a missing file is empty. A case's `files`
 folder holds the files it reads, copied beside `main.accord` before it runs.
 The `wc-*` cases are stage 12's checkpoint, `wc -c -l` on standard input or
-on a file.
+on a file. Each program is also built with `accord build` and run in Node
+through `accord-main.ts`, which must give the same exit code and output; where
+`accord run` says why it stopped, Node must exit 4 and say why in its own
+words. A program `accord build` doesn't write must be one `accord run`
+rejects or doesn't run.
 `cargo test --test run` runs each in a temporary folder
 ([run reference](../docs/run.md)).
 

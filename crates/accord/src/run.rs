@@ -97,7 +97,9 @@ fn opened_declaration() -> String {
 /// Whether the program's `enum Opened` is the one `accord run` gives.
 fn opened_matches(declared: &crate::syntax::Enum) -> bool {
     let want = opened();
-    declared.variants.len() == want.len()
+    // The TypeScript runtime gives each variant as its default value.
+    declared.values.iter().all(Option::is_none)
+        && declared.variants.len() == want.len()
         && declared
             .variants
             .iter()
@@ -290,6 +292,46 @@ impl Host for Std {
 /// List<Text>) -> i32`, or with a runtime declaration the runtime doesn't
 /// provide as declared.
 fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
+    check_provided(program, names, "accord run")?;
+    let reject = |line: usize, file: usize, message: String| {
+        Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
+    };
+    let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
+        return Err(Diagnostic::new(
+            0,
+            "no `fn main(args: List<Text>) -> i32` to run",
+        ));
+    };
+    if !is_main(main) {
+        return reject(
+            main.line,
+            main.file,
+            "`accord run` runs `fn main(args: List<Text>) -> i32`, with any effects".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether `function` is a program's entry point as `accord run` runs it:
+/// `fn main(args: List<Text>) -> i32`, with any effects.
+pub(crate) fn is_main(function: &Function) -> bool {
+    let takes_args =
+        matches!(function.params.as_slice(), [(_, Type::List(item))] if **item == Type::Text);
+    function.name == "main"
+        && takes_args
+        && function.ret == Type::Int(Width::I32)
+        && !function.spec
+        && !function.is_runtime()
+}
+
+/// Rejects a runtime declaration that the runtime `command` gives doesn't
+/// provide as declared. `accord run`'s runtime, in Rust, and the one
+/// `accord build` writes, in TypeScript, provide the same declarations.
+pub(crate) fn check_provided(
+    program: &Program,
+    names: &[String],
+    command: &str,
+) -> Result<(), Diagnostic> {
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
@@ -301,7 +343,7 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         return reject(
             declared.line,
             declared.file,
-            format!("`accord run` provides no runtime type `{}`", declared.name),
+            format!("`{command}` provides no runtime type `{}`", declared.name),
         );
     }
     let provided = provided();
@@ -318,7 +360,7 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
                     function.line,
                     function.file,
                     format!(
-                        "`accord run` provides no runtime function `{}`",
+                        "`{command}` provides no runtime function `{}`",
                         function.name
                     ),
                 );
@@ -328,7 +370,7 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
                     function.line,
                     function.file,
                     format!(
-                        "`accord run` provides `{}` as `{}`",
+                        "`{command}` provides `{}` as `{}`",
                         function.name,
                         provided.declaration()
                     ),
@@ -348,24 +390,9 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             declared.line,
             declared.file,
             format!(
-                "`accord run` provides `open_file`'s result as `{}`",
+                "`{command}` provides `open_file`'s result as `{}`",
                 opened_declaration()
             ),
-        );
-    }
-    let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
-        return Err(Diagnostic::new(
-            0,
-            "no `fn main(args: List<Text>) -> i32` to run",
-        ));
-    };
-    let takes_args =
-        matches!(main.params.as_slice(), [(_, Type::List(item))] if **item == Type::Text);
-    if !takes_args || main.ret != Type::Int(Width::I32) || main.spec || main.is_runtime() {
-        return reject(
-            main.line,
-            main.file,
-            "`accord run` runs `fn main(args: List<Text>) -> i32`, with any effects".to_string(),
         );
     }
     Ok(())

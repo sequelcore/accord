@@ -2,7 +2,8 @@
 
 **Status: unstable until the first release.** `accord build <file or folder>
 --out <folder>` writes a checked program as TypeScript modules that a project
-imports with no runtime dependency.
+imports with no dependency: what a program reads and writes goes through a
+runtime written beside its modules.
 
 ## When it writes
 
@@ -107,10 +108,8 @@ An `i64` field is a `number` in the state, and an event that would leave one
 that isn't a safe integer throws a `RangeError`, as a function does for its
 result. A module whose exported names, or their bodies' names, would collide, or whose exported types (enums and machines) share a name, is
 refused, and nothing is written. So is a program whose `requires` calls a
-spec function, that has a function with effects,
-or that has a runtime declaration: none of them is written as TypeScript
-yet. A spec function itself is never written: only specifications
-call it.
+spec function, which isn't written as TypeScript yet. A spec function itself
+is never written: only specifications call it.
 
 No Accord name holds a `$`, so `$kind` never collides with a field, and an
 enum that gains its first variant with fields leaves its other values as
@@ -118,6 +117,54 @@ they were. Inside the module an `i64` field is a `bigint`, as an `i64` is,
 so a type that holds one has a second, unexported declaration for the body,
 named with a `$`. Values aren't frozen: `readonly` in their types is the
 contract, as for lists.
+
+## Effects and the runtime
+
+A function with effects is an `async` function, and its result is a
+`Promise`: `fn report(chunks: Chunks) -> i32 / { stdout }` becomes `export
+async function report(chunks: Chunks): Promise<number>` when it is `pub`. Its
+callers wait on it with `await`, and by the effect rule each of them has
+effects too, so exactly the functions that declare effects are `async`; a
+pure function stays a plain function. Accord evaluates both operands of
+`and`, `or` and `implies`, so where one of them waits on the world, both are
+evaluated, in order, before they are combined: `false and write_stdout(text:
+"x")` writes. A call with effects inside `all`, `any` or `count` is refused,
+since `every`, `some` and `filter` can't wait.
+
+What Accord declares with `runtime` is `accord-runtime.ts`, which `build`
+writes beside the modules when a program declares one or has a `main`. It
+provides the declarations [`accord run`](run.md#what-the-runtime-provides)
+does, as `accord run` does, and refuses the same ones; nothing in it is
+proved:
+
+| Declaration | In Node |
+| --- | --- |
+| `write_stdout`, `write_stderr` | `process.stdout.write` or `process.stderr.write`, resolved with whether the stream took the text |
+| `runtime type Chunks` | `{ readonly next: () => Promise<Uint8Array \| undefined> }`: the next chunk, at most 64 KiB, `undefined` at the end, and a rejection when a read fails. A caller may pass any object of that shape, and the boundary checks it has `next` |
+| `stdin_chunks` | Standard input, read as a stream |
+| `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing` with the reasons `accord run` gives |
+
+A `fold` is a loop in the module that calls it: it starts the machine,
+waits on each chunk, checks the event's `requires` of it and throws a
+`RangeError` when one fails, as `accord run` stops, and gives `Ended` at the
+end of the input or `Interrupted`, with the reason, when a read fails. What
+it gives, `Fed<M>`, is the type `Fed$M`, with the state as a record of the
+machine's name.
+
+A program with `fn main(args: List<Text>) -> i32` gets `accord-main.ts` too,
+which runs `main` with the command line's arguments and exits with its
+result:
+
+```
+node accord-main.ts -l notes.txt
+```
+
+As under `accord run`, an argument or a chunk `main`'s checks refuse, and a
+result that isn't an exit code, say why on standard error and exit 4. The
+module that declares `main` exports it, `pub` or not. A file can't be named
+`accord-runtime.accord` or `accord-main.accord`. Value imports name the `.ts`
+file, `./accord-runtime.ts`, since Node resolves them as written; a project
+that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
 
 ## The boundary
 

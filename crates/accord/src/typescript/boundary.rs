@@ -7,7 +7,7 @@
 //! invariant and helper invariant, before it checks anything else.
 
 use super::enumeration;
-use super::expr::{Context, Scope, camel, string};
+use super::expr::{Context, Scope, camel, string, suspends};
 use super::structured::{Structured, holds_i64, outer};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
@@ -66,7 +66,7 @@ function textLess$(a: string, b: string): boolean {
 const TEXT_RANGE: &str = "must hold only characters up to U+2FFFF, with no lone surrogates";
 
 /// `text` escaped for a template literal.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if matches!(c, '\\' | '`' | '$') {
@@ -189,8 +189,16 @@ pub(super) fn field_check(
                 &must("a Bytes"),
             );
         }
-        Type::Runtime(_) => {
-            unreachable!("`accord build` refuses a program with a runtime declaration")
+        // The runtime's type is the shape of what it gives: an object a
+        // caller may also make, which is read through `next`.
+        Type::Runtime(name) => {
+            out += &throw(
+                &format!(
+                    "typeof {p} !== \"object\" || {p} === null || typeof {p}.next !== \"function\""
+                ),
+                "TypeError",
+                &must(&format!("a {name}")),
+            );
         }
         Type::List(element) if Structured::of(element, program).is_some() => {
             out += &throw(
@@ -324,7 +332,14 @@ pub(super) fn wrapper(
         own.iter()
             .map(|(n, t)| format!("{}: {}", camel(n), outer(t))),
     );
-    let mut out = format!("export function {name}({}): {ret} {{\n", params.join(", "));
+    // A function that waits on the world gives its result as a `Promise`.
+    let waits = suspends(function);
+    let (keyword, ret) = if waits {
+        ("async function", format!("Promise<{ret}>"))
+    } else {
+        ("function", ret)
+    };
+    let mut out = format!("export {keyword} {name}({}): {ret} {{\n", params.join(", "));
     if let (true, Some(machine)) = (reads_state, machine) {
         out += &format!(
             "  const {{ {} }} = check{}$({}, state$);\n",
@@ -395,6 +410,7 @@ pub(super) fn wrapper(
         .collect();
     args.extend(values);
     let call = format!("{name}$({})", args.join(", "));
+    let call = if waits { format!("await {call}") } else { call };
     let unsafe_fields: Vec<String> = match (role, machine) {
         (Some(Role::Init | Role::Event), Some(machine)) => machine
             .state

@@ -350,8 +350,9 @@ fn status(ok: Bool) -> i32 / { stderr }
   an example can't call a function that has one.
 - A function with effects has a contract about the values it returns, proved
   as any other's. The operations that reach outside Accord are the
-  runtime's ([below](#runtime-declarations)); `accord build` doesn't write a
-  function with effects as TypeScript yet.
+  runtime's ([below](#runtime-declarations)); `accord build` writes a
+  function with effects as an `async` TypeScript function
+  ([TypeScript output](../typescript.md#effects-and-the-runtime)).
 - A function's effects are part of its identity: listing one more changes
   its hash, and a pure function's hash is what it was.
 - `/` is a symbol for this list; as division it isn't supported yet.
@@ -390,7 +391,8 @@ runtime fn open_file(path: Text) -> Opened / { files }
   runtime call replays with the solver's value for it, since the runtime
   may give any value of its type.
 - `runtime` is a reserved word, and a runtime declaration can't be `pub`.
-  `accord build` doesn't write one as TypeScript yet.
+  `accord build` provides the same declarations `accord run` does, in a
+  module it writes beside the program's, `accord-runtime.ts`.
 
 ## Records, variants with fields and `match`
 
@@ -575,8 +577,8 @@ fn lines() -> i64 / { stdin }
   one `fold` reads standard input or a file.
 - A `match` on a value that may touch the world, a `fold` or a call to a
   function with effects, evaluates it once, as a `let` would.
-- `fold` is a reserved word; `from` isn't. `accord build` doesn't write a
-  program with a `fold` yet.
+- `fold` is a reserved word; `from` isn't. `accord build` writes a `fold`
+  as a loop that waits on each chunk.
 
 ## Files and folders
 
