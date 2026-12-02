@@ -127,7 +127,10 @@ never records acceptance; that stays with the person.
   are, so a contract's strength says nothing about those parts of a body. At most 64 mutants are tried per
   function; the rest are counted as not tried. Mutants are judged several
   at a time, on up to half the machine's threads, since each query runs
-  both solvers at once; the result doesn't depend on the order.
+  both solvers at once; the result doesn't depend on the order. A mutant
+  may never end, so a run of one, like any run on a solver's values, gives
+  up after 100,000 calls; the mutant is then judged by its obligations
+  alone, and one that never ends is rejected by termination.
 - **Weakening:** two revisions of one contract compared: weaker, stronger,
   equivalent, incomparable or undecided, decided by the solvers. A weaker
   contract accepts fewer inputs or promises less, and is reported with what

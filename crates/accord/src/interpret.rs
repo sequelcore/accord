@@ -17,10 +17,12 @@ mod machine;
 mod replay;
 mod value;
 
+use std::sync::atomic::AtomicUsize;
+
 pub(crate) use enumerate::{Enumeration, enumerate};
-#[cfg(test)]
-pub(crate) use eval::too_deep;
 use eval::{Env, Mode, body};
+#[cfg(test)]
+pub(crate) use eval::{too_deep, too_long};
 pub(crate) use machine::{broken_invariant, fields, run as run_machine, transition};
 pub(crate) use replay::{Replay, assumed, fails, replay};
 pub(crate) use value::{Value, read};
@@ -73,6 +75,7 @@ pub(crate) fn execute(
         runtime: None,
         host: None,
         depth: 0,
+        steps: None,
     };
     body(function, &env)
 }
@@ -105,6 +108,7 @@ pub(crate) fn launch(
         runtime: None,
         host: Some(host),
         depth: 0,
+        steps: None,
     };
     body(function, &env)
 }
@@ -170,13 +174,16 @@ pub(crate) type Names = Vec<(String, Value)>;
 
 /// `function`'s result for `names`, with mathematical integers; it may call
 /// `functions`. With `assumed`, each call takes the value given for it
-/// instead of running, where its callee's contract admits that value.
+/// instead of running, where its callee's contract admits that value. The
+/// names come from a solver and the function may be a mutant, so the run
+/// gives up after `MAX_STEPS` calls.
 pub(crate) fn result(
     function: &Function,
     names: &Names,
     functions: &[Function],
     assumed: Option<&[(String, Value)]>,
 ) -> Result<Value, String> {
+    let steps = AtomicUsize::new(0);
     let env = Env {
         names,
         result: None,
@@ -186,6 +193,7 @@ pub(crate) fn result(
         runtime: None,
         host: None,
         depth: 0,
+        steps: Some(&steps),
     };
     body(function, &env)
 }
