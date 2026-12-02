@@ -1,0 +1,269 @@
+// expect: refuted, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed
+// The wc port with a planted fault: the bytes of an unfinished sequence start a word even inside one.
+
+/// What `wc` counts in an input: its newlines, its words, its characters and
+/// its bytes.
+record Counts {
+    lines: i64,
+    words: i64,
+    chars: i64,
+    bytes: i64,
+}
+
+/// How far a count has gone through an input: the newlines, words and
+/// characters so far, whether the last character read is part of a word,
+/// and the UTF-8 sequence under way, if any: the bytes it still `need`s,
+/// the range from `lo` to `hi` its next byte must be in, and its first two
+/// bytes, `lead` and `second`, which tell whether it is a space.
+record Partial {
+    lines: i64,
+    words: i64,
+    chars: i64,
+    in_word: Bool,
+    need: i64,
+    lo: u8,
+    hi: u8,
+    lead: u8,
+    second: u8,
+}
+
+/// Whether the counts in `p` are well formed.
+spec fn sound(p: Partial) -> Bool
+{
+    0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3
+}
+
+/// The words in `p`, with the one an unfinished sequence starts when no word
+/// is under way: bytes that end no character are part of a word.
+spec fn potential(p: Partial) -> i64
+{
+    p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })
+}
+
+/// Whether byte `b`, a character of its own, is a space: a tab, a line
+/// feed, a vertical tab, a form feed, a carriage return or a space.
+fn ascii_space(b: u8) -> Bool
+{
+    b == 32 or (9 <= b and b <= 13)
+}
+
+/// Whether the two-byte character `lead`, `last` is a space: U+0085 or
+/// U+00A0.
+fn two_byte_space(lead: u8, last: u8) -> Bool
+{
+    lead == 194 and (last == 133 or last == 160)
+}
+
+/// Whether the three-byte character `lead`, `second`, `last` is a space:
+/// U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F or U+3000.
+fn three_byte_space(lead: u8, second: u8, last: u8) -> Bool
+{
+    let ogham = lead == 225 and second == 154 and last == 128
+    let general = lead == 226 and second == 128 and (last <= 138 or last == 168 or last == 169 or last == 175)
+    let math = lead == 226 and second == 129 and last == 159
+    let ideographic = lead == 227 and second == 128 and last == 128
+    ogham or general or math or ideographic
+}
+
+example three_byte_space(lead: 226, second: 128, last: 131) == true
+example three_byte_space(lead: 226, second: 128, last: 139) == false
+example two_byte_space(lead: 194, last: 160) == true
+
+/// `p` once the bytes of its unfinished sequence are counted as part of a
+/// word, as `wc` counts bytes that end no character.
+fn flushed(p: Partial) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) < 9223372036854775807
+    ensures sound(result) and result.need == 0 and result.words == potential(p)
+        and result.lines == p.lines and result.chars == p.chars
+{
+    Partial {
+        lines: p.lines,
+        words: if p.need == 0 { p.words } else { p.words + 1 },
+        chars: p.chars,
+        in_word: p.in_word or p.need > 0,
+        need: 0,
+        lo: 128,
+        hi: 191,
+        lead: 0,
+        second: 0,
+    }
+}
+
+/// `p` after a character that is a space or isn't.
+fn after_character(p: Partial, space: Bool, newline: Bool) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.lines < 9223372036854775807 and p.chars < 9223372036854775807
+        and p.words < 9223372036854775807
+    ensures sound(result) and result.need == 0
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and result.chars == p.chars + 1
+        and result.words <= p.words + (if p.in_word { 0 } else { 1 })
+{
+    Partial {
+        lines: if newline { p.lines + 1 } else { p.lines },
+        words: if space or p.in_word { p.words } else { p.words + 1 },
+        chars: p.chars + 1,
+        in_word: not space,
+        need: 0,
+        lo: 128,
+        hi: 191,
+        lead: 0,
+        second: 0,
+    }
+}
+
+/// `p`, with no sequence under way, after byte `b`: a character of its own,
+/// the first of a sequence (Unicode's table 3-7 of well-formed UTF-8), or a
+/// byte that starts none, which is part of a word.
+fn started(p: Partial, b: u8) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.need == 0 and p.lines < 9223372036854775807
+        and p.chars < 9223372036854775807 and p.words < 9223372036854775807
+    ensures sound(result)
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and p.chars <= result.chars and result.chars <= p.chars + 1
+        and potential(result) <= p.words + 1
+{
+    let word = p.in_word
+    let words = if p.in_word { p.words } else { p.words + 1 }
+    if b <= 127 {
+        after_character(p: p, space: ascii_space(b), newline: b == 10)
+    } else {
+        if b >= 194 and b <= 223 {
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0 }
+        } else {
+            if b == 224 {
+                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0 }
+            } else {
+                if (b >= 225 and b <= 236) or b == 238 or b == 239 {
+                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0 }
+                } else {
+                    if b == 237 {
+                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0 }
+                    } else {
+                        if b == 240 {
+                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0 }
+                        } else {
+                            if b >= 241 and b <= 243 {
+                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0 }
+                            } else {
+                                if b == 244 {
+                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0 }
+                                } else {
+                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `p` after byte `b`. A byte that doesn't continue the sequence under way
+/// ends it, its bytes part of a word, and is read afresh, as the maximal
+/// subparts of Unicode's chapter 3 are.
+fn step(p: Partial, b: u8) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.lines < 9223372036854775807 and p.chars < 9223372036854775807
+        and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) < 9223372036854775807
+    ensures sound(result)
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and p.chars <= result.chars and result.chars <= p.chars + 1
+        and potential(result) <= potential(p) + 1
+{
+    if p.need > 0 and p.lo <= b and b <= p.hi {
+        if p.need == 1 {
+            let space = two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b)
+            after_character(p: p, space: space, newline: false)
+        } else {
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: p.in_word, need: p.need - 1, lo: 128, hi: 191, lead: p.lead, second: b }
+        }
+    } else {
+        started(p: flushed(p), b: b)
+    }
+}
+
+/// `p` after the bytes of `chunk` from index `k` on.
+fn scan(chunk: Bytes, k: i64, p: Partial) -> Partial
+    requires 0 <= k and k <= length(chunk) and (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3)
+        and p.lines + (length(chunk) - k) <= 9223372036854775807
+        and p.chars + (length(chunk) - k) <= 9223372036854775807
+        and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) + (length(chunk) - k) <= 9223372036854775807
+    decreases length(chunk) - k
+    ensures sound(result)
+        and result.lines <= p.lines + (length(chunk) - k)
+        and result.chars <= p.chars + (length(chunk) - k)
+        and potential(result) <= potential(p) + (length(chunk) - k)
+{
+    if k == length(chunk) { p } else { scan(chunk: chunk, k: k + 1, p: step(p: p, b: chunk[k])) }
+}
+
+/// Every count `wc` makes of an input, read a chunk at a time.
+machine Reading {
+    state {
+        lines: i64,
+        words: i64,
+        chars: i64,
+        bytes: i64,
+        in_word: Bool,
+        need: i64,
+        lo: u8,
+        hi: u8,
+        lead: u8,
+        second: u8,
+    }
+
+    init start() {
+        next { lines: 0, words: 0, chars: 0, bytes: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        let p = scan(chunk: chunk, k: 0, p: Partial { lines: lines, words: words, chars: chars, in_word: in_word, need: need, lo: lo, hi: hi, lead: lead, second: second })
+        next {
+            lines: p.lines,
+            words: p.words,
+            chars: p.chars,
+            bytes: bytes + length(chunk),
+            in_word: p.in_word,
+            need: p.need,
+            lo: p.lo,
+            hi: p.hi,
+            lead: p.lead,
+            second: p.second,
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+    invariant characters_within_bytes: 0 <= chars and chars <= bytes
+    invariant words_within_bytes: 0 <= words and words + (if need > 0 and not in_word { 1 } else { 0 }) <= bytes
+    invariant sequence_short: 0 <= need and need <= 3
+}
+
+/// The newlines and bytes of an input, when nothing else is asked for.
+machine Tally {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init begin() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event add(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+example scan(chunk: [97, 32, 255, 32, 98, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 3, chars: 5, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+example scan(chunk: [226, 128, 32, 97, 98, 226, 128], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 2, chars: 3, in_word: true, need: 1, lo: 128, hi: 191, lead: 226, second: 128 }
+example scan(chunk: [97, 194, 160, 98, 227, 128, 128, 99], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 3, chars: 5, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+example scan(chunk: [224, 128, 175, 32, 237, 160, 128, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 2, chars: 2, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }

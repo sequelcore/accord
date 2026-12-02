@@ -1,0 +1,216 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, failed, passed, passed, passed, passed, passed, passed, passed, passed, passed, failed, passed, failed, failed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, failed
+// The wc port with a planted fault: a plain character after an escape is written inside the `$'…'` part.
+
+// How `wc` writes a file's name where a shell could misread it: GNU's
+// `shell-escape` quoting style, as uutils' `quoting_style` writes it for a
+// name that is valid UTF-8.
+
+/// The first index from `k` on where `text` holds `c`, or -1.
+fn position(text: Text, c: Text, k: i64) -> i64
+    requires 0 <= k and k <= length(text)
+    decreases length(text) - k
+    ensures result == -1 or (k <= result and result < length(text))
+{
+    if k == length(text) { -1 } else { if text[k] == c { k } else { position(text: text, c: c, k: k + 1) } }
+}
+
+/// Whether `c`, one character, is an ASCII control character.
+fn ascii_control(c: Text) -> Bool
+{
+    c < " " or c == "\u{7F}"
+}
+
+/// Whether `c`, one character, is shown as octal escapes: a control
+/// character, or U+2028 or U+2029, which break a line as one does.
+fn unprintable(c: Text) -> Bool
+{
+    ascii_control(c) or ("\u{80}" <= c and c <= "\u{9F}") or c == "\u{2028}" or c == "\u{2029}"
+}
+
+/// The two octal digits of each number from 0 to 31, in order.
+fn octal_pairs() -> Text
+    ensures length(result) == 64
+{
+    "0001020304050607101112131415161720212223242526273031323334353637"
+}
+
+/// The two octal digits of `n`, from 0 to 31.
+fn octal(n: i64) -> Text
+    requires 0 <= n and n < 32
+    ensures length(result) == 2
+{
+    slice(octal_pairs(), 2 * n, 2 * n + 2)
+}
+
+/// The characters U+0000 to U+001F, in order.
+fn c0_controls() -> Text
+    ensures length(result) == 32
+{
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\t\n\u{B}\u{C}\r\u{E}\u{F}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1A}\u{1B}\u{1C}\u{1D}\u{1E}\u{1F}"
+}
+
+/// The characters U+0080 to U+009F, in order.
+fn c1_controls() -> Text
+    ensures length(result) == 32
+{
+    "\u{80}\u{81}\u{82}\u{83}\u{84}\u{85}\u{86}\u{87}\u{88}\u{89}\u{8A}\u{8B}\u{8C}\u{8D}\u{8E}\u{8F}\u{90}\u{91}\u{92}\u{93}\u{94}\u{95}\u{96}\u{97}\u{98}\u{99}\u{9A}\u{9B}\u{9C}\u{9D}\u{9E}\u{9F}"
+}
+
+/// The octal escapes of the UTF-8 bytes of `c`, an unprintable character.
+fn octal_escapes(c: Text) -> Text
+    ensures length(result) <= 12
+{
+    let low = position(text: c0_controls(), c: c, k: 0)
+    let high = position(text: c1_controls(), c: c, k: 0)
+    if low >= 0 {
+        "\\0" + octal(n: low)
+    } else {
+        if high >= 0 {
+            "\\302\\2" + octal(n: high)
+        } else {
+            if c == "\u{2028}" { "\\342\\200\\250" } else { if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" } }
+        }
+    }
+}
+
+/// How one character of a name is written.
+enum Escaped {
+    /// As itself.
+    Plain,
+    /// As itself, and the name must be quoted.
+    Forced,
+    /// A single quote inside single quotes, closed, escaped and reopened.
+    Apostrophe,
+    /// As `text`, inside a `$'…'` part, which the name must be quoted around.
+    Dollar(text: Text),
+}
+
+/// How `c`, one character, is written, inside single quotes or not.
+fn escaped(c: Text, single: Bool) -> Escaped
+    ensures match result {
+        | Plain => true
+        | Forced => true
+        | Apostrophe => true
+        | Dollar(text) => length(text) <= 12
+    }
+{
+    if c == "\u{7}" { Dollar(text: "\\a") } else {
+    if c == "\u{8}" { Dollar(text: "\\b") } else {
+    if c == "\t" { Dollar(text: "\\t") } else {
+    if c == "\n" { Dollar(text: "\\n") } else {
+    if c == "\u{B}" { Dollar(text: "\\v") } else {
+    if c == "\u{C}" { Dollar(text: "\\f") } else {
+    if c == "\r" { Dollar(text: "\\r") } else {
+    if c == "'" and single { Apostrophe } else {
+    if unprintable(c) { Dollar(text: octal_escapes(c)) } else {
+    if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced } else { Plain }
+    }}}}}}}}}
+}
+
+/// A name written so far: its text, whether that text ends inside a
+/// `$'…'` part, and whether the name must be quoted.
+record Written {
+    text: Text,
+    dollar: Bool,
+    quote: Bool,
+}
+
+/// `w` after the characters of `name` from index `k` on.
+fn written(name: Text, k: i64, single: Bool, w: Written) -> Written
+    requires 0 <= k and k <= length(name) and length(name) <= 131072
+        and length(w.text) <= 20 * k
+    decreases length(name) - k
+    ensures length(result.text) <= 20 * length(name)
+{
+    if k == length(name) {
+        w
+    } else {
+        let c = name[k]
+        let closed = if w.dollar { w.text + "''" } else { w.text }
+        let next = match escaped(c: c, single: single) {
+            | Plain => Written { text: w.text + c, dollar: w.dollar, quote: w.quote }
+            | Forced => Written { text: closed + c, dollar: false, quote: true }
+            | Apostrophe => Written { text: w.text + "'\\''", dollar: false, quote: true }
+            | Dollar(text) => Written { text: (if w.dollar { w.text } else { w.text + "'$'" }) + text, dollar: true, quote: true }
+        }
+        written(name: name, k: k + 1, single: single, w: next)
+    }
+}
+
+/// Whether `name`, from index `k` on, holds a character that forces single
+/// quotes: a control character or one of `` "`$\^=! ``, a tab, a line
+/// feed or a carriage return.
+fn forces_single(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) {
+        false
+    } else {
+        if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
+    }
+}
+
+/// Whether `name`, from index `k` on, holds an unprintable character.
+fn has_unprintable(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) { false } else { if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) } }
+}
+
+/// `name` as `wc` writes it in an error: as it is when a shell reads it so,
+/// and otherwise in quotes, single unless it holds a single quote and
+/// nothing that needs a `$'…'` part.
+pub fn quoted(name: Text) -> Text
+    requires length(name) <= 131072
+    ensures length(result) <= 20 * length(name) + 2
+{
+    let special = forces_single(name: name, k: 0)
+    let apostrophe = position(text: name, c: "'", k: 0) >= 0
+    let single = special or not apostrophe or has_unprintable(name: name, k: 0)
+    let w = written(name: name, k: 0, single: single, w: Written { text: "", dollar: false, quote: special or apostrophe or name == "" })
+    let around = w.quote or starts_with(name, "~") or starts_with(name, "#") or name == "{" or name == "}"
+    let mark = if single { "'" } else { "\"" }
+    if around { mark + w.text + mark } else { w.text }
+}
+
+/// `name` as `wc` writes it after the counts: as it is, unless it holds a
+/// line feed.
+pub fn title(name: Text) -> Text
+    requires length(name) <= 131072
+    ensures length(result) <= 20 * length(name) + 2
+{
+    if position(text: name, c: "\n", k: 0) >= 0 { quoted(name) } else { name }
+}
+
+example quoted(name: "some-dir1/12\n34.txt") == "'some-dir1/12'$'\\n''34.txt'"
+example quoted(name: "no such.txt") == "'no such.txt'"
+example quoted(name: "it's.txt") == "\"it's.txt\""
+example quoted(name: "plain.txt") == "plain.txt"
+example quoted(name: "~home") == "'~home'"
+example quoted(name: "a~b") == "a~b"
+example quoted(name: "#x") == "'#x'"
+example quoted(name: "{") == "'{'"
+example quoted(name: "{a}") == "{a}"
+example quoted(name: "") == "''"
+example quoted(name: "a\u{1}b") == "'a'$'\\001''b'"
+example quoted(name: "it's\n") == "'it'\\''s'$'\\n'"
+example quoted(name: "\nstart") == "''$'\\n''start'"
+example quoted(name: "a\tb c") == "'a'$'\\t''b c'"
+example quoted(name: "x'\u{85}") == "'x'\\'''$'\\302\\205'"
+example quoted(name: "\u{2028}") == "''$'\\342\\200\\250'"
+example quoted(name: "a=b") == "'a=b'"
+example quoted(name: "a\\b") == "'a\\b'"
+example quoted(name: "a\"b") == "'a\"b'"
+example quoted(name: "a:b") == "a:b"
+example quoted(name: "a(b)") == "'a(b)'"
+example quoted(name: "\u{7F}") == "''$'\\177'"
+example quoted(name: "\u{1B}[0m") == "''$'\\033''[0m'"
+example quoted(name: "é ü") == "'é ü'"
+example quoted(name: "\u{A0}") == "\u{A0}"
+example quoted(name: "''") == "\"''\""
+example quoted(name: "'\n'") == "''\\'''$'\\n'\\'''"
+example quoted(name: "\u{7}\u{8}\u{B}\u{C}\r") == "''$'\\a\\b\\v\\f\\r'"
+example title(name: "a b.txt") == "a b.txt"
+example title(name: "12\n34.txt") == "'12'$'\\n''34.txt'"

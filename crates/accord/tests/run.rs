@@ -13,6 +13,10 @@
 //! words. A program `accord build` refuses must be one `accord run` rejects
 //! too. When `ACCORD_TSC` names a TypeScript compiler, every module written
 //! is typechecked under `scripts/typecheck`'s settings.
+//!
+//! Each case in `conformance/wc` is laid out the same way, without a
+//! program: it runs the `wc` port in `conformance/programs/wc`, under
+//! `accord run` and in Node.
 
 use std::fs;
 use std::io::Write;
@@ -54,6 +58,86 @@ struct Expected {
     stderr: String,
 }
 
+impl Expected {
+    fn of(case: &Path, name: &str) -> Self {
+        Self {
+            exit: read(&case.join("exit"))
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{name}: `exit` holds a number")),
+            stdout: read(&case.join("stdout")),
+            stderr: read(&case.join("stderr")),
+        }
+    }
+}
+
+/// The case folders in `conformance/<kind>`, sorted.
+fn cases(kind: &str) -> Vec<PathBuf> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance")
+        .join(kind);
+    let mut cases: Vec<PathBuf> = fs::read_dir(&root)
+        .unwrap_or_else(|_| panic!("conformance/{kind} exists"))
+        .map(|entry| entry.expect("readable entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "no cases in conformance/{kind}");
+    cases
+}
+
+/// A fresh temporary folder named for `what`, holding the files in `case`'s
+/// `files` folder.
+fn folder_for(case: &Path, what: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("accord-run-{}-{what}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a temporary folder");
+    if let Ok(files) = fs::read_dir(case.join("files")) {
+        for file in files {
+            let file = file.expect("readable entry").path();
+            let name = file.file_name().expect("a name");
+            fs::copy(&file, dir.join(name)).expect("a case's file copied");
+        }
+    }
+    dir
+}
+
+/// Runs `module`, an `accord-main.ts`, in Node in `dir`.
+fn node(module: &Path, dir: &Path, args: &[&str], input: &str) -> Output {
+    let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".to_string());
+    let mut command = Command::new(&node);
+    command
+        .arg("--experimental-strip-types")
+        .arg("--disable-warning=ExperimentalWarning")
+        .arg(module)
+        .args(args);
+    run_with(command, dir, input)
+}
+
+/// Typechecks the modules in `out` when `ACCORD_TSC` names a compiler.
+fn typecheck(name: &str, out: &Path) {
+    let Ok(tsc) = std::env::var("ACCORD_TSC") else {
+        return;
+    };
+    let settings =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typecheck/tsconfig.json");
+    let config = format!(
+        "{{\"extends\": {:?}, \"include\": [\"*.ts\"]}}",
+        settings.display().to_string()
+    );
+    fs::write(out.join("tsconfig.json"), config).expect("written");
+    let checked = Command::new(&tsc)
+        .arg("-p")
+        .arg(out.join("tsconfig.json"))
+        .output()
+        .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
+    assert!(
+        checked.status.success(),
+        "{name}: the modules don't typecheck:\n{}",
+        String::from_utf8_lossy(&checked.stdout)
+    );
+}
+
 /// Builds the case in `dir` as TypeScript and, when it is written, runs it
 /// in Node and compares what it gives with `want`.
 fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &Expected) {
@@ -73,14 +157,7 @@ fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &E
         return;
     }
     fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
-    let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".to_string());
-    let mut command = Command::new(&node);
-    command
-        .arg("--experimental-strip-types")
-        .arg("--disable-warning=ExperimentalWarning")
-        .arg(out.join("accord-main.ts"))
-        .args(args);
-    let output = run_with(command, dir, input);
+    let output = node(&out.join("accord-main.ts"), dir, args, input);
     let stdout = text(output.stdout, "output");
     let stderr = text(output.stderr, "errors");
     if want.stderr.starts_with("main.accord: ") {
@@ -99,52 +176,17 @@ fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &E
         assert_eq!(stderr, want.stderr, "{name} in Node: stderr");
     }
     assert_eq!(stdout, want.stdout, "{name} in Node: stdout");
-    if let Ok(tsc) = std::env::var("ACCORD_TSC") {
-        let settings =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typecheck/tsconfig.json");
-        let config = format!(
-            "{{\"extends\": {:?}, \"include\": [\"*.ts\"]}}",
-            settings.display().to_string()
-        );
-        fs::write(out.join("tsconfig.json"), config).expect("written");
-        let checked = Command::new(&tsc)
-            .arg("-p")
-            .arg(out.join("tsconfig.json"))
-            .output()
-            .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
-        assert!(
-            checked.status.success(),
-            "{name}: the modules don't typecheck:\n{}",
-            String::from_utf8_lossy(&checked.stdout)
-        );
-    }
+    typecheck(name, &out);
 }
 
 #[test]
 fn every_case_runs_as_expected() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/run");
-    let mut cases: Vec<PathBuf> = fs::read_dir(&root)
-        .expect("conformance/run exists")
-        .map(|entry| entry.expect("readable entry").path())
-        .filter(|path| path.is_dir())
-        .collect();
-    cases.sort();
-    assert!(!cases.is_empty(), "no run cases found");
     let mut in_node = 0;
-    for case in cases {
+    for case in cases("run") {
         let name = case.file_name().expect("a name").to_string_lossy();
         // A copy, so the ledger a run keeps lands outside the repository.
-        let dir = std::env::temp_dir().join(format!("accord-run-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a temporary folder");
+        let dir = folder_for(&case, &name);
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
-        if let Ok(files) = fs::read_dir(case.join("files")) {
-            for file in files {
-                let file = file.expect("readable entry").path();
-                let name = file.file_name().expect("a name");
-                fs::copy(&file, dir.join(name)).expect("a case's file copied");
-            }
-        }
         let args = read(&case.join("args"));
         let args: Vec<&str> = args.lines().collect();
         let input = read(&case.join("stdin"));
@@ -153,14 +195,7 @@ fn every_case_runs_as_expected() {
         let output = run_with(command, &dir, &input);
         let stdout = text(output.stdout, "output");
         let stderr = text(output.stderr, "errors");
-        let want = Expected {
-            exit: read(&case.join("exit"))
-                .trim()
-                .parse()
-                .unwrap_or_else(|_| panic!("{name}: `exit` holds a number")),
-            stdout: read(&case.join("stdout")),
-            stderr: read(&case.join("stderr")),
-        };
+        let want = Expected::of(&case, &name);
         assert_eq!(
             output.status.code(),
             Some(want.exit),
@@ -175,4 +210,65 @@ fn every_case_runs_as_expected() {
         let _ = fs::remove_dir_all(&dir);
     }
     assert!(in_node > 0, "no case ran in Node");
+}
+
+/// What `output` gave that `want` doesn't, if anything.
+fn difference(output: Output, want: &Expected) -> Option<String> {
+    let stdout = text(output.stdout, "output");
+    let stderr = text(output.stderr, "errors");
+    let got = (output.status.code(), stdout.as_str(), stderr.as_str());
+    let wanted = (Some(want.exit), want.stdout.as_str(), want.stderr.as_str());
+    (got != wanted).then(|| format!("gave {got:?}, want {wanted:?}"))
+}
+
+#[test]
+fn the_wc_port_gives_what_wc_gives() {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/wc");
+    // One copy for every case, so its ledger lands outside the repository
+    // and the first run's proofs serve the rest.
+    let program = std::env::temp_dir().join(format!("accord-wc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&program);
+    fs::create_dir_all(&program).expect("a temporary folder");
+    for file in fs::read_dir(&source).expect("conformance/programs/wc exists") {
+        let file = file.expect("readable entry").path();
+        if file.extension().is_some_and(|ext| ext == "accord") {
+            fs::copy(&file, program.join(file.file_name().expect("a name"))).expect("copied");
+        }
+    }
+    let out = program.join("ts");
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .arg("build")
+        .arg(&program)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .expect("accord build runs");
+    assert!(
+        out.join("accord-main.ts").is_file(),
+        "the wc port builds: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    typecheck("wc", &out);
+    let mut failures = Vec::new();
+    for case in cases("wc") {
+        let name = case.file_name().expect("a name").to_string_lossy();
+        let dir = folder_for(&case, &format!("wc-{name}"));
+        let args = read(&case.join("args"));
+        let args: Vec<&str> = args.lines().collect();
+        let input = read(&case.join("stdin"));
+        let want = Expected::of(&case, &name);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
+        command.arg("run").arg(&program).args(&args);
+        if let Some(wrong) = difference(run_with(command, &dir, &input), &want) {
+            failures.push(format!("{name}: {wrong}"));
+        }
+        let in_node = node(&out.join("accord-main.ts"), &dir, &args, &input);
+        if let Some(wrong) = difference(in_node, &want) {
+            failures.push(format!("{name} in Node: {wrong}"));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+    let _ = fs::remove_dir_all(&program);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

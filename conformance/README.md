@@ -170,3 +170,24 @@ The port checks only the decision from supplied collection-nonemptiness flags,
 not policy evaluation or construction of those collections. It is licensed
 under Apache-2.0; attribution is in [`programs/cedar/NOTICE`](programs/cedar/NOTICE)
 and the source headers. The rest of Accord retains its own license.
+
+## wc
+
+[`programs/wc/`](programs/wc) is a whole program: `wc` with `-c`, `-l`, `-m`,
+`-w`, their long forms and `--total`, as uutils coreutils writes it at commit
+`2a072db2938ee1b697459886ffd171a0f5fd064c` in a UTF-8 locale. Its proofs
+cover the counting (a machine over the bytes of each chunk, whose invariants
+bound every count by the bytes read) and the quoting of file names; examples
+pin the column width and the quoting to what uutils' `wc` writes.
+
+Each folder in [`wc/`](wc) is a case, laid out as a case in `run/` is, and
+taken from uutils' `wc`: `cargo test --test run` builds the port once and
+runs every case through `accord run` and through Node. The port reads no
+environment, so `LC_ALL` and `POSIXLY_CORRECT` change nothing; `-L`,
+`--files0-from`, `--help` and `--version` are unknown options; and a failed
+write says only `write error`. Four faults, each trimmed to what it needs,
+fail: `wc-words-fault` starts a word at an unfinished sequence inside one,
+`wc-overlong-fault` accepts an overlong sequence led by E0, `wc-quote-fault`
+writes a plain character inside the `$'…'` part, and `wc-total-fault` reads
+`--total=a` as `auto`. uutils' license and attribution are in
+[`programs/wc/NOTICE`](programs/wc/NOTICE).
