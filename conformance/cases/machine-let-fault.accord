@@ -1,0 +1,39 @@
+// expect: proved, proved, proved, refuted, proved
+// Planted fault: the event gives the pair's fields the wrong way round, so
+// the run `widen(a: 0, b: 1)` breaks the invariant.
+record Pair {
+    small: i32,
+    large: i32,
+}
+
+fn sorted(a: i32, b: i32) -> Pair
+    ensures result.small <= result.large
+    ensures (result.small == a and result.large == b) or (result.small == b and result.large == a)
+{
+    if a <= b { Pair { small: a, large: b } } else { Pair { small: b, large: a } }
+}
+
+machine Range {
+    state {
+        low: i32,
+        high: i32,
+    }
+
+    init start() {
+        next { low: 0, high: 0 }
+    }
+
+    event widen(a: i32, b: i32)
+        requires a >= 0 and a <= 3 and b >= 0 and b <= 3
+    {
+        let pair = sorted(a: a, b: b)
+        if a == b {
+            next { low: pair.small, high: pair.large }
+        } else {
+            let swapped = pair.small
+            next { low: pair.large, high: swapped }
+        }
+    }
+
+    invariant ordered: low <= high
+}

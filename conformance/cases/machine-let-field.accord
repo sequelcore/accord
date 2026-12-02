@@ -1,0 +1,19 @@
+// expect: error
+// An event's `let` can't take a field's name: `next` reads a field it
+// leaves out by that name.
+machine Tapper {
+    state {
+        taps: i32,
+    }
+
+    init start() {
+        next { taps: 0 }
+    }
+
+    event bump()
+        requires taps < 10
+    {
+        let taps = taps + 1
+        next { taps: taps }
+    }
+}

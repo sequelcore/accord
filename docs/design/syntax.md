@@ -324,7 +324,9 @@ fn spread(low: i32, high: i32) -> i32
   name is, so renaming a `let` changes no evidence.
 - A line that starts with an operator continues the expression before it,
   so `let a = b` followed by a line `- c` binds `b - c`.
-- An `init` or an event can't hold a `let` yet.
+- An `init` or an event opens with `let`s too, before its `next` and in
+  either branch of an `if`. A field's name is in scope there, so a `let`
+  can't take one.
 
 ## Effects
 
@@ -513,8 +515,9 @@ pub machine ProviderRetry {
 | `helper invariant name: condition` | A condition proved with the invariants so they can be proved inductive. The receipt reports it as support, not as a claim, and the boundary checks it like an invariant |
 
 - An `init` or event takes `intent` and `requires` only; it has no `result`.
-  Its body is a block that ends in `next { … }`, through `if`, which always
-  has an `else`, or a decision table whose rows give `next { … }`.
+  Its body is a block that ends in `next { … }`, after any `let`s and through
+  `if`, which always has an `else`, or a decision table whose rows give
+  `next { … }`.
 - A parameter can't share a field's name, and `next` is reserved, so no
   field or parameter can use it.
 - Each event is proved to be allowed in some reachable state, as each row of a
