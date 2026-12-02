@@ -333,6 +333,8 @@ fn next_terms(function: &Function) -> Vec<String> {
 
 fn next_term(expr: &Expr, field: usize) -> String {
     match expr {
+        // Identity has already put each `let`'s value where its name was.
+        Expr::Let(_, _, _, rest, _) => next_term(rest, field),
         Expr::If(c, then, otherwise) => format!(
             "(ite {} {} {})",
             term(c),

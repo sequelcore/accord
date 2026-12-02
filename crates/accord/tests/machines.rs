@@ -245,6 +245,44 @@ console.log(JSON.stringify(s));
     assert_eq!(out.trim(), "{\"state\":1,\"where\":0}");
 }
 
+#[test]
+fn an_event_s_let_is_written_once_and_read_by_each_field() {
+    let source = "record Pair { small: i32, large: i32 }
+fn sorted(a: i32, b: i32) -> Pair
+    ensures result.small <= result.large
+    ensures (result.small == a and result.large == b) or (result.small == b and result.large == a)
+{
+    if a <= b { Pair { small: a, large: b } } else { Pair { small: b, large: a } }
+}
+pub machine Range {
+    state { low: i32, high: i32 }
+    init start() { next { low: 0, high: 0 } }
+    event widen(a: i32, b: i32)
+        requires a >= 0 and a <= 3 and b >= 0 and b <= 3
+    {
+        let pair = sorted(a: a, b: b)
+        if pair.small == pair.large {
+            next { }
+        } else {
+            let smallest = pair.small
+            next { low: smallest, high: pair.large }
+        }
+    }
+    invariant ordered: low <= high
+}
+";
+    let out = node(
+        source,
+        "import * as m from './m.ts';
+console.log(JSON.stringify([m.widen(m.start(), 3, 1), m.widen(m.start(), 2, 2)]));
+",
+    );
+    assert_eq!(
+        out.trim(),
+        "[{\"low\":1,\"high\":3},{\"low\":0,\"high\":0}]"
+    );
+}
+
 const STEPPED: &str = "machine Pair {
     state { x: i32, y: i32 }
     init start() { next { x: 0, y: 0 } }

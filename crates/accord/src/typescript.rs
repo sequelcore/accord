@@ -662,9 +662,18 @@ fn transition_core(
     out + "}\n"
 }
 
-/// The statements that return the state an `if`, or a `next`, ends in.
+/// The statements that return the state an `if`, a `let` or a `next` ends
+/// in.
 fn transition(code: &Scope, machine: &Machine, expr: &Expr, indent: &str) -> String {
     match expr {
+        Expr::Let(name, ty, value, rest, _) => {
+            let (inner, value_want) = code.binding(name, ty.as_ref());
+            format!(
+                "{indent}const {} = {};\n",
+                camel(name),
+                code.bare(value, value_want)
+            ) + &inner.with(|scope| transition(scope, machine, rest, indent))
+        }
         Expr::If(condition, then, otherwise) => {
             let condition = code.bare(condition, None);
             branch(code, machine, &condition, then, indent)

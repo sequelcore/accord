@@ -1,0 +1,39 @@
+// expect: proved, proved, proved, proved, proved, passed
+// An event names a value with `let` once and gives it to each field that
+// needs it, as a block does.
+record Pair {
+    small: i32,
+    large: i32,
+}
+
+fn sorted(a: i32, b: i32) -> Pair
+    ensures result.small <= result.large
+    ensures (result.small == a and result.large == b) or (result.small == b and result.large == a)
+{
+    if a <= b { Pair { small: a, large: b } } else { Pair { small: b, large: a } }
+}
+
+machine Range {
+    state {
+        low: i32,
+        high: i32,
+    }
+
+    init start() {
+        next { low: 0, high: 0 }
+    }
+
+    event widen(a: i32, b: i32)
+        requires a >= 0 and a <= 3 and b >= 0 and b <= 3
+    {
+        let pair = sorted(a: a, b: b)
+        next { low: pair.small, high: pair.large }
+    }
+
+    invariant ordered: low <= high
+}
+
+example Range
+    start()
+    widen(a: 3, b: 1)
+    gives low == 1 and high == 3

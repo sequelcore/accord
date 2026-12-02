@@ -115,8 +115,18 @@ impl Parser<'_> {
         })
     }
 
-    /// `next { ... }`, or an `if` and its `else` that each end in one.
+    /// `next { ... }`, or an `if` and its `else` that each end in one, after
+    /// any `let`s, each naming a value for the rest of the step.
     pub(super) fn step(&mut self) -> Result<Expr, Diagnostic> {
+        if self.at_word("let") {
+            let line = self.line();
+            self.pos += 1;
+            let name = self.name()?;
+            self.expect_sym("=")?;
+            let value = self.expr()?;
+            let rest = self.step()?;
+            return Ok(Expr::Let(name, None, Box::new(value), Box::new(rest), line));
+        }
         if self.at_word("if") {
             self.pos += 1;
             let condition = self.expr()?;

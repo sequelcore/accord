@@ -223,6 +223,30 @@ fn step(
     expr: &mut Expr,
 ) -> Result<(), Diagnostic> {
     match expr {
+        Expr::Let(name, ty, value, rest, line) => {
+            if name == "next"
+                || scope.param(name).is_some()
+                || state.iter().any(|(field, _)| field == name)
+            {
+                return Err(Diagnostic::new(
+                    *line,
+                    format!("`{name}` is already a name here"),
+                ));
+            }
+            let bound = scope.infer(value, None)?;
+            *ty = Some(bound.clone());
+            let mut params = scope.params.to_vec();
+            params.push((name.clone(), bound));
+            step(
+                &Scope {
+                    params: &params,
+                    ..*scope
+                },
+                state,
+                init,
+                rest,
+            )
+        }
         Expr::If(condition, then, otherwise) => {
             scope.condition(condition)?;
             step(scope, state, init, then)?;
