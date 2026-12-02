@@ -9,7 +9,7 @@ use accord::{
     verify_folder,
 };
 
-const USAGE: &str = "usage: accord check <file or folder> [--json]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// `check`'s exit code follows the file's standing: 0 verified; 1 failed (an
 /// obligation refuted or an example failed); 3 incomplete or unverified
@@ -63,8 +63,13 @@ fn run() -> ExitCode {
             println!("accord {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        [command, path] if command == "check" => check(path, false),
-        [command, path, flag] if command == "check" && flag == "--json" => check(path, true),
+        [command, path, flags @ ..] if command == "check" => match check_flags(flags) {
+            Some((as_json, cross_check)) => check(path, as_json, cross_check),
+            None => {
+                eprintln!("{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         [command, path, flag, out] if command == "build" && flag == "--out" => {
             build_modules(path, out)
         }
@@ -233,7 +238,25 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
 
 /// Checks a file on its own, or a folder as one program: every `.accord` file
 /// in it sees the others' declarations.
-fn check(path: &str, as_json: bool) -> ExitCode {
+/// `check`'s flags, each at most once and in any order: whether to write
+/// JSON, and whether to cross-check what the solvers proved of each machine.
+fn check_flags(flags: &[String]) -> Option<(bool, bool)> {
+    let (mut as_json, mut cross_check) = (false, false);
+    for flag in flags {
+        let seen = match flag.as_str() {
+            "--json" => &mut as_json,
+            "--cross-check" => &mut cross_check,
+            _ => return None,
+        };
+        if *seen {
+            return None;
+        }
+        *seen = true;
+    }
+    Some((as_json, cross_check))
+}
+
+fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
     let target = Path::new(path);
     let sources = match sources(target, false) {
         Ok(sources) => sources,
@@ -251,7 +274,14 @@ fn check(path: &str, as_json: bool) -> ExitCode {
         }
     };
     let solvers = match Solvers::from_env() {
-        Ok(solvers) => solvers.with_ledger(&ledger(target)).with_mutation(),
+        Ok(solvers) => {
+            let solvers = solvers.with_ledger(&ledger(target)).with_mutation();
+            if cross_check {
+                solvers.with_cross_check()
+            } else {
+                solvers
+            }
+        }
         Err(message) => {
             return check_error(
                 path,

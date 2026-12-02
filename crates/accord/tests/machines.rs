@@ -2,7 +2,7 @@
 //! parameters and calls are explored, what an exploration that cannot finish
 //! says, and what the receipt and `build` do with a machine.
 
-use accord::{Outcome, Refutation, Report, Solvers, build, receipt, verify};
+use accord::{Outcome, Refutation, Report, Solvers, Stopped, build, receipt, verify};
 
 const DIAL: &str = "enum Mode { Idle, Busy }
 
@@ -61,9 +61,11 @@ fn an_event_with_parameters_is_refuted_by_the_shortest_run() {
     };
     let calls: Vec<&str> = steps.iter().map(|s| s.call.as_str()).collect();
     assert_eq!(calls, ["start(0)", "set(to: 11, flag: false)"]);
+    // The run answers every question the solvers left open, so the
+    // explorer stops there.
     let exploration = preserves.exploration.as_ref().expect("annotated");
-    assert!(exploration.complete);
-    assert_eq!(exploration.states, 26);
+    assert_eq!(exploration.stopped, Stopped::Answered);
+    assert!(!exploration.complete);
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn the_receipt_names_the_outcome_and_the_exploration() {
     let report = report(source);
     let json: serde_json::Value =
         serde_json::from_str(&receipt::json(&report, "pair")).expect("JSON");
-    assert_eq!(json["receipt"], 13);
+    assert_eq!(json["receipt"], 14);
     let definition = &json["definitions"][0];
     assert_eq!(definition["kind"], "machine");
     let stuck = definition["obligations"]
@@ -373,6 +375,95 @@ fn not_inductive_names_a_parameter_no_run_could_try_and_suggests_bounding_it() {
     assert!(text.contains("a helper invariant may settle it"), "{text}");
     assert!(!text.contains("couldn't enumerate"), "{text}");
     assert!(text.contains("explored 4 states"), "{text}");
+}
+
+/// A counter that grows on every step, so every state is new, with every
+/// obligation proved by the solvers.
+const COUNTER: &str = "machine Counter {
+    state { n: i64 }
+    init start() { next { n: 0 } }
+    event tick() requires n < 1000000000 { next { n: n + 1 } }
+    invariant counted: n >= 0
+}
+";
+
+/// The `allowed` obligation of `event`, which consults the explorer.
+fn allowed<'a>(report: &'a Report, event: &str) -> &'a accord::Verdict {
+    report
+        .verdicts
+        .iter()
+        .find(|v| v.clause.contains(&format!("`{event}` is allowed")))
+        .expect("the event is allowed somewhere")
+}
+
+#[test]
+fn exploring_stops_once_every_obligation_that_needs_a_run_has_one() {
+    let report = report(COUNTER);
+    let tick = allowed(&report, "tick");
+    assert!(
+        matches!(tick.outcome, Outcome::Proved { .. }),
+        "{:?}",
+        tick.outcome
+    );
+    let exploration = tick.exploration.as_ref().expect("annotated");
+    assert_eq!(exploration.stopped, Stopped::Answered);
+    assert_eq!(exploration.states, 1, "{exploration:?}");
+    assert!(!exploration.complete);
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "counter")).expect("JSON");
+    let tick = json["definitions"][0]["obligations"]
+        .as_array()
+        .expect("obligations")
+        .iter()
+        .find(|o| o["kind"] == "allowed")
+        .expect("the allowed obligation");
+    assert_eq!(tick["exploration"]["stopped"], "answered");
+    assert!(tick["exploration"]["calls"].as_u64() > Some(0), "{tick}");
+}
+
+#[test]
+fn the_cross_check_runs_the_machine_against_what_the_solvers_proved() {
+    // Every obligation of the proved dial is the solvers'; only the cross
+    // check explores past the first state that allows `set`.
+    let proved = DIAL.replace("level <= 10", "level <= 12");
+    let solvers = Solvers::from_env()
+        .expect("Z3 and cvc5 are available")
+        .with_cross_check();
+    let report = verify(&proved, &solvers).expect("the machine is accepted");
+    let exploration = allowed(&report, "set")
+        .exploration
+        .as_ref()
+        .expect("annotated");
+    assert_eq!(exploration.stopped, Stopped::Exhausted);
+    assert!(exploration.complete);
+    assert_eq!(exploration.states, 26);
+}
+
+#[test]
+fn a_chunk_is_explored_on_a_few_samples_and_the_receipt_says_so() {
+    let source = "machine Tally {
+    state { bytes: i64 }
+    init start() { next { bytes: 0 } }
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+    invariant counted: bytes >= 0 and bytes <= 1000
+}
+";
+    let report = report(source);
+    let exploration = allowed(&report, "take")
+        .exploration
+        .as_ref()
+        .expect("annotated");
+    assert_eq!(exploration.sampled, ["take(chunk)"]);
+    assert!(!exploration.complete);
+    let text = receipt::text(&report);
+    assert!(
+        text.contains("it tried `take(chunk)` only on a few samples"),
+        "{text}"
+    );
 }
 
 /// The JSON receipt's not_inductive obligation and the diagnostic it gives.

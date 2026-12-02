@@ -1,8 +1,9 @@
 # The receipt and review view
 
-**Status: version 13, unstable until the first release.** `accord check <file or
+**Status: version 14, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
-same facts as a structured record with stable diagnostic codes. Both report
+same facts as a structured record with stable diagnostic codes, and
+`--cross-check` to also run each machine against what the solvers proved. Both report
 only checks actually performed; neither records human approval.
 
 [Concepts](concepts.md) defines the terms. The
@@ -48,15 +49,16 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 13
+## JSON version 14
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 12, which had no `fold_trusted` limit; there is no legacy-format switch. `accord diff` retains its separately
+version 13, whose `exploration` had no `stopped`, `calls` or `sampled`; there
+is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 13 |
+| `receipt` | Schema version, now 14 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -140,13 +142,25 @@ that meets the invariants.
   `trace` ending in the event. It is refuted when both solvers prove that no
   state that meets the invariants allows it. Otherwise it is undecided.
 
+The solvers decide every obligation first. The explorer then runs only to
+answer what they leave open: a state that allows each event, and a run that
+breaks each claim about a state they refuted from one no run may reach. It
+stops as soon as each has its answer. With `--cross-check` it also looks for a
+run that breaks each claim the solvers proved; one that does makes the claim
+undecided.
+
 An obligation that consulted the explorer carries `exploration`: `states`, the
-number reached, and `complete`, whether every state and every way to move from
-it was visited. It is trusted, not proved, and never an outcome. An init or
-event is explored only if each parameter has finitely many known values: a
-`Bool`, an enum, or an integer whose `requires` list its values or give it
-literal bounds spanning at most 1024 values. Otherwise exploration is
-incomplete. It also stops at 100,000 states and 2,000,000 steps.
+number reached; `complete`, whether every state and every way to move from it
+was visited with every parameter enumerated; `stopped`, why the search ended
+(`answered`, every open question had a run; `exhausted`, no state was left;
+`state_limit`; `call_limit`); `calls`, the calls its runs made; and `sampled`,
+each parameter tried only on a few values, as `take(chunk)`. It is trusted, not
+proved, and never an outcome. An init or event is explored only if each
+parameter has finitely many known values: a `Bool`, an enum, or an integer whose
+`requires` list its values or give it literal bounds spanning at most 1024
+values. A `Bytes` parameter is tried on `[]`, `[10]`, `[0]` and `[255]`, and listed
+in `sampled`. The search keeps at most 100,000 states, and its runs make at
+most 2,000,000 calls between them.
 An agent routes undecided checks as unresolved regardless of that prose;
 ACC0003 does not promise that a timeout retry will succeed.
 

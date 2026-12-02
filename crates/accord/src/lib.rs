@@ -147,11 +147,32 @@ pub struct TraceStep {
 pub struct Exploration {
     /// How many states were reached.
     pub states: usize,
-    /// Whether every state, and every way to move from it, was visited.
+    /// Whether every state, and every way to move from it, was visited, with
+    /// every parameter enumerated.
     pub complete: bool,
+    /// Why the search ended.
+    pub stopped: Stopped,
+    /// The calls the search's runs made.
+    pub calls: usize,
+    /// Each init's or event's parameter tried only on samples, as
+    /// `take(chunk)`.
+    pub sampled: Vec<String>,
     /// For an event proved allowed: a run to a state where it is, ending at
     /// the event.
     pub trace: Option<Vec<TraceStep>>,
+}
+
+/// Why exploring a machine ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Every question the solvers left open had its run.
+    Answered,
+    /// No state was left to visit.
+    Exhausted,
+    /// It kept as many states as it may.
+    StateLimit,
+    /// Its runs made as many calls as they may.
+    CallLimit,
 }
 
 /// The property an obligation checks, independent of its wording.

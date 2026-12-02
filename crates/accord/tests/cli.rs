@@ -59,6 +59,23 @@ fn check_exits_0_when_every_obligation_is_proved() {
 }
 
 #[test]
+fn check_takes_each_flag_once_in_any_order() {
+    let output = accord(&["check", &case("choice"), "--cross-check", "--json"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
+    assert_eq!(receipt["standing"], "verified");
+    let twice = accord(&["check", &case("choice"), "--cross-check", "--cross-check"]);
+    assert_eq!(twice.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&twice.stderr).contains("--cross-check"));
+}
+
+#[test]
 fn check_json_writes_the_versioned_receipt() {
     let output = accord(&["check", &case("example-fault"), "--json"]);
     assert_eq!(
@@ -69,7 +86,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 13);
+    assert_eq!(receipt["receipt"], 14);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");

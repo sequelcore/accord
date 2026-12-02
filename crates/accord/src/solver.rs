@@ -45,6 +45,7 @@ pub struct Solvers {
     cvc5_units: u64,
     ledger: Option<Ledger>,
     mutate: bool,
+    cross_check: bool,
 }
 
 impl Solvers {
@@ -59,6 +60,7 @@ impl Solvers {
             cvc5_units: CVC5_UNITS,
             ledger: None,
             mutate: false,
+            cross_check: false,
         })
     }
 
@@ -96,6 +98,19 @@ impl Solvers {
 
     pub(crate) fn mutates(&self) -> bool {
         self.mutate
+    }
+
+    /// The same solvers, with each machine also run from its inits against
+    /// every claim about a state they proved: a run that breaks one makes it
+    /// undecided.
+    #[must_use]
+    pub fn with_cross_check(mut self) -> Solvers {
+        self.cross_check = true;
+        self
+    }
+
+    pub(crate) fn cross_checks(&self) -> bool {
+        self.cross_check
     }
 
     /// Both solvers' answers, combined, and whether they came from the
@@ -428,6 +443,7 @@ mod tests {
             cvc5_units: super::CVC5_UNITS,
             ledger: None,
             mutate: false,
+            cross_check: false,
         };
         let script = "(set-logic QF_UF)\n(assert false)\n(check-sat)\n";
         for polarity in [Universal, Existential] {

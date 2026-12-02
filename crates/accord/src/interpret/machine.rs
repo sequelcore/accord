@@ -4,19 +4,21 @@
 use std::sync::Arc;
 
 use super::eval::{Env, Mode};
-use super::{Host, Names, Value, broken, broken_requires, execute};
+use super::{Budget, Host, Names, Value, broken, broken_requires, execute};
 use crate::syntax::{
     ClauseKind, ENDED, Expr, Function, INTERRUPTED, Machine, MachineExample, Traversal, fed,
 };
 
 /// The state `member` ends in, as the value of each field in order, when run
-/// in code on `names`: its own parameters, and for an event the state.
+/// in code on `names`: its own parameters, and for an event the state. With
+/// a `budget`, its calls must fit in it.
 pub(crate) fn transition(
     member: &Function,
     names: &Names,
     functions: &[Function],
+    budget: Option<&Budget>,
 ) -> Result<Vec<Value>, String> {
-    match execute(member, names, functions)? {
+    match execute(member, names, functions, budget)? {
         Value::List(state) => Ok(Arc::unwrap_or_clone(state)),
         _ => Err("a transition ends in a state".to_string()),
     }
@@ -72,7 +74,7 @@ pub(super) fn traverse(
         return Err(format!("`{}` takes no chunk", event.name));
     };
     let at = |why: String| format!("`{written}`: {why}");
-    let mut state = transition(&init, &given.to_vec(), &functions).map_err(at)?;
+    let mut state = transition(&init, &given.to_vec(), &functions, None).map_err(at)?;
     let give = |variant: &str, state: &[Value], mut fields: Names| {
         let record = Value::Record(machine.name.clone(), fields_of(machine, state));
         fields.insert(0, ("state".to_string(), record));
@@ -92,7 +94,7 @@ pub(super) fn traverse(
                         event.name
                     )));
                 }
-                state = transition(&event, &names, &functions).map_err(at)?;
+                state = transition(&event, &names, &functions, None).map_err(at)?;
             }
             Ok(None) => return Ok(give(ENDED, &state, Vec::new())),
             Err(message) => {
@@ -146,7 +148,7 @@ pub(crate) fn run(
             names.push((label.clone().unwrap_or_default(), constants.eval(arg)?));
         }
         state = Some(
-            transition(member, &names, functions)
+            transition(member, &names, functions, None)
                 .map_err(|why| format!("`{}`: {why}", site.text))?,
         );
     }

@@ -98,10 +98,14 @@ never records acceptance; that stays with the person.
     a helper invariant can settle it. It is reported with the state and the
     step's parameters, never as a failure.
 - **Exploration** of a machine: a breadth-first search of the states its
-  inits and events reach, run by the interpreter. It finds the traces that
-  refute an obligation and the states that show an event is allowed. What it
-  covered, the states reached and whether every one was, is recorded on the
-  obligation; it is trusted, never an outcome, and proves nothing.
+  inits and events reach, run by the interpreter after the solvers. It looks
+  only for what they leave open, the traces that refute an obligation they
+  refuted from a state and the states that show an event is allowed, and
+  stops once it has them. With `--cross-check` it also looks for a trace
+  that breaks a claim they proved. What it covered is recorded on the
+  obligation: the states reached, whether every one was, why it stopped, the
+  calls its runs made, and the parameters it only sampled. It is trusted,
+  never an outcome, and proves nothing.
 - **Example run:** passed or failed.
 - **Strength** of a contract: small, plausible mistakes are planted in the
   body (mutants), and each is **caught** (the contract rules it out),

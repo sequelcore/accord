@@ -17,9 +17,8 @@ mod machine;
 mod replay;
 mod value;
 
-use std::sync::atomic::AtomicUsize;
-
 pub(crate) use enumerate::{Enumeration, enumerate};
+pub(crate) use eval::{Budget, MAX_STEPS};
 use eval::{Env, Mode, body};
 #[cfg(test)]
 pub(crate) use eval::{too_deep, too_long};
@@ -57,11 +56,12 @@ pub(crate) fn broken_requires(
 }
 
 /// Runs `function` in code on `names`: its value, provided its `requires`
-/// hold and nothing overflows.
+/// hold, nothing overflows and, with a `budget`, the calls fit in it.
 pub(crate) fn execute(
     function: &Function,
     names: &[(String, Value)],
     functions: &[Function],
+    budget: Option<&Budget>,
 ) -> Result<Value, String> {
     if let Some(clause) = broken_requires(function, names, functions)? {
         return Err(format!("the call breaks `{clause}`"));
@@ -75,7 +75,7 @@ pub(crate) fn execute(
         runtime: None,
         host: None,
         depth: 0,
-        steps: None,
+        budget,
     };
     body(function, &env)
 }
@@ -108,7 +108,7 @@ pub(crate) fn launch(
         runtime: None,
         host: Some(host),
         depth: 0,
-        steps: None,
+        budget: None,
     };
     body(function, &env)
 }
@@ -126,7 +126,7 @@ pub(crate) fn run(
         .iter()
         .map(|(label, expr)| Ok((label.clone().unwrap_or_default(), constants.eval(expr)?)))
         .collect::<Result<Vec<_>, String>>()?;
-    let got = execute(function, &names, functions)?;
+    let got = execute(function, &names, functions, None)?;
     let want = constants.eval(&example.expected)?;
     if got == want {
         Ok(())
@@ -183,7 +183,7 @@ pub(crate) fn result(
     functions: &[Function],
     assumed: Option<&[(String, Value)]>,
 ) -> Result<Value, String> {
-    let steps = AtomicUsize::new(0);
+    let budget = Budget::new(MAX_STEPS);
     let env = Env {
         names,
         result: None,
@@ -193,7 +193,7 @@ pub(crate) fn result(
         runtime: None,
         host: None,
         depth: 0,
-        steps: Some(&steps),
+        budget: Some(&budget),
     };
     body(function, &env)
 }

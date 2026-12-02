@@ -2,10 +2,8 @@
 //! the solver's word alone. A replay runs on the model's values, so it gives
 //! up after `MAX_STEPS` calls.
 
-use std::sync::atomic::AtomicUsize;
-
 use super::eval::{Env, Mode, body, first_row};
-use super::{Names, Value, admitted, broken_invariant, broken_requires, read};
+use super::{Budget, MAX_STEPS, Names, Value, admitted, broken_invariant, broken_requires, read};
 use crate::Inputs;
 use crate::obligation::{Claim, Guard, Obligation, term};
 use crate::syntax::{Expr, Function, MAX_DEPTH, Range};
@@ -23,15 +21,16 @@ pub(crate) enum Replay {
 }
 
 /// Whether `inputs` do what the solver says of `obligation`, with each call
-/// running, or taking the model's value when `assumed` is given.
+/// running, or taking the model's value when `assumed` is given, within
+/// `budget`.
 fn reproduces(
     obligation: &Obligation,
     names: &Names,
     assumed: Option<&[(String, Value)]>,
     runtime: Option<&[(String, Value)]>,
+    budget: &Budget,
 ) -> Result<bool, String> {
     let function = obligation.function;
-    let steps = AtomicUsize::new(0);
     let env = Env {
         names,
         result: None,
@@ -41,7 +40,7 @@ fn reproduces(
         runtime,
         host: None,
         depth: 0,
-        steps: Some(&steps),
+        budget: Some(budget),
     };
     Ok(match &obligation.claim {
         Claim::Allowed => true,
@@ -135,9 +134,14 @@ fn reproduces(
 }
 
 /// Whether `obligation`'s universal claim fails on `names`, which give a value
-/// to every parameter of its function, with each call running.
-pub(crate) fn fails(obligation: &Obligation, names: &Names) -> Result<bool, String> {
-    reproduces(obligation, names, None, None)
+/// to every parameter of its function, with each call running within
+/// `budget`.
+pub(crate) fn fails(
+    obligation: &Obligation,
+    names: &Names,
+    budget: &Budget,
+) -> Result<bool, String> {
+    reproduces(obligation, names, None, None, budget)
 }
 
 /// The function `call` names, with its parameters named by the arguments'
@@ -184,7 +188,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             .map(|(_, v)| v.as_str())
             .ok_or(format!("no value for `{index}`"))?;
         let at: usize = raw.parse().map_err(|_| format!("`{raw}` isn't an index"))?;
-        let steps = AtomicUsize::new(0);
+        let budget = Budget::new(MAX_STEPS);
         let env = Env {
             names: &names,
             result: None,
@@ -194,7 +198,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             runtime: None,
             host: None,
             depth: 0,
-            steps: Some(&steps),
+            budget: Some(&budget),
         };
         let items = env.list(range.list())?;
         let item = items
@@ -258,14 +262,26 @@ pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay,
             })
             .collect::<Vec<_>>()
     });
-    if reproduces(obligation, &names, None, runtime.as_deref().ok())? {
+    if reproduces(
+        obligation,
+        &names,
+        None,
+        runtime.as_deref().ok(),
+        &Budget::new(MAX_STEPS),
+    )? {
         return Ok(Replay::Runs);
     }
     if obligation.calls.is_empty() {
         return Err("the interpreter disagrees".to_string());
     }
     let assumed = assumed(&obligation.calls, obligation.functions, inputs)?;
-    if reproduces(obligation, &names, Some(&assumed), None)? {
+    if reproduces(
+        obligation,
+        &names,
+        Some(&assumed),
+        None,
+        &Budget::new(MAX_STEPS),
+    )? {
         Ok(Replay::Assumed)
     } else {
         Err("the interpreter disagrees".to_string())

@@ -34,16 +34,51 @@ pub(super) struct Env<'a> {
     pub(super) host: Option<&'a dyn Host>,
     /// How many calls run inside the one this environment belongs to.
     pub(super) depth: usize,
-    /// When set, the calls the run has made so far, which may not pass
-    /// `MAX_STEPS`.
-    pub(super) steps: Option<&'a AtomicUsize>,
+    /// When set, the calls the run may make.
+    pub(super) budget: Option<&'a Budget>,
 }
 
 /// The most calls, a call a function makes to itself in tail position
 /// included, a run on values a solver gave may make. Such a run may be of a
 /// mutant, which may never end, or of code proved to end only after as many
 /// calls as the model's values allow.
-pub(super) const MAX_STEPS: usize = 100_000;
+pub(crate) const MAX_STEPS: usize = 100_000;
+
+/// The calls one or more runs may make between them, a call a function makes
+/// to itself in tail position included. A run that would make one more
+/// fails.
+pub(crate) struct Budget {
+    limit: usize,
+    used: AtomicUsize,
+}
+
+impl Budget {
+    pub(crate) fn new(limit: usize) -> Budget {
+        Budget {
+            limit,
+            used: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many calls the runs made, at most the limit.
+    pub(crate) fn used(&self) -> usize {
+        self.used.load(Ordering::Relaxed).min(self.limit)
+    }
+
+    /// Whether a run asked for more calls than the limit allows.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.used.load(Ordering::Relaxed) > self.limit
+    }
+
+    /// One more call, or why the run can't make it.
+    fn spend(&self, function: &str) -> Result<(), String> {
+        if self.used.fetch_add(1, Ordering::Relaxed) < self.limit {
+            Ok(())
+        } else {
+            Err(format!("`{function}` runs more than {} calls", self.limit))
+        }
+    }
+}
 
 /// How a run that needs more than `MAX_DEPTH` calls ends.
 const TOO_DEEP: &str = "calls inside one another";
@@ -76,7 +111,7 @@ impl<'a> Env<'a> {
             runtime: None,
             host: None,
             depth: 0,
-            steps: None,
+            budget: None,
         }
     }
 }
@@ -296,7 +331,7 @@ impl Env<'_> {
                     runtime: None,
                     host: self.host,
                     depth,
-                    steps: self.steps,
+                    budget: self.budget,
                 };
                 if self.depth == 0 && self.functions.iter().any(measured) {
                     return deep(|| body(callee, &env));
@@ -488,13 +523,8 @@ enum Tail {
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
     let mut names = env.names.to_vec();
     loop {
-        if let Some(steps) = env.steps
-            && steps.fetch_add(1, Ordering::Relaxed) >= MAX_STEPS
-        {
-            return Err(format!(
-                "`{}` runs more than {MAX_STEPS} calls",
-                function.name
-            ));
+        if let Some(budget) = env.budget {
+            budget.spend(&function.name)?;
         }
         let here = Env {
             names: &names,
