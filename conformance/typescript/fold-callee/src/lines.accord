@@ -1,0 +1,40 @@
+// A `fold` brings its machine's init and event into the module, and the
+// functions they call with them, though nothing else calls those.
+runtime type Chunks
+
+/// How many bytes of `chunk` from index `k` on are line feeds, after `n`.
+fn feeds(chunk: Bytes, k: i64, n: i64) -> i64
+    requires 0 <= k and k <= length(chunk) and 0 <= n and n <= k
+    decreases length(chunk) - k
+    ensures 0 <= result and result <= n + (length(chunk) - k)
+{
+    if k == length(chunk) { n } else { feeds(chunk: chunk, k: k + 1, n: if chunk[k] == 10 { n + 1 } else { n }) }
+}
+
+machine Lines {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init start() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000000
+    {
+        next { lines: lines + feeds(chunk: chunk, k: 0, n: 0), bytes: bytes + length(chunk) }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+/// How many line feeds `chunks` holds, or -1 when a read fails.
+pub fn lines(chunks: Chunks) -> i64 / { stdout }
+{
+    match fold chunk in chunks from Lines.start(): take(chunk: chunk) {
+        | Ended(counted) => counted.lines
+        | Interrupted(state: _, message: _) => -1
+    }
+}

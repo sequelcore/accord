@@ -291,7 +291,7 @@ impl Scope<'_> {
             ),
             Expr::Let(name, ty, value, rest, _) => {
                 let (inner, value_want) = self.binding(name, ty.as_ref());
-                let body = inner.with(|scope| scope.bare(rest, want));
+                let body = arrow_body(inner.with(|scope| scope.bare(rest, want)));
                 let value = self.bare(value, value_want);
                 let name = camel(name);
                 if inner.with(|scope| scope.suspending(rest)) {
@@ -406,7 +406,7 @@ impl Scope<'_> {
                     ..*self
                 };
                 let matched = Expr::Match(Box::new(bound), arms, *line);
-                let body = inner.bare(&matched, want);
+                let body = arrow_body(inner.bare(&matched, want));
                 if inner.suspending(&matched) {
                     format!(
                         "(await (async ({name}) => {body})({}))",
@@ -547,6 +547,16 @@ impl Scope<'_> {
             Op::In => unreachable!("handled above"),
         };
         format!("{l} {symbol} {r}")
+    }
+}
+
+/// `body` as an arrow function's body: an object literal in parentheses,
+/// since a body that opens with `{` is a block.
+fn arrow_body(body: String) -> String {
+    if body.starts_with('{') {
+        format!("({body})")
+    } else {
+        body
     }
 }
 

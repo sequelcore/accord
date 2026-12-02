@@ -517,7 +517,8 @@ fn signature_types<'a>(functions: &[&'a Function]) -> Vec<&'a Type> {
 }
 
 /// Every function `functions` call, directly or not, that isn't among them,
-/// in program order.
+/// in program order. A `fold` calls its machine's init and event, and so
+/// what they call.
 fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function> {
     let mut names: Vec<String> = Vec::new();
     let mut pending: Vec<String> = functions
@@ -530,6 +531,12 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
         }
         if let Some(callee) = program.functions.iter().find(|f| f.name == name) {
             pending.extend(crate::check::body_callees(callee));
+            if let Body::Fold(traversal) = &callee.body {
+                let fed = traversal.machine.members().filter(|member| {
+                    member.name == traversal.init || member.name == traversal.event
+                });
+                pending.extend(fed.flat_map(crate::check::body_callees));
+            }
         }
         names.push(name);
     }
