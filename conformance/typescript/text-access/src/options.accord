@@ -1,0 +1,45 @@
+// Reading a text by code point: a short option's letters, a long option's
+// value and abbreviation, and a scan for a control character, as `wc`'s
+// arguments need.
+
+/// Whether `arg` is a group of short options: `-` and a letter, not `--`.
+pub fn short_options(arg: Text) -> Bool
+    ensures result implies length(arg) >= 2
+{
+    if length(arg) >= 2 { arg[0] == "-" and arg[1] != "-" } else { false }
+}
+
+/// The value after `--total=`, or "" for any other argument.
+pub fn total_value(arg: Text) -> Text
+    ensures length(result) <= length(arg)
+{
+    if starts_with(arg, "--total=") { slice(arg, 8, length(arg)) } else { "" }
+}
+
+/// Whether `value` abbreviates `word`: as long as one code point, and a
+/// beginning of it.
+pub fn abbreviates(value: Text, word: Text) -> Bool
+    ensures result implies length(value) <= length(word)
+{
+    length(value) >= 1 and starts_with(word, value)
+}
+
+/// Whether a code point of `name`, from `k` on, is a control character.
+pub fn has_control(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) {
+        false
+    } else {
+        if name[k] < " " or name[k] == "\u{7f}" { true } else { has_control(name: name, k: k + 1) }
+    }
+}
+
+/// The code point at `k`, an emoji included, as a text of one.
+pub fn at(text: Text, k: i64) -> Text
+    requires 0 <= k and k < length(text)
+    ensures length(result) == 1
+{
+    text[k]
+}

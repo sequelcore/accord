@@ -373,7 +373,29 @@ impl Scope<'_> {
                 *line,
                 "`next` can only end an init or an event",
             )),
-            Expr::Index(list, index, site) => self.index(list, index, site.line),
+            Expr::Index(list, index, site) => {
+                let (element, text) = self.index(list, index, site.line)?;
+                // A text's code point is the slice of one at the index.
+                if text {
+                    let taken =
+                        |e: &mut Box<Expr>| std::mem::replace(e, Box::new(Expr::Bool(false)));
+                    *expr = Expr::Slice(taken(list), taken(index), None, site.clone());
+                }
+                Ok(element)
+            }
+            Expr::Slice(text, from, to, site) => {
+                self.may_index(site.line)?;
+                self.value(text, &Type::Text, "`slice` takes a text first")?;
+                for bound in std::iter::once(from).chain(to.as_mut()) {
+                    self.value(bound, &Type::Int(Width::I64), "a slice's bounds are `i64`s")?;
+                }
+                Ok(Type::Text)
+            }
+            Expr::StartsWith(text, prefix, _) => {
+                self.value(text, &Type::Text, "`starts_with` takes a text first")?;
+                self.value(prefix, &Type::Text, "`starts_with` takes a text prefix")?;
+                Ok(Type::Bool)
+            }
             Expr::Fold(fold) => self.fold(fold),
             Expr::If(condition, then, otherwise) => {
                 self.condition(condition)?;

@@ -110,6 +110,19 @@ pub(super) fn decimal_length(site: &Site) -> u64 {
     digits(width.min()).max(digits(width.max()))
 }
 
+/// That a slice of `text` is within it: `from <= to` both between 0 and its
+/// length, or, for a code point, `from` before its end.
+pub(crate) fn slice_in_bounds(text: &Expr, from: &Expr, to: Option<&Expr>) -> String {
+    let (text, from) = (term(text), term(from));
+    match to {
+        None => format!("(and (<= 0 {from}) (< {from} (str.len {text})))"),
+        Some(to) => format!(
+            "(and (<= 0 {from}) (<= {from} {to}) (<= {to} (str.len {text})))",
+            to = term(to)
+        ),
+    }
+}
+
 /// What an operation claims, with its clause and line, and the claim's
 /// negation; `None` for one that claims nothing.
 pub(super) fn claim_of<'a>(
@@ -169,6 +182,16 @@ pub(super) fn claim_of<'a>(
                 ensures,
             },
             format!("(not {})", in_bounds(&term(list), &term(index))),
+        ),
+        Expr::Slice(text, from, to, site) => (
+            format!("`{}` is within its text", site.text),
+            site.line,
+            Claim::InBounds {
+                index: expr,
+                guards,
+                ensures,
+            },
+            format!("(not {})", slice_in_bounds(text, from, to.as_deref())),
         ),
         _ => return None,
     })

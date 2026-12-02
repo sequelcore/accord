@@ -386,6 +386,26 @@ impl Env<'_> {
                     .and_then(|at| items.get(at).cloned())
                     .ok_or(format!("`{}` is out of range", site.text))
             }
+            Expr::Slice(text, from, to, site) => {
+                let text = self.text(text)?;
+                let from = self.int(from)?;
+                let to = match to {
+                    Some(to) => self.int(to)?,
+                    None => from + 1,
+                };
+                let length = text.chars().count() as i128;
+                if !(0 <= from && from <= to && to <= length) {
+                    return Err(format!("`{}` is out of range", site.text));
+                }
+                // Both bounds are within the text, so they fit a `usize`.
+                let (from, to) = (from as usize, to as usize);
+                Ok(Value::Text(
+                    text.chars().skip(from).take(to - from).collect(),
+                ))
+            }
+            Expr::StartsWith(text, prefix, _) => Ok(Value::Bool(
+                self.text(text)?.starts_with(&self.text(prefix)?),
+            )),
         }
     }
 
@@ -396,7 +416,7 @@ impl Env<'_> {
         }
     }
 
-    fn text(&self, expr: &Expr) -> Result<String, String> {
+    pub(super) fn text(&self, expr: &Expr) -> Result<String, String> {
         match self.eval(expr)? {
             Value::Text(text) => Ok(text),
             _ => Err("expected a `Text`".to_string()),

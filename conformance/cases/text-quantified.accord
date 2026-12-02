@@ -1,0 +1,8 @@
+// expect: error
+// `all`, `any` and `count` range over a list, not over a text's code
+// points: one solver can't decide such a claim. A scan of a text is a
+// recursive function over `text[k]`.
+fn printable(name: Text) -> Bool
+{
+    all k in indices(name): name[k] >= " "
+}

@@ -76,37 +76,46 @@ impl Scope<'_> {
         }
     }
 
-    /// The type of `list[index]`: the list's element type.
+    /// Whether `list[index]`, or a `slice`, may be written here, which
+    /// carries the obligation that it is in range.
+    pub(super) fn may_index(&self, line: usize) -> Result<(), Diagnostic> {
+        if self.indexing {
+            return Ok(());
+        }
+        Err(Diagnostic::new(
+            line,
+            if self.spec {
+                "a `requires` or `open when` can't index a list or a text yet"
+            } else {
+                "an example's arguments can't index a list or a text"
+            },
+        ))
+    }
+
+    /// The type of `list[index]`: the list's element type, or `Text` for
+    /// a text's code point; and whether `list` is a text.
     pub(super) fn index(
         &self,
         list: &mut Expr,
         index: &mut Expr,
         line: usize,
-    ) -> Result<Type, Diagnostic> {
-        if !self.indexing {
-            return Err(Diagnostic::new(
-                line,
-                if self.spec {
-                    "a `requires` or `open when` can't index a list yet"
-                } else {
-                    "an example's arguments can't index a list"
-                },
-            ));
-        }
-        let element = match self.infer(list, None)? {
-            Type::List(element) => *element,
-            Type::Bytes => Type::Int(Width::U8),
+    ) -> Result<(Type, bool), Diagnostic> {
+        self.may_index(line)?;
+        let (element, text) = match self.infer(list, None)? {
+            Type::List(element) => (*element, false),
+            Type::Bytes => (Type::Int(Width::U8), false),
+            Type::Text => (Type::Text, true),
             other => {
                 return Err(Diagnostic::new(
                     list.line(),
                     format!(
-                        "only a list or `Bytes` can be indexed, not a `{}`",
+                        "only a list, `Bytes` or a text can be indexed, not a `{}`",
                         type_name(&other)
                     ),
                 ));
             }
         };
         self.value(index, &Type::Int(Width::I64), "an index must be an `i64`")?;
-        Ok(element)
+        Ok((element, text))
     }
 }

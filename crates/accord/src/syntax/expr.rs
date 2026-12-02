@@ -383,6 +383,33 @@ impl Parser<'_> {
             self.expect_sym(")")?;
             return Ok(Expr::Decimal(Box::new(value), self.site(start)));
         }
+        if self.at_word("slice") {
+            let start = self.pos;
+            self.pos += 1;
+            self.expect_sym("(")?;
+            let text = self.expr()?;
+            self.expect_sym(",")?;
+            let from = self.expr()?;
+            self.expect_sym(",")?;
+            let to = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Expr::Slice(
+                Box::new(text),
+                Box::new(from),
+                Some(Box::new(to)),
+                self.site(start),
+            ));
+        }
+        if self.at_word("starts_with") {
+            let line = self.line();
+            self.pos += 1;
+            self.expect_sym("(")?;
+            let text = self.expr()?;
+            self.expect_sym(",")?;
+            let prefix = self.expr()?;
+            self.expect_sym(")")?;
+            return Ok(Expr::StartsWith(Box::new(text), Box::new(prefix), line));
+        }
         if self.at_sym("(") {
             self.pos += 1;
             let inner = self.expr()?;

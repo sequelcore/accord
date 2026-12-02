@@ -152,6 +152,8 @@ pub(super) fn is_keyword(word: &str) -> bool {
             | "count"
             | "length"
             | "decimal"
+            | "slice"
+            | "starts_with"
             | "indices"
             | "match"
             | "let"

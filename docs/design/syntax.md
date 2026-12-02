@@ -243,6 +243,17 @@ fn find(xs: List<Bool>, k: i64) -> i64
   width's longest value, 11 for `i32`, 20 for `i64` and 3 for `u8`: a fact
   of the solvers' `str.from_int` that is trusted, not proved, and that the
   receipt lists (`conformance/cases/text-decimal*.accord`).
+  `text[k]` is the k-th code point, as a text of one, and `slice(text, from,
+  to)` the code points from `from` up to `to`, not included; each is an
+  obligation that it lies within the text, `0 <= k < length(text)` and
+  `0 <= from <= to <= length(text)`, as a list's index is
+  (`conformance/cases/text-at*.accord`, `text-slice*.accord`).
+  `starts_with(text, prefix)` is whether `text` begins with `prefix`. `all`,
+  `any` and `count` don't range over a text's code points: cvc5 doesn't decide
+  such a claim, so a scan of a text is a recursive function over `text[k]`
+  (`conformance/cases/text-quantified.accord`). A proof may consider a text
+  holding a surrogate, which no program holds: that can leave an obligation
+  undecided, never proved falsely, as a counterexample is replayed.
 - `List<T>`: a sequence of values of type `T`, written `["read", "grep"]`
   or `[]`. `T` is `Bool`, `Text`, an enum or a record whose values hold no
   integer and no list, however deep; lists of integers wait for a target
@@ -289,8 +300,8 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
 | Choice | `if condition { a } else { b }`, always with `else` |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
-| Length and index | `length(list)`, `length(text)`, `list[k]` |
-| Text | `a + b` joins two texts; `decimal(n)` is an integer's decimal text |
+| Length and index | `length(list)`, `length(text)`, `list[k]`, `text[k]` |
+| Text | `a + b` joins two texts; `decimal(n)` is an integer's decimal text; `slice(text, from, to)` and `starts_with(text, prefix)` |
 | Records and variants | `Name { field: value, … }`, `value.field`, `Variant(field: value, …)`, `match value { \| Pattern => result … }` |
 | Call | `name(label: value, …)`; labels are required when the function has more than one parameter. A body or a decision table can call any function of its program; a specification and an example's arguments can't yet. A function can't call itself, directly or through others |
 

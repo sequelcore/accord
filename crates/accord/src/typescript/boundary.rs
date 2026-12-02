@@ -22,18 +22,41 @@ pub(super) const TEXT_CHECK: &str = "function isText$(value: string): boolean {
 }
 ";
 
-/// The helpers that count and compare texts by code point, as the proofs
-/// do; JavaScript's `.length` and `<` count and compare UTF-16 units.
-pub(super) const TEXT_HELPERS: [(&str, &str); 2] = [
+/// The helpers that count, compare and slice texts by code point, as the
+/// proofs do; JavaScript's `.length`, `<` and `.slice` count, compare and
+/// slice UTF-16 units.
+pub(super) const TEXT_HELPERS: [(&str, &str); 4] = [
+    (
+        "textSlice$(",
+        "// The code points of `value` from `from` up to `to`, not included; with no
+// `to`, the one at `from`.
+function textSlice$(value: string, from: bigint, to: bigint = from + 1n): string {
+  return codePoints$(value).slice(Number(from), Number(to)).join(\"\");
+}
+",
+    ),
     (
         "textLength$(",
         "// The number of code points in `value`, not of UTF-16 units.
 function textLength$(value: string): bigint {
-  let count = 0n;
-  for (const _ of value) {
-    count += 1n;
+  return BigInt(codePoints$(value).length);
+}
+",
+    ),
+    // After the two that call it, so either brings it in.
+    (
+        "codePoints$(",
+        "// The code points of the two texts read last, so a scan of one text, or
+// of two side by side, finds them once, not at every step.
+let read$: [string, string[]][] = [];
+// The code points of `value`.
+function codePoints$(value: string): string[] {
+  const found = read$.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+  if (found !== 0) {
+    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
   }
-  return count;
+  return entry[1];
 }
 ",
     ),

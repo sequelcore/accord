@@ -1,0 +1,7 @@
+// expect: refuted
+// Planted fault: the value is sliced without checking the prefix, so an
+// argument shorter than `--total=` puts `from` after the text's end.
+fn total_value(arg: Text) -> Text
+{
+    slice(arg, 8, length(arg))
+}

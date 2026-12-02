@@ -122,13 +122,23 @@ fn reproduces(
                 result: result.as_ref(),
                 ..env
             };
-            let Expr::Index(list, at, _) = index else {
-                return Ok(false);
-            };
-            runs(&env, guards)? && {
-                let length = env.list(list)?.len() as i128;
-                !(0..length).contains(&env.int(at)?)
-            }
+            runs(&env, guards)?
+                && match index {
+                    Expr::Index(list, at, _) => {
+                        let length = env.list(list)?.len() as i128;
+                        !(0..length).contains(&env.int(at)?)
+                    }
+                    Expr::Slice(text, from, to, _) => {
+                        let length = env.text(text)?.chars().count() as i128;
+                        let from = env.int(from)?;
+                        let to = match to {
+                            Some(to) => env.int(to)?,
+                            None => from + 1,
+                        };
+                        !(0 <= from && from <= to && to <= length)
+                    }
+                    _ => false,
+                }
         }
     })
 }

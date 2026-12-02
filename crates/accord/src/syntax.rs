@@ -226,6 +226,13 @@ pub(crate) enum Expr {
     /// `decimal(n)`: an integer's decimal text, and where it is. The checker
     /// sets the width of `n`, which bounds how long the text is.
     Decimal(Box<Expr>, Site),
+    /// `slice(text, from, to)`: the code points of `text` from `from` up to
+    /// `to`, not included, and where it is. The checker writes `text[k]` as
+    /// one with no `to`: the code point at `k`, as a text of one.
+    Slice(Box<Expr>, Box<Expr>, Option<Box<Expr>>, Site),
+    /// `starts_with(text, prefix)`: whether `text` begins with `prefix`,
+    /// with its line.
+    StartsWith(Box<Expr>, Box<Expr>, usize),
     /// `fold chunk in chunks from Machine.init(…): event(chunk: chunk)`. The
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
@@ -339,10 +346,12 @@ impl Expr {
             | Expr::Match(_, _, line)
             | Expr::Let(.., line)
             | Expr::Length(_, line)
+            | Expr::StartsWith(.., line)
             | Expr::TextLength(_, line) => *line,
             Expr::Arith(.., site)
             | Expr::Concat(.., site)
             | Expr::Decimal(_, site)
+            | Expr::Slice(.., site)
             | Expr::Neg(_, site)
             | Expr::Call(.., site)
             | Expr::Index(.., site) => site.line,
@@ -373,7 +382,12 @@ impl Expr {
             | Expr::TextOrder(_, left, right)
             | Expr::Arith(_, left, right, _)
             | Expr::Concat(left, right, _)
+            | Expr::StartsWith(left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
+            Expr::Slice(text, from, to, _) => std::iter::once(&**text)
+                .chain(std::iter::once(&**from))
+                .chain(to.as_deref())
+                .collect(),
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
             Expr::Let(_, _, value, rest, _) => vec![value, rest],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
@@ -416,7 +430,13 @@ impl Expr {
             | Expr::TextOrder(_, left, right)
             | Expr::Arith(_, left, right, _)
             | Expr::Concat(left, right, _)
+            | Expr::StartsWith(left, right, _)
             | Expr::Index(left, right, _) => vec![left, right],
+            Expr::Slice(text, from, to, _) => {
+                let mut out: Vec<&mut Expr> = vec![text, from];
+                out.extend(to.as_deref_mut());
+                out
+            }
             Expr::If(condition, then, otherwise) => vec![condition, then, otherwise],
             Expr::Let(_, _, value, rest, _) => vec![value, rest],
             Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
