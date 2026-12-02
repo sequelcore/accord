@@ -34,21 +34,45 @@ struct Provided {
 /// `fold` reads.
 const TYPES: [&str; 1] = ["Chunks"];
 
-/// The enum `open_file` gives, which the program declares: its name, and
-/// each variant with its fields.
-const OPENED: &str = "Opened";
+/// An enum a runtime function gives, which the program declares: its name,
+/// the function, and each variant with its fields.
+struct Given {
+    name: &'static str,
+    by: &'static str,
+    variants: Vec<(&'static str, Vec<(&'static str, Type)>)>,
+}
 
-fn opened() -> [(&'static str, Vec<(&'static str, Type)>); 2] {
+/// The enum `open_file` gives.
+const OPENED: &str = "Opened";
+/// The enum `file_size` gives.
+const FILE_SIZE: &str = "FileSize";
+
+fn given() -> [Given; 2] {
     [
-        (
-            "File",
-            vec![("chunks", Type::Runtime(TYPES[0].to_string()))],
-        ),
-        ("Missing", vec![("message", Type::Text)]),
+        Given {
+            name: OPENED,
+            by: "open_file",
+            variants: vec![
+                (
+                    "File",
+                    vec![("chunks", Type::Runtime(TYPES[0].to_string()))],
+                ),
+                ("Missing", vec![("message", Type::Text)]),
+            ],
+        },
+        Given {
+            name: FILE_SIZE,
+            by: "file_size",
+            variants: vec![
+                ("Regular", vec![("bytes", Type::Int(Width::I64))]),
+                ("Other", Vec::new()),
+                ("Unknown", Vec::new()),
+            ],
+        },
     ]
 }
 
-fn provided() -> [Provided; 4] {
+fn provided() -> [Provided; 5] {
     [
         Provided {
             name: "write_stdout",
@@ -74,47 +98,55 @@ fn provided() -> [Provided; 4] {
             ret: Type::Enum(OPENED.to_string()),
             effects: &[Effect::Files],
         },
+        Provided {
+            name: "file_size",
+            params: &[("path", Type::Text)],
+            ret: Type::Enum(FILE_SIZE.to_string()),
+            effects: &[Effect::Files],
+        },
     ]
 }
 
-/// `enum Opened` as `accord run` gives it.
-fn opened_declaration() -> String {
-    let variants = opened()
-        .iter()
-        .map(|(variant, fields)| {
-            let fields = fields
-                .iter()
-                .map(|(name, ty)| format!("{name}: {}", ty.name()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("{variant}({fields})")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("enum {OPENED} {{ {variants} }}")
-}
-
-/// Whether the program's `enum Opened` is the one `accord run` gives.
-fn opened_matches(declared: &crate::syntax::Enum) -> bool {
-    let want = opened();
-    // The TypeScript runtime gives each variant as its default value.
-    declared.values.iter().all(Option::is_none)
-        && declared.variants.len() == want.len()
-        && declared
+impl Given {
+    /// The enum as `accord run` gives it.
+    fn declaration(&self) -> String {
+        let variants = self
             .variants
             .iter()
-            .zip(&declared.fields)
-            .zip(&want)
-            .all(|((variant, fields), (want_variant, want_fields))| {
-                variant == want_variant
-                    && fields.len() == want_fields.len()
-                    && fields
-                        .iter()
-                        .zip(want_fields)
-                        .all(|((name, ty), (want_name, want_ty))| {
-                            name == want_name && ty == want_ty
-                        })
+            .map(|(variant, fields)| {
+                if fields.is_empty() {
+                    return (*variant).to_string();
+                }
+                let fields = fields
+                    .iter()
+                    .map(|(name, ty)| format!("{name}: {}", ty.name()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{variant}({fields})")
             })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("enum {} {{ {variants} }}", self.name)
+    }
+
+    /// Whether the program declares the enum as `accord run` gives it.
+    fn matches(&self, declared: &crate::syntax::Enum) -> bool {
+        // The TypeScript runtime gives each variant as its default value.
+        declared.values.iter().all(Option::is_none)
+            && declared.variants.len() == self.variants.len()
+            && declared
+                .variants
+                .iter()
+                .zip(&declared.fields)
+                .zip(&self.variants)
+                .all(|((variant, fields), (want_variant, want_fields))| {
+                    variant == want_variant
+                        && fields.len() == want_fields.len()
+                        && fields.iter().zip(want_fields).all(
+                            |((name, ty), (want_name, want_ty))| name == want_name && ty == want_ty,
+                        )
+                })
+    }
 }
 
 /// How many bytes a chunk holds at most.
@@ -169,13 +201,14 @@ fn file_chunks(index: usize) -> String {
     format!("{FILE}{index}")
 }
 
-/// Why a file can't be opened, in words the same on every system for the
-/// usual reasons, and else the operating system's.
-fn open_failure(error: &std::io::Error) -> String {
+/// Why a file can't be opened or read: for the usual reasons, the words
+/// C's `strerror` gives them on every system, as `wc` and the other Unix
+/// tools print them; else the operating system's.
+fn failure(error: &std::io::Error) -> String {
     match error.kind() {
-        ErrorKind::NotFound => "no such file".to_string(),
-        ErrorKind::PermissionDenied => "permission denied".to_string(),
-        ErrorKind::IsADirectory => "a folder, not a file".to_string(),
+        ErrorKind::NotFound => "No such file or directory".to_string(),
+        ErrorKind::PermissionDenied => "Permission denied".to_string(),
+        ErrorKind::IsADirectory => "Is a directory".to_string(),
         _ => as_text(error),
     }
 }
@@ -191,7 +224,7 @@ fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
                 return Ok(Some(buffer));
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error) => return Err(as_text(&error)),
+            Err(error) => return Err(failure(&error)),
         }
     }
 }
@@ -262,7 +295,23 @@ impl Host for Std {
                         Value::Runtime(TYPES[0].to_string(), which),
                     )
                 }
-                Err(error) => variant("Missing", "message", Value::Text(open_failure(&error))),
+                Err(error) => variant("Missing", "message", Value::Text(failure(&error))),
+            });
+        }
+        if name == "file_size" {
+            let [(_, Value::Text(path))] = args else {
+                return Err("`file_size` was given the wrong arguments".to_string());
+            };
+            let size = |variant: &str, fields| {
+                Value::Variant(FILE_SIZE.to_string(), variant.to_string(), fields)
+            };
+            return Ok(match std::fs::metadata(path) {
+                Ok(meta) if meta.is_file() => size(
+                    "Regular",
+                    vec![("bytes".to_string(), Value::Int(i128::from(meta.len())))],
+                ),
+                Ok(_) => size("Other", Vec::new()),
+                Err(_) => size("Unknown", Vec::new()),
             });
         }
         let text = match args {
@@ -379,21 +428,24 @@ pub(crate) fn check_provided(
             Some(_) => {}
         }
     }
-    // `open_file`'s result is an enum the program declares, so it must be
-    // the one the runtime gives.
-    let opens = program.functions.iter().any(|f| f.name == "open_file");
-    let declared = program.enums.iter().find(|e| e.name == OPENED);
-    if let (true, Some(declared)) = (opens, declared)
-        && !opened_matches(declared)
-    {
-        return reject(
-            declared.line,
-            declared.file,
-            format!(
-                "`{command}` provides `open_file`'s result as `{}`",
-                opened_declaration()
-            ),
-        );
+    // The result of `open_file` or `file_size` is an enum the program
+    // declares, so it must be the one the runtime gives.
+    for given in given() {
+        let calls = program.functions.iter().any(|f| f.name == given.by);
+        let declared = program.enums.iter().find(|e| e.name == given.name);
+        if let (true, Some(declared)) = (calls, declared)
+            && !given.matches(declared)
+        {
+            return reject(
+                declared.line,
+                declared.file,
+                format!(
+                    "`{command}` provides `{}`'s result as `{}`",
+                    given.by,
+                    given.declaration()
+                ),
+            );
+        }
     }
     Ok(())
 }
@@ -456,4 +508,22 @@ pub fn run(
             Err(reason) => Execution::Stopped(reason),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+
+    use super::failure;
+
+    #[test]
+    fn the_usual_failures_are_given_as_strerror_words_them_on_every_system() {
+        for (kind, words) in [
+            (ErrorKind::NotFound, "No such file or directory"),
+            (ErrorKind::PermissionDenied, "Permission denied"),
+            (ErrorKind::IsADirectory, "Is a directory"),
+        ] {
+            assert_eq!(failure(&Error::from(kind)), words);
+        }
+    }
 }

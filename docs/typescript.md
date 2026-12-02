@@ -146,7 +146,8 @@ proved:
 | `write_stdout`, `write_stderr` | `process.stdout.write` or `process.stderr.write`, resolved with whether the stream took the text |
 | `runtime type Chunks` | `{ readonly next: () => Promise<Uint8Array \| undefined> }`: the next chunk, at most 64 KiB, `undefined` at the end, and a rejection when a read fails. A caller may pass any object of that shape, and the boundary checks it has `next` |
 | `stdin_chunks` | Standard input, read as a stream |
-| `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing` with the reasons `accord run` gives |
+| `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
+| `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a

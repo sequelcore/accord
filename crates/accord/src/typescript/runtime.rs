@@ -17,11 +17,12 @@ pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, and the reason a failed read gives.
-pub(super) const EXPORTS: [&str; 5] = [
+pub(super) const EXPORTS: [&str; 6] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
     "openFile$",
+    "fileSize$",
     "reason$",
 ];
 

@@ -3,7 +3,7 @@
 // `runtime`, implemented for Node. Nothing here is proved; it implements the
 // declarations `accord run` provides, as `accord run` does.
 
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
 // An input, read one chunk at a time by a `fold`: each `next` gives the
 // next chunk, at most 64 KiB, or `undefined` at the end of the input, and
@@ -75,18 +75,19 @@ export function stdinChunks$(): Chunks {
   return pieces$(process.stdin[Symbol.asyncIterator]());
 }
 
-// Why a file can't be opened, in the words `accord run` uses for the usual
-// reasons, and else the system's.
-function openFailure$(error: unknown): string {
+// Why a file can't be opened or read: for the usual reasons, the words C's
+// `strerror` gives them, as `accord run` and the Unix tools print them; else
+// the system's.
+function failure$(error: unknown): string {
   const code = (error as { readonly code?: unknown }).code;
   switch (code) {
     case "ENOENT":
-      return "no such file";
+      return "No such file or directory";
     case "EACCES":
     case "EPERM":
-      return "permission denied";
+      return "Permission denied";
     case "EISDIR":
-      return "a folder, not a file";
+      return "Is a directory";
     default:
       return reason$(error);
   }
@@ -101,7 +102,7 @@ export async function openFile$(path: string): Promise<Opened$> {
   try {
     handle = await open(path, "r");
   } catch (error) {
-    return { $kind: "missing", message: openFailure$(error) };
+    return { $kind: "missing", message: failure$(error) };
   }
   const file = handle;
   const buffer = new Uint8Array(CHUNK$);
@@ -113,7 +114,12 @@ export async function openFile$(path: string): Promise<Opened$> {
         if (ended) {
           return undefined;
         }
-        const { bytesRead } = await file.read(buffer, 0, CHUNK$, null);
+        let bytesRead;
+        try {
+          ({ bytesRead } = await file.read(buffer, 0, CHUNK$, null));
+        } catch (error) {
+          throw new Error(failure$(error));
+        }
         if (bytesRead === 0) {
           ended = true;
           await file.close();
@@ -123,6 +129,22 @@ export async function openFile$(path: string): Promise<Opened$> {
       },
     },
   };
+}
+
+export type FileSize$ =
+  | { readonly $kind: "regular"; readonly bytes: bigint }
+  | "other"
+  | "unknown";
+
+// A regular file's size before it is read; `other` for a folder or a
+// device; `unknown` when the name can't be looked at.
+export async function fileSize$(path: string): Promise<FileSize$> {
+  try {
+    const found = await stat(path, { bigint: true });
+    return found.isFile() ? { $kind: "regular", bytes: found.size } : "other";
+  } catch {
+    return "unknown";
+  }
 }
 
 // Runs a program's `main` with the command line's arguments and exits with

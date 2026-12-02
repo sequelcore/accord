@@ -45,16 +45,20 @@ included:
 | `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](design/syntax.md#feeding-input-to-a-machine-fold) |
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
 | `runtime fn open_file(path: Text) -> Opened / { files }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
+| `runtime fn file_size(path: Text) -> FileSize / { files }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
 
-`open_file`'s result is an enum the program declares, exactly as:
+The results of `open_file` and `file_size` are enums the program declares,
+exactly as:
 
 ```accord
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
+enum FileSize { Regular(bytes: i64), Other, Unknown }
 ```
 
-`Missing`'s message is `no such file`, `permission denied` or `a folder, not
-a file` for those reasons, the same on every system, and the operating
-system's reason for any other. Reading a file's chunks needs no effect: the
+`Missing`'s message, and the message of a read that fails, is `No such file
+or directory`, `Permission denied` or `Is a directory` for those reasons,
+the words C's `strerror` gives them, as `wc` and the other Unix tools print
+them, on every system; and the operating system's reason for any other. Reading a file's chunks needs no effect: the
 effect was checked when it was opened
 ([`fold`](design/syntax.md#feeding-input-to-a-machine-fold)).
 
