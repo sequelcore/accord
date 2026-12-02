@@ -215,3 +215,49 @@ fn a_mutant_that_never_ends_is_rejected_by_termination() {
     assert_eq!(drain.rejected, 5, "{drain:?}");
     assert!(drain.survivors.is_empty(), "{drain:?}");
 }
+
+#[test]
+fn a_mutant_that_never_ends_is_rejected_even_when_a_callee_lets_it_seem_wrong() {
+    // `bump`'s contract allows `n + 1` where its code gives `n`, so for
+    // `newlines(k + 0, …)` the solvers suggest inputs on which the contract
+    // seems broken, and the replay runs the mutant on them. On a byte that
+    // isn't a newline it calls itself with the same arguments forever; the
+    // replay must give up, and termination rejects the mutant.
+    let walk = strength(
+        "fn bump(n: i64, b: u8) -> i64
+    requires 0 <= n and n < 9223372036854775807
+    ensures n <= result and result <= n + 1
+{
+    if b == 10 { n + 1 } else { n }
+}
+
+fn newlines(data: Bytes, k: i64, n: i64) -> i64
+    requires 0 <= k and k <= length(data) and 0 <= n and n + (length(data) - k) <= 9223372036854775807
+    decreases length(data) - k
+    ensures n <= result and result <= n + (length(data) - k)
+{
+    if k == length(data) { n } else { newlines(data: data, k: k + 1, n: bump(n: n, b: data[k])) }
+}
+",
+    );
+    let newlines = walk
+        .iter()
+        .find(|s| s.function == "newlines")
+        .unwrap_or_else(|| panic!("{walk:?}"));
+    assert!(
+        newlines
+            .survivors
+            .iter()
+            .all(|s| s.change != "line 13: `1` became `0`"),
+        "{newlines:?}"
+    );
+    assert_eq!(
+        newlines.tried,
+        newlines.caught
+            + newlines.rejected
+            + newlines.equivalent
+            + newlines.undecided
+            + newlines.survivors.len(),
+        "{newlines:?}"
+    );
+}

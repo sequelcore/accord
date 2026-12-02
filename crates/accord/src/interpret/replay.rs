@@ -1,5 +1,8 @@
 //! Replaying a solver's model, so no counterexample or witness is taken on
-//! the solver's word alone.
+//! the solver's word alone. A replay runs on the model's values, so it gives
+//! up after `MAX_STEPS` calls.
+
+use std::sync::atomic::AtomicUsize;
 
 use super::eval::{Env, Mode, body, first_row};
 use super::{Names, Value, admitted, broken_invariant, broken_requires, read};
@@ -28,6 +31,7 @@ fn reproduces(
     runtime: Option<&[(String, Value)]>,
 ) -> Result<bool, String> {
     let function = obligation.function;
+    let steps = AtomicUsize::new(0);
     let env = Env {
         names,
         result: None,
@@ -37,6 +41,7 @@ fn reproduces(
         runtime,
         host: None,
         depth: 0,
+        steps: Some(&steps),
     };
     Ok(match &obligation.claim {
         Claim::Allowed => true,
@@ -179,6 +184,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             .map(|(_, v)| v.as_str())
             .ok_or(format!("no value for `{index}`"))?;
         let at: usize = raw.parse().map_err(|_| format!("`{raw}` isn't an index"))?;
+        let steps = AtomicUsize::new(0);
         let env = Env {
             names: &names,
             result: None,
@@ -188,6 +194,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             runtime: None,
             host: None,
             depth: 0,
+            steps: Some(&steps),
         };
         let items = env.list(range.list())?;
         let item = items

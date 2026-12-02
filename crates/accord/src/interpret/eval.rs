@@ -1,6 +1,7 @@
 //! Evaluating expressions and bodies, in code or with mathematical integers.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::machine::traverse;
 use super::{Host, Value, broken_requires, meets};
@@ -33,7 +34,16 @@ pub(super) struct Env<'a> {
     pub(super) host: Option<&'a dyn Host>,
     /// How many calls run inside the one this environment belongs to.
     pub(super) depth: usize,
+    /// When set, the calls the run has made so far, which may not pass
+    /// `MAX_STEPS`.
+    pub(super) steps: Option<&'a AtomicUsize>,
 }
+
+/// The most calls, a call a function makes to itself in tail position
+/// included, a run on values a solver gave may make. Such a run may be of a
+/// mutant, which may never end, or of code proved to end only after as many
+/// calls as the model's values allow.
+pub(super) const MAX_STEPS: usize = 100_000;
 
 /// How a run that needs more than `MAX_DEPTH` calls ends.
 const TOO_DEEP: &str = "calls inside one another";
@@ -42,6 +52,12 @@ const TOO_DEEP: &str = "calls inside one another";
 #[cfg(test)]
 pub(crate) fn too_deep(reason: &str) -> bool {
     reason.ends_with(&format!("more than {MAX_DEPTH} {TOO_DEEP}"))
+}
+
+/// Whether `reason` is why a run gave up after `MAX_STEPS` calls.
+#[cfg(test)]
+pub(crate) fn too_long(reason: &str) -> bool {
+    reason.ends_with(&format!("runs more than {MAX_STEPS} calls"))
 }
 
 impl<'a> Env<'a> {
@@ -60,6 +76,7 @@ impl<'a> Env<'a> {
             runtime: None,
             host: None,
             depth: 0,
+            steps: None,
         }
     }
 }
@@ -279,6 +296,7 @@ impl Env<'_> {
                     runtime: None,
                     host: self.host,
                     depth,
+                    steps: self.steps,
                 };
                 if self.depth == 0 && self.functions.iter().any(measured) {
                     return deep(|| body(callee, &env));
@@ -470,6 +488,14 @@ enum Tail {
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
     let mut names = env.names.to_vec();
     loop {
+        if let Some(steps) = env.steps
+            && steps.fetch_add(1, Ordering::Relaxed) >= MAX_STEPS
+        {
+            return Err(format!(
+                "`{}` runs more than {MAX_STEPS} calls",
+                function.name
+            ));
+        }
         let here = Env {
             names: &names,
             ..*env
@@ -570,6 +596,22 @@ mod tests {
         assert!(
             Arc::ptr_eq(&indexed, &items),
             "indexing reads the shared list"
+        );
+    }
+
+    #[test]
+    fn a_run_on_a_solvers_values_gives_up_after_max_steps_calls() {
+        // A mutant can call itself in tail position with the arguments it
+        // was given, which runs in one frame and would never end.
+        let program = crate::syntax::parse("fn forever(n: i64) -> i64\n{\n    forever(n: n)\n}\n")
+            .expect("parses");
+        let names = vec![("n".to_string(), Value::Int(1))];
+        let reason =
+            crate::interpret::result(&program.functions[0], &names, &program.functions, None)
+                .expect_err("it never ends");
+        assert_eq!(
+            reason,
+            format!("`forever` runs more than {} calls", super::MAX_STEPS)
         );
     }
 }

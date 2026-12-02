@@ -130,7 +130,7 @@ fn expected(
     match interpret::result(function, names, functions, None) {
         Ok(result) if holds_unsafe(&result) => Some(json!({"error": "RangeError"})),
         Ok(result) => Some(json!({"ok": to_json(&result, &function.ret, program)})),
-        Err(reason) if interpret::too_deep(&reason) => None,
+        Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => None,
         Err(reason) => panic!(
             "{}: no result for an admitted input: {reason}",
             function.name
