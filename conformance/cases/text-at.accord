@@ -1,0 +1,37 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed
+// `text[k]` is the k-th code point of a text, as a text of one; `k` must be
+// within the text, as a list's index must.
+
+/// Whether `arg` is a group of short options: `-` and a letter, not `--`.
+fn short_options(arg: Text) -> Bool
+    ensures result implies length(arg) >= 2
+{
+    if length(arg) >= 2 { arg[0] == "-" and arg[1] != "-" } else { false }
+}
+
+/// Whether a code point of `name`, from `k` on, is a control character.
+fn has_control(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) {
+        false
+    } else {
+        if name[k] < " " or name[k] == "\u{7f}" { true } else { has_control(name: name, k: k + 1) }
+    }
+}
+
+/// The k-th code point is one code point, an emoji included.
+fn one(text: Text, k: i64) -> i64
+    requires 0 <= k and k < length(text)
+    ensures result == 1
+{
+    length(text[k])
+}
+
+example short_options(arg: "-lw") == true
+example short_options(arg: "--total") == false
+example short_options(arg: "-") == false
+example has_control(name: "12\n34.txt", k: 0) == true
+example has_control(name: "alice in wonderland.txt", k: 0) == false
+example one(text: "a😀b", k: 1) == 1

@@ -326,6 +326,25 @@ impl Scope<'_> {
             }
             Expr::Length(list, _) => self.length(list),
             Expr::TextLength(text, _) => format!("textLength$({})", self.bare(text, None)),
+            Expr::Slice(text, from, to, _) => {
+                let bound = |b: &Expr| self.bare(b, Some(Width::I64));
+                match to {
+                    Some(to) => format!(
+                        "textSlice$({}, {}, {})",
+                        self.bare(text, None),
+                        bound(from),
+                        bound(to)
+                    ),
+                    None => format!("textSlice$({}, {})", self.bare(text, None), bound(from)),
+                }
+            }
+            // A text holds no lone surrogate, so one begins another in code
+            // points exactly when it does in UTF-16 units.
+            Expr::StartsWith(text, prefix, _) => format!(
+                "{}.startsWith({})",
+                self.wrapped(text, None),
+                self.bare(prefix, None)
+            ),
             Expr::Concat(left, right, _) => {
                 format!(
                     "{} + {}",

@@ -107,6 +107,8 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
         | Expr::Record(..)
         | Expr::Field(..)
         | Expr::Match(..)
+        | Expr::Slice(..)
+        | Expr::StartsWith(..)
         | Expr::Is(..) => expr.children().into_iter().for_each(each),
         Expr::Binary(_, left, right)
         | Expr::TextOrder(_, left, right)

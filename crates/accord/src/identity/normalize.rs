@@ -235,9 +235,10 @@ impl<'a> Renamer<'a> {
                     self.expr(value, params);
                 }
             }
-            Expr::Index(list, index, _) => {
-                self.expr(list, params);
-                self.expr(index, params);
+            Expr::Index(..) | Expr::Slice(..) | Expr::StartsWith(..) => {
+                for child in expr.children_mut() {
+                    self.expr(child, params);
+                }
             }
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) => {}
         }

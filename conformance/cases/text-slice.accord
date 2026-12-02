@@ -1,0 +1,34 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed
+// `slice(text, from, to)` is the code points from `from` up to `to`, not
+// included, and `starts_with(text, prefix)` whether `text` begins with
+// `prefix`. Together they parse a long option and its abbreviations.
+
+/// The value after `--total=`, or "" for any other argument.
+fn total_value(arg: Text) -> Text
+    ensures length(result) <= length(arg)
+{
+    if starts_with(arg, "--total=") { slice(arg, 8, length(arg)) } else { "" }
+}
+
+/// Whether `value` abbreviates `word`: as long as one code point, and a
+/// beginning of it.
+fn abbreviates(value: Text, word: Text) -> Bool
+    ensures result implies length(value) <= length(word)
+{
+    length(value) >= 1 and starts_with(word, value)
+}
+
+/// A text rebuilt around its k-th code point is the text.
+fn around(text: Text, k: i64) -> Text
+    requires 0 <= k and k < length(text)
+    ensures result == text
+{
+    slice(text, 0, k) + text[k] + slice(text, k + 1, length(text))
+}
+
+example total_value(arg: "--total=auto") == "auto"
+example total_value(arg: "--lines") == ""
+example abbreviates(value: "au", word: "auto") == true
+example abbreviates(value: "al", word: "auto") == false
+example abbreviates(value: "", word: "auto") == false
+example around(text: "a😀b", k: 1) == "a😀b"

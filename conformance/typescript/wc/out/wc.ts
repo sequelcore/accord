@@ -100,9 +100,18 @@ function isText$(value: string): boolean {
 
 // The number of code points in `value`, not of UTF-16 units.
 function textLength$(value: string): bigint {
-  let count = 0n;
-  for (const _ of value) {
-    count += 1n;
+  return BigInt(codePoints$(value).length);
+}
+
+// The code points of the two texts read last, so a scan of one text, or
+// of two side by side, finds them once, not at every step.
+let read$: [string, string[]][] = [];
+// The code points of `value`.
+function codePoints$(value: string): string[] {
+  const found = read$.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+  if (found !== 0) {
+    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
   }
-  return count;
+  return entry[1];
 }

@@ -38,7 +38,7 @@ fn arm_guards<'a>(guards: &[Guard<'a>], arm: &'a Arm) -> Vec<Guard<'a>> {
     out
 }
 /// Whether an operation is an arithmetic operation, a join of texts, a
-/// `decimal`, a call or an index.
+/// `decimal`, a call, an index or a slice.
 fn carries_obligation(expr: &Expr) -> bool {
     matches!(
         expr,
@@ -48,6 +48,7 @@ fn carries_obligation(expr: &Expr) -> bool {
             | Expr::Neg(..)
             | Expr::Call(..)
             | Expr::Index(..)
+            | Expr::Slice(..)
     )
 }
 /// Every arithmetic operation, call and index in `expr`, in the order they
@@ -94,6 +95,11 @@ fn operations<'a>(
         | Expr::TextLength(inner, _)
         | Expr::Decimal(inner, _) => each(inner, out),
         Expr::Call(_, args, _) => args.iter().for_each(|(_, arg)| each(arg, out)),
+        Expr::Slice(..) | Expr::StartsWith(..) => {
+            expr.children()
+                .into_iter()
+                .for_each(|child| each(child, out));
+        }
         Expr::List(items, ..) => items.iter().for_each(|item| each(item, out)),
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
         Expr::If(condition, then, otherwise) => {
@@ -198,6 +204,10 @@ pub(super) fn spec_indexes<'a>(
         | Expr::Decimal(inner, _) => {
             spec_indexes(inner, guards, bound, out);
         }
+        Expr::Slice(..) | Expr::StartsWith(..) => expr
+            .children()
+            .into_iter()
+            .for_each(|child| spec_indexes(child, guards, bound, out)),
         Expr::List(items, ..) => items
             .iter()
             .for_each(|i| spec_indexes(i, guards, bound, out)),
@@ -223,7 +233,7 @@ pub(super) fn spec_indexes<'a>(
         | Expr::Variant(..)
         | Expr::Next(..) => {}
     }
-    if matches!(expr, Expr::Index(..)) {
+    if matches!(expr, Expr::Index(..) | Expr::Slice(..)) {
         out.push(Operation {
             expr,
             guards: guards.to_vec(),

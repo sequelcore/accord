@@ -105,6 +105,14 @@ pub(crate) fn term(expr: &Expr) -> String {
             }
         }
         Expr::Index(list, index, _) => format!("(seq.nth {} {})", term(list), term(index)),
+        Expr::Slice(text, from, None, _) => format!("(str.at {} {})", term(text), term(from)),
+        Expr::Slice(text, from, Some(to), _) => {
+            let from = term(from);
+            format!("(str.substr {} {from} (- {} {from}))", term(text), term(to))
+        }
+        Expr::StartsWith(text, prefix, _) => {
+            format!("(str.prefixof {} {})", term(prefix), term(text))
+        }
         // Identity reads a `next` as one term; a script reads it field by
         // field (`meets_invariants`).
         Expr::Next(values, _) => format!(
