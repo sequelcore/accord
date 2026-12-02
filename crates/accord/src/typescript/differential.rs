@@ -15,7 +15,9 @@
 //! An input the boundary must refuse is expected to throw: a broken
 //! `requires` or an `i64` that isn't a safe integer throws a `RangeError`.
 //! Node must be on the `PATH`, or named by `ACCORD_NODE`; without it the
-//! test fails rather than skipping. When `ACCORD_TSC` names a TypeScript
+//! test fails rather than skipping. A function with effects isn't called:
+//! the `accord run` cases run those programs in Node (`tests/run.rs`).
+//! When `ACCORD_TSC` names a TypeScript
 //! compiler, as in CI, every module is also typechecked.
 
 use std::path::{Path, PathBuf};
@@ -320,7 +322,13 @@ fn generated_modules_agree_with_the_interpreter() {
         for (module, source) in super::modules(&program, &names, &report.openness) {
             std::fs::write(dir.join(module), source).expect("written");
         }
-        for function in program.functions.iter().filter(|f| f.public) {
+        // A function with effects reads and writes the world, so it isn't
+        // called with generated inputs; the run cases run those in Node.
+        for function in program
+            .functions
+            .iter()
+            .filter(|f| f.public && !super::expr::suspends(f))
+        {
             let module = dir.join(format!(
                 "{}.ts",
                 names[function.file]

@@ -11,6 +11,8 @@ mod boundary;
 mod differential;
 mod expr;
 mod lists;
+mod names;
+mod runtime;
 mod structured;
 mod tail;
 
@@ -34,6 +36,11 @@ const MACHINE_HEADER: &str =
     "// A machine's events and observers also check that the state they are given
 // has its fields and meets every invariant and helper invariant. An event
 // returns the next state and leaves the one it is given unchanged.
+";
+
+const EFFECTS_HEADER: &str =
+    "// A function with effects gives its result as a Promise. What it reads and
+// writes goes through accord-runtime.ts, which is trusted, not proved.
 ";
 
 /// One generated TypeScript module.
@@ -93,18 +100,51 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         )
         .in_file(names.get(file).map_or("", String::as_str)))
     };
-    if let Some(declared) = program.runtime_types.first() {
-        return refuse("a runtime declaration", declared.line, declared.file);
+    crate::run::check_provided(program, names, "accord build")?;
+    for (file, name) in names.iter().enumerate() {
+        let stem = name.strip_suffix(".accord").unwrap_or(name);
+        if [runtime::RUNTIME_MODULE, runtime::ENTRY_MODULE].contains(&stem) {
+            return Err(Diagnostic::new(
+                0,
+                format!(
+                    "`accord build` writes its own `{stem}.ts`, so a file can't be named `{name}`"
+                ),
+            )
+            .in_file(names.get(file).map_or("", String::as_str)));
+        }
     }
-    if let Some(function) = program.functions.iter().find(|f| f.is_runtime()) {
-        return refuse("a runtime declaration", function.line, function.file);
-    }
-    // What a `fold` gives, which the checker declares.
-    if let Some(e) = program.enums.iter().find(|e| e.name.starts_with("Fed<")) {
-        return refuse(&format!("a `{}`", e.name), e.line, e.file);
-    }
-    if let Some(function) = program.functions.iter().find(|f| !f.effects.is_empty()) {
-        return refuse("a function with effects", function.line, function.file);
+    // `all`, `any` and `count` are callbacks of `every`, `some` and
+    // `filter`, which can't wait on the world.
+    for function in program.functions.iter().filter(|f| !f.spec) {
+        let code = Scope {
+            params: &function.params,
+            context: Context::Code,
+            functions: &program.functions,
+            enums: &program.enums,
+            records: &program.records,
+            renamed: &[],
+            indices: &[],
+        };
+        let mut pending: Vec<&Expr> = match &function.body {
+            Body::Expr(body) => vec![body],
+            Body::Decide(rows, _) => rows
+                .iter()
+                .flat_map(|r| r.condition.iter().chain([&r.result]))
+                .collect(),
+            Body::Runtime | Body::Fold(_) => Vec::new(),
+        };
+        while let Some(expr) = pending.pop() {
+            if let Expr::Quantified(_, _, _, condition, line) = expr
+                && code.suspending(condition)
+            {
+                return refuse(
+                    "a call with effects inside `all`, `any` or `count`",
+                    *line,
+                    function.file,
+                );
+            }
+            pending.extend(expr.children());
+        }
     }
     let members = program.machines.iter().flat_map(Machine::members);
     let spec = |expr: &Expr| {
@@ -148,7 +188,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         let functions: Vec<&Function> = program
             .functions
             .iter()
-            .filter(|f| f.file == file && f.public)
+            .filter(|f| f.file == file && exported(f))
             .collect();
         let mut declared: Vec<(String, usize)> = Vec::new();
         let mut members: Vec<&Function> = Vec::new();
@@ -164,7 +204,15 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
             declared.push((format!("type {}", r.name), r.line));
         }
         for machine in machines(program, file) {
-            declared.push((format!("type {}", machine.name), machine.line));
+            // The state of a machine a `fold` feeds is the record of the
+            // same name the checker declares, written once.
+            if !program
+                .records
+                .iter()
+                .any(|r| r.file == file && r.name == machine.name)
+            {
+                declared.push((format!("type {}", machine.name), machine.line));
+            }
             declared.push((format!("check{}$", machine.name), machine.line));
             for member in machine.members() {
                 let exported = camel(&member.name);
@@ -174,11 +222,27 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
             }
         }
         let all: Vec<&Function> = functions.iter().chain(&members).copied().collect();
-        declared.extend(
-            called(program, &all)
-                .iter()
-                .map(|f| (format!("{}$", camel(&f.name)), f.line)),
-        );
+        let mut fed: Vec<(String, String)> = Vec::new();
+        for callee in called(program, &all) {
+            match &callee.body {
+                Body::Runtime => {}
+                // A traversal brings its machine's init and event, unless
+                // the module writes them already.
+                Body::Fold(traversal) => {
+                    declared.push((format!("{}$", camel(&callee.name)), callee.line));
+                    let machine = &traversal.machine;
+                    let exported = machine.public && machine.file == file;
+                    for name in [&traversal.init, &traversal.event] {
+                        let key = (machine.name.clone(), name.clone());
+                        if !exported && !fed.contains(&key) {
+                            declared.push((format!("{}$", camel(name)), machine.line));
+                            fed.push(key);
+                        }
+                    }
+                }
+                _ => declared.push((format!("{}$", camel(&callee.name)), callee.line)),
+            }
+        }
         // The checks and copies a module writes for its records and variants.
         for s in reached(&signature_types(&all), program) {
             let (kind, line, _) = s.declared_at();
@@ -201,23 +265,48 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
     Ok(())
 }
 
-/// The modules for `program`'s files, named after `names`, in their order.
+/// Whether a module exports `function`: it is `pub`, or it is the program's
+/// `main`, which the entry point calls.
+fn exported(function: &Function) -> bool {
+    function.public || crate::run::is_main(function)
+}
+
+/// The modules for `program`'s files, named after `names`, in their order;
+/// then the runtime, when a module calls it or the program has a `main`;
+/// then the entry point, which runs `main`.
 fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec<(String, String)> {
-    names
+    let program = &names::spelled(program);
+    let mut out: Vec<(String, String)> = names
         .iter()
         .enumerate()
         .map(|(file, name)| {
             let stem = name.strip_suffix(".accord").unwrap_or(name);
             (format!("{stem}.ts"), module(program, names, file, openness))
         })
-        .collect()
+        .collect();
+    let main = program.functions.iter().find(|f| crate::run::is_main(f));
+    if main.is_some() || program.functions.iter().any(Function::is_runtime) {
+        out.push((
+            format!("{}.ts", runtime::RUNTIME_MODULE),
+            runtime::RUNTIME.to_string(),
+        ));
+    }
+    if let Some(main) = main {
+        let file = &names[main.file];
+        let stem = file.strip_suffix(".accord").unwrap_or(file);
+        out.push((
+            format!("{}.ts", runtime::ENTRY_MODULE),
+            runtime::entry(file, stem),
+        ));
+    }
+    out
 }
 
 fn module(program: &Program, names: &[String], file: usize, openness: &[Determinacy]) -> String {
     let functions: Vec<&Function> = program
         .functions
         .iter()
-        .filter(|f| f.file == file && f.public)
+        .filter(|f| f.file == file && exported(f))
         .collect();
     let machines = machines(program, file);
     let members: Vec<&Function> = machines.iter().flat_map(|m| m.members()).collect();
@@ -227,6 +316,9 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     );
     if !machines.is_empty() {
         out += MACHINE_HEADER;
+    }
+    if functions.iter().any(|f| expr::suspends(f)) {
+        out += EFFECTS_HEADER;
     }
     for function in &functions {
         let found = openness.iter().find(|d| d.function == function.name);
@@ -284,7 +376,15 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         items.push(core(function, program, &program.functions));
     }
     for machine in &machines {
-        items.push(state_type(machine));
+        // A machine a `fold` feeds has its state declared as a record of
+        // the same name and shape already.
+        if !program
+            .records
+            .iter()
+            .any(|r| r.file == file && r.name == machine.name)
+        {
+            items.push(state_type(machine));
+        }
         let (check, uses_text) = state_check(program, machine);
         text |= uses_text;
         items.push(check);
@@ -300,9 +400,36 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         }
     }
     // A called function's body is written into every module that calls it,
-    // unexported, so no module exports an unchecked entry point.
+    // unexported, so no module exports an unchecked entry point. A runtime
+    // function's is the runtime's, which the module imports. A `fold`'s
+    // traversal needs its machine's init and event, written here unless the
+    // module already exports them.
+    let mut members_written: Vec<(String, String)> = machines
+        .iter()
+        .flat_map(|m| m.members().map(|f| (m.name.clone(), f.name.clone())))
+        .collect();
     for function in called(program, &everything) {
-        items.push(core(function, program, &program.functions));
+        match &function.body {
+            Body::Runtime => {}
+            Body::Fold(traversal) => {
+                let machine = &traversal.machine;
+                for name in [&traversal.init, &traversal.event] {
+                    let key = (machine.name.clone(), name.clone());
+                    if members_written.contains(&key) {
+                        continue;
+                    }
+                    let member = machine
+                        .members()
+                        .find(|m| m.name == *name)
+                        .expect("`check` resolves a fold's init and event");
+                    let callable = machine.functions(&program.functions);
+                    items.push(transition_core(member, machine, program, &callable));
+                    members_written.push(key);
+                }
+                items.push(runtime::traversal(function, traversal, program));
+            }
+            _ => items.push(core(function, program, &program.functions)),
+        }
     }
     // The checks of what exported functions take, and the copies of what
     // they return that holds an `i64`.
@@ -338,6 +465,41 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         if items.iter().any(|item| item.contains(call)) {
             items.push(helper.to_string());
         }
+    }
+    // What the module takes from the runtime, first.
+    let mut used: Vec<&str> = runtime::EXPORTS
+        .iter()
+        .filter(|name| items.iter().any(|item| item.contains(&format!("{name}("))))
+        .copied()
+        .collect();
+    used.sort_unstable();
+    let mut from_runtime = String::new();
+    if program
+        .runtime_types
+        .iter()
+        .any(|t| items.iter().any(|item| item.contains(t.name.as_str())))
+    {
+        let mut types: Vec<&str> = program
+            .runtime_types
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        types.sort_unstable();
+        from_runtime += &format!(
+            "import type {{ {} }} from \"./{}.ts\";\n",
+            types.join(", "),
+            runtime::RUNTIME_MODULE
+        );
+    }
+    if !used.is_empty() {
+        from_runtime += &format!(
+            "import {{ {} }} from \"./{}.ts\";\n",
+            used.join(", "),
+            runtime::RUNTIME_MODULE
+        );
+    }
+    if !from_runtime.is_empty() {
+        items.insert(0, from_runtime);
     }
     for item in items {
         out += "\n";
@@ -426,14 +588,21 @@ fn enumeration<'a>(program: &'a Program, name: &str) -> Option<&'a Enum> {
     program.enums.iter().find(|e| e.name == name)
 }
 
-/// A type as the exported function's caller sees it.
-fn signature(function: &Function, name: &str, ty: &dyn Fn(&Type) -> String) -> String {
+/// A function's name, parameters and result, each type written by `ty`; the
+/// result in a `Promise` when the function `waits`.
+fn signature(function: &Function, name: &str, ty: &dyn Fn(&Type) -> String, waits: bool) -> String {
     let params: Vec<String> = function
         .params
         .iter()
         .map(|(n, t)| format!("{}: {}", camel(n), ty(t)))
         .collect();
-    format!("{name}({}): {}", params.join(", "), ty(&function.ret))
+    let ret = ty(&function.ret);
+    let ret = if waits {
+        format!("Promise<{ret}>")
+    } else {
+        ret
+    };
+    format!("{name}({}): {ret}", params.join(", "))
 }
 
 /// The body of an init or event, unexported: it takes the state's fields,
@@ -560,9 +729,11 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         Type::Int(width) => Some(width),
         _ => None,
     };
+    let waits = expr::suspends(function);
     let mut out = format!(
-        "function {} {{\n",
-        signature(function, &name, &|t| inner(t, program))
+        "{}function {} {{\n",
+        if waits { "async " } else { "" },
+        signature(function, &name, &|t| inner(t, program), waits)
     );
     let no_row = match &function.body {
         Body::Decide(rows, _) if rows.last().is_some_and(|row| row.condition.is_some()) => {

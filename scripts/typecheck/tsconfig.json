@@ -8,12 +8,15 @@
     "noPropertyAccessFromIndexSignature": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "noEmit": true,
     "target": "es2022",
     "lib": ["es2022"],
     "module": "nodenext",
-    "types": []
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"]
   },
   "include": ["../../conformance/typescript/*/out/*.ts"]
 }

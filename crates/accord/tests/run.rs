@@ -4,17 +4,119 @@
 //! in its `files` folder, and the exit code
 //! (`exit`), standard output (`stdout`) and standard error (`stderr`) it
 //! must give; a missing `stdout` or `stderr` must be empty.
+//!
+//! Each case is also built as TypeScript with `accord build`, and when it is
+//! written, its `accord-main.ts` runs in Node on the same input and must
+//! give the same exit code and standard output. Its standard error must be
+//! the same too, except where `accord run` reports why it stopped
+//! (`main.accord: …`): there the module must exit 4 and say why in its own
+//! words. A program `accord build` refuses must be one `accord run` rejects
+//! too. When `ACCORD_TSC` names a TypeScript compiler, every module written
+//! is typechecked under `scripts/typecheck`'s settings.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 fn read(path: &Path) -> String {
     match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => panic!("{}: {error}", path.display()),
+    }
+}
+
+/// Runs `command` in `dir` with `input` on its standard input.
+fn run_with(mut command: Command, dir: &Path, input: &str) -> Output {
+    let mut child = command
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the command runs");
+    let mut stdin = child.stdin.take().expect("a piped standard input");
+    // A program may stop before it reads all of it.
+    let _ = stdin.write_all(input.as_bytes());
+    drop(stdin);
+    child.wait_with_output().expect("the run ends")
+}
+
+fn text(bytes: Vec<u8>, what: &str) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|_| panic!("UTF-8 {what}"))
+}
+
+/// What a case must give.
+struct Expected {
+    exit: i32,
+    stdout: String,
+    stderr: String,
+}
+
+/// Builds the case in `dir` as TypeScript and, when it is written, runs it
+/// in Node and compares what it gives with `want`.
+fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &Expected) {
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(dir)
+        .args(["build", "main.accord", "--out", "ts"])
+        .output()
+        .expect("accord build runs");
+    let out = dir.join("ts");
+    if !out.join("accord-main.ts").is_file() {
+        let stderr = text(built.stderr, "build errors");
+        // Not proved, or rejected: `accord run` didn't run it either.
+        assert!(
+            want.stderr.contains("[ACC") || want.stderr.contains(": not run:"),
+            "{name}: `accord build` wrote no program, though `accord run` ran it: {stderr}"
+        );
+        return;
+    }
+    fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".to_string());
+    let mut command = Command::new(&node);
+    command
+        .arg("--experimental-strip-types")
+        .arg("--disable-warning=ExperimentalWarning")
+        .arg(out.join("accord-main.ts"))
+        .args(args);
+    let output = run_with(command, dir, input);
+    let stdout = text(output.stdout, "output");
+    let stderr = text(output.stderr, "errors");
+    if want.stderr.starts_with("main.accord: ") {
+        assert_eq!(
+            output.status.code(),
+            Some(4),
+            "{name} in Node: exit code; stderr: {stderr}"
+        );
+        assert!(!stderr.is_empty(), "{name} in Node: says why it stopped");
+    } else {
+        assert_eq!(
+            output.status.code(),
+            Some(want.exit),
+            "{name} in Node: exit code; stderr: {stderr}"
+        );
+        assert_eq!(stderr, want.stderr, "{name} in Node: stderr");
+    }
+    assert_eq!(stdout, want.stdout, "{name} in Node: stdout");
+    if let Ok(tsc) = std::env::var("ACCORD_TSC") {
+        let settings =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typecheck/tsconfig.json");
+        let config = format!(
+            "{{\"extends\": {:?}, \"include\": [\"*.ts\"]}}",
+            settings.display().to_string()
+        );
+        fs::write(out.join("tsconfig.json"), config).expect("written");
+        let checked = Command::new(&tsc)
+            .arg("-p")
+            .arg(out.join("tsconfig.json"))
+            .output()
+            .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
+        assert!(
+            checked.status.success(),
+            "{name}: the modules don't typecheck:\n{}",
+            String::from_utf8_lossy(&checked.stdout)
+        );
     }
 }
 
@@ -28,6 +130,7 @@ fn every_case_runs_as_expected() {
         .collect();
     cases.sort();
     assert!(!cases.is_empty(), "no run cases found");
+    let mut in_node = 0;
     for case in cases {
         let name = case.file_name().expect("a name").to_string_lossy();
         // A copy, so the ledger a run keeps lands outside the repository.
@@ -43,35 +146,33 @@ fn every_case_runs_as_expected() {
             }
         }
         let args = read(&case.join("args"));
-        let mut child = Command::new(env!("CARGO_BIN_EXE_accord"))
-            .current_dir(&dir)
-            .arg("run")
-            .arg("main.accord")
-            .args(args.lines())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the accord binary runs");
+        let args: Vec<&str> = args.lines().collect();
         let input = read(&case.join("stdin"));
-        let mut stdin = child.stdin.take().expect("a piped standard input");
-        // A program may stop before it reads all of it.
-        let _ = stdin.write_all(input.as_bytes());
-        drop(stdin);
-        let output = child.wait_with_output().expect("the run ends");
-        let _ = fs::remove_dir_all(&dir);
-        let stdout = String::from_utf8(output.stdout).expect("UTF-8 output");
-        let stderr = String::from_utf8(output.stderr).expect("UTF-8 errors");
-        let exit: i32 = read(&case.join("exit"))
-            .trim()
-            .parse()
-            .unwrap_or_else(|_| panic!("{name}: `exit` holds a number"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
+        command.arg("run").arg("main.accord").args(&args);
+        let output = run_with(command, &dir, &input);
+        let stdout = text(output.stdout, "output");
+        let stderr = text(output.stderr, "errors");
+        let want = Expected {
+            exit: read(&case.join("exit"))
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{name}: `exit` holds a number")),
+            stdout: read(&case.join("stdout")),
+            stderr: read(&case.join("stderr")),
+        };
         assert_eq!(
             output.status.code(),
-            Some(exit),
+            Some(want.exit),
             "{name}: exit code; stderr: {stderr}"
         );
-        assert_eq!(stdout, read(&case.join("stdout")), "{name}: stdout");
-        assert_eq!(stderr, read(&case.join("stderr")), "{name}: stderr");
+        assert_eq!(stdout, want.stdout, "{name}: stdout");
+        assert_eq!(stderr, want.stderr, "{name}: stderr");
+        check_typescript(&name, &dir, &args, &input, &want);
+        if dir.join("ts").join("accord-main.ts").is_file() {
+            in_node += 1;
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
+    assert!(in_node > 0, "no case ran in Node");
 }

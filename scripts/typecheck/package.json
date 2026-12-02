@@ -3,6 +3,7 @@
   "private": true,
   "description": "The TypeScript compiler that typechecks the modules accord build writes",
   "devDependencies": {
+    "@types/node": "24.19.2",
     "typescript": "7.0.2"
   }
 }

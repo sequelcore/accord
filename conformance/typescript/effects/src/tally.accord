@@ -1,0 +1,39 @@
+// A function with effects is `async`, and gives its result as a `Promise`;
+// its callers wait on it. A `fold` feeds a public machine, whose state is
+// declared once. An input a caller gives is checked to have `next`.
+runtime type Chunks
+
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+pub machine Tally {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000000
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant counted: bytes >= 0
+}
+
+/// How many bytes `chunks` holds, or -1 when a read fails.
+pub fn size(chunks: Chunks) -> i64 / { stdout }
+{
+    match fold chunk in chunks from Tally.start(): take(chunk: chunk) {
+        | Ended(tally) => tally.bytes
+        | Interrupted(state: _, message: _) => -1
+    }
+}
+
+/// Writes both lines, and gives whether both were written.
+pub fn both(first: Text, second: Text) -> Bool / { stdout }
+{
+    write_stdout(text: first) and write_stdout(text: second)
+}

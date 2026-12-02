@@ -1,0 +1,82 @@
+//! Names the checker makes that TypeScript can't spell: what a `fold`
+//! gives, `Fed<M>`, is written `Fed$M`. No Accord name holds a `$`, so the
+//! new name collides with none of the program's.
+
+use crate::syntax::{Body, Expr, Function, Owner, Program, Type};
+
+/// `name` as TypeScript spells a type: `Fed<M>` as `Fed$M`.
+pub(super) fn type_name(name: &str) -> String {
+    match name.strip_prefix("Fed<").and_then(|n| n.strip_suffix('>')) {
+        Some(machine) => format!("Fed${machine}"),
+        None => name.to_string(),
+    }
+}
+
+/// `program` with every type the checker named as TypeScript spells it.
+pub(super) fn spelled(program: &Program) -> Program {
+    let mut program = program.clone();
+    for e in &mut program.enums {
+        e.name = type_name(&e.name);
+        e.fields.iter_mut().flatten().for_each(|(_, t)| ty(t));
+    }
+    for r in &mut program.records {
+        r.name = type_name(&r.name);
+        r.fields.iter_mut().for_each(|(_, t)| ty(t));
+    }
+    program.functions.iter_mut().for_each(function);
+    for machine in &mut program.machines {
+        machine.state.iter_mut().for_each(|(_, t)| ty(t));
+        machine
+            .inits
+            .iter_mut()
+            .chain(&mut machine.events)
+            .chain(&mut machine.observers)
+            .for_each(function);
+        machine
+            .invariants
+            .iter_mut()
+            .for_each(|c| expr(&mut c.expr));
+    }
+    program
+}
+
+fn function(f: &mut Function) {
+    f.params.iter_mut().for_each(|(_, t)| ty(t));
+    ty(&mut f.ret);
+    f.clauses.iter_mut().for_each(|c| expr(&mut c.expr));
+    match &mut f.body {
+        Body::Expr(body) => expr(body),
+        Body::Decide(rows, _) => {
+            for row in rows {
+                row.condition.iter_mut().for_each(expr);
+                expr(&mut row.result);
+            }
+        }
+        Body::Runtime | Body::Fold(_) => {}
+    }
+}
+
+fn ty(t: &mut Type) {
+    match t {
+        Type::Enum(name) | Type::Record(name) => *name = type_name(name),
+        Type::List(element) => ty(element),
+        _ => {}
+    }
+}
+
+fn expr(e: &mut Expr) {
+    match e {
+        Expr::Variant(owner, ..) | Expr::Construct(owner, ..) | Expr::Is(_, owner, _) => {
+            *owner = type_name(owner);
+        }
+        Expr::Record(name, ..) => *name = type_name(name),
+        Expr::Field(_, Some(Owner::Variant(owner, _) | Owner::Record(owner)), ..) => {
+            *owner = type_name(owner);
+        }
+        Expr::List(_, Some(t), _) | Expr::Let(_, Some(t), ..) => ty(t),
+        _ => {}
+    }
+    for child in e.children_mut() {
+        expr(child);
+    }
+}

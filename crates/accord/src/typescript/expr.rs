@@ -35,8 +35,34 @@ pub(super) struct Scope<'a> {
     pub indices: &'a [String],
 }
 
-/// `snake_case` as `camelCase`.
+/// Whether `function` waits on the world, so its TypeScript is `async`: it
+/// declares effects, or the runtime provides it (a runtime function, or a
+/// `fold`'s traversal). By the effect rule, every function that calls one
+/// declares effects too.
+pub(super) fn suspends(function: &Function) -> bool {
+    !function.effects.is_empty() || function.is_runtime()
+}
+
+/// `snake_case` as `camelCase`. A name the checker made, such as a `fold`'s
+/// traversal `fold(Chunks, Counter.start, take)` or a matched value's
+/// `match!1`, has each run of other characters written as one `$`, which no
+/// Accord name holds: `fold$Chunks$Counter$start$take`.
 pub(super) fn camel(name: &str) -> String {
+    // A `$` is the writer's own: `match1$`.
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    {
+        let mut out = String::new();
+        for c in name.chars() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                out.push(c);
+            } else if !out.ends_with('$') {
+                out.push('$');
+            }
+        }
+        return out.trim_end_matches('$').to_string();
+    }
     let mut out = String::new();
     for (index, part) in name.split('_').enumerate() {
         let mut chars = part.chars();
@@ -74,6 +100,21 @@ impl Scope<'_> {
             context: Context::Code,
             ..*self
         }
+    }
+
+    /// Whether evaluating `expr` waits on the world: it calls a function
+    /// that does.
+    pub(super) fn suspending(&self, expr: &Expr) -> bool {
+        let mut pending = vec![expr];
+        while let Some(e) = pending.pop() {
+            if let Expr::Call(name, ..) = e
+                && self.callee(name).is_some_and(suspends)
+            {
+                return true;
+            }
+            pending.extend(e.children());
+        }
+        false
     }
 
     fn callee(&self, name: &str) -> Option<&Function> {
@@ -250,12 +291,14 @@ impl Scope<'_> {
             ),
             Expr::Let(name, ty, value, rest, _) => {
                 let (inner, value_want) = self.binding(name, ty.as_ref());
-                format!(
-                    "(({}) => {})({})",
-                    camel(name),
-                    inner.with(|scope| scope.bare(rest, want)),
-                    self.bare(value, value_want)
-                )
+                let body = inner.with(|scope| scope.bare(rest, want));
+                let value = self.bare(value, value_want);
+                let name = camel(name);
+                if inner.with(|scope| scope.suspending(rest)) {
+                    format!("(await (async ({name}) => {body})({value}))")
+                } else {
+                    format!("(({name}) => {body})({value})")
+                }
             }
             Expr::Binary(op, left, right) => self.binary(*op, left, right),
             Expr::Call(name, args, _) => {
@@ -271,7 +314,12 @@ impl Scope<'_> {
                         self.bare(arg, want)
                     })
                     .collect();
-                format!("{}$({})", camel(name), args.join(", "))
+                let call = format!("{}$({})", camel(name), args.join(", "));
+                if self.callee(name).is_some_and(suspends) {
+                    format!("(await {call})")
+                } else {
+                    call
+                }
             }
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
@@ -338,8 +386,16 @@ impl Scope<'_> {
                     params: &params,
                     ..*self
                 };
-                let body = inner.bare(&Expr::Match(Box::new(bound), arms, *line), want);
-                format!("(({name}) => {body})({})", self.bare(value, None))
+                let matched = Expr::Match(Box::new(bound), arms, *line);
+                let body = inner.bare(&matched, want);
+                if inner.suspending(&matched) {
+                    format!(
+                        "(await (async ({name}) => {body})({}))",
+                        self.bare(value, None)
+                    )
+                } else {
+                    format!("(({name}) => {body})({})", self.bare(value, None))
+                }
             }
             // The arms' tests cover every variant, so the last arm needs none.
             Expr::Match(_, arms, _) => {
@@ -440,6 +496,23 @@ impl Scope<'_> {
                 format!("!({equal})")
             };
         }
+        // Accord evaluates both operands of a connective, and `&&` and `||`
+        // skip the second: where one waits on the world, both are evaluated,
+        // in order, before they are combined.
+        if matches!(op, Op::And | Op::Or | Op::Implies)
+            && (self.suspending(left) || self.suspending(right))
+        {
+            let combined = match op {
+                Op::And => "l$ && r$",
+                Op::Or => "l$ || r$",
+                _ => "!l$ || r$",
+            };
+            return format!(
+                "((l$: boolean, r$: boolean) => {combined})({}, {})",
+                self.bare(left, None),
+                self.bare(right, None)
+            );
+        }
         let width = self.width(left).or_else(|| self.width(right));
         let (l, r) = (self.wrapped(left, width), self.wrapped(right, width));
         let symbol = match op {
@@ -503,5 +576,14 @@ mod tests {
         assert_eq!(camel("timed_out"), "timedOut");
         assert_eq!(camel("proof_outcome"), "proofOutcome");
         assert_eq!(camel("n"), "n");
+    }
+
+    #[test]
+    fn a_name_the_checker_made_becomes_an_identifier() {
+        assert_eq!(
+            camel("fold(Chunks, Counter.start, take)"),
+            "fold$Chunks$Counter$start$take"
+        );
+        assert_eq!(camel("match!1"), "match$1");
     }
 }
