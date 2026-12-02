@@ -78,8 +78,11 @@ fn kind(outcome: &Outcome) -> &'static str {
 
 #[test]
 fn every_case_gives_its_declared_outcomes() {
-    let solvers =
-        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    // Cross-checking, every run from an init is also judged against what
+    // the solvers proved, so a disagreement between them fails a case here.
+    let solvers = Solvers::from_env()
+        .expect("Z3 and cvc5 are available (see conformance/README.md)")
+        .with_cross_check();
     let mut failures = Vec::new();
     for path in cases() {
         let source = fs::read_to_string(&path).expect("readable case");

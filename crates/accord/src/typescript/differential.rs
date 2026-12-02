@@ -196,7 +196,7 @@ fn expected_member(
             Err(reason) => panic!("{}: no result for an admitted state: {reason}", member.name),
         };
     }
-    match interpret::transition(member, &names, functions) {
+    match interpret::transition(member, &names, functions, None) {
         Ok(next)
             if machine
                 .state

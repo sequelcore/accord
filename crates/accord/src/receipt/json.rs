@@ -1,7 +1,7 @@
 //! Structured projection of the same review record as terminal text.
 use super::{VERSION, review};
 use crate::{
-    Definition, ExampleRun, Inputs, Openness, Outcome, Refutation, Report, Run, Strength,
+    Definition, ExampleRun, Inputs, Openness, Outcome, Refutation, Report, Run, Stopped, Strength,
     TraceStep, Type, Verdict,
 };
 use serde_json::{Value, json};
@@ -155,6 +155,14 @@ fn verdict_json(verdict: &Verdict, definition: &Definition) -> Value {
         out["exploration"] = json!({
             "states": exploration.states,
             "complete": exploration.complete,
+            "stopped": match exploration.stopped {
+                Stopped::Answered => "answered",
+                Stopped::Exhausted => "exhausted",
+                Stopped::StateLimit => "state_limit",
+                Stopped::CallLimit => "call_limit",
+            },
+            "calls": exploration.calls,
+            "sampled": exploration.sampled,
         });
         if let Some(trace) = &exploration.trace {
             out["exploration"]["trace"] = trace_json(trace, definition);

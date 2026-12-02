@@ -118,47 +118,39 @@ fn unreached(explored: &Explored) -> String {
     )
 }
 
+/// What the solvers decided of an obligation, before the explorer: its
+/// outcome, whether it came from the ledger, and for an init, the run of one
+/// step that breaks it.
+struct Solved {
+    outcome: Outcome,
+    reused: bool,
+    started: Option<Step>,
+}
+
 /// What deciding a machine's obligations draws on.
 struct Context<'a> {
     units: &'a [identity::Unit<'a>],
     members: &'a [Member<'a>],
-    explored: &'a Explored,
     solvers: &'a Solvers,
 }
 
 impl Context<'_> {
-    fn note(&self, trace: Option<Vec<TraceStep>>) -> Option<Exploration> {
-        Some(Exploration {
-            states: self.explored.states,
-            complete: self.explored.complete,
-            trace,
-        })
+    fn role(&self, m: usize) -> Role {
+        self.units[m]
+            .source
+            .machine
+            .map_or(Role::Observer, |x| x.role)
     }
 
-    /// The outcome of the obligation `ob`, the `o`th of member `m`, whether it
-    /// came from the ledger, and what exploring the states covered if it
-    /// was consulted.
-    fn decide(&self, m: usize, o: usize, ob: &Obligation) -> (Outcome, bool, Option<Exploration>) {
+    /// Whether the explorer, rather than the solvers, first decides `ob`:
+    /// an event's `allowed`, which needs a state that allows it.
+    fn explored_first(&self, m: usize, ob: &Obligation) -> bool {
+        self.role(m) == Role::Event && matches!(ob.claim, Claim::Allowed)
+    }
+
+    /// The solvers' outcome of the obligation `ob` of member `m`.
+    fn solve(&self, m: usize, ob: &Obligation) -> Solved {
         let unit = &self.units[m];
-        let role = unit.source.machine.map_or(Role::Observer, |x| x.role);
-        let allowed = matches!(ob.claim, Claim::Allowed);
-        if role == Role::Event
-            && allowed
-            && let Some(trace) = self
-                .explored
-                .allowed
-                .get(&m)
-                .filter(|trace| explore::confirms(self.members, m, None, trace))
-        {
-            let proved = Outcome::Proved {
-                witness: Some(arguments(unit, &trace.last)),
-            };
-            return (
-                proved,
-                false,
-                self.note(Some(steps(self.units, trace, true))),
-            );
-        }
         let (outcome, reused) = self.solvers.decide_calls(
             &ob.script,
             &unit.callee_bodies,
@@ -173,17 +165,89 @@ impl Context<'_> {
                 Outcome::Refuted {
                     evidence: Refutation::Counterexample(model),
                 },
-            ) if role == Role::Init => explore::start(self.members, m, model),
+            ) if self.role(m) == Role::Init => explore::start(self.members, m, model),
             _ => None,
         };
-        let outcome = outcome_of(unit, ob, outcome);
+        Solved {
+            outcome: outcome_of(unit, ob, outcome),
+            reused,
+            started,
+        }
+    }
+
+    /// Whether only a run from an init can settle `ob`, of member `m`: a
+    /// claim about a state the solvers refuted from one no run may reach, or,
+    /// cross-checking, any claim about a state.
+    fn needs_run(&self, m: usize, ob: &Obligation, solved: &Solved) -> bool {
+        self.role(m) != Role::Init
+            && explore::searchable(ob)
+            && solved.started.is_none()
+            && (self.solvers.cross_checks()
+                || matches!(
+                    solved.outcome,
+                    Outcome::Refuted {
+                        evidence: Refutation::Counterexample(_)
+                    }
+                ))
+    }
+}
+
+/// How an obligation is settled once the explorer has run.
+struct Settle<'a> {
+    context: &'a Context<'a>,
+    explored: &'a Explored,
+}
+
+impl Settle<'_> {
+    fn note(&self, trace: Option<Vec<TraceStep>>) -> Option<Exploration> {
+        Some(Exploration {
+            states: self.explored.states,
+            complete: self.explored.complete,
+            stopped: self.explored.stopped,
+            calls: self.explored.calls,
+            sampled: self.explored.sampled.clone(),
+            trace,
+        })
+    }
+
+    /// The outcome of the obligation `ob`, the `o`th of member `m`, from
+    /// what the solvers decided of it, whether it came from the ledger, and
+    /// what exploring the states covered if it was consulted.
+    fn decide(
+        &self,
+        m: usize,
+        o: usize,
+        ob: &Obligation,
+        solved: Option<Solved>,
+    ) -> (Outcome, bool, Option<Exploration>) {
+        let Context { units, members, .. } = self.context;
+        let unit = &units[m];
+        let role = self.context.role(m);
+        let allowed = matches!(ob.claim, Claim::Allowed);
+        if self.context.explored_first(m, ob)
+            && let Some(trace) = self
+                .explored
+                .allowed
+                .get(&m)
+                .filter(|trace| explore::confirms(members, m, None, trace))
+        {
+            let proved = Outcome::Proved {
+                witness: Some(arguments(unit, &trace.last)),
+            };
+            return (proved, false, self.note(Some(steps(units, trace, true))));
+        }
+        let Solved {
+            outcome,
+            reused,
+            started,
+        } = solved.unwrap_or_else(|| self.context.solve(m, ob));
         if let Some(last) = started {
             let trace = Trace {
                 path: Vec::new(),
                 last,
             };
             let refuted = Outcome::Refuted {
-                evidence: Refutation::Trace(steps(self.units, &trace, true)),
+                evidence: Refutation::Trace(steps(units, &trace, true)),
             };
             return (refuted, false, None);
         }
@@ -193,7 +257,7 @@ impl Context<'_> {
             .explored
             .failures
             .get(&(m, o))
-            .filter(|trace| from_state && explore::confirms(self.members, m, Some(ob), trace));
+            .filter(|trace| from_state && explore::confirms(members, m, Some(ob), trace));
         // A run that breaks it refutes it, whatever else the solvers say;
         // if they proved it, they proved it from the contract of a function
         // the run calls, or something is wrong.
@@ -203,7 +267,7 @@ impl Context<'_> {
                     reason: "the solvers proved it, but a run from an init breaks it".to_string(),
                 },
                 _ => Outcome::Refuted {
-                    evidence: Refutation::Trace(steps(self.units, trace, true)),
+                    evidence: Refutation::Trace(steps(units, trace, true)),
                 },
             };
             return (outcome, false, self.note(None));
@@ -230,7 +294,7 @@ impl Context<'_> {
                 },
             ) if from_state => Outcome::NotInductive {
                 inputs,
-                unenumerated: own_names(unit, &explore::unenumerated(&self.members[m])),
+                unenumerated: own_names(unit, &explore::unenumerated(&members[m])),
             },
             (_, other) => other,
         };
@@ -267,7 +331,6 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         .zip(&obligations)
         .map(|(unit, obligations)| Member { unit, obligations })
         .collect();
-    let explored = explore::explore(&members);
     let hash = identity::hash(
         &units
             .iter()
@@ -278,13 +341,37 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
     let context = Context {
         units: &units,
         members: &members,
-        explored: &explored,
         solvers,
     };
-    let mut verdicts = Vec::new();
+    // The solvers go first; the explorer then answers only what they leave
+    // to a run from an init.
+    let mut solved: Vec<Vec<Option<Solved>>> = Vec::new();
+    let mut questions = explore::Questions::default();
     for (m, obligations) in obligations.iter().enumerate() {
+        let mut row = Vec::new();
         for (o, ob) in obligations.iter().enumerate() {
-            let (outcome, reused, exploration) = context.decide(m, o, ob);
+            if context.explored_first(m, ob) {
+                questions.allowed.push(m);
+                row.push(None);
+                continue;
+            }
+            let decided = context.solve(m, ob);
+            if context.needs_run(m, ob, &decided) {
+                questions.failures.push((m, o));
+            }
+            row.push(Some(decided));
+        }
+        solved.push(row);
+    }
+    let explored = explore::explore(&members, &questions);
+    let settle = Settle {
+        context: &context,
+        explored: &explored,
+    };
+    let mut verdicts = Vec::new();
+    for (m, (obligations, row)) in obligations.iter().zip(solved).enumerate() {
+        for (o, (ob, decided)) in obligations.iter().zip(row).enumerate() {
+            let (outcome, reused, exploration) = settle.decide(m, o, ob, decided);
             verdicts.push(Verdict {
                 kind: match ob.claim {
                     Claim::Ensures(_) => ObligationKind::Postcondition,

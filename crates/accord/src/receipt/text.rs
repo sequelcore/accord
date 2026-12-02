@@ -3,7 +3,7 @@
 
 use super::{diagnostics, json, review};
 use crate::{
-    Determinacy, ExampleRun, Inputs, Openness, Outcome, Refutation, Report, Run, Strength,
+    Determinacy, ExampleRun, Inputs, Openness, Outcome, Refutation, Report, Run, Stopped, Strength,
     TraceStep, Verdict,
 };
 
@@ -34,15 +34,20 @@ fn trace_text(steps: &[TraceStep]) -> String {
 /// consulted it.
 fn exploration_text(verdict: &Verdict) -> Option<String> {
     let exploration = verdict.exploration.as_ref()?;
+    let reach = match exploration.stopped {
+        Stopped::Answered => "until every open question had a run".to_string(),
+        Stopped::Exhausted if exploration.complete => "all of them".to_string(),
+        Stopped::Exhausted => "not all".to_string(),
+        Stopped::StateLimit => "as many as it keeps".to_string(),
+        Stopped::CallLimit => format!("until its runs made {} calls", exploration.calls),
+    };
     let mut line = format!(
-        "             explored {}, {} (trusted, not proved)",
+        "             explored {}, {reach} (trusted, not proved)",
         super::states(exploration.states),
-        if exploration.complete {
-            "all of them"
-        } else {
-            "not all"
-        }
     );
+    for sampled in &exploration.sampled {
+        line = format!("{line}\n             it tried `{sampled}` only on a few samples");
+    }
     if let Some(trace) = &exploration.trace {
         line = format!("{line}\n{}", trace_text(trace));
     }

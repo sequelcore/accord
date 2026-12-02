@@ -7,23 +7,31 @@
 //! machine with the interpreter, in code, and every trace is run again from its
 //! init before it is believed ([`replay`]).
 //!
+//! It explores only to answer [`Questions`]: which state allows each event,
+//! and which run breaks each obligation the solvers refuted from a state, or,
+//! cross-checking, each they proved. It stops once every question has its
+//! run.
+//!
 //! A parameter is enumerated only when its values are finite and known:
 //! `Bool`, an enum, or an integer whose `requires` lists its values or bounds
-//! it by literals to at most [`MAX_DOMAIN`] values. An init or event with any
-//! other parameter isn't explored, and exploration is then incomplete, as it
-//! is when it reaches [`MAX_STATES`] states or runs [`MAX_STEPS`] steps.
+//! it by literals to at most [`MAX_DOMAIN`] values. A chunk of `Bytes` is
+//! tried on a few samples. An init or event with any other parameter isn't
+//! explored. Exploration is complete only when it visits every state with
+//! every parameter enumerated, short of [`MAX_STATES`] states and
+//! [`MAX_CALLS`] calls.
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::Stopped;
 use crate::identity::Unit;
-use crate::interpret::{self, Value};
+use crate::interpret::{self, Budget, Value};
 use crate::obligation::{Claim, Obligation, Polarity};
 use crate::syntax::{ClauseKind, Expr, Function, Op, Role, Type, Width};
 
 /// The most states the explorer keeps.
 const MAX_STATES: usize = 100_000;
-/// The most times it runs an init, an event or an observer.
-const MAX_STEPS: usize = 2_000_000;
+/// The most calls the runs of one exploration make between them.
+const MAX_CALLS: usize = 2_000_000;
 /// The most values it enumerates for one integer parameter.
 const MAX_DOMAIN: i128 = 1024;
 
@@ -64,7 +72,12 @@ impl Member<'_> {
     }
 
     /// The state the member ends in, when it is run in code.
-    pub fn run(&self, state: Option<&[Value]>, args: &[Value]) -> Result<Vec<Value>, String> {
+    pub fn run(
+        &self,
+        state: Option<&[Value]>,
+        args: &[Value],
+        budget: Option<&Budget>,
+    ) -> Result<Vec<Value>, String> {
         let function = self.function();
         let skip = function.machine.map_or(0, |m| m.state);
         for ((name, ty), arg) in function.params[skip..].iter().zip(args) {
@@ -78,6 +91,7 @@ impl Member<'_> {
             self.function(),
             &self.names(state, args),
             &self.unit.program.functions,
+            budget,
         )
     }
 }
@@ -102,8 +116,16 @@ pub(crate) struct Trace {
 pub(crate) struct Exploration {
     /// The states reached.
     pub states: usize,
-    /// Whether every state, and every way to move from it, was visited.
+    /// Whether every state, and every way to move from it, was visited, with
+    /// every parameter enumerated.
     pub complete: bool,
+    /// Why the search ended.
+    pub stopped: Stopped,
+    /// The calls its runs made.
+    pub calls: usize,
+    /// Each init's or event's parameter tried only on samples, as
+    /// `take(chunk)`.
+    pub sampled: Vec<String>,
     /// For a member's obligation, by their positions, the shortest trace to a
     /// state where the obligation fails.
     pub failures: HashMap<(usize, usize), Trace>,
@@ -277,6 +299,16 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
     })
 }
 
+/// The source names of the member's own parameters tried only on samples.
+fn sampled<'a>(member: &'a Member) -> impl Iterator<Item = &'a str> + 'a {
+    let source = member.unit.source;
+    let skip = source.machine.map_or(0, |m| m.state);
+    source.params[skip..]
+        .iter()
+        .filter(|(_, ty)| *ty == Type::Bytes)
+        .map(|(name, _)| name.as_str())
+}
+
 /// The positions, among the member's own parameters, of those whose values
 /// the explorer can't enumerate, so it never runs the member.
 pub(crate) fn unenumerated(member: &Member) -> Vec<usize> {
@@ -293,7 +325,7 @@ fn instances(member: &Member) -> Option<Vec<Vec<Value>>> {
     let mut combinations: Vec<Vec<Value>> = vec![Vec::new()];
     for (_, domain) in domains(member) {
         let domain = domain?;
-        if combinations.len().checked_mul(domain.len())? > MAX_STEPS {
+        if combinations.len().checked_mul(domain.len())? > MAX_CALLS {
             return None;
         }
         combinations = combinations
@@ -318,89 +350,145 @@ fn admits(member: &Member, names: &[(String, Value)]) -> bool {
     )
 }
 
-/// Explores the states `members` reach: its inits, events and observers, in
-/// that order.
-pub(crate) fn explore(members: &[Member]) -> Exploration {
+/// Whether a run from an init can break `obligation`: a universal claim
+/// about one state, not about each element a quantifier binds.
+pub(crate) fn searchable(obligation: &Obligation) -> bool {
+    obligation.polarity == Polarity::Universal
+        && obligation.bound.is_empty()
+        && !matches!(obligation.claim, Claim::Allowed)
+}
+
+/// What a search must find: for each event in `allowed`, by position, a
+/// state that allows it; for each obligation in `failures`, by member and
+/// position, a state where it fails.
+#[derive(Default)]
+pub(crate) struct Questions {
+    pub allowed: Vec<usize>,
+    pub failures: Vec<(usize, usize)>,
+}
+
+impl Questions {
+    fn answered(&self, found: &Exploration) -> bool {
+        self.allowed.iter().all(|m| found.allowed.contains_key(m))
+            && self
+                .failures
+                .iter()
+                .all(|key| found.failures.contains_key(key))
+    }
+}
+
+/// Explores the states `members` reach, its inits then its events and
+/// observers, breadth first, until every question has a run, no state is
+/// left, or a limit is reached. One budget of calls covers every run.
+pub(crate) fn explore(members: &[Member], questions: &Questions) -> Exploration {
     let domains: Vec<Option<Vec<Vec<Value>>>> = members.iter().map(instances).collect();
-    let mut complete = members
+    let enumerated = members
         .iter()
         .zip(&domains)
         .all(|(member, domain)| member.role() == Role::Observer || domain.is_some());
+    let sampled: Vec<String> = members
+        .iter()
+        .filter(|member| member.role() != Role::Observer)
+        .flat_map(|member| {
+            sampled(member).map(|param| format!("{}({param})", member.unit.source.name))
+        })
+        .collect();
+    let budget = Budget::new(MAX_CALLS);
     let mut nodes: Vec<Node> = Vec::new();
     let mut seen: HashMap<Vec<Value>, usize> = HashMap::new();
     let mut found = Exploration {
         states: 0,
         complete: false,
+        stopped: Stopped::Answered,
+        calls: 0,
+        sampled: sampled.clone(),
         failures: HashMap::new(),
         allowed: HashMap::new(),
     };
-    let mut steps = 0usize;
-    let mut add = |nodes: &mut Vec<Node>, state: Vec<Value>, via, complete: &mut bool| {
+    let mut full = false;
+    let mut add = |nodes: &mut Vec<Node>, state: Vec<Value>, via| {
         if seen.contains_key(&state) {
             return;
         }
         if nodes.len() >= MAX_STATES {
-            *complete = false;
+            full = true;
             return;
         }
         seen.insert(state.clone(), nodes.len());
         nodes.push(Node { state, via });
     };
-    for (m, member) in members.iter().enumerate() {
-        let (Role::Init, Some(instances)) = (member.role(), &domains[m]) else {
-            continue;
-        };
-        for args in instances {
-            steps += 1;
-            if let Ok(state) = member.run(None, args) {
-                add(&mut nodes, state, (None, m, args.clone()), &mut complete);
-            }
+    let stopped = 'search: {
+        if questions.answered(&found) {
+            break 'search Stopped::Answered;
         }
-    }
-    let mut queue: VecDeque<usize> = (0..nodes.len()).collect();
-    'states: while let Some(at) = queue.pop_front() {
-        let state = nodes[at].state.clone();
         for (m, member) in members.iter().enumerate() {
-            let role = member.role();
-            let (Role::Event | Role::Observer, Some(instances)) = (role, &domains[m]) else {
+            let (Role::Init, Some(instances)) = (member.role(), &domains[m]) else {
                 continue;
             };
-            let meets = matches!(
-                interpret::broken_invariant(member.function(), &state),
-                Ok(None)
-            );
             for args in instances {
-                if steps >= MAX_STEPS {
-                    complete = false;
-                    break 'states;
+                if let Ok(state) = member.run(None, args, Some(&budget)) {
+                    add(&mut nodes, state, (None, m, args.clone()));
                 }
-                steps += 1;
-                let names = member.names(Some(&state), args);
-                if !admits(member, &names) {
+                if budget.exhausted() {
+                    break 'search Stopped::CallLimit;
+                }
+            }
+        }
+        let mut queue: VecDeque<usize> = (0..nodes.len()).collect();
+        while let Some(at) = queue.pop_front() {
+            let state = nodes[at].state.clone();
+            for (m, member) in members.iter().enumerate() {
+                let role = member.role();
+                let (Role::Event | Role::Observer, Some(instances)) = (role, &domains[m]) else {
                     continue;
-                }
-                let next = (role == Role::Event)
-                    .then(|| member.run(Some(&state), args).ok())
-                    .flatten();
-                let here = Step {
-                    member: m,
-                    args: args.clone(),
-                    state: next.clone(),
                 };
-                if role == Role::Event {
-                    found.allowed.entry(m).or_insert_with(|| Trace {
-                        path: path(&nodes, at),
-                        last: here.clone(),
-                    });
-                }
-                if meets {
-                    for (o, obligation) in member.obligations.iter().enumerate() {
-                        if obligation.polarity == Polarity::Universal
-                            && obligation.bound.is_empty()
-                            && !matches!(obligation.claim, Claim::Allowed)
-                            && !found.failures.contains_key(&(m, o))
-                            && matches!(interpret::fails(obligation, &names), Ok(true))
-                        {
+                let open: Vec<usize> = questions
+                    .failures
+                    .iter()
+                    .filter(|&&(of, _)| of == m)
+                    .map(|&(_, o)| o)
+                    .collect();
+                let meets = !open.is_empty()
+                    && matches!(
+                        interpret::broken_invariant(member.function(), &state),
+                        Ok(None)
+                    );
+                for args in instances {
+                    let names = member.names(Some(&state), args);
+                    if !admits(member, &names) {
+                        continue;
+                    }
+                    let next = (role == Role::Event)
+                        .then(|| member.run(Some(&state), args, Some(&budget)).ok())
+                        .flatten();
+                    let here = Step {
+                        member: m,
+                        args: args.clone(),
+                        state: next.clone(),
+                    };
+                    if questions.allowed.contains(&m) {
+                        found.allowed.entry(m).or_insert_with(|| Trace {
+                            path: path(&nodes, at),
+                            last: here.clone(),
+                        });
+                    }
+                    for &o in open.iter().filter(|_| meets) {
+                        if found.failures.contains_key(&(m, o)) {
+                            continue;
+                        }
+                        let obligation = &member.obligations[o];
+                        // The event's run already gives the state an
+                        // invariant is judged on.
+                        let fails = match (&obligation.claim, role) {
+                            (Claim::Invariants, Role::Event) => next.as_ref().is_some_and(|next| {
+                                matches!(
+                                    interpret::broken_invariant(member.function(), next),
+                                    Ok(Some(_))
+                                )
+                            }),
+                            _ => matches!(interpret::fails(obligation, &names, &budget), Ok(true)),
+                        };
+                        if fails {
                             found.failures.insert(
                                 (m, o),
                                 Trace {
@@ -410,19 +498,32 @@ pub(crate) fn explore(members: &[Member]) -> Exploration {
                             );
                         }
                     }
-                }
-                if let Some(next) = next {
-                    let before = nodes.len();
-                    add(&mut nodes, next, (Some(at), m, args.clone()), &mut complete);
-                    if nodes.len() > before {
-                        queue.push_back(nodes.len() - 1);
+                    if budget.exhausted() {
+                        break 'search Stopped::CallLimit;
+                    }
+                    if questions.answered(&found) {
+                        break 'search Stopped::Answered;
+                    }
+                    if let Some(next) = next {
+                        let before = nodes.len();
+                        add(&mut nodes, next, (Some(at), m, args.clone()));
+                        if nodes.len() > before {
+                            queue.push_back(nodes.len() - 1);
+                        }
                     }
                 }
             }
         }
-    }
+        if full {
+            Stopped::StateLimit
+        } else {
+            Stopped::Exhausted
+        }
+    };
     found.states = nodes.len();
-    found.complete = complete;
+    found.complete = stopped == Stopped::Exhausted && enumerated && sampled.is_empty();
+    found.stopped = stopped;
+    found.calls = budget.used();
     found
 }
 
@@ -436,7 +537,7 @@ pub(crate) fn start(members: &[Member], m: usize, model: &[(String, String)]) ->
         .iter()
         .map(|(_, value)| value.clone())
         .collect();
-    let state = Some(member.run(None, &args).ok()?);
+    let state = Some(member.run(None, &args, None).ok()?);
     Some(Step {
         member: m,
         args,
@@ -464,7 +565,10 @@ pub(crate) fn confirms(
             matches!(
                 interpret::broken_invariant(member.function(), &state),
                 Ok(None)
-            ) && matches!(interpret::fails(obligation, &names), Ok(true))
+            ) && matches!(
+                interpret::fails(obligation, &names, &Budget::new(interpret::MAX_STEPS)),
+                Ok(true)
+            )
         })
 }
 
@@ -477,7 +581,7 @@ pub(crate) fn replay(members: &[Member], path: &[Step]) -> Result<Vec<Value>, St
         if (member.role() == Role::Init) != state.is_none() {
             return Err("a run starts with an init and goes on with events".to_string());
         }
-        let next = member.run(state.as_deref(), &step.args)?;
+        let next = member.run(state.as_deref(), &step.args, None)?;
         if step.state.as_ref() != Some(&next) {
             return Err("the run doesn't reach the state it claims".to_string());
         }
