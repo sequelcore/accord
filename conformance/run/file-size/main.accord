@@ -1,0 +1,26 @@
+// `file_size(path)`: a regular file's size in bytes, before reading it, as
+// `wc` sets its columns' width; a folder is `Other`; a name nothing has is
+// `Unknown`.
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+
+runtime fn file_size(path: Text) -> FileSize / { files }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// What `file_size` says of `path`, as one line.
+fn described(path: Text) -> Text / { files }
+    requires length(path) <= 1000
+{
+    match file_size(path: path) {
+        | Regular(bytes) => path + ": " + decimal(bytes) + " bytes\n"
+        | Other => path + ": not a regular file\n"
+        | Unknown => path + ": unknown\n"
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files, stdout }
+{
+    let size = write_stdout(text: described(path: "thirteen.txt"))
+    let folder = write_stdout(text: described(path: "."))
+    let missing = write_stdout(text: described(path: "missing.txt"))
+    0
+}
