@@ -1,0 +1,35 @@
+// The runtime checks each item against the step's `requires` before the
+// step takes it, as it checks a chunk against an event's: the second name
+// here is longer than the step admits, so the run stops there.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Seen {
+    names: i64,
+}
+
+/// `r` after `name`, which it writes.
+fn seen(r: Seen, name: Text) -> Seen / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    requires length(name) <= 3
+    ensures 0 <= result.names and result.names < 1000
+{
+    let shown = if length(name) <= 100 { name } else { "…" }
+    let written = write_stdout(text: decimal(r.names + 1) + ": [" + shown + "]\n")
+    Seen { names: if r.names < 999 { r.names + 1 } else { r.names } }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout }
+{
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = Seen { names: 0 }: seen(r: r, name: name) {
+        | Ended(last)                         => 0
+        | Interrupted(state: last, message: _) => 1
+    }
+}

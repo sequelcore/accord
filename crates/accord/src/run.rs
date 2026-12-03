@@ -25,14 +25,15 @@ pub enum Execution {
 /// result's type and its effects, which a declaration must match exactly.
 struct Provided {
     name: &'static str,
-    params: &'static [(&'static str, Type)],
+    params: Vec<(&'static str, Type)>,
     ret: Type,
     effects: &'static [Effect],
 }
 
 /// The runtime types `accord run` provides: the chunks of an input, which a
-/// `fold` reads.
-const TYPES: [&str; 1] = ["Chunks"];
+/// `fold` over a machine reads, and its items, which a `fold` that threads a
+/// state reads.
+const TYPES: [&str; 2] = ["Chunks", "Items"];
 
 /// An enum a runtime function gives, which the program declares: its name,
 /// the function, and each variant with its fields.
@@ -79,41 +80,50 @@ fn given() -> [Given; 3] {
     ]
 }
 
-fn provided() -> [Provided; 6] {
+fn provided() -> [Provided; 7] {
     [
         Provided {
+            name: "items",
+            params: vec![
+                ("chunks", Type::Runtime(TYPES[0].to_string())),
+                ("separator", Type::Int(Width::U8)),
+            ],
+            ret: Type::Runtime(TYPES[1].to_string()),
+            effects: &[],
+        },
+        Provided {
             name: "write_stdout",
-            params: &[("text", Type::Text)],
+            params: vec![("text", Type::Text)],
             ret: Type::Bool,
             effects: &[Effect::Stdout],
         },
         Provided {
             name: "write_stderr",
-            params: &[("text", Type::Text)],
+            params: vec![("text", Type::Text)],
             ret: Type::Bool,
             effects: &[Effect::Stderr],
         },
         Provided {
             name: "stdin_chunks",
-            params: &[],
+            params: vec![],
             ret: Type::Runtime(TYPES[0].to_string()),
             effects: &[Effect::Stdin],
         },
         Provided {
             name: "open_file",
-            params: &[("path", Type::Text)],
+            params: vec![("path", Type::Text)],
             ret: Type::Enum(OPENED.to_string()),
             effects: &[Effect::Files],
         },
         Provided {
             name: "file_size",
-            params: &[("path", Type::Text)],
+            params: vec![("path", Type::Text)],
             ret: Type::Enum(FILE_SIZE.to_string()),
             effects: &[Effect::Files],
         },
         Provided {
             name: "environment",
-            params: &[("name", Type::Text)],
+            params: vec![("name", Type::Text)],
             ret: Type::Enum(VARIABLE.to_string()),
             effects: &[Effect::Env],
         },
@@ -173,7 +183,7 @@ impl Provided {
             && function
                 .params
                 .iter()
-                .zip(self.params)
+                .zip(&self.params)
                 .all(|((name, ty), (want, want_ty))| name == want && ty == want_ty)
     }
 
@@ -201,11 +211,24 @@ impl Provided {
 /// The real standard output and standard error. Each write reaches its
 /// stream before the call returns, so the two interleave in the order the
 /// program wrote them. It also holds the files `open_file` opened, which a
-/// `Chunks` names by its index here.
+/// `Chunks` names by its index here, and what each `Items` has read.
 #[derive(Default)]
 struct Std {
     files: Mutex<Vec<File>>,
+    items: Mutex<Vec<Splitting>>,
 }
+
+/// An input `items` splits: its chunks, the byte that ends each item, the
+/// bytes read past the last item given, and whether the input has ended.
+struct Splitting {
+    chunks: Value,
+    separator: u8,
+    pending: Vec<u8>,
+    ended: bool,
+}
+
+/// What an `Items` holds before its index in `Std`.
+const ITEMS: &str = "items ";
 
 /// What a `Chunks` of a file holds before the file's index in `Std`.
 const FILE: &str = "file ";
@@ -279,9 +302,60 @@ impl Host for Std {
         }
     }
 
+    fn item(&self, items: &Value) -> Result<Option<Vec<u8>>, String> {
+        let Value::Runtime(_, which) = items else {
+            return Err("a `fold` was given something other than `Items`".to_string());
+        };
+        let mut all = self
+            .items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = which
+            .strip_prefix(ITEMS)
+            .and_then(|n| n.parse::<usize>().ok());
+        let Some(split) = index.and_then(|index| all.get_mut(index)) else {
+            return Err(format!("`accord run` gave no items `{which}`"));
+        };
+        loop {
+            if let Some(end) = split.pending.iter().position(|b| *b == split.separator) {
+                let mut item: Vec<u8> = split.pending.drain(..=end).collect();
+                item.pop();
+                return Ok(Some(item));
+            }
+            if split.ended {
+                return Ok((!split.pending.is_empty()).then(|| std::mem::take(&mut split.pending)));
+            }
+            match self.chunk(&split.chunks)? {
+                Some(bytes) => split.pending.extend(bytes),
+                None => split.ended = true,
+            }
+        }
+    }
+
     fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String> {
         if name == "stdin_chunks" {
             return Ok(Value::Runtime(TYPES[0].to_string(), "stdin".to_string()));
+        }
+        if name == "items" {
+            let [(_, chunks), (_, Value::Int(separator))] = args else {
+                return Err("`items` was given the wrong arguments".to_string());
+            };
+            let separator = u8::try_from(*separator)
+                .map_err(|_| "`items` was given a separator that isn't a byte".to_string())?;
+            let mut all = self
+                .items
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            all.push(Splitting {
+                chunks: chunks.clone(),
+                separator,
+                pending: Vec::new(),
+                ended: false,
+            });
+            return Ok(Value::Runtime(
+                TYPES[1].to_string(),
+                format!("{ITEMS}{}", all.len() - 1),
+            ));
         }
         if name == "open_file" {
             let [(_, Value::Text(path))] = args else {

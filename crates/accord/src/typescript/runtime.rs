@@ -6,7 +6,10 @@
 use super::boundary::escaped;
 use super::expr::{Context, Scope, camel, string};
 use super::structured::inner;
-use crate::syntax::{ClauseKind, Function, Machine, Program, Traversal, Type, Width};
+use crate::syntax::{
+    ClauseKind, Expr, Feed, Function, ITEM, ITEMS, Machine, Program, Stepped, Traversal, Type,
+    Width,
+};
 
 /// The runtime's module.
 pub(super) const RUNTIME: &str = include_str!("accord-runtime.ts");
@@ -17,10 +20,11 @@ pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, and the reason a failed read gives.
-pub(super) const EXPORTS: [&str; 7] = [
+pub(super) const EXPORTS: [&str; 8] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
+    "items$",
     "openFile$",
     "fileSize$",
     "environment$",
@@ -62,11 +66,140 @@ fn record(machine: &Machine) -> String {
     format!("{{ {} }}", fields.join(", "))
 }
 
-/// A `fold`'s traversal, unexported: starts the machine with the init's
+/// A `fold`'s traversal, unexported.
+pub(super) fn traversal(function: &Function, traversal: &Traversal, program: &Program) -> String {
+    match traversal {
+        Traversal::Machine(feed) => fed_traversal(function, feed, program),
+        Traversal::State(stepped) => stepped_traversal(function, stepped, program),
+    }
+}
+
+/// A traversal that threads a state: reads each item, checks the step's
+/// `requires` of it as `accord run` does, and calls the step, until the
+/// input ends, a read fails or `until` holds of the state. An item that
+/// isn't UTF-8 stops the run, as the items' reader throws a `RangeError`.
+fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) -> String {
+    let step = program
+        .functions
+        .iter()
+        .find(|f| f.name == stepped.step)
+        .expect("`check` resolves a fold's step");
+    let fed = program
+        .enums
+        .iter()
+        .find(|e| Type::Enum(e.name.clone()) == function.ret)
+        .expect("`check` declares what a fold gives");
+    let (ended, interrupted) = (
+        string(&fed.text(crate::syntax::ENDED)),
+        string(&fed.text(crate::syntax::INTERRUPTED)),
+    );
+    // The state is `$state`, the items `$items` and each item `$item`; the
+    // step's other arguments keep their parameters' names.
+    let params: Vec<String> = function
+        .params
+        .iter()
+        .map(|(n, t)| {
+            let name = if n == ITEMS {
+                "$items".to_string()
+            } else {
+                camel(n)
+            };
+            format!("{name}: {}", inner(t, program))
+        })
+        .collect();
+    let mut names = function.params.clone();
+    names.push((ITEM.to_string(), Type::Text));
+    let code = Scope {
+        params: &names,
+        context: Context::Code,
+        functions: &program.functions,
+        enums: &program.enums,
+        records: &program.records,
+        renamed: &[],
+        indices: &[],
+    };
+    let Expr::Call(_, args, _) = &stepped.call else {
+        unreachable!("a step is a call")
+    };
+    // Each of the step's parameters as its `requires` reads it, a copy
+    // named with a `$`: an integer is a `bigint` there.
+    let mut bound = String::new();
+    for ((param, ty), (_, arg)) in step.params.iter().zip(args) {
+        let value = code.bare(arg, None);
+        let value = match ty {
+            Type::Int(width) if *width != Width::I64 => format!("BigInt({value})"),
+            _ => value,
+        };
+        bound += &format!("    const {}$ = {value};\n", camel(param));
+    }
+    let renamed: Vec<String> = step.params.iter().map(|(p, _)| p.clone()).collect();
+    let spec = Scope {
+        params: &step.params,
+        context: Context::Spec,
+        functions: &program.functions,
+        enums: &program.enums,
+        records: &program.records,
+        renamed: &renamed,
+        indices: &[],
+    };
+    let mut checks = String::new();
+    for clause in step
+        .clauses
+        .iter()
+        .filter(|c| c.kind == ClauseKind::Requires)
+    {
+        // A template literal: the escaped text around the item's number.
+        let message = format!(
+            "{}${{$count}}{}",
+            escaped(&format!("`{}`'s fold: item ", step.name)),
+            escaped(&format!(" breaks `{}` of `{}`", clause.text, step.name))
+        );
+        checks += &format!(
+            "    if (!({})) {{\n      throw new RangeError(`{message}`);\n    }}\n",
+            spec.bare(&clause.expr, None),
+        );
+    }
+    if checks.is_empty() {
+        bound.clear();
+    }
+    let until = match &stepped.until {
+        Some(until) => format!(
+            "    if ({}) {{\n      return {{ $kind: {ended}, state: $state }};\n    }}\n",
+            code.bare(until, None)
+        ),
+        None => String::new(),
+    };
+    format!(
+        "async function {name}$({params}): Promise<{ret}> {{
+  for (let $count = 1; ; $count += 1) {{
+    let $item: string | undefined;
+    try {{
+      $item = await $items.next();
+    }} catch (error) {{
+      if (error instanceof RangeError) {{
+        throw error;
+      }}
+      return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};
+    }}
+    if ($item === undefined) {{
+      return {{ $kind: {ended}, state: $state }};
+    }}
+{bound}{checks}    $state = {call};
+{until}  }}
+}}
+",
+        name = camel(&function.name),
+        params = params.join(", "),
+        ret = inner(&function.ret, program),
+        call = code.bare(&stepped.call, None),
+    )
+}
+
+/// A `fold`'s traversal over a machine: starts the machine with the init's
 /// arguments, then reads each chunk, checks the event's `requires` of it as
 /// `accord run` does, and applies the event, until the input ends or a read
 /// fails.
-pub(super) fn traversal(function: &Function, traversal: &Traversal, program: &Program) -> String {
+fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> String {
     let machine = &traversal.machine;
     let init = machine
         .inits

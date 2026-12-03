@@ -146,6 +146,8 @@ proved:
 | `write_stdout`, `write_stderr` | `process.stdout.write` or `process.stderr.write`, resolved with whether the stream took the text |
 | `runtime type Chunks` | `{ readonly next: () => Promise<Uint8Array \| undefined> }`: the next chunk, at most 64 KiB, `undefined` at the end, and a rejection when a read fails. A caller may pass any object of that shape, and the boundary checks it has `next` |
 | `stdin_chunks` | Standard input, read as a stream |
+| `runtime type Items` | `{ readonly next: () => Promise<string \| undefined> }`: the next item, `undefined` at the end, and a rejection when a read fails |
+| `items` | Splits the chunks at the separator byte and decodes each item with a `TextDecoder` that refuses what isn't UTF-8; an item that isn't, or holds a character beyond U+2FFFF, throws a `RangeError` |
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 | `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
@@ -155,7 +157,10 @@ waits on each chunk, checks the event's `requires` of it and throws a
 `RangeError` when one fails, as `accord run` stops, and gives `Ended` at the
 end of the input or `Interrupted`, with the reason, when a read fails. What
 it gives, `Fed<M>`, is the type `Fed$M`, with the state as a record of the
-machine's name.
+machine's name. A `fold` that threads a state is a loop the same way: it
+waits on each item, checks the step's `requires` of the state and the item,
+awaits the step, and checks `until`; what it gives is `Fed$R`, `R` the
+step's record.
 
 A program with `fn main(args: List<Text>) -> i32` gets `accord-main.ts` too,
 which runs `main` with the command line's arguments and exits with its
@@ -165,7 +170,7 @@ result:
 node accord-main.ts -l notes.txt
 ```
 
-As under `accord run`, an argument or a chunk `main`'s checks refuse, and a
+As under `accord run`, an argument, a chunk or an item `main`'s checks refuse, and a
 result that isn't an exit code, say why on standard error and exit 4. The
 module that declares `main` exports it, `pub` or not. A file can't be named
 `accord-runtime.accord` or `accord-main.accord`. Value imports name the `.ts`

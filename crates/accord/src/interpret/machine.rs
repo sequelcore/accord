@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::eval::{Env, Mode};
 use super::{Budget, Host, Names, Value, broken, broken_requires, execute};
 use crate::syntax::{
-    ClauseKind, ENDED, Expr, Function, INTERRUPTED, Machine, MachineExample, Traversal, fed,
+    ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, Machine, MachineExample, fed,
 };
 
 /// The state `member` ends in, as the value of each field in order, when run
@@ -49,7 +49,7 @@ pub(crate) fn broken_invariant(
 /// `requires` doesn't admit stops the run, as the check at a boundary does;
 /// `written` is the `fold` as written.
 pub(super) fn traverse(
-    traversal: &Traversal,
+    traversal: &Feed,
     names: &Names,
     functions: &[Function],
     host: &dyn Host,

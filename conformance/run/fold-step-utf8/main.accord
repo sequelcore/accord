@@ -1,0 +1,38 @@
+// Each item is a `Text`: one that isn't UTF-8 stops the run, as an
+// argument that isn't does. The list is the file `names`.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Seen {
+    names: i64,
+}
+
+/// `r` after `name`, which it writes.
+fn seen(r: Seen, name: Text) -> Seen / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures 0 <= result.names and result.names < 1000
+{
+    let shown = if length(name) <= 100 { name } else { "…" }
+    let written = write_stdout(text: decimal(r.names + 1) + ": [" + shown + "]\n")
+    Seen { names: if r.names < 999 { r.names + 1 } else { r.names } }
+}
+
+fn main(args: List<Text>) -> i32 / { files, stdout }
+{
+    match open_file(path: "names") {
+        | File(chunks) => {
+            match fold name in items(chunks: chunks, separator: 0) from r = Seen { names: 0 }: seen(r: r, name: name) {
+                | Ended(last)                         => 0
+                | Interrupted(state: last, message: _) => 1
+            }
+        }
+        | Missing(message) => 2
+    }
+}

@@ -160,9 +160,14 @@ pub(super) fn claim_of<'a>(
         ),
         Expr::Call(name, _, site) if has_requires(program, expr) => {
             // The call as written starts with its callee's source name;
-            // `name` may be normalized. A `fold` meets its init's.
-            let init =
-                traversal_of(program, expr).map(|t| format!("{}.{}", t.machine.name, t.init));
+            // `name` may be normalized. A `fold` meets its init's, or its
+            // step's.
+            let init = traversal_of(program, expr).map(|t| match t {
+                crate::syntax::Traversal::Machine(feed) => {
+                    format!("{}.{}", feed.machine.name, feed.init)
+                }
+                crate::syntax::Traversal::State(stepped) => stepped.step.clone(),
+            });
             let callee = init
                 .as_deref()
                 .unwrap_or_else(|| site.text.split('(').next().unwrap_or(name).trim());

@@ -233,27 +233,50 @@ pub(crate) enum Expr {
     /// `starts_with(text, prefix)`: whether `text` begins with `prefix`,
     /// with its line.
     StartsWith(Box<Expr>, Box<Expr>, usize),
-    /// `fold chunk in chunks from Machine.init(…): event(chunk: chunk)`. The
+    /// `fold chunk in chunks from Machine.init(…): event(chunk: chunk)`, or
+    /// `fold name in items from r = first: step(…) until condition`. The
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
     Fold(Box<Fold>),
 }
 
-/// A `fold` as written: the runtime starts `machine` with `init`, then
-/// applies `event` to each chunk `source` gives until the input ends.
+/// A `fold` as written: the runtime takes each item `source` gives, until
+/// the input ends, and hands it to what `start` names.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fold {
-    /// The name each chunk is bound to.
+    /// The name each item is bound to.
     pub chunk: String,
     pub source: Expr,
     /// The source's type, once the checker knows it.
     pub source_type: Option<Type>,
-    pub machine: String,
-    pub init: String,
-    pub init_args: Vec<(Option<String>, Expr)>,
-    pub event: String,
-    pub event_args: Vec<(Option<String>, Expr)>,
+    pub start: Start,
     pub site: Site,
+}
+
+/// What a `fold` hands each item to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Start {
+    /// `Machine.init(…): event(…)`: the machine, started with `init`, applies
+    /// `event` to each chunk.
+    Machine {
+        machine: String,
+        init: String,
+        init_args: Vec<(Option<String>, Expr)>,
+        event: String,
+        event_args: Vec<(Option<String>, Expr)>,
+    },
+    /// `r = first: step(…) until condition`: the state `name`, at first
+    /// `first`, becomes what the function `step` gives of it and the item,
+    /// until `until` holds of it.
+    State {
+        name: String,
+        first: Expr,
+        step: String,
+        step_args: Vec<(Option<String>, Expr)>,
+        until: Option<Expr>,
+        /// The text of `until` as written.
+        until_text: String,
+    },
 }
 
 /// The variants of `Fed<M>`, the type a `fold` gives: the input ended, or a
@@ -277,13 +300,43 @@ pub(crate) fn is_traversal(name: &str) -> bool {
     name.starts_with("fold(")
 }
 
-/// What a `fold` runs: `machine`'s `init`, then its `event` once per chunk.
+/// What a `fold` runs.
 #[derive(Clone, Debug)]
-pub(crate) struct Traversal {
+pub(crate) enum Traversal {
+    Machine(Feed),
+    State(Stepped),
+}
+
+/// A `fold` over a machine: `machine`'s `init`, then its `event` once per
+/// chunk.
+#[derive(Clone, Debug)]
+pub(crate) struct Feed {
     pub machine: Machine,
     pub init: String,
     pub event: String,
 }
+
+/// A `fold` that threads a state through a function: its traversal's
+/// parameters are [`STATE`], the first state, [`ITEMS`], the items, and then
+/// the step's other arguments, each named after the step's parameter.
+#[derive(Clone, Debug)]
+pub(crate) struct Stepped {
+    /// The step's name.
+    pub step: String,
+    /// The call of the step, of the names [`STATE`] and [`ITEM`] and the
+    /// traversal's other parameters.
+    pub call: Expr,
+    /// The condition that stops the traversal after a step, of [`STATE`].
+    pub until: Option<Expr>,
+    /// The record the state is.
+    pub record: String,
+}
+
+/// The names a traversal gives the state, the items and the item: a keyword
+/// or a name that starts with a `$`, so no parameter has one.
+pub(crate) const STATE: &str = "$state";
+pub(crate) const ITEMS: &str = "in";
+pub(crate) const ITEM: &str = "$item";
 
 /// What a field belongs to.
 #[derive(Clone, Debug, PartialEq)]
@@ -405,10 +458,27 @@ impl Expr {
                 }
                 out
             }
-            Expr::Fold(fold) => std::iter::once(&fold.source)
-                .chain(fold.init_args.iter().map(|(_, arg)| arg))
-                .chain(fold.event_args.iter().map(|(_, arg)| arg))
-                .collect(),
+            Expr::Fold(fold) => {
+                let mut out = vec![&fold.source];
+                match &fold.start {
+                    Start::Machine {
+                        init_args,
+                        event_args,
+                        ..
+                    } => out.extend(init_args.iter().chain(event_args).map(|(_, arg)| arg)),
+                    Start::State {
+                        first,
+                        step_args,
+                        until,
+                        ..
+                    } => {
+                        out.push(first);
+                        out.extend(step_args.iter().map(|(_, arg)| arg));
+                        out.extend(until);
+                    }
+                }
+                out
+            }
         }
     }
 
@@ -455,16 +525,31 @@ impl Expr {
                 out
             }
             Expr::Fold(fold) => {
-                let Fold {
-                    source,
-                    init_args,
-                    event_args,
-                    ..
-                } = &mut **fold;
-                std::iter::once(source)
-                    .chain(init_args.iter_mut().map(|(_, arg)| arg))
-                    .chain(event_args.iter_mut().map(|(_, arg)| arg))
-                    .collect()
+                let Fold { source, start, .. } = &mut **fold;
+                let mut out: Vec<&mut Expr> = vec![source];
+                match start {
+                    Start::Machine {
+                        init_args,
+                        event_args,
+                        ..
+                    } => out.extend(
+                        init_args
+                            .iter_mut()
+                            .chain(event_args.iter_mut())
+                            .map(|(_, arg)| arg),
+                    ),
+                    Start::State {
+                        first,
+                        step_args,
+                        until,
+                        ..
+                    } => {
+                        out.push(first);
+                        out.extend(step_args.iter_mut().map(|(_, arg)| arg));
+                        out.extend(until.as_mut());
+                    }
+                }
+                out
             }
         }
     }

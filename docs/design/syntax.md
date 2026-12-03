@@ -594,6 +594,74 @@ fn lines() -> i64 / { stdin }
 - `fold` is a reserved word; `from` isn't. `accord build` writes a `fold`
   as a loop that waits on each chunk.
 
+### Threading a state through a step
+
+Accepted for stage 12 ([decision 17](#decisions)). The other form of `fold`
+hands each item of an input to a function with effects, the step, and
+threads a state, a record, from one call to the next:
+
+```accord
+runtime type Items
+
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Tally {
+    names: i64,
+    stopped: Bool,
+}
+
+fn counted(r: Tally, name: Text) -> Tally / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names and result.names < 1000
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Tally { names: if r.names < 999 { r.names + 1 } else { r.names }, stopped: not written }
+}
+
+fn names() -> i64 / { stdin, stdout }
+    ensures 0 <= result and result < 1000
+{
+    let first = Tally { names: 0, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) until r.stopped {
+        | Ended(last)                         => last.names
+        | Interrupted(state: last, message: _) => last.names
+    }
+}
+```
+
+- `fold name in items from r = first: step(r: r, name: name, …) until
+  condition` names the state `r` and starts it at `first`. It calls the
+  step once per item, in order, giving it the state and the item, and gives
+  the state the call returns to the next call. The two forms differ in what
+  takes each piece: a machine's event, which takes a chunk, or a function
+  given the state named after `from`, which takes an item.
+- `items(chunks, separator)` splits an input at each `separator` byte, which
+  it drops. A separator at the end of the input ends the last item and
+  starts no empty one; one at the start gives an empty first item. Each item
+  is a `Text`: one that isn't UTF-8, or holds a character beyond U+2FFFF,
+  stops the run with exit 4, as such an argument does.
+- Each item is handed to the step as its separator arrives, not once the
+  input ends, and each write the step makes reaches its stream before the
+  call returns.
+- `until`, which may be left out, is checked after each step, and a
+  traversal it stops gives `Ended` with that state. It reads only the
+  state, so it can't touch the world.
+- It gives a `Fed<R>`, `R` the record the step returns: `Ended(state: R)`
+  when the input ended or `until` held, or `Interrupted(state: R, message:
+  Text)` when a read failed.
+- The step is an ordinary function that returns a record. It takes the
+  state once, by its name, and the item once, as a `Text`. Its other
+  arguments are computed once, before the first item, so none may read the
+  state or the item. The source must be `Items`.
+- The step's `requires` on the state must hold of `first`, an obligation of
+  the function the `fold` is in, and its `ensures` must give them again, an
+  obligation of the step. That is all a proof knows of the state the `fold`
+  gives. The rule is trusted, not proved: it rests on those obligations and
+  on the runtime checking each item against the step's `requires` before the
+  step takes it; an item that breaks it stops the run. The receipt lists
+  each function that holds such a `fold` as `fold_trusted`, as it lists a
+  machine's.
+
 ## Files and folders
 
 A file is a program on its own. A folder is one program too: every `.accord`
