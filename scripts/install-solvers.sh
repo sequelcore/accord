@@ -8,20 +8,20 @@
 set -euo pipefail
 
 dir="${1:?usage: scripts/install-solvers.sh <folder>}"
-z3_tag="z3-5.3.3"
+z3_tag="z3-5.4.1"
 cvc5_tag="cvc5-1.4.2"
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
-    z3_asset="z3-5.3.3-x64-glibc-2.39.zip"; z3_sum="d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880"
+    z3_asset="z3-5.4.1-x64-glibc-2.39.zip"; z3_sum="b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"
     cvc5_asset="cvc5-Linux-x86_64-static.zip"; cvc5_sum="7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8"
     exe="" ;;
   Darwin-arm64)
-    z3_asset="z3-5.3.3-arm64-osx-13.3.zip"; z3_sum="6957e6c75266d7ca8fa77030e86e83d78624567dcdf34cc11f4192fdc6f93c6b"
+    z3_asset="z3-5.4.1-arm64-osx-13.3.zip"; z3_sum="a4a878121e81dfc297d027dd0b51dc4f08feb4296d6ecace42bfbc87a29d6d58"
     cvc5_asset="cvc5-macOS-arm64-static.zip"; cvc5_sum="24397f7d022e755876ca836193d4c5f9c1d4326f0f6c01f7d7fc1ddd6bc5096c"
     exe="" ;;
   MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64)
-    z3_asset="z3-5.3.3-x64-win.zip"; z3_sum="4e48624a6895b49606b3cf91ca4fbcc069fb2973b9706532170a144baa3fd798"
+    z3_asset="z3-5.4.1-x64-win.zip"; z3_sum="f16e991e1c883b0cee30c78eb445343e1a3f49c142aa7dead7d6c35f9cc44934"
     cvc5_asset="cvc5-Win64-x86_64-static.zip"; cvc5_sum="9055de9b724724890ba5a19cfdc98f68a8c0653284afa843096dec432a0f88c3"
     exe=".exe" ;;
   *) echo "no pinned solvers for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
