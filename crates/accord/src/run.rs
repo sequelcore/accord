@@ -46,8 +46,10 @@ struct Given {
 const OPENED: &str = "Opened";
 /// The enum `file_size` gives.
 const FILE_SIZE: &str = "FileSize";
+/// The enum `environment` gives.
+const VARIABLE: &str = "Variable";
 
-fn given() -> [Given; 2] {
+fn given() -> [Given; 3] {
     [
         Given {
             name: OPENED,
@@ -69,10 +71,15 @@ fn given() -> [Given; 2] {
                 ("Unknown", Vec::new()),
             ],
         },
+        Given {
+            name: VARIABLE,
+            by: "environment",
+            variants: vec![("Set", vec![("value", Type::Text)]), ("Unset", Vec::new())],
+        },
     ]
 }
 
-fn provided() -> [Provided; 5] {
+fn provided() -> [Provided; 6] {
     [
         Provided {
             name: "write_stdout",
@@ -103,6 +110,12 @@ fn provided() -> [Provided; 5] {
             params: &[("path", Type::Text)],
             ret: Type::Enum(FILE_SIZE.to_string()),
             effects: &[Effect::Files],
+        },
+        Provided {
+            name: "environment",
+            params: &[("name", Type::Text)],
+            ret: Type::Enum(VARIABLE.to_string()),
+            effects: &[Effect::Env],
         },
     ]
 }
@@ -314,6 +327,27 @@ impl Host for Std {
                 Err(_) => size("Unknown", Vec::new()),
             });
         }
+        if name == "environment" {
+            let [(_, Value::Text(variable))] = args else {
+                return Err("`environment` was given the wrong arguments".to_string());
+            };
+            let unset = Value::Variant(VARIABLE.to_string(), "Unset".to_string(), Vec::new());
+            // No variable can have such a name, and `var_os` may panic on one.
+            if variable.is_empty() || variable.contains(['=', '\0']) {
+                return Ok(unset);
+            }
+            return Ok(match std::env::var_os(variable) {
+                Some(value) => Value::Variant(
+                    VARIABLE.to_string(),
+                    "Set".to_string(),
+                    vec![(
+                        "value".to_string(),
+                        Value::Text(value.to_string_lossy().into_owned()),
+                    )],
+                ),
+                None => unset,
+            });
+        }
         let text = match args {
             [(_, Value::Text(text))] => text.as_bytes(),
             _ => return Err(format!("`{name}` was given the wrong arguments")),
@@ -428,7 +462,7 @@ pub(crate) fn check_provided(
             Some(_) => {}
         }
     }
-    // The result of `open_file` or `file_size` is an enum the program
+    // The result of `open_file`, `file_size` or `environment` is an enum the program
     // declares, so it must be the one the runtime gives.
     for given in given() {
         let calls = program.functions.iter().any(|f| f.name == given.by);

@@ -148,6 +148,7 @@ proved:
 | `stdin_chunks` | Standard input, read as a stream |
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
+| `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a

@@ -1,23 +1,32 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 
 // `wc`: the newlines, words, characters and bytes of each file named, or of
 // standard input, with a line of totals, as GNU's and uutils' `wc` write
 // them in a UTF-8 locale: `-c`, `-l`, `-m`, `-w`, their long forms and
 // `--total`. A word is a run of characters that aren't Unicode White_Space,
 // bytes that form no character included; a character is a well-formed UTF-8
-// sequence. The port reads no environment, so `LC_ALL` and `POSIXLY_CORRECT`
-// change nothing, and `-L`, `--files0-from`, `--debug`, `--help` and
-// `--version` are unknown options. A write that fails stops the run, saying only `write
-// error`, since the runtime gives no reason for one.
+// sequence. In a locale whose characters are single bytes (`C`, `POSIX`, or
+// one whose encoding isn't UTF-8 or a Chinese, Japanese or Korean one, read
+// from `LC_ALL`, `LC_CTYPE` or `LANG`, the first that is set and not empty)
+// `-m` counts bytes; words are still read as UTF-8, as uutils reads them.
+// With `POSIXLY_CORRECT` set, only ASCII white space separates words. Names
+// are written as they are in every locale, where uutils writes a byte
+// outside ASCII in octal in a single-byte one. `-L`, `--files0-from`,
+// `--debug`, `--help` and `--version` are unknown options. A write that
+// fails stops the run, saying only `write error`, since the runtime gives no
+// reason for one.
 runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 enum FileSize { Regular(bytes: i64), Other, Unknown }
 
+enum Variable { Set(value: Text), Unset }
+
 runtime fn stdin_chunks() -> Chunks / { stdin }
 runtime fn open_file(path: Text) -> Opened / { files }
 runtime fn file_size(path: Text) -> FileSize / { files }
+runtime fn environment(name: Text) -> Variable / { env }
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 runtime fn write_stderr(text: Text) -> Bool / { stderr }
 
@@ -288,6 +297,7 @@ record Partial {
     hi: u8,
     lead: u8,
     second: u8,
+    posix: Bool,
 }
 
 /// Whether the counts in `p` are well formed.
@@ -349,6 +359,7 @@ fn flushed(p: Partial) -> Partial
         hi: 191,
         lead: 0,
         second: 0,
+        posix: p.posix,
     }
 }
 
@@ -371,6 +382,7 @@ fn after_character(p: Partial, space: Bool, newline: Bool) -> Partial
         hi: 191,
         lead: 0,
         second: 0,
+        posix: p.posix,
     }
 }
 
@@ -391,27 +403,27 @@ fn started(p: Partial, b: u8) -> Partial
         after_character(p: p, space: ascii_space(b), newline: b == 10)
     } else {
         if b >= 194 and b <= 223 {
-            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0 }
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0, posix: p.posix }
         } else {
             if b == 224 {
-                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0 }
+                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0, posix: p.posix }
             } else {
                 if (b >= 225 and b <= 236) or b == 238 or b == 239 {
-                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0 }
+                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0, posix: p.posix }
                 } else {
                     if b == 237 {
-                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0 }
+                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0, posix: p.posix }
                     } else {
                         if b == 240 {
-                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0 }
+                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0, posix: p.posix }
                         } else {
                             if b >= 241 and b <= 243 {
-                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0 }
+                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0, posix: p.posix }
                             } else {
                                 if b == 244 {
-                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0 }
+                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0, posix: p.posix }
                                 } else {
-                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: p.posix }
                                 }
                             }
                         }
@@ -435,10 +447,10 @@ fn step(p: Partial, b: u8) -> Partial
 {
     if p.need > 0 and p.lo <= b and b <= p.hi {
         if p.need == 1 {
-            let space = two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b)
+            let space = not p.posix and (two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b))
             after_character(p: p, space: space, newline: false)
         } else {
-            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: p.in_word, need: p.need - 1, lo: 128, hi: 191, lead: p.lead, second: b }
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: p.in_word, need: p.need - 1, lo: 128, hi: 191, lead: p.lead, second: b, posix: p.posix }
         }
     } else {
         started(p: flushed(p), b: b)
@@ -473,16 +485,17 @@ machine Reading {
         hi: u8,
         lead: u8,
         second: u8,
+        posix: Bool,
     }
 
-    init start() {
-        next { lines: 0, words: 0, chars: 0, bytes: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+    init start(ascii_only: Bool) {
+        next { lines: 0, words: 0, chars: 0, bytes: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: ascii_only }
     }
 
     event take(chunk: Bytes)
         requires bytes + length(chunk) <= 9223372036854775807
     {
-        let p = scan(chunk: chunk, k: 0, p: Partial { lines: lines, words: words, chars: chars, in_word: in_word, need: need, lo: lo, hi: hi, lead: lead, second: second })
+        let p = scan(chunk: chunk, k: 0, p: Partial { lines: lines, words: words, chars: chars, in_word: in_word, need: need, lo: lo, hi: hi, lead: lead, second: second, posix: posix })
         next {
             lines: p.lines,
             words: p.words,
@@ -494,6 +507,7 @@ machine Reading {
             hi: p.hi,
             lead: p.lead,
             second: p.second,
+            posix: posix,
         }
     }
 
@@ -526,10 +540,10 @@ machine Tally {
     invariant lines_within_bytes: 0 <= lines and lines <= bytes
 }
 
-example scan(chunk: [97, 32, 255, 32, 98, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 3, chars: 5, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
-example scan(chunk: [226, 128, 32, 97, 98, 226, 128], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 2, chars: 3, in_word: true, need: 1, lo: 128, hi: 191, lead: 226, second: 128 }
-example scan(chunk: [97, 194, 160, 98, 227, 128, 128, 99], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 3, chars: 5, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
-example scan(chunk: [224, 128, 175, 32, 237, 160, 128, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 2, chars: 2, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+example scan(chunk: [97, 32, 255, 32, 98, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }) == Partial { lines: 1, words: 3, chars: 5, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }
+example scan(chunk: [226, 128, 32, 97, 98, 226, 128], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }) == Partial { lines: 0, words: 2, chars: 3, in_word: true, need: 1, lo: 128, hi: 191, lead: 226, second: 128, posix: false }
+example scan(chunk: [97, 194, 160, 98, 227, 128, 128, 99], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }) == Partial { lines: 0, words: 3, chars: 5, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }
+example scan(chunk: [224, 128, 175, 32, 237, 160, 128, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }) == Partial { lines: 1, words: 2, chars: 2, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0, posix: false }
 
 // How `wc` writes a file's name where a shell could misread it: GNU's
 // `shell-escape` quoting style, as uutils' `quoting_style` writes it for a
@@ -745,6 +759,115 @@ example quoted(name: "\u{7}\u{8}\u{B}\u{C}\r") == "''$'\\a\\b\\v\\f\\r'"
 example title(name: "a b.txt") == "a b.txt"
 example title(name: "12\n34.txt") == "'12'$'\\n''34.txt'"
 
+// What the environment changes: whether a character is counted as a byte,
+// in a locale whose characters are single bytes, and whether only ASCII
+// separates words, under `POSIXLY_CORRECT`. uutils' `locale_encoding` and
+// `wc`'s `IS_POSIXLY_CORRECT`.
+
+/// How the environment has `wc` count: `posix` when only ASCII white space
+/// separates words, and `single_byte` when each byte is a character.
+record Locale {
+    posix: Bool,
+    single_byte: Bool,
+}
+
+/// `c` in upper case when it is an ASCII lower-case letter.
+fn upper(c: Text) -> Text
+{
+    let k = position(text: "abcdefghijklmnopqrstuvwxyz", c: c, k: 0)
+    if k == -1 { c } else { "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[k] }
+}
+
+/// Whether `a` from index `k` on is `b` from `k` on, ignoring the case of
+/// ASCII letters; `b` is in lower case.
+fn folded(a: Text, b: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(a) and length(a) == length(b) and length(b) <= 16
+    decreases length(a) - k
+{
+    if k == length(a) { true } else { (a[k] == b[k] or a[k] == upper(c: b[k])) and folded(a: a, b: b, k: k + 1) }
+}
+
+/// Whether `name`, ignoring case, is `known`, in lower case.
+fn named(name: Text, known: Text) -> Bool
+    requires length(known) <= 16
+{
+    if length(name) != length(known) { false } else { folded(a: name, b: known, k: 0) }
+}
+
+/// Whether an encoding's name, in a locale such as `en_US.UTF-8`, names one
+/// whose characters can take more than one byte: UTF-8, or one of the
+/// Chinese, Japanese and Korean encodings glibc supports.
+fn multibyte(encoding: Text) -> Bool
+{
+    named(name: encoding, known: "utf-8") or named(name: encoding, known: "utf8")
+        or named(name: encoding, known: "gb18030") or named(name: encoding, known: "gbk") or named(name: encoding, known: "gb2312")
+        or named(name: encoding, known: "euc-jp") or named(name: encoding, known: "eucjp")
+        or named(name: encoding, known: "euc-kr") or named(name: encoding, known: "euckr")
+        or named(name: encoding, known: "big5") or named(name: encoding, known: "big5-hkscs") or named(name: encoding, known: "big5hkscs")
+        or named(name: encoding, known: "euc-tw") or named(name: encoding, known: "euctw")
+}
+
+/// The index of the first `.` or `@` in `text` from `k` on, or its length.
+fn encoding_end(text: Text, k: i64) -> i64
+    requires 0 <= k and k <= length(text)
+    decreases length(text) - k
+    ensures k <= result and result <= length(text)
+{
+    if k == length(text) { k } else { if text[k] == "." or text[k] == "@" { k } else { encoding_end(text: text, k: k + 1) } }
+}
+
+/// Whether each byte is a character in the locale `name`: none, `C` or
+/// `POSIX`, or one whose encoding, after its first `.`, isn't multibyte. A
+/// name with no encoding, such as `en_US`, is multibyte.
+fn single_byte(name: Text) -> Bool
+{
+    if name == "" or name == "C" or name == "POSIX" {
+        true
+    } else {
+        let dot = position(text: name, c: ".", k: 0)
+        if dot == -1 {
+            false
+        } else {
+            let rest = slice(name, dot + 1, length(name))
+            not multibyte(encoding: slice(rest, 0, encoding_end(text: rest, k: 0)))
+        }
+    }
+}
+
+example single_byte(name: "") == true
+example single_byte(name: "C") == true
+example single_byte(name: "POSIX") == true
+example single_byte(name: "C.UTF-8") == false
+example single_byte(name: "en_US.utf8") == false
+example single_byte(name: "en_US.UTF-8@euro") == false
+example single_byte(name: "en_US") == false
+example single_byte(name: "en_US.ISO-8859-1") == true
+example single_byte(name: "zh_CN.GBK") == false
+
+/// `v`'s value, or nothing when it is unset.
+fn value_of(v: Variable) -> Text
+{
+    match v {
+        | Set(value) => value
+        | Unset => ""
+    }
+}
+
+/// How the environment has `wc` count: the locale is the first of
+/// `LC_ALL`, `LC_CTYPE` and `LANG` that isn't empty.
+fn locale() -> Locale / { env }
+{
+    let lc_all = value_of(v: environment(name: "LC_ALL"))
+    let lc_ctype = value_of(v: environment(name: "LC_CTYPE"))
+    let lang = value_of(v: environment(name: "LANG"))
+    let name = if lc_all != "" { lc_all } else { if lc_ctype != "" { lc_ctype } else { lang } }
+    let posix = match environment(name: "POSIXLY_CORRECT") {
+        | Set(value) => true
+        | Unset => false
+    }
+    Locale { posix: posix, single_byte: single_byte(name: name) }
+}
+
 /// Whether every count in `c` is at least 0.
 spec fn counted(c: Counts) -> Bool
 {
@@ -757,17 +880,18 @@ enum Gathered { Whole(counts: Counts), Cut(counts: Counts, message: Text) }
 
 /// The counts of what `chunks` holds: every count when `every`, otherwise
 /// the newlines and bytes alone, which take no decoding. A sequence the
-/// input ends inside is part of a word.
-fn counts_of(chunks: Chunks, every: Bool) -> Gathered / { stdin, files }
+/// input ends inside is part of a word. In a single-byte locale each byte
+/// is a character.
+fn counts_of(chunks: Chunks, every: Bool, l: Locale) -> Gathered / { stdin, files }
     ensures match result {
         | Whole(counts) => counted(counts)
         | Cut(counts: c, message: _) => counted(c)
     }
 {
     if every {
-        match fold chunk in chunks from Reading.start(): take(chunk: chunk) {
-            | Ended(r) => Whole(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: r.chars, bytes: r.bytes })
-            | Interrupted(state: r, message: m) => Cut(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: r.chars, bytes: r.bytes }, message: m)
+        match fold chunk in chunks from Reading.start(ascii_only: l.posix): take(chunk: chunk) {
+            | Ended(r) => Whole(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: if l.single_byte { r.bytes } else { r.chars }, bytes: r.bytes })
+            | Interrupted(state: r, message: m) => Cut(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: if l.single_byte { r.bytes } else { r.chars }, bytes: r.bytes }, message: m)
         }
     } else {
         match fold chunk in chunks from Tally.begin(): add(chunk: chunk) {
@@ -924,13 +1048,13 @@ fn complain(name: Text, message: Text) -> Bool / { stderr }
 
 /// `r` after counting `chunks`, an input called `title` after its counts
 /// and `name` in an error.
-fn report_input(chunks: Chunks, o: Options, width: i64, title: Text, titled: Bool, name: Text, r: Run) -> Run / { stdin, files, stdout, stderr }
+fn report_input(chunks: Chunks, o: Options, l: Locale, width: i64, title: Text, titled: Bool, name: Text, r: Run) -> Run / { stdin, files, stdout, stderr }
     requires 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes) and 0 <= r.inputs and r.inputs < 4294967295
         and length(title) <= 20 * 131072 + 2 and length(name) <= 20 * 131072 + 2
     ensures counted(result.sums) and 0 <= result.inputs and result.inputs <= r.inputs + 1
 {
     let shown = o.total != Only
-    match counts_of(chunks: chunks, every: o.words or o.chars) {
+    match counts_of(chunks: chunks, every: o.words or o.chars, l: l) {
         | Whole(counts) => {
             let written = if shown { write_stdout(text: line_of(c: counts, o: o, width: width, title: title, titled: titled)) } else { true }
             Run { sums: added(a: r.sums, b: counts), inputs: r.inputs + 1, failed: r.failed or not written, stopped: not written }
@@ -945,16 +1069,16 @@ fn report_input(chunks: Chunks, o: Options, width: i64, title: Text, titled: Boo
 
 /// `r` after the operand `arg`: standard input when it is `-`, otherwise
 /// the file it names, or why that can't be opened.
-fn operand(arg: Text, o: Options, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
+fn operand(arg: Text, o: Options, l: Locale, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
     requires length(arg) <= 131072 and 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes)
         and 0 <= r.inputs and r.inputs < 4294967295
     ensures counted(result.sums) and 0 <= result.inputs and result.inputs <= r.inputs + 1
 {
     if arg == "-" {
-        report_input(chunks: stdin_chunks(), o: o, width: width, title: "-", titled: true, name: "standard input", r: r)
+        report_input(chunks: stdin_chunks(), o: o, l: l, width: width, title: "-", titled: true, name: "standard input", r: r)
     } else {
         match open_file(path: arg) {
-            | File(chunks) => report_input(chunks: chunks, o: o, width: width, title: title(arg), titled: true, name: quoted(arg), r: r)
+            | File(chunks) => report_input(chunks: chunks, o: o, l: l, width: width, title: title(arg), titled: true, name: quoted(arg), r: r)
             | Missing(message) => {
                 let said = complain(name: quoted(arg), message: message)
                 Run { sums: r.sums, inputs: r.inputs + 1, failed: true, stopped: false }
@@ -965,7 +1089,7 @@ fn operand(arg: Text, o: Options, width: i64, r: Run) -> Run / { stdin, files, s
 
 /// `r` after the operands in `args` from index `k` on, each counted and
 /// written in turn; `skip` when the argument at `k` is `--total`'s value.
-fn report(args: List<Text>, k: i64, ended: Bool, skip: Bool, o: Options, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
+fn report(args: List<Text>, k: i64, ended: Bool, skip: Bool, o: Options, l: Locale, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
     requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args)
         and 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes) and 0 <= r.inputs and r.inputs <= k
     decreases length(args) - k
@@ -975,13 +1099,13 @@ fn report(args: List<Text>, k: i64, ended: Bool, skip: Bool, o: Options, width: 
     } else {
         let arg = args[k]
         if skip {
-            report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: r)
+            report(args: args, k: k + 1, ended: ended, skip: false, o: o, l: l, width: width, r: r)
         } else {
             match role(arg: arg, ended: ended) {
-                | Operand => report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: operand(arg: arg, o: o, width: width, r: r))
-                | Ending => report(args: args, k: k + 1, ended: true, skip: false, o: o, width: width, r: r)
-                | Flag => report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: r)
-                | TakesNext => report(args: args, k: k + 1, ended: ended, skip: true, o: o, width: width, r: r)
+                | Operand => report(args: args, k: k + 1, ended: ended, skip: false, o: o, l: l, width: width, r: operand(arg: arg, o: o, l: l, width: width, r: r))
+                | Ending => report(args: args, k: k + 1, ended: true, skip: false, o: o, l: l, width: width, r: r)
+                | Flag => report(args: args, k: k + 1, ended: ended, skip: false, o: o, l: l, width: width, r: r)
+                | TakesNext => report(args: args, k: k + 1, ended: ended, skip: true, o: o, l: l, width: width, r: r)
             }
         }
     }
@@ -1004,7 +1128,7 @@ fn finish(o: Options, width: i64, r: Run) -> i32 / { stdout, stderr }
     }
 }
 
-fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
+fn main(args: List<Text>) -> i32 / { stdin, files, env, stdout, stderr }
     requires all a in args: length(a) <= 131072
 {
     match parsed(args: args, k: 0, o: Options { lines: false, words: false, chars: false, bytes: false, total: Auto }, ended: false, operands: 0) {
@@ -1014,10 +1138,11 @@ fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
         }
         | Ready(options: given, operands: n) => {
             let o = shown(given)
+            let l = locale()
             let zero = Counts { lines: 0, words: 0, chars: 0, bytes: 0 }
             let w = width(o: o, operands: n, s: sizes(args: args, k: 0, ended: false, skip: false, s: Sizes { total: 0, wide: false }))
             let first = Run { sums: zero, inputs: 0, failed: false, stopped: false }
-            let r = if n == 0 { report_input(chunks: stdin_chunks(), o: o, width: w, title: "", titled: false, name: "standard input", r: first) } else { report(args: args, k: 0, ended: false, skip: false, o: o, width: w, r: first) }
+            let r = if n == 0 { report_input(chunks: stdin_chunks(), o: o, l: l, width: w, title: "", titled: false, name: "standard input", r: first) } else { report(args: args, k: 0, ended: false, skip: false, o: o, l: l, width: w, r: first) }
             finish(o: o, width: w, r: r)
         }
     }

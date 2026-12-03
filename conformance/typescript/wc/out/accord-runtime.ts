@@ -147,6 +147,18 @@ export async function fileSize$(path: string): Promise<FileSize$> {
   }
 }
 
+export type Variable$ = { readonly $kind: "set"; readonly value: string } | "unset";
+
+// The value of the environment variable `name`, or `unset`. No variable can
+// be named with nothing or with `=` or NUL in its name.
+export async function environment$(name: string): Promise<Variable$> {
+  if (name === "" || name.includes("=") || name.includes("\0")) {
+    return "unset";
+  }
+  const value = process.env[name];
+  return value === undefined ? "unset" : { $kind: "set", value };
+}
+
 // Runs a program's `main` with the command line's arguments and exits with
 // its result. A check `main` makes of its arguments, a chunk an event
 // refuses and a result that isn't an exit code each say why, after
