@@ -6,8 +6,8 @@
 // `--total`. A word is a run of characters that aren't Unicode White_Space,
 // bytes that form no character included; a character is a well-formed UTF-8
 // sequence. The port reads no environment, so `LC_ALL` and `POSIXLY_CORRECT`
-// change nothing, and `-L`, `--files0-from`, `--help` and `--version` are
-// unknown options. A write that fails stops the run, saying only `write
+// change nothing, and `-L`, `--files0-from`, `--debug`, `--help` and
+// `--version` are unknown options. A write that fails stops the run, saying only `write
 // error`, since the runtime gives no reason for one.
 runtime type Chunks
 
