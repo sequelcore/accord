@@ -13,6 +13,22 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-02:
+
+- **Stage 14a starts in parallel with stage 13**, not after it
+  ([#139](https://github.com/sequelcore/accord/issues/139)). Its target,
+  stage 12's `wc`, needs nothing from stage 13, and the public phase waits
+  on stage 14. The backend leaves room for generic types and imports, which
+  arrive in stage 13, and for calls to code outside Accord, whose value
+  layout 14a's memory decision fixes.
+- **`--files0-from` stays in stage 12, as a traversal whose step has
+  effects.** uutils' `wc` prints each file's counts as soon as its name
+  arrives on standard input, and a `fold` only feeds a pure machine whose
+  state can't hold text. The runtime reads the items and drives the loop, as
+  for `fold`, and calls an ordinary Accord function with effects for each
+  one, passing a state of any type along. Its syntax is settled by a probe,
+  as stages 9, 11 and 12's were.
+
 Taken on 2026-11-29, from the
 [stage 12 brief](docs/design/stage-12-brief.md) ([#96](https://github.com/sequelcore/accord/issues/96)):
 
@@ -197,7 +213,7 @@ Taken on 2026-11-07:
 | 11. Structured data | Records, sum types and `match`, recursion with `decreases`, `Text` operations beyond equality | Version comparison from [node-semver](https://github.com/npm/node-semver) (ISC) proved, and node-semver's tests for it pass with the generated module | Done ([#83](https://github.com/sequelcore/accord/issues/83)): node-semver's comparison in `conformance/programs/semver/`, proved through spec functions, its three planted faults refuted; node-semver's comparison tests pass with the generated module in place (`scripts/check-semver.sh`); [proof cost, undecided rate and solver stability](docs/design/measurements/2026-11-28-stage-11-health/README.md) |
 | 12. Complete programs | Effects (files, standard input and output, exit codes) declared in types, errors as values, a `main` | `wc` from [uutils/coreutils](https://github.com/uutils/coreutils) (MIT) written only in Accord, its effects in its types and its proofs still fail-closed; uutils' tests for `wc` pass against it | |
 | 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | |
-| 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | |
+| 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | In progress, in parallel with stage 13 ([#139](https://github.com/sequelcore/accord/issues/139)) |
 | 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | |
 | 15. Tools | A language server, a formatter, packages | Stages 11 to 14's programs maintained with them, without knowledge of the compiler | |
 
