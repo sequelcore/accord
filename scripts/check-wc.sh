@@ -35,7 +35,7 @@ accord="${CARGO_TARGET_DIR:-$root/target}/release/accord"
 # the repository; it proves the program once, and every `accord run` after
 # reads the ledger.
 mkdir -p "$work/port"
-cp "$root/conformance/programs/wc/wc.accord" "$work/port/"
+cp "$root"/conformance/programs/wc/*.accord "$work/port/"
 # `accord check` exits 3 for the port's open cases too, which `accord run`
 # allows; `accord build` refuses a program that isn't proved.
 "$accord" check "$work/port" > "$work/check.log" || true
