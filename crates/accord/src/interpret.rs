@@ -89,6 +89,12 @@ pub(crate) trait Host: Sync {
     /// The next chunk of `chunks`, a runtime type's value; `None` once its
     /// input has ended, or why reading it failed.
     fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String>;
+
+    /// The next item of `items`, a runtime type's value, as its bytes;
+    /// `None` once its input has ended, or why reading it failed.
+    fn item(&self, items: &Value) -> Result<Option<Vec<u8>>, String> {
+        Err(format!("no items `{}` to read", items.source()))
+    }
 }
 
 /// Runs `function` in code on `names`, with `host` giving each runtime

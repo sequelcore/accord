@@ -44,15 +44,19 @@ included:
 | `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
 | `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](design/syntax.md#feeding-input-to-a-machine-fold) |
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
+| `runtime type Items` | An input split into items, read one item at a time by a [`fold` that threads a state](design/syntax.md#threading-a-state-through-a-step) |
+| `runtime fn items(chunks: Chunks, separator: u8) -> Items` | The items of `chunks`, split at each `separator` byte, which is dropped; a separator at the end starts no empty item. Each item is a `Text`; a read that fails ends the `fold` as `Interrupted`, as for chunks |
 | `runtime fn open_file(path: Text) -> Opened / { files }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
 | `runtime fn file_size(path: Text) -> FileSize / { files }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
+| `runtime fn environment(name: Text) -> Variable / { env }` | The environment variable `name`: `Set(value)`, an empty value included, or `Unset`. An empty name, or one holding `=` or NUL, is `Unset`, since no variable can have it. A value that isn't UTF-8 has each invalid sequence replaced by U+FFFD |
 
-The results of `open_file` and `file_size` are enums the program declares,
-exactly as:
+The results of `open_file`, `file_size` and `environment` are enums the
+program declares, exactly as:
 
 ```accord
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 enum FileSize { Regular(bytes: i64), Other, Unknown }
+enum Variable { Set(value: Text), Unset }
 ```
 
 `Missing`'s message, and the message of a read that fails, is `No such file
@@ -78,11 +82,13 @@ so before `main` runs:
 - `main`'s `requires` must hold of the arguments.
 
 While `main` runs, each chunk a `fold` reads must meet the event's
-`requires` before the event takes it.
+`requires` before the event takes it, and each item must be UTF-8, hold only
+characters up to U+2FFFF, and meet the step's `requires` before the step
+takes it.
 
 `main`'s result must be an exit code, from 0 to 255; one outside that range
-gives no exit code. Each of these failures, a chunk the event refuses, and a
-run the interpreter can't finish, says why on standard error and exits 4.
+gives no exit code. Each of these failures, a chunk or an item refused, and
+a run the interpreter can't finish, says why on standard error and exits 4.
 
 | Code | Meaning |
 | --- | --- |
@@ -90,7 +96,7 @@ run the interpreter can't finish, says why on standard error and exits 4.
 | 1 | Not run: an obligation refuted or an example failed |
 | 3 | Not run: an obligation undecided or unsupported |
 | 2 | Usage error |
-| 4 | Source rejected, input unreadable, solvers unavailable, an argument, `main`'s `requires` or a chunk rejected, or `main` gave no exit code |
+| 4 | Source rejected, input unreadable, solvers unavailable, an argument, `main`'s `requires`, a chunk or an item rejected, or `main` gave no exit code |
 
 A program's own exit code can be 1, 2, 3 or 4 too: standard error says
 which it is, since `accord run` writes there only when it doesn't run `main`

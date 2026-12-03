@@ -1,0 +1,39 @@
+// A `fold` that threads a state through a function with effects: standard
+// input is a list of names, each ended by a zero byte. The step writes each
+// name as it arrives and counts it; `until` stops the list after `stop`. A
+// separator at the start gives an empty first name, and one at the end
+// starts no empty last name.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// The names seen so far, and whether the last one was `stop`.
+record Seen {
+    names: i64,
+    stopped: Bool,
+}
+
+/// `r` after `name`, which it writes with its place in the list.
+fn seen(r: Seen, name: Text) -> Seen / { stdout }
+    requires 0 <= r.names and r.names < 1000000
+    ensures r.names <= result.names
+{
+    let shown = if length(name) <= 100 { name } else { "…" }
+    let written = write_stdout(text: decimal(r.names + 1) + ": [" + shown + "]\n")
+    Seen { names: if r.names < 999999 { r.names + 1 } else { r.names }, stopped: name == "stop" }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout }
+{
+    let first = Seen { names: 0, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: seen(r: r, name: name) until r.stopped {
+        | Ended(last) => {
+            let written = write_stdout(text: "ended after " + decimal(last.names) + "\n")
+            0
+        }
+        | Interrupted(state: last, message: _) => 1
+    }
+}

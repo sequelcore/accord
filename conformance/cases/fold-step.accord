@@ -1,0 +1,36 @@
+// expect: proved, proved, proved, proved, proved, proved
+// A `fold` threads a state through a function with effects, the step,
+// once per item as it arrives. Its proofs know only that the state it gives
+// meets the step's `requires` on the state: the first state meets it, and
+// the step's result meets it again, an `ensures` the step must prove.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// The names counted so far, and whether to stop.
+record Tally {
+    names: i64,
+    stopped: Bool,
+}
+
+/// `r` after one more name, which it writes.
+fn counted(r: Tally, name: Text) -> Tally / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names and result.names < 1000
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Tally { names: if r.names < 999 { r.names + 1 } else { r.names }, stopped: not written }
+}
+
+fn names() -> i64 / { stdin, stdout }
+    ensures 0 <= result and result < 1000
+{
+    let first = Tally { names: 0, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) until r.stopped {
+        | Ended(last)                         => last.names
+        | Interrupted(state: last, message: _) => last.names
+    }
+}

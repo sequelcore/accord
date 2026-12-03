@@ -1,0 +1,29 @@
+// `environment(name)`: the value of the environment variable `name`, or
+// `Unset`. A variable set to nothing is `Set` with an empty value, and a
+// name no variable can have, empty or holding `=`, is `Unset`.
+enum Variable { Set(value: Text), Unset }
+
+runtime fn environment(name: Text) -> Variable / { env }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// What `environment` says of `name`, as one line.
+fn described(name: Text) -> Text / { env }
+    requires length(name) <= 100
+{
+    match environment(name: name) {
+        | Set(value) =>
+            if length(value) <= 1000 { "[" + name + "] set to [" + value + "]\n" }
+            else { "[" + name + "] set to a long value\n" }
+        | Unset => "[" + name + "] unset\n"
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { env, stdout }
+{
+    let set = write_stdout(text: described(name: "ACCORD_CASE"))
+    let empty = write_stdout(text: described(name: "ACCORD_EMPTY"))
+    let unset = write_stdout(text: described(name: "ACCORD_UNSET"))
+    let blank = write_stdout(text: described(name: ""))
+    let equals = write_stdout(text: described(name: "ACCORD=CASE"))
+    0
+}

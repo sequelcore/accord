@@ -4,7 +4,7 @@
 
 use super::parser::Parser;
 use super::token::Token;
-use super::{Arith, Arm, Binding, Expr, Fold, MAX_NESTING, Op, Quantifier, Range};
+use super::{Arith, Arm, Binding, Expr, Fold, MAX_NESTING, Op, Quantifier, Range, Start};
 use crate::Diagnostic;
 
 impl Parser<'_> {
@@ -318,8 +318,10 @@ impl Parser<'_> {
         ))
     }
 
-    /// `fold chunk in chunks from Machine.init(…): event(…)`: the chunks are
-    /// as far as a sum goes, as a quantifier's list is.
+    /// `fold chunk in chunks from Machine.init(…): event(…)`, or `fold name
+    /// in items from r = first: step(…) until condition`: the chunks are as
+    /// far as a sum goes, as a quantifier's list is, and `until`'s condition
+    /// as far as an expression does.
     fn fold(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.pos;
         self.pos += 1;
@@ -328,6 +330,40 @@ impl Parser<'_> {
         let source = self.additive()?;
         self.expect_word("from")?;
         let machine = self.name()?;
+        if self.at_sym("=") {
+            self.pos += 1;
+            let first = self.expr()?;
+            self.expect_sym(":")?;
+            let step = self.name()?;
+            if !self.at_sym("(") {
+                return self.error(format!(
+                    "expected `(`: `{step}(…)` takes each item and the state"
+                ));
+            }
+            let step_args = self.arguments()?;
+            let (until, until_text) = if self.at_word("until") {
+                self.pos += 1;
+                let from = self.pos;
+                let condition = self.expr()?;
+                (Some(condition), self.site(from).text)
+            } else {
+                (None, String::new())
+            };
+            return Ok(Expr::Fold(Box::new(Fold {
+                chunk,
+                source,
+                source_type: None,
+                start: Start::State {
+                    name: machine,
+                    first,
+                    step,
+                    step_args,
+                    until,
+                    until_text,
+                },
+                site: self.site(start),
+            })));
+        }
         self.expect_sym(".")?;
         let init = self.name()?;
         if !self.at_sym("(") {
@@ -346,11 +382,13 @@ impl Parser<'_> {
             chunk,
             source,
             source_type: None,
-            machine,
-            init,
-            init_args,
-            event,
-            event_args,
+            start: Start::Machine {
+                machine,
+                init,
+                init_args,
+                event,
+                event_args,
+            },
             site: self.site(start),
         })))
     }

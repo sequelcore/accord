@@ -414,7 +414,7 @@ impl Scope<'_> {
 
     /// Whether evaluating `expr` may touch the world: it holds a `fold`, or
     /// a call to a function with effects or that the runtime provides.
-    fn effectful(&self, expr: &Expr) -> bool {
+    pub(super) fn effectful(&self, expr: &Expr) -> bool {
         let here = match expr {
             Expr::Fold(_) => true,
             Expr::Call(name, ..) => self

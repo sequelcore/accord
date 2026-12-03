@@ -59,11 +59,25 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call.",
         ));
     }
-    if !folds.is_empty() {
-        out.push((
-            "fold_trusted",
-            "It feeds input to a machine with `fold`, which the runtime runs: its proofs assume that the state a `fold` gives meets the machine's invariants and helper invariants, a rule that is trusted, not proved. It rests on the machine's own obligations and on the runtime checking each chunk against the event's `requires`.",
-        ));
+    // A machine's traversal is `fold(Chunks, Counter.start, take)`; one that
+    // threads a state names it: `fold(Items, r = visited)`.
+    let (stepped, fed): (Vec<&String>, Vec<&String>) =
+        folds.iter().partition(|name| name.contains(" = "));
+    macro_rules! fed {
+        () => {
+            "It feeds input to a machine with `fold`, which the runtime runs: its proofs assume that the state a `fold` gives meets the machine's invariants and helper invariants, a rule that is trusted, not proved. It rests on the machine's own obligations and on the runtime checking each chunk against the event's `requires`."
+        };
+    }
+    macro_rules! stepped {
+        () => {
+            "It threads a state through a step with `fold`, which the runtime runs: its proofs assume that the state a `fold` gives meets the step's `requires` on the state, a rule that is trusted, not proved. It rests on the step's own obligation that its result meets them again, and on the runtime checking each item against the step's `requires`."
+        };
+    }
+    match (fed.is_empty(), stepped.is_empty()) {
+        (false, true) => out.push(("fold_trusted", fed!())),
+        (true, false) => out.push(("fold_trusted", stepped!())),
+        (false, false) => out.push(("fold_trusted", concat!(fed!(), " ", stepped!()))),
+        (true, true) => {}
     }
     if d.assumes_decimal_length {
         out.push((

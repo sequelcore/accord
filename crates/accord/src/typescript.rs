@@ -19,7 +19,9 @@ mod tail;
 use std::collections::BTreeMap;
 
 use crate::openness::{Determinacy, Openness};
-use crate::syntax::{Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Type, Width};
+use crate::syntax::{
+    Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Traversal, Type, Width,
+};
 use crate::{Diagnostic, Outcome, Report, Run, Solvers};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
@@ -230,6 +232,9 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
                 // the module writes them already.
                 Body::Fold(traversal) => {
                     declared.push((format!("{}$", camel(&callee.name)), callee.line));
+                    let Traversal::Machine(traversal) = &**traversal else {
+                        continue;
+                    };
                     let machine = &traversal.machine;
                     let exported = machine.public && machine.file == file;
                     for name in [&traversal.init, &traversal.event] {
@@ -411,7 +416,11 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     for function in called(program, &everything) {
         match &function.body {
             Body::Runtime => {}
-            Body::Fold(traversal) => {
+            Body::Fold(written) => {
+                let Traversal::Machine(traversal) = &**written else {
+                    items.push(runtime::traversal(function, written, program));
+                    continue;
+                };
                 let machine = &traversal.machine;
                 for name in [&traversal.init, &traversal.event] {
                     let key = (machine.name.clone(), name.clone());
@@ -426,7 +435,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
                     items.push(transition_core(member, machine, program, &callable));
                     members_written.push(key);
                 }
-                items.push(runtime::traversal(function, traversal, program));
+                items.push(runtime::traversal(function, written, program));
             }
             _ => items.push(core(function, program, &program.functions)),
         }
@@ -532,10 +541,16 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
         if let Some(callee) = program.functions.iter().find(|f| f.name == name) {
             pending.extend(crate::check::body_callees(callee));
             if let Body::Fold(traversal) = &callee.body {
-                let fed = traversal.machine.members().filter(|member| {
-                    member.name == traversal.init || member.name == traversal.event
-                });
-                pending.extend(fed.flat_map(crate::check::body_callees));
+                match &**traversal {
+                    Traversal::Machine(traversal) => {
+                        let fed = traversal.machine.members().filter(|member| {
+                            member.name == traversal.init || member.name == traversal.event
+                        });
+                        pending.extend(fed.flat_map(crate::check::body_callees));
+                    }
+                    // `body_callees` gives its step.
+                    Traversal::State(_) => {}
+                }
             }
         }
         names.push(name);

@@ -1,0 +1,32 @@
+// expect: refuted, proved, proved, proved, proved
+// The step must give back its `requires` on the state: here its result may
+// reach 1000, which the next step doesn't admit.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// The names counted so far, and whether to stop.
+record Tally {
+    names: i64,
+    stopped: Bool,
+}
+
+fn counted(r: Tally, name: Text) -> Tally / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Tally { names: r.names + 1, stopped: not written }
+}
+
+fn names() -> i64 / { stdin, stdout }
+{
+    let first = Tally { names: 0, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) until r.stopped {
+        | Ended(last)                         => last.names
+        | Interrupted(state: last, message: _) => last.names
+    }
+}

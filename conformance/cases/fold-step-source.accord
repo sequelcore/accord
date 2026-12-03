@@ -1,0 +1,29 @@
+// expect: error
+// A `fold` that threads a state reads `Items`, not chunks.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// The names counted so far, and whether to stop.
+record Tally {
+    names: i64,
+    stopped: Bool,
+}
+
+/// `r` after one more name, which it writes.
+fn counted(r: Tally, name: Text) -> Tally / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names and result.names < 1000
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Tally { names: if r.names < 999 { r.names + 1 } else { r.names }, stopped: not written }
+}
+
+fn names() -> Fed<Tally> / { stdin, stdout }
+{
+    let first = Tally { names: 0, stopped: false }
+    fold name in stdin_chunks() from r = first: counted(r: r, name: name)
+}

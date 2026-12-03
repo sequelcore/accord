@@ -1,0 +1,17 @@
+Below is code in a programming language you have probably never seen. Don't search the web or look anything up; answer only from reading it.
+
+{code}
+
+The program runs as a command-line program. Its runtime calls main with the command-line arguments and exits with the code main returns. In the questions, `\0` is a zero byte, and every named file exists unless a question says otherwise: `a.txt` holds 3 bytes, `b.txt` 5 and `c.txt` 7.
+
+1. Standard input holds `a.txt\0b.txt\0`. What does the program write, and to where, and what is its exit code?
+2. In question 1, how many times does visited run? What repeats it, and what makes the repetition stop?
+3. Standard input holds `\0a.txt\0`. What does the program write, and to where, and what is its exit code?
+4. Standard input holds `a.txt\0b.txt\0c.txt\0`, and the first write to standard output fails. How many times does visited run? What does the program write to standard error, and what is its exit code?
+5. Standard input is a pipe. Another program writes `a.txt\0` into it, then waits a minute before writing `b.txt\0`. During that minute, has this program written anything yet? If so, what?
+6. (a) If `files` is removed from main's {effects}, what happens? (b) Could a function that declares only stdout and stderr among its {effects} call visited?
+7. When main matches `Ended(last)`, what does it know about `last.bytes` without running the program? Is that proved, and from what?
+8. How confident are you in your answers, from 1 (a guess) to 5 (certain)?
+9. Which part was hardest to read, and why?
+
+Answer each question separately and briefly.

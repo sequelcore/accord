@@ -1,6 +1,7 @@
 //! `accord run`: each case in `conformance/run` is a program, `main.accord`,
-//! with the arguments it is given (`args`, one per line) and its standard
-//! input (`stdin`, empty when missing), run in a folder that holds the files
+//! with the arguments it is given (`args`, one per line), its standard
+//! input (`stdin`, empty when missing) and the environment variables it sees
+//! (`env`, one `NAME=value` per line), run in a folder that holds the files
 //! in its `files` folder, and the exit code
 //! (`exit`), standard output (`stdout`) and standard error (`stderr`) it
 //! must give; a missing `stdout` or `stderr` must be empty.
@@ -16,7 +17,13 @@
 //!
 //! Each case in `conformance/wc` is laid out the same way, without a
 //! program: it runs the `wc` port in `conformance/programs/wc`, under
-//! `accord run` and in Node.
+//! `accord run` and in Node, with `LC_ALL=C.UTF-8` unless its `env` names
+//! `LC_ALL`.
+//!
+//! The variables that choose a locale or POSIX behavior (`LANG`, `LC_ALL`,
+//! `LC_CTYPE` and `POSIXLY_CORRECT`) are removed from every run's
+//! environment before a case's own are set, so no case depends on the
+//! machine running it.
 
 use std::fs;
 use std::io::Write;
@@ -31,8 +38,51 @@ fn read(path: &Path) -> String {
     }
 }
 
-/// Runs `command` in `dir` with `input` on its standard input.
-fn run_with(mut command: Command, dir: &Path, input: &str) -> Output {
+/// The variables a run sees only when its case sets them.
+const MACHINE_VARIABLES: [&str; 4] = ["LANG", "LC_ALL", "LC_CTYPE", "POSIXLY_CORRECT"];
+
+/// A case's input: its arguments, its standard input and its environment.
+struct Input {
+    args: Vec<String>,
+    stdin: String,
+    env: Vec<(String, String)>,
+}
+
+impl Input {
+    /// `case`'s input, with `defaults` for the variables its `env` doesn't
+    /// name.
+    fn of(case: &Path, defaults: &[(&str, &str)]) -> Self {
+        let mut env: Vec<(String, String)> = read(&case.join("env"))
+            .lines()
+            .map(|line| {
+                let (name, value) = line
+                    .split_once('=')
+                    .unwrap_or_else(|| panic!("{}: `env` holds NAME=value", case.display()));
+                (name.to_string(), value.to_string())
+            })
+            .collect();
+        for (name, value) in defaults {
+            if !env.iter().any(|(set, _)| set == name) {
+                env.push(((*name).to_string(), (*value).to_string()));
+            }
+        }
+        Self {
+            args: read(&case.join("args"))
+                .lines()
+                .map(str::to_string)
+                .collect(),
+            stdin: read(&case.join("stdin")),
+            env,
+        }
+    }
+}
+
+/// Runs `command` in `dir` with `input`'s environment and standard input.
+fn run_with(mut command: Command, dir: &Path, input: &Input) -> Output {
+    for name in MACHINE_VARIABLES {
+        command.env_remove(name);
+    }
+    command.envs(input.env.iter().map(|(name, value)| (name, value)));
     let mut child = command
         .current_dir(dir)
         .stdin(Stdio::piped())
@@ -42,7 +92,7 @@ fn run_with(mut command: Command, dir: &Path, input: &str) -> Output {
         .expect("the command runs");
     let mut stdin = child.stdin.take().expect("a piped standard input");
     // A program may stop before it reads all of it.
-    let _ = stdin.write_all(input.as_bytes());
+    let _ = stdin.write_all(input.stdin.as_bytes());
     drop(stdin);
     child.wait_with_output().expect("the run ends")
 }
@@ -103,14 +153,14 @@ fn folder_for(case: &Path, what: &str) -> PathBuf {
 }
 
 /// Runs `module`, an `accord-main.ts`, in Node in `dir`.
-fn node(module: &Path, dir: &Path, args: &[&str], input: &str) -> Output {
+fn node(module: &Path, dir: &Path, input: &Input) -> Output {
     let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".to_string());
     let mut command = Command::new(&node);
     command
         .arg("--experimental-strip-types")
         .arg("--disable-warning=ExperimentalWarning")
         .arg(module)
-        .args(args);
+        .args(&input.args);
     run_with(command, dir, input)
 }
 
@@ -140,7 +190,7 @@ fn typecheck(name: &str, out: &Path) {
 
 /// Builds the case in `dir` as TypeScript and, when it is written, runs it
 /// in Node and compares what it gives with `want`.
-fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &Expected) {
+fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
     let built = Command::new(env!("CARGO_BIN_EXE_accord"))
         .current_dir(dir)
         .args(["build", "main.accord", "--out", "ts"])
@@ -157,7 +207,7 @@ fn check_typescript(name: &str, dir: &Path, args: &[&str], input: &str, want: &E
         return;
     }
     fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
-    let output = node(&out.join("accord-main.ts"), dir, args, input);
+    let output = node(&out.join("accord-main.ts"), dir, input);
     let stdout = text(output.stdout, "output");
     let stderr = text(output.stderr, "errors");
     if want.stderr.starts_with("main.accord: ") {
@@ -187,11 +237,9 @@ fn every_case_runs_as_expected() {
         // A copy, so the ledger a run keeps lands outside the repository.
         let dir = folder_for(&case, &name);
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
-        let args = read(&case.join("args"));
-        let args: Vec<&str> = args.lines().collect();
-        let input = read(&case.join("stdin"));
+        let input = Input::of(&case, &[]);
         let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
-        command.arg("run").arg("main.accord").args(&args);
+        command.arg("run").arg("main.accord").args(&input.args);
         let output = run_with(command, &dir, &input);
         let stdout = text(output.stdout, "output");
         let stderr = text(output.stderr, "errors");
@@ -203,7 +251,7 @@ fn every_case_runs_as_expected() {
         );
         assert_eq!(stdout, want.stdout, "{name}: stdout");
         assert_eq!(stderr, want.stderr, "{name}: stderr");
-        check_typescript(&name, &dir, &args, &input, &want);
+        check_typescript(&name, &dir, &input, &want);
         if dir.join("ts").join("accord-main.ts").is_file() {
             in_node += 1;
         }
@@ -254,16 +302,14 @@ fn the_wc_port_gives_what_wc_gives() {
     for case in cases("wc") {
         let name = case.file_name().expect("a name").to_string_lossy();
         let dir = folder_for(&case, &format!("wc-{name}"));
-        let args = read(&case.join("args"));
-        let args: Vec<&str> = args.lines().collect();
-        let input = read(&case.join("stdin"));
+        let input = Input::of(&case, &[("LC_ALL", "C.UTF-8")]);
         let want = Expected::of(&case, &name);
         let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
-        command.arg("run").arg(&program).args(&args);
+        command.arg("run").arg(&program).args(&input.args);
         if let Some(wrong) = difference(run_with(command, &dir, &input), &want) {
             failures.push(format!("{name}: {wrong}"));
         }
-        let in_node = node(&out.join("accord-main.ts"), &dir, &args, &input);
+        let in_node = node(&out.join("accord-main.ts"), &dir, &input);
         if let Some(wrong) = difference(in_node, &want) {
             failures.push(format!("{name} in Node: {wrong}"));
         }

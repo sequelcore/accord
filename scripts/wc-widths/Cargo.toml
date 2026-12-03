@@ -1,0 +1,13 @@
+[package]
+name = "wc-widths"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace: a script, not part of Accord's build.
+[workspace]
+
+[dependencies]
+# The version uutils' `wc` locks; conformance/programs/wc/widths.accord must
+# be generated again when uutils moves to another.
+unicode-width = "=0.2.3"

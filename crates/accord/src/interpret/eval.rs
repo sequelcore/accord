@@ -7,7 +7,8 @@ use super::machine::traverse;
 use super::{Host, Value, broken_requires, meets};
 use crate::obligation::{Guard, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
-    Arith, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Owner, Quantifier, Range,
+    Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op, Owner,
+    Quantifier, Range, STATE, Stepped, Traversal, fed,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -132,6 +133,98 @@ impl<'a> Env<'a> {
 }
 
 impl Env<'_> {
+    /// Runs a `fold`'s traversal that threads a state on `names`, the first
+    /// state, the items and the step's other arguments: the step on each
+    /// item `host` gives, until the input ends, a read fails or `until`
+    /// holds of the state. An item that isn't UTF-8, or that the step's
+    /// `requires` doesn't admit, stops the run, as an argument does;
+    /// `written` is the `fold` as written.
+    fn step_through(
+        &self,
+        stepped: &Stepped,
+        names: &[(String, Value)],
+        host: &dyn Host,
+        written: &str,
+    ) -> Result<Value, String> {
+        let [(_, first), (_, items), others @ ..] = names else {
+            return Err(format!("`{written}` reads a state and items"));
+        };
+        let Some(step) = self.functions.iter().find(|f| f.name == stepped.step) else {
+            return Err(format!("`{}` can't be run here", stepped.step));
+        };
+        let Expr::Call(_, args, _) = &stepped.call else {
+            return Err(format!("`{written}` calls its step"));
+        };
+        let at = |why: String| format!("`{written}`: {why}");
+        let give = |variant: &str, state: Value, mut fields: Vec<(String, Value)>| {
+            fields.insert(0, ("state".to_string(), state));
+            Value::Variant(fed(&stepped.record), variant.to_string(), fields)
+        };
+        let mut state = first.clone();
+        let mut read = 0usize;
+        loop {
+            let bytes = match host.item(items) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => return Ok(give(ENDED, state, Vec::new())),
+                Err(message) => {
+                    return Ok(give(
+                        INTERRUPTED,
+                        state,
+                        vec![("message".to_string(), Value::Text(message))],
+                    ));
+                }
+            };
+            read += 1;
+            let item =
+                String::from_utf8(bytes).map_err(|_| at(format!("item {read} isn't UTF-8")))?;
+            if let Some(c) = item.chars().find(|c| u32::from(*c) > 0x2FFFF) {
+                return Err(at(format!(
+                    "item {read} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
+                    u32::from(c)
+                )));
+            }
+            let mut bound = vec![
+                (STATE.to_string(), state),
+                (ITEM.to_string(), Value::Text(item)),
+            ];
+            bound.extend(others.iter().cloned());
+            let env = Env {
+                names: &bound,
+                result: None,
+                mode: Mode::Code,
+                assumed: None,
+                runtime: None,
+                host: Some(host),
+                depth: self.depth,
+                ..*self
+            };
+            let given = step
+                .params
+                .iter()
+                .zip(args)
+                .map(|((param, _), (_, arg))| Ok((param.clone(), env.eval(arg)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            if let Some(clause) = broken_requires(step, &given, self.functions)? {
+                return Err(at(format!(
+                    "item {read} breaks `{clause}` of `{}`",
+                    step.name
+                )));
+            }
+            state = env.eval(&stepped.call)?;
+            if let Some(until) = &stepped.until {
+                let names = [(STATE.to_string(), state.clone())];
+                let stops = Env {
+                    names: &names,
+                    ..env
+                }
+                .boolean(until)?;
+                if stops {
+                    return Ok(give(ENDED, state, Vec::new()));
+                }
+            }
+        }
+    }
+
     pub(super) fn eval(&self, expr: &Expr) -> Result<Value, String> {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
@@ -283,9 +376,14 @@ impl Env<'_> {
                     return match (given, self.host) {
                         (Some(value), _) => Ok(value),
                         (None, Some(host)) => match &callee.body {
-                            Body::Fold(traversal) => {
-                                traverse(traversal, &names, self.functions, host, &site.text)
-                            }
+                            Body::Fold(traversal) => match &**traversal {
+                                Traversal::Machine(feed) => {
+                                    traverse(feed, &names, self.functions, host, &site.text)
+                                }
+                                Traversal::State(stepped) => {
+                                    self.step_through(stepped, &names, host, &site.text)
+                                }
+                            },
                             _ => host.call(&callee.name, &names),
                         },
                         (None, None) => Err(format!(

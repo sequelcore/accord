@@ -4,7 +4,7 @@
 use super::expr::Scope;
 use super::{Types, type_name};
 use crate::Diagnostic;
-use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Type};
+use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Traversal, Type};
 
 /// What a call needs to know about the function it calls.
 #[derive(Clone)]
@@ -179,11 +179,17 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
     }
 }
 
-/// The names of the functions `function`'s body calls, each once.
+/// The names of the functions `function`'s body calls, each once: for a
+/// `fold`'s traversal that threads a state, its step.
 pub(crate) fn body_callees(function: &Function) -> Vec<String> {
     let mut out = Vec::new();
     match &function.body {
-        Body::Runtime | Body::Fold(_) => {}
+        Body::Fold(traversal) => {
+            if let Traversal::State(stepped) = &**traversal {
+                out.push(stepped.step.clone());
+            }
+        }
+        Body::Runtime => {}
         Body::Expr(body) => callees(body, &mut out),
         Body::Decide(rows, _) => {
             for row in rows {

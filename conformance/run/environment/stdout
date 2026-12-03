@@ -1,0 +1,5 @@
+[ACCORD_CASE] set to [hello wörld = 1]
+[ACCORD_EMPTY] set to []
+[ACCORD_UNSET] unset
+[] unset
+[ACCORD=CASE] unset

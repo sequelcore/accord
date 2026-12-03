@@ -3,6 +3,7 @@
 // `runtime`, implemented for Node. Nothing here is proved; it implements the
 // declarations `accord run` provides, as `accord run` does.
 
+import { fstatSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 
 // An input, read one chunk at a time by a `fold`: each `next` gives the
@@ -70,9 +71,88 @@ function pieces$(source: AsyncIterator<Uint8Array>): Chunks {
 
 let stdinRead$ = false;
 
+// Node reads a folder on standard input as an empty input; reading one
+// fails, as it does under `accord run`.
+function stdinIsFolder$(): boolean {
+  try {
+    return fstatSync(0).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function stdinChunks$(): Chunks {
   stdinRead$ = true;
+  if (stdinIsFolder$()) {
+    return {
+      next: () => Promise.reject(new Error(failure$({ code: "EISDIR" }))),
+    };
+  }
   return pieces$(process.stdin[Symbol.asyncIterator]());
+}
+
+// The items of an input, read by a `fold` that threads a state: each `next`
+// gives the text up to the next separator byte, which it drops, or
+// `undefined` at the end of the input; a separator at the end starts no
+// empty item. It rejects with the read's error when a read fails, and with
+// a `RangeError`, which stops the run, when an item isn't a `Text`.
+export type Items = {
+  readonly next: () => Promise<string | undefined>;
+};
+
+const utf8$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function items$(chunks: Chunks, separator: number): Items {
+  let pending: Uint8Array = new Uint8Array(0);
+  let ended = false;
+  let count = 0;
+  const text = (bytes: Uint8Array): string => {
+    count += 1;
+    let decoded: string;
+    try {
+      decoded = utf8$.decode(bytes);
+    } catch {
+      throw new RangeError(`item ${count} isn't UTF-8`);
+    }
+    for (const character of decoded) {
+      const point = character.codePointAt(0)!;
+      if (point > 0x2ffff) {
+        throw new RangeError(
+          `item ${count} holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
+        );
+      }
+    }
+    return decoded;
+  };
+  return {
+    next: async () => {
+      for (;;) {
+        const end = pending.indexOf(separator);
+        if (end >= 0) {
+          const item = pending.subarray(0, end);
+          pending = pending.subarray(end + 1);
+          return text(item);
+        }
+        if (ended) {
+          if (pending.length === 0) {
+            return undefined;
+          }
+          const item = pending;
+          pending = new Uint8Array(0);
+          return text(item);
+        }
+        const chunk = await chunks.next();
+        if (chunk === undefined) {
+          ended = true;
+        } else {
+          const joined = new Uint8Array(pending.length + chunk.length);
+          joined.set(pending);
+          joined.set(chunk, pending.length);
+          pending = joined;
+        }
+      }
+    },
+  };
 }
 
 // Why a file can't be opened or read: for the usual reasons, the words C's
@@ -145,6 +225,18 @@ export async function fileSize$(path: string): Promise<FileSize$> {
   } catch {
     return "unknown";
   }
+}
+
+export type Variable$ = { readonly $kind: "set"; readonly value: string } | "unset";
+
+// The value of the environment variable `name`, or `unset`. No variable can
+// be named with nothing or with `=` or NUL in its name.
+export async function environment$(name: string): Promise<Variable$> {
+  if (name === "" || name.includes("=") || name.includes("\0")) {
+    return "unset";
+  }
+  const value = process.env[name];
+  return value === undefined ? "unset" : { $kind: "set", value };
 }
 
 // Runs a program's `main` with the command line's arguments and exits with

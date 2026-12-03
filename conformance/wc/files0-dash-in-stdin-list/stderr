@@ -1,0 +1,1 @@
+wc: when reading file names from standard input, no file name of '-' allowed
