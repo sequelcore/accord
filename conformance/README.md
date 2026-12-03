@@ -184,10 +184,23 @@ Each folder in [`wc/`](wc) is a case, laid out as a case in `run/` is, and
 taken from uutils' `wc`: `cargo test --test run` builds the port once and
 runs every case through `accord run` and through Node. The port reads no
 environment, so `LC_ALL` and `POSIXLY_CORRECT` change nothing; `-L`,
-`--files0-from`, `--help` and `--version` are unknown options; and a failed
-write says only `write error`. Four faults, each trimmed to what it needs,
-fail: `wc-words-fault` starts a word at an unfinished sequence inside one,
-`wc-overlong-fault` accepts an overlong sequence led by E0, `wc-quote-fault`
-writes a plain character inside the `$'…'` part, and `wc-total-fault` reads
-`--total=a` as `auto`. uutils' license and attribution are in
-[`programs/wc/NOTICE`](programs/wc/NOTICE).
+`--files0-from`, `--debug`, `--help` and `--version` are unknown options; and
+a failed write says only `write error`. Four faults, each trimmed to what it
+needs, fail: `wc-words-fault` starts a word at an unfinished sequence inside
+one, `wc-overlong-fault` accepts an overlong sequence led by E0,
+`wc-quote-fault` writes a plain character inside the `$'…'` part, and
+`wc-total-fault` reads `--total=a` as `auto`. uutils' license and attribution
+are in [`programs/wc/NOTICE`](programs/wc/NOTICE).
+
+`scripts/check-wc.sh <empty folder>` clones uutils at that commit and runs its
+tests of `wc` against uutils' own `wc`, which must pass them all, then against
+the port under `accord run` and built for Node, each through a stand-in for
+uutils' binary named by `UUTESTS_BINARY_PATH`. Each run of the port may fail
+only the tests listed for it in
+[`programs/wc/uutils-failures`](programs/wc/uutils-failures): those of the
+options and environment above, until stage 12's last slice adds them;
+`--debug`, which reports uutils' own SIMD paths; and a test that allows four
+open files, too few for `accord run` to read the program and its ledger, or
+for Node to start. A listed test that passes
+fails the check too. It needs Linux, a Rust toolchain, Node 22.6 or later and
+network access, so CI doesn't run it.
