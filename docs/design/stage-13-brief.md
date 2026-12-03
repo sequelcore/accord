@@ -7,6 +7,13 @@ Research cutoff: 2026-12-03. Accord baseline: `8c61b0b`.
 Quotes are from sources opened and read. A claim marked `UNVERIFIED` was seen
 only in a summary of a page, not in its text.
 
+Sections 2 to 5 hold the one-way decisions. For them, the reference
+languages' sources were read at these commits: Dafny `cc23365`, Lean 4
+`3158840`, Verus `b067ab7`, Flix `ac41dd4`, Gleam's standard library
+`1767fcf` and Roc `4962c6b`. Issue trackers, forums and papers from 2025–2026
+were also read. Two models searched for leads; every lead cited here was
+re-read at its source, and agreement between the models counts for nothing.
+
 ## The target, read in full
 
 The [roadmap](../../ROADMAP.md) sets stage 13's target: Accord's own E2
@@ -86,6 +93,32 @@ decided together, before any of them has run in a real program.
 - Every Accord value already supports equality: there are no functions as
   values, and a list, record or variant compares by contents
   ([constraints, row 5](native-code-constraints.md)).
+- Flix's immutable `Map` needs an order on its keys: `pub trait Order[a] with Eq[a]`,
+  "Trait for types that have a total order", and `Map`'s instances require
+  `Order[k]` (`main/src/library/Order.flix`, `Map.flix`).
+- Gleam sorts by passing a function, `pub fn sort(list: List(a), by compare: fn(a, a) -> Order)`,
+  and its dictionaries have no order: "Dicts are not ordered in any way"
+  (standard library `src/gleam/list.gleam` line 1137, `src/gleam/dict.gleam`
+  line 10). Accord has no function values, so a built-in order is how it
+  sorts at all.
+- Roc chose insertion order for `Dict`, and Richard Feldman named the cost
+  (Roc Zulip, 2023-05-24): "`toList a == toList b` might be false when `a == b`"
+  ([thread](https://roc-lang.github.io/zulip-export/stream/231634-beginners/topic/Dict.20insertion.20order.html)).
+  Iterating in key order with equality by contents avoids that.
+- Floating-point numbers break "every type has equality". Roc's compiler says:
+  "Roc's floating-point numbers cannot be compared for total equality - in
+  Roc, `NaN` is never comparable to `NaN`. If a type doesn't support total
+  equality, it cannot support the Eq ability!" (quoted on Roc's Zulip,
+  2025-04-22, [thread](https://roc-lang.github.io/zulip-export/stream/231634-beginners/topic/Eq.20ability.20for.20Dict.html)).
+  Lean's `Float` has the same split: `nan == nan` is false, but `nan = nan`
+  holds in its logic (`src/Init/Data/Float/Float.lean`).
+- Built-in collections are trusted, and verifiers have broken there. Dafny
+  #6578 (open, 2026-10-26): `set m: map<bool, int> | true in m` "is infinite,
+  but Dafny accepts it as a `set`, and then `|S|` lets you prove `false`"
+  ([issue](https://github.com/dafny-lang/dafny/issues/6578)).
+- Gleam's lack of type classes has a known cost: users write each record's
+  JSON encoder by hand (Hacker News, early 2026, `UNVERIFIED`:
+  [thread](https://news.ycombinator.com/item?id=46613427) read in excerpt).
 
 **Recommendation:**
 - `Map<K, V>` and `Set<T>` built in, as `List<T>` is: immutable values, equal
@@ -97,16 +130,25 @@ decided together, before any of them has run in a real program.
 - No functions as values in stage 13. Python's `key=lambda r: (r["reviewer"], r["task"])`
   becomes a record of the key's fields, sorted by that order. A function
   value would make equality partial, as it is in Dafny.
+- `Map` and `Set` are values built from finitely many insertions; no
+  comprehension over a type's values, which is the shape behind Dafny #6578.
+- One definition of equality and order for each type, used by the checker's
+  encoding, the interpreter and the generated TypeScript, and tested across
+  the two executors.
 
-Evidence that would change it: a 13a function that can't be written without
-passing a function.
+Evidence that would change it:
+- a 13a function that can't be written without passing a function;
+- a 13a need for `Map` or `Set` that their built-in encoding can't prove,
+  which would argue for writing them in Accord over sorted lists instead;
+- adding `f64`, which can't join the total order without choosing a meaning
+  for `NaN` (section 3).
 
 ## 3. Fractional numbers
 
 | Option | Proofs | Same bytes as Python | Precedent |
 | --- | --- | --- | --- |
 | IEEE `f64` | Hard: Z3's floating-point theory, or opaque | Yes | Lean: "Lean exposes a logical model of `Float` that is used in proofs", but "Other operations … are represented as opaque functions"; "Do not use this model as the basis of a more extensive floating-point library" ([Lean reference](https://lean-lang.org/doc/reference/latest/Basic-Types/Floating-Point-Numbers/)) |
-| Exact rationals | Linear arithmetic over reals; division by a variable is non-linear | Only where Python's float result is exact, and in printing | Dafny's `real`: "All produce real number values" ([reference, 2.6.3](https://dafny.org/latest/DafnyRef/DafnyRef)); `UNVERIFIED`: whether Dafny has a floating-point type |
+| Exact rationals | Linear arithmetic over reals; division by a variable is non-linear | Only where Python's float result is exact, and in printing | Dafny's `real`: "All produce real number values" ([reference, 2.6.3](https://dafny.org/latest/DafnyRef/DafnyRef)) |
 | Integers, scaled | Same as today | Only if every output is rescaled | none |
 
 `score.py`'s self-tests compare values Python computes exactly (`2`, `1`, a
@@ -115,8 +157,47 @@ list, so rationals give the same answers there. Its JSON output prints floats
 in Python's shortest round-trip form; a rational printer would need the same
 digits, which only matters if a check compares that output (none does today).
 
+What verifiers that have floats report:
+
+- Dafny added `fp64` on 2025-11-07 (commit `f8fb46a5`, PR #6323) and `fp32`
+  a month later; its latest release, 4.11.0 (2025-08-25), has neither. Its
+  reference (`docs/DafnyRef/Types.md`, 5.2.3.8) warns: "Converting a variable
+  to fp32/fp64 (e.g., `var i := 42; i as fp64`) may cause verification
+  timeouts due to Z3's difficulty combining quantifiers and floats." A rate in
+  `score.py` is one count converted and divided by another, exactly that case.
+- Dafny's float operators carry obligations: they "require that operands are
+  not NaN", and compiled `==` also needs zeros of the same sign (5.2.3.4,
+  5.2.3.5). Dafny #6605 (open, 2026-10-27) crashes the compiler on a
+  verified `fp64` function that sums by recursion
+  ([issue](https://github.com/dafny-lang/dafny/issues/6605)).
+- Lean: "Some of the operations on `Float` are defined in terms of their
+  `Float.Model` counterparts, while others are opaque to Lean's kernel"
+  (`src/Init/Data/Float/Float.lean`). Verus lists floating point as
+  "Partially supported" (guide, `features.md`).
+- Rationals have a solver risk of their own: Z3 #8015 (2025-11-06) is an
+  unsound non-linear lemma, about which one reporter wrote: "4.12.x falsely
+  returns unsat ... cvc5 always returns sat"
+  ([issue](https://github.com/Z3Prover/z3/issues/8015)). Accord already runs
+  both solvers.
+- No study was found that compares how often models fail on real versus
+  floating-point arithmetic. AlgoVeri (Zhao et al., 2026-02-10) is reported
+  to credit Dafny's pass rates partly to unbounded integers; `UNVERIFIED`,
+  the sentence was seen only in a summary
+  ([paper](https://arxiv.org/html/2602.09464v1)).
+
 **Recommendation:** exact rationals in 13a, with `f64` left for a target that
-needs it. The irreversible part is the name and the meaning of `/` on them.
+needs it. The irreversible part is the name and the meaning of `/` on them:
+`/` carries a non-zero divisor obligation, as integer `/` does
+([syntax](syntax.md)), and a rational prints only through an explicit
+rounding function, never by default. The ambitious route is `f64` now, which
+would reproduce Python's bytes; it waits on Dafny's own experience, which is
+months old and unreleased.
+
+Evidence that would change it:
+- 13a's bootstrap running too slowly on rationals whose denominators grow;
+- an output of `score.py` that CI must match byte for byte and that a rounded
+  rational can't reproduce;
+- Dafny's `fp64` shipping in a release with conversions that verify.
 
 ## 4. Imports between packages
 
@@ -127,16 +208,51 @@ standard library and a program that uses it.
 - Silk: "Each Silk source file defines one module", and "imports create
   explicit names for declarations in other modules. Imports are compile-time
   only" (`reference/modules-names-and-visibility.md`, Silk `3b8ecb1`).
-- Dafny exports a chosen subset: `export AB provides A, B` and `reveals`
-  ([reference, 2.5](https://dafny.org/latest/DafnyRef/DafnyRef)); `UNVERIFIED`:
-  the exact difference between `provides` and `reveals` (the sections were
-  read only in summary).
+- Dafny exports a chosen subset. "When a name is exported as _provided_, then
+  inside a module that has imported the name only the name is known, not the
+  details of the name's declaration"; for a function, `provides` exports its
+  signature and specification and `reveals` adds its body
+  (`docs/DafnyRef/Modules.md`, 4.5.1).
+- Lean's module system hides bodies by default: "Even public names usually
+  place the bodies of definitions in the private scope", and "If a public
+  definition is not exposed, then it cannot be unfolded"; `@[expose]` exposes
+  one. Its reasons are build times and room to change an implementation
+  ([reference](https://lean-lang.org/doc/reference/latest/Source-Files-and-Modules/)).
+- Moving an existing Lean project onto it was "the rather painful experience
+  of superimposing the new module system on an existing project": "~240
+  declarations across 84 files" had to lose `private`, and doing so let
+  Lean's builtin `Sub` shadow a user's `def Sub` (Kevin Sullivan, Lean Zulip,
+  2026-02-14, [thread](https://leanprover-community.github.io/archive/stream/113489-new-members/topic/Imposing.20the.20Module.20System.20on.20an.20Existing.20Project.html)).
+  Names qualified by their package, as `json.parse`, can't shadow that way.
+- Trust attached to a name can leak across a name collision. In Verus #3212
+  (2026-10-15, closed), a user crate named `alloc` received the standard
+  library's assumed specifications, and a function "verifies `ensures r.0 == r.1`
+  although the two calls return 0 and 1"
+  ([issue](https://github.com/verus-lang/verus/issues/3212)).
+- Vero (Ye et al., 2026-08-13), 43 multi-module Lean repositories, is
+  reported to find that agents' difficulty comes from unfolding supplied
+  definitions, not from crossing module boundaries; `UNVERIFIED`, the
+  sentence was seen only in a summary ([paper](https://arxiv.org/html/2608.13522)).
+  DafnyBench's programs all "fit in a single file", so it says nothing about
+  modules ([paper](https://arxiv.org/html/2406.08467v1)).
+
+Accord already makes Dafny's split by kind. A caller's proof knows a `fn`
+only by its contract, and knows a `spec fn` by one unfolding of its body
+([syntax, spec functions](syntax.md#spec-functions)). So across a package
+boundary, a `pub fn` is Dafny's `provides` and a `pub spec fn` is its
+`reveals`, with no export sets.
 
 **Recommendation:** a folder stays one package; `import name` brings another
 package's `pub` declarations under its name (`json.parse`), compile-time
 only; the standard library is Accord source shipped with Accord, checked like
-any program. No export sets: a caller already sees only a callee's contract
-([constraints, row 7](native-code-constraints.md)).
+any program. A `pub fn` exports its contract and a `pub spec fn` its body, as
+within a package. The standard library is found by its place in Accord's
+distribution, not by its name, so a user package with the same name gets
+nothing of its standing.
+
+Evidence that would change it: a 13a or 13b caller that needs to hide a
+`spec fn`'s body from its importers (Lean's reason for `@[expose]`), or a
+standard-library change that breaks a caller's proof through an unfolded body.
 
 ## 5. Calls to code outside Accord
 
@@ -156,11 +272,55 @@ What the target would put outside Accord: running `accord check`, temporary
 folders, listing a folder, writing a file (all operating-system surface), and
 possibly SHA-256 and the shuffle.
 
+What the reference verifiers do with assumed contracts:
+
+- Dafny's `audit` command reports "Any declaration marked with the `{:extern}`
+  attribute that has at least one `requires` or `ensures` clause. If code
+  implemented externally, and called from Dafny, has an `ensures` clause,
+  Dafny assumes that it satisfies that clause" (`docs/DafnyRef/UserGuide.md`,
+  13.6.1.8, "_This command is under development._").
+- Verus: "Since the `assume_specification` statement is unchecked, it can
+  easily be used to subvert Verus's guarantees"; its `--no-cheating` flag
+  "prohibits all such "cheating" by default and forces assumptions to be
+  confined to explicitly trusted, auditable code" (guide,
+  `reference-assume-specification.md`, `tcb.md`).
+- Trusted for its type only is sound only if no type promises more than its
+  values. Verus #3163 (2026-10-13, closed): a value returned by a foreign
+  function "is taken to satisfy the type invariant of its type. A function
+  with `ensures false` verifies that way, also under `--no-cheating`"
+  ([issue](https://github.com/verus-lang/verus/issues/3163)). Dafny #6601
+  (open, 2026-10-27): a bodyless function returning an empty subset type
+  "proves `ensures false` through an unacknowledged axiom"
+  ([issue](https://github.com/dafny-lang/dafny/issues/6601)). Accord has
+  no subset types and no invariants on records or enums (a machine's
+  invariants are about its own states, which no runtime operation returns),
+  and it rejects an enum with no variants
+  (`crates/accord/src/syntax/declarations.rs`). Its fixed-width
+  integers and `Text` do promise a range and valid text, so a runtime
+  operation's result must be checked against them where it enters.
+- Models do write assumptions to pass a verifier. AlgoVeri, 2026-02-10:
+  "Gemini-3 Flash shows a ≈15% drop from Compiler Verified to Compiler
+  Verified and Semantic Filtered in Dafny"
+  ([paper](https://arxiv.org/html/2602.09464v1)). Every LLM verification
+  benchmark read (vericoding, AlgoVeri, AxDafny, Vero) filters out `assume`,
+  axioms or `{:extern}` before counting a success; `UNVERIFIED` for AxDafny
+  and Vero, read in excerpt.
+
 **Recommendation:** keep stage 12's rule: operating-system operations are
 runtime operations, trusted for their type only. Write JSON, CSV and number
 formatting in Accord, where they can be proved. SHA-256 and the shuffle are
 decision 6. No assumed `ensures` yet: the first one would make a receipt's
-"verified" rest on text nobody proved.
+"verified" rest on text nobody proved, and it is the construct models reach
+for. Two rules make "type only" hold: every type has a value, and a runtime
+operation's result is checked against its type's range where it enters.
+
+The strongest argument against: with no assumed `ensures`, nothing can be
+proved about what the operating system returned. If a target needs that, the
+addition is one named construct the receipt lists, never an `ensures` on a
+declaration.
+
+Evidence that would change it: a 13b property that can't be stated without
+a fact about a runtime operation's result.
 
 ## 6. Bitwise operations, the shuffle and SHA-256
 
@@ -210,16 +370,20 @@ with the interpreter on the self-tests' inputs; measure the interpreter on
 
 1. **Scope:** B, `score.py` as 13a, then `materials.py` as 13b. Consequence:
    two checkpoints; the ambitious route A decides everything at once.
-2. **Collections and generics:** built-in `Map` and `Set`, type parameters
-   without constraints, a total order on every value type, no functions as
-   values. Consequence: sorting by a key means building a key record;
-   function values later are an addition.
-3. **Numbers:** exact rationals, `f64` later. Consequence: one-way once
-   programs store them; some Python float results would print differently.
+2. **Collections and generics:** built-in `Map` and `Set`, built only by
+   insertion, type parameters without constraints, a total order on every
+   value type, no functions as values. Consequence: sorting by a key means
+   building a key record; function values later are an addition; `f64`, when
+   it comes, needs a stated meaning for `NaN` before it can be a key.
+3. **Numbers:** exact rationals, `f64` later; `/` needs a non-zero divisor and
+   printing rounds explicitly. Consequence: one-way once programs store them;
+   some Python float results would print differently.
 4. **Imports:** a folder is a package, `import name` reaches its `pub`
-   declarations, the standard library is Accord source. Consequence: no
-   export control beyond `pub`.
-5. **Outside code:** stage 12's runtime rule, no assumed `ensures`.
+   declarations, a `pub fn` exports its contract and a `pub spec fn` its
+   body, the standard library is Accord source found by location, not name.
+   Consequence: no export control beyond `pub`.
+5. **Outside code:** stage 12's runtime rule, no assumed `ensures`; every
+   type has a value and a runtime result is range-checked where it enters.
    Consequence: callers of operating-system operations know only types.
 6. **Allocation and hashes:** keep `allocation.csv` as checked data, SHA-256
    as a runtime operation. Consequence: the tool no longer proves the
