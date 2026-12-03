@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Stage 12's check against uutils coreutils: its tests of `wc`, run once
-# against uutils' own `wc` and once against the module `accord build` writes
-# from conformance/programs/wc, run in Node. The port's run may fail only the
-# tests listed in conformance/programs/wc/uutils-failures, each for the reason
-# given there, and must pass every other; a listed test that passes is an error
-# too, so the list can't go stale.
+# Stage 12's check against uutils coreutils: its tests of `wc`, run against
+# uutils' own `wc`, then against the port in conformance/programs/wc twice:
+# under `accord run`, and as the module `accord build` writes, run in Node.
+# Each run of the port may fail only the tests listed for it in
+# conformance/programs/wc/uutils-failures and must pass every other; a listed
+# test that passes is an error too, so the list can't go stale.
 #
 # Usage: scripts/check-wc.sh <empty folder> [coreutils repository]
 # It needs Linux, git, a Rust toolchain and C linker that build uutils, Node 22.6
 # or later (its --experimental-strip-types runs the generated TypeScript),
-# network access, and the solvers (ACCORD_Z3 and ACCORD_CVC5). Both runs'
+# network access, and the solvers (ACCORD_Z3 and ACCORD_CVC5). Every run's
 # output is kept in the folder.
 set -euo pipefail
 
@@ -17,8 +17,7 @@ work="${1:?usage: scripts/check-wc.sh <empty folder> [coreutils repository]}"
 repository="${2:-https://github.com/uutils/coreutils}"
 commit=2a072db2938ee1b697459886ffd171a0f5fd064c
 root="$(cd "$(dirname "$0")/.." && pwd)"
-port="$root/conformance/programs/wc"
-repo="$work/coreutils"
+failures="$root/conformance/programs/wc/uutils-failures"
 
 if [ -e "$work" ] && [ -n "$(ls -A "$work")" ]; then
   echo "$work: not empty" >&2
@@ -30,23 +29,40 @@ repo="$work/coreutils"
 git -c core.autocrlf=false clone --quiet --no-checkout "$repository" "$repo"
 git -C "$repo" -c core.autocrlf=false checkout --quiet "$commit"
 
-(cd "$root" && cargo run --release --quiet -- build "$port" --out "$work/generated")
+(cd "$root" && cargo build --release --quiet)
+accord="${CARGO_TARGET_DIR:-$root/target}/release/accord"
+# A copy, so the ledger `accord check` writes beside the program stays out of
+# the repository; it proves the program once, and every `accord run` after
+# reads the ledger.
+mkdir -p "$work/port"
+cp "$root/conformance/programs/wc/wc.accord" "$work/port/"
+# `accord check` exits 3 for the port's open cases too, which `accord run`
+# allows; `accord build` refuses a program that isn't proved.
+"$accord" check "$work/port" > "$work/check.log" || true
+"$accord" build "$work/port" --out "$work/generated"
+
 # uutils' tests run `<binary> wc <arguments>` in a folder of their own, the
-# binary named by UUTESTS_BINARY_PATH.
-mkdir -p "$work/bin"
-cat > "$work/bin/coreutils" <<EOF
-#!/bin/sh
-[ "\$1" = wc ] && shift
-exec node --experimental-strip-types --disable-warning=ExperimentalWarning "$work/generated/accord-main.ts" "\$@"
-EOF
-chmod +x "$work/bin/coreutils"
+# binary named by UUTESTS_BINARY_PATH, with an environment they clear, so the
+# stand-in names the solvers `accord run` looks for.
+stand_in() { # name command...
+  mkdir -p "$work/$1"
+  {
+    echo '#!/bin/sh'
+    echo "export ACCORD_Z3='${ACCORD_Z3:?}' ACCORD_CVC5='${ACCORD_CVC5:?}'"
+    echo '[ "$1" = wc ] && shift'
+    echo "exec $2 \"\$@\""
+  } > "$work/$1/coreutils"
+  chmod +x "$work/$1/coreutils"
+}
+stand_in interpreter "'$accord' run '$work/port'"
+stand_in node "node --experimental-strip-types --disable-warning=ExperimentalWarning '$work/generated/accord-main.ts'"
 
 run() { # label [binary]
   local log="$work/$1.log" status=0
   (
     cd "$repo"
     if [ -n "${2:-}" ]; then export UUTESTS_BINARY_PATH="$2"; fi
-    cargo test --quiet --no-default-features --features wc --test tests -- test_wc::
+    cargo test --no-default-features --features wc --test tests -- test_wc::
   ) > "$log" 2>&1 || status=$?
   # The harness lists each failed test, indented, after the line `failures:`.
   { grep -E '^    test_wc::' "$log" || true; } | sed 's/^    test_wc:://' | sort > "$work/$1.failed"
@@ -58,6 +74,28 @@ run() { # label [binary]
   fi
 }
 
+# The tests uutils-failures lists for a run: a line names a test, the runs it
+# fails in (`both`, `interpreter` or `node`), then why.
+listed() { # label
+  grep -vE '^(#|$)' "$failures" | awk -v run="$1" '$2 == "both" || $2 == run { print $1 }' | sort
+}
+
+compare() { # label
+  listed "$1" > "$work/$1.expected"
+  local unexpected stale
+  unexpected="$(comm -23 "$work/$1.failed" "$work/$1.expected")"
+  stale="$(comm -13 "$work/$1.failed" "$work/$1.expected")"
+  if [ -n "$unexpected" ]; then
+    echo "$1: failed, though uutils-failures doesn't list them:" >&2
+    echo "$unexpected" >&2
+  fi
+  if [ -n "$stale" ]; then
+    echo "$1: passed, though uutils-failures lists them:" >&2
+    echo "$stale" >&2
+  fi
+  [ -z "$unexpected" ] && [ -z "$stale" ]
+}
+
 failed=0
 run original || failed=1
 if [ -s "$work/original.failed" ]; then
@@ -65,19 +103,11 @@ if [ -s "$work/original.failed" ]; then
   cat "$work/original.failed" >&2
   failed=1
 fi
-
-run generated "$work/bin/coreutils" || failed=1
-grep -vE '^(#|$)' "$port/uutils-failures" | cut -d' ' -f1 | sort > "$work/expected.failed"
-unexpected="$(comm -23 "$work/generated.failed" "$work/expected.failed")"
-stale="$(comm -13 "$work/generated.failed" "$work/expected.failed")"
-if [ -n "$unexpected" ]; then
-  echo "generated: failed, though uutils-failures doesn't list them:" >&2
-  echo "$unexpected" >&2
-  failed=1
-fi
-if [ -n "$stale" ]; then
-  echo "generated: passed, though uutils-failures lists them:" >&2
-  echo "$stale" >&2
-  failed=1
-fi
+for executor in interpreter node; do
+  if run "$executor" "$work/$executor/coreutils"; then
+    compare "$executor" || failed=1
+  else
+    failed=1
+  fi
+done
 exit "$failed"

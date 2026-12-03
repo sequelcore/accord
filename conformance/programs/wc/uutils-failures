@@ -1,34 +1,36 @@
 # uutils' tests of `wc` that the port fails, one per line: the test's name,
-# then why. scripts/check-wc.sh accepts these failures only.
-files0_from_dir                                            --files0-from is an unknown option
-test_chars_in_c_locale_count_bytes                         reads LC_ALL=C; the port reads no environment
-test_chars_invalid_byte_sequence_in_c_locale               reads LC_ALL=C; the port reads no environment
-test_count_bytes_page_aligned_without_splice               allows four open files; Node can't start with so few
-test_debug_reports_sse2_on_x86_64                          --debug is an unknown option
-test_files0_disabled_files_argument                        --files0-from is an unknown option
-test_files0_errors_quoting                                 --files0-from is an unknown option
-test_files0_from                                           --files0-from is an unknown option
-test_files0_from_with_stdin_in_file                        --files0-from is an unknown option
-test_files0_from_with_stdin_try_read_from_stdin            --files0-from is an unknown option
-test_files0_progressive_stream                             --files0-from is an unknown option
-test_files0_stops_after_stdout_write_error                 --files0-from is an unknown option
-test_posixly_correct_whitespace                            reads POSIXLY_CORRECT; the port reads no environment
-test_simd_respects_glibc_tunables                          --debug is an unknown option
-test_wc_args::case_4_single_all_counts                     -L is an unknown option
-test_wc_args::case_5_file_empty                            -L is an unknown option
-test_wc_args::case_6_file_single_line_no_trailing_newline  -L is an unknown option
-test_wc_args::case_7_file_many_empty_lines                 -L is an unknown option
-test_wc_args::case_8_file_one_long_line_only_spaces        -L is an unknown option
-test_wc_args::case_9_file_one_long_word                    -L is an unknown option
-test_wc_fixture::case_01_utf8                              -L is an unknown option
-test_wc_fixture::case_03_utf8_line_length_words            -L is an unknown option
-test_wc_fixture::case_04_utf8_line_length_chars            -L is an unknown option
-test_wc_fixture::case_05_utf8_line_length_chars_words      -L is an unknown option
-test_wc_fixture::case_11_utf8_line_length_lines            -L is an unknown option
-test_wc_fixture::case_12_utf8_line_length_lines_words      -L is an unknown option
-test_wc_fixture::case_15_utf8_line_length_lines_chars      -L is an unknown option
-test_wc_fixture::case_16_utf8_all                          -L is an unknown option
-test_wc_fixture::case_18_stdin_all_counts                  -L is an unknown option
-test_wc_stdin::case_1_stdin_line_len_regression            -L is an unknown option
-test_wc_stdin::case_2_files0_from_with_stdin               --files0-from is an unknown option
-test_zero_length_files                                     --files0-from is an unknown option
+# the runs that fail it (`both`, `interpreter` or `node`), then why.
+# scripts/check-wc.sh accepts these failures only. Slice 12j (#96) adds -L,
+# --files0-from, LC_ALL and POSIXLY_CORRECT, and removes their lines.
+files0_from_dir                                            both         --files0-from is unknown until 12j
+test_chars_in_c_locale_count_bytes                         both         reads LC_ALL=C; the port reads no environment until 12j
+test_chars_invalid_byte_sequence_in_c_locale               both         reads LC_ALL=C; the port reads no environment until 12j
+test_count_bytes_page_aligned_without_splice               both         allows four open files; accord run reads the program and its ledger first, and Node can't start with so few
+test_debug_reports_sse2_on_x86_64                          both         --debug, uutils' report of its SIMD paths, is out of scope
+test_files0_disabled_files_argument                        both         --files0-from is unknown until 12j
+test_files0_errors_quoting                                 both         --files0-from is unknown until 12j
+test_files0_from                                           both         --files0-from is unknown until 12j
+test_files0_from_with_stdin_in_file                        both         --files0-from is unknown until 12j
+test_files0_from_with_stdin_try_read_from_stdin            both         --files0-from is unknown until 12j
+test_files0_progressive_stream                             both         --files0-from is unknown until 12j
+test_files0_stops_after_stdout_write_error                 both         --files0-from is unknown until 12j
+test_posixly_correct_whitespace                            both         reads POSIXLY_CORRECT; the port reads no environment until 12j
+test_simd_respects_glibc_tunables                          both         --debug, uutils' report of its SIMD paths, is out of scope
+test_wc_args::case_4_single_all_counts                     both         -L is unknown until 12j
+test_wc_args::case_5_file_empty                            both         -L is unknown until 12j
+test_wc_args::case_6_file_single_line_no_trailing_newline  both         -L is unknown until 12j
+test_wc_args::case_7_file_many_empty_lines                 both         -L is unknown until 12j
+test_wc_args::case_8_file_one_long_line_only_spaces        both         -L is unknown until 12j
+test_wc_args::case_9_file_one_long_word                    both         -L is unknown until 12j
+test_wc_fixture::case_01_utf8                              both         -L is unknown until 12j
+test_wc_fixture::case_03_utf8_line_length_words            both         -L is unknown until 12j
+test_wc_fixture::case_04_utf8_line_length_chars            both         -L is unknown until 12j
+test_wc_fixture::case_05_utf8_line_length_chars_words      both         -L is unknown until 12j
+test_wc_fixture::case_11_utf8_line_length_lines            both         -L is unknown until 12j
+test_wc_fixture::case_12_utf8_line_length_lines_words      both         -L is unknown until 12j
+test_wc_fixture::case_15_utf8_line_length_lines_chars      both         -L is unknown until 12j
+test_wc_fixture::case_16_utf8_all                          both         -L is unknown until 12j
+test_wc_fixture::case_18_stdin_all_counts                  both         -L is unknown until 12j
+test_wc_stdin::case_1_stdin_line_len_regression            both         -L is unknown until 12j
+test_wc_stdin::case_2_files0_from_with_stdin               both         --files0-from is unknown until 12j
+test_zero_length_files                                     both         --files0-from is unknown until 12j

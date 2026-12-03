@@ -193,11 +193,14 @@ one, `wc-overlong-fault` accepts an overlong sequence led by E0,
 are in [`programs/wc/NOTICE`](programs/wc/NOTICE).
 
 `scripts/check-wc.sh <empty folder>` clones uutils at that commit and runs its
-tests of `wc` twice: against uutils' own `wc`, which must pass them all, then
-against the port built for Node, through a stand-in for uutils' binary named
-by `UUTESTS_BINARY_PATH`. The port may fail only the tests listed in
-[`programs/wc/uutils-failures`](programs/wc/uutils-failures), each for one of
-the differences above, save one: a test that allows four open files, too few
-for Node to start. A listed test that passes fails the check too. It needs
-Linux, a Rust toolchain, Node 22.6 or later and network access, so CI doesn't
-run it.
+tests of `wc` against uutils' own `wc`, which must pass them all, then against
+the port under `accord run` and built for Node, each through a stand-in for
+uutils' binary named by `UUTESTS_BINARY_PATH`. Each run of the port may fail
+only the tests listed for it in
+[`programs/wc/uutils-failures`](programs/wc/uutils-failures): those of the
+options and environment above, until stage 12's last slice adds them;
+`--debug`, which reports uutils' own SIMD paths; and a test that allows four
+open files, too few for `accord run` to read the program and its ledger, or
+for Node to start. A listed test that passes
+fails the check too. It needs Linux, a Rust toolchain, Node 22.6 or later and
+network access, so CI doesn't run it.
