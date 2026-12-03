@@ -174,7 +174,8 @@ and the source headers. The rest of Accord retains its own license.
 ## wc
 
 [`programs/wc/`](programs/wc) is a whole program: `wc` with `-c`, `-l`, `-m`,
-`-w`, `-L`, their long forms and `--total`, as uutils coreutils writes it at
+`-w`, `-L`, their long forms, `--total` and `--files0-from`, as uutils
+coreutils writes it at
 commit `2a072db2938ee1b697459886ffd171a0f5fd064c`. Its proofs cover the
 counting (a machine over the bytes of each chunk, whose invariants bound
 every count by the bytes read) and the quoting of file names; examples pin
@@ -188,9 +189,13 @@ taken from uutils' `wc`: `cargo test --test run` builds the port once and
 runs every case through `accord run` and through Node, with `LC_ALL=C.UTF-8`
 unless the case's `env` file sets it. The port reads the locale from
 `LC_ALL`, `LC_CTYPE` and `LANG`, and `POSIXLY_CORRECT`, as uutils does, but
-writes names as they are in every locale; `--files0-from`, `--debug`,
-`--help` and `--version` are unknown options; and a failed write says only
-`write error`. Four faults, each trimmed to what it
+writes names as they are in every locale; `--debug`, `--help` and
+`--version` are unknown options; and a usage error is worded as GNU's `wc`
+words it. A list `--files0-from` reads from standard input is read once, as
+its names arrive, so its counts are as wide as their digits: Accord can't
+yet collect the names to size them first, as uutils does for a regular file
+on standard input. A name in a list that isn't UTF-8 stops the run with exit
+4, as such an argument does. Four faults, each trimmed to what it
 needs, fail: `wc-words-fault` starts a word at an unfinished sequence inside
 one, `wc-overlong-fault` accepts an overlong sequence led by E0,
 `wc-quote-fault` writes a plain character inside the `$'…'` part, and
@@ -203,7 +208,6 @@ the port under `accord run` and built for Node, each through a stand-in for
 uutils' binary named by `UUTESTS_BINARY_PATH`. Each run of the port may fail
 only the tests listed for it in
 [`programs/wc/uutils-failures`](programs/wc/uutils-failures): those of
-`--files0-from`, until stage 12's last slice adds it;
 `--debug`, which reports uutils' own SIMD paths; and a test that allows four
 open files, too few for `accord run` to read the program and its ledger, or
 for Node to start. A listed test that passes

@@ -1,17 +1,6 @@
 # uutils' tests of `wc` that the port fails, one per line: the test's name,
 # the runs that fail it (`both`, `interpreter` or `node`), then why.
-# scripts/check-wc.sh accepts these failures only. Slice 12j (#96) adds
-# --files0-from, and removes its lines.
-files0_from_dir                                            both         --files0-from is unknown until 12j
+# scripts/check-wc.sh accepts these failures only.
 test_count_bytes_page_aligned_without_splice               both         allows four open files; accord run reads the program and its ledger first, and Node can't start with so few
 test_debug_reports_sse2_on_x86_64                          both         --debug, uutils' report of its SIMD paths, is out of scope
-test_files0_disabled_files_argument                        both         --files0-from is unknown until 12j
-test_files0_errors_quoting                                 both         --files0-from is unknown until 12j
-test_files0_from                                           both         --files0-from is unknown until 12j
-test_files0_from_with_stdin_in_file                        both         --files0-from is unknown until 12j
-test_files0_from_with_stdin_try_read_from_stdin            both         --files0-from is unknown until 12j
-test_files0_progressive_stream                             both         --files0-from is unknown until 12j
-test_files0_stops_after_stdout_write_error                 both         --files0-from is unknown until 12j
 test_simd_respects_glibc_tunables                          both         --debug, uutils' report of its SIMD paths, is out of scope
-test_wc_stdin::case_2_files0_from_with_stdin               both         --files0-from is unknown until 12j
-test_zero_length_files                                     both         --files0-from is unknown until 12j

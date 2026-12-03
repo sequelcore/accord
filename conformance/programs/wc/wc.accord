@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 
 // `wc`: the newlines, words, characters and bytes of each file named, or of
 // standard input, and the columns of its longest line, with a line of
@@ -14,11 +14,16 @@
 // outside ASCII in octal in a single-byte one. A line's columns are
 // uutils': each character's width in widths.accord, a tab to the next
 // multiple of 8, and a line feed, carriage return or form feed ending the
-// line. `--files0-from`, `--debug`, `--help` and `--version` are unknown
-// options. A write that
-// fails stops the run, saying only `write error`, since the runtime gives no
-// reason for one.
+// line. `--files0-from` reads the names from a file, or from standard input
+// for `-`, each ended by a zero byte, and counts each as it arrives; as in
+// uutils, a list in a regular file of at most 10 MiB is read twice, first
+// for the counts' width, and a list on standard input is read once, so its
+// counts are as wide as their digits. A name that isn't UTF-8 stops the run,
+// as an argument that isn't does. `--debug`, `--help` and `--version` are
+// unknown options. A write that fails stops the run, saying for which input,
+// without a reason, since the runtime gives none.
 runtime type Chunks
+runtime type Items
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
@@ -27,6 +32,7 @@ enum FileSize { Regular(bytes: i64), Other, Unknown }
 enum Variable { Set(value: Text), Unset }
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
 runtime fn open_file(path: Text) -> Opened / { files }
 runtime fn file_size(path: Text) -> FileSize / { files }
 runtime fn environment(name: Text) -> Variable / { env }
@@ -60,13 +66,14 @@ enum Role {
     Ending,
     /// An option, or a cluster of them, complete in itself.
     Flag,
-    /// `--total` without `=`: its value is the next argument.
+    /// `--total` or `--files0-from` without `=`: its value is the next
+    /// argument.
     TakesNext,
 }
 
 /// The long option a name abbreviates: every long option `wc` reads begins
 /// with a letter of its own, so any prefix names one or none.
-enum Long { Bytes, Chars, Lines, Longest, Words, Totals, Unknown }
+enum Long { Bytes, Chars, Files0, Lines, Longest, Words, Totals, Unknown }
 
 fn long(name: Text) -> Long
 {
@@ -75,11 +82,12 @@ fn long(name: Text) -> Long
     } else {
         if starts_with("bytes", name) { Bytes } else {
         if starts_with("chars", name) { Chars } else {
+        if starts_with("files0-from", name) { Files0 } else {
         if starts_with("lines", name) { Lines } else {
         if starts_with("max-line-length", name) { Longest } else {
         if starts_with("words", name) { Words } else {
         if starts_with("total", name) { Totals } else { Unknown }
-        }}}}}
+        }}}}}}
     }
 }
 
@@ -103,7 +111,8 @@ fn role(arg: Text, ended: Bool) -> Role
         } else {
             if starts_with(arg, "--") and length(arg) >= 2 {
                 let end = name_end(arg)
-                if end == length(arg) and long(slice(arg, 2, end)) == Totals { TakesNext } else { Flag }
+                let named = long(slice(arg, 2, end))
+                if end == length(arg) and (named == Totals or named == Files0) { TakesNext } else { Flag }
             } else {
                 Flag
             }
@@ -135,9 +144,14 @@ fn choice(value: Text) -> Choice
     }}}}
 }
 
-/// What reading the command line gave: the options and how many operands
-/// there are, or what is wrong with it, as `wc` says it after `wc: `.
-enum Parsed { Ready(options: Options, operands: i64), Wrong(message: Text) }
+/// Where the names to count come from: the operands, or the list
+/// `--files0-from` names.
+enum Names { Operands, FromList(name: Text) }
+
+/// What reading the command line gave: the options, how many operands there
+/// are and where the names come from, or what is wrong with it, as `wc` says
+/// it after `wc: `.
+enum Parsed { Ready(options: Options, operands: i64, names: Names), Wrong(message: Text) }
 
 /// What a cluster of short options gave: the options, or a letter that
 /// names none.
@@ -164,8 +178,9 @@ fn cluster(arg: Text, k: i64, o: Options) -> Cluster
 }
 
 /// What reading one option gave: the options after it and how many
-/// arguments it took, or what is wrong with it, after `wc: `.
-enum Step { Took(options: Options, used: i64), Refused(message: Text) }
+/// arguments it took, the list `--files0-from` names and how many arguments
+/// that took, or what is wrong with it, after `wc: `.
+enum Step { Took(options: Options, used: i64), Listed(list: Text, used: i64), Refused(message: Text) }
 
 /// What is wrong with `value` as a value of `--total`, after `wc: `.
 fn wrong_total(value: Text, how: Text) -> Text
@@ -179,7 +194,7 @@ fn wrong_total(value: Text, how: Text) -> Text
 /// is wrong with it.
 fn with_total(o: Options, value: Text, used: i64) -> Step
     requires length(value) <= 131072
-    ensures match result { | Took(options: _, used: n) => n == used | Refused(message) => length(message) <= 131072 + 120 }
+    ensures match result { | Took(options: _, used: n) => n == used | Listed(list: _, used: _) => false | Refused(message) => length(message) <= 131072 + 120 }
 {
     match choice(value) {
         | Chosen(total) => Took(options: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: o.bytes, longest: o.longest, total: total }, used: used)
@@ -194,6 +209,7 @@ fn option_at(arg: Text, next: Text, has_next: Bool, o: Options) -> Step
     requires length(arg) <= 131072 and length(next) <= 131072
     ensures match result {
         | Took(options: _, used: n) => n == 1 or (n == 2 and has_next)
+        | Listed(list: list, used: n) => (n == 1 or (n == 2 and has_next)) and length(list) <= 131072
         | Refused(message) => length(message) <= 131072 + 120
     }
 {
@@ -213,6 +229,13 @@ fn option_at(arg: Text, next: Text, has_next: Bool, o: Options) -> Step
                     if has_next { with_total(o: o, value: next, used: 2) } else { Refused(message: "option '--total' requires an argument\n") }
                 }
             }
+            | Files0 => {
+                if has_value {
+                    Listed(list: slice(arg, end + 1, length(arg)), used: 1)
+                } else {
+                    if has_next { Listed(list: next, used: 2) } else { Refused(message: "option '--files0-from' requires an argument\n") }
+                }
+            }
             | Unknown => Refused(message: "unrecognized option '" + arg + "'\n")
         }
     } else {
@@ -223,33 +246,59 @@ fn option_at(arg: Text, next: Text, has_next: Bool, o: Options) -> Step
     }
 }
 
-/// The options and operands in `args` from index `k` on, given `o` and the
-/// `operands` before it, `ended` once `--` has been read; or the first thing
-/// wrong with them.
-fn parsed(args: List<Text>, k: i64, o: Options, ended: Bool, operands: i64) -> Parsed
+/// The options and operands in `args` from index `k` on, given `o`, the
+/// `operands` before it and where the names come from, `ended` once `--`
+/// has been read; or the first thing wrong with them. A later
+/// `--files0-from` names the list in place of an earlier one.
+fn parsed(args: List<Text>, k: i64, o: Options, ended: Bool, operands: i64, names: Names) -> Parsed
     requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args) and 0 <= operands and operands <= k
     decreases length(args) - k
     ensures match result {
-        | Ready(options: _, operands: n) => 0 <= n and n <= length(args)
+        | Ready(options: _, operands: n, names: _) => 0 <= n and n <= length(args)
         | Wrong(message) => length(message) <= 131072 + 120
     }
 {
     if k == length(args) {
-        Ready(options: o, operands: operands)
+        Ready(options: o, operands: operands, names: names)
     } else {
         let arg = args[k]
         let kind = role(arg: arg, ended: ended)
         if kind == Operand {
-            parsed(args: args, k: k + 1, o: o, ended: ended, operands: operands + 1)
+            parsed(args: args, k: k + 1, o: o, ended: ended, operands: operands + 1, names: names)
         } else {
             if kind == Ending {
-                parsed(args: args, k: k + 1, o: o, ended: true, operands: operands)
+                parsed(args: args, k: k + 1, o: o, ended: true, operands: operands, names: names)
             } else {
                 let has_next = k + 1 < length(args)
                 match option_at(arg: arg, next: if has_next { args[k + 1] } else { "" }, has_next: has_next, o: o) {
-                    | Took(options: after, used: n) => parsed(args: args, k: k + n, o: after, ended: ended, operands: operands)
+                    | Took(options: after, used: n) => parsed(args: args, k: k + n, o: after, ended: ended, operands: operands, names: names)
+                    | Listed(list: list, used: n) => parsed(args: args, k: if n == 1 { k + 1 } else { k + 2 }, o: o, ended: ended, operands: operands, names: FromList(name: list))
                     | Refused(message) => Wrong(message: message)
                 }
+            }
+        }
+    }
+}
+
+/// The first operand in `args` from index `k` on, when there is one; `skip`
+/// when the argument at `k` is an option's value.
+fn first_operand(args: List<Text>, k: i64, ended: Bool, skip: Bool) -> Text
+    requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures length(result) <= 131072
+{
+    if k == length(args) {
+        ""
+    } else {
+        let arg = args[k]
+        if skip {
+            first_operand(args: args, k: k + 1, ended: ended, skip: false)
+        } else {
+            match role(arg: arg, ended: ended) {
+                | Operand => arg
+                | Ending => first_operand(args: args, k: k + 1, ended: true, skip: false)
+                | Flag => first_operand(args: args, k: k + 1, ended: ended, skip: false)
+                | TakesNext => first_operand(args: args, k: k + 1, ended: ended, skip: true)
             }
         }
     }
@@ -820,6 +869,15 @@ pub fn quoted(name: Text) -> Text
     if around { mark + w.text + mark } else { w.text }
 }
 
+/// `name` as `wc` writes it in an error that always quotes it.
+pub fn always_quoted(name: Text) -> Text
+    requires length(name) <= 131072
+    ensures length(result) <= 20 * length(name) + 4
+{
+    let shown = quoted(name)
+    if starts_with(shown, "'") or starts_with(shown, "\"") { shown } else { "'" + shown + "'" }
+}
+
 /// `name` as `wc` writes it after the counts: as it is, unless it holds a
 /// line feed.
 pub fn title(name: Text) -> Text
@@ -1148,6 +1206,16 @@ fn complain(name: Text, message: Text) -> Bool / { stderr }
     write_stderr(text: "\n")
 }
 
+/// Writes the line of `c` for the input called `title`, or says that it
+/// couldn't be written; gives whether it was.
+fn written_line(c: Counts, o: Options, width: i64, title: Text, titled: Bool) -> Bool / { stdout, stderr }
+    requires 1 <= width and width <= 20 and length(title) <= 20 * 131072 + 2
+{
+    let written = write_stdout(text: line_of(c: c, o: o, width: width, title: title, titled: titled))
+    let said = if written { true } else { write_stderr(text: "wc: failed to print result for " + (if titled { title } else { "<stdin>" }) + "\n") }
+    written
+}
+
 /// `r` after counting `chunks`, an input called `title` after its counts
 /// and `name` in an error.
 fn report_input(chunks: Chunks, o: Options, l: Locale, width: i64, title: Text, titled: Bool, name: Text, r: Run) -> Run / { stdin, files, stdout, stderr }
@@ -1158,12 +1226,12 @@ fn report_input(chunks: Chunks, o: Options, l: Locale, width: i64, title: Text, 
     let shown = o.total != Only
     match counts_of(chunks: chunks, every: o.words or o.chars or o.longest, l: l) {
         | Whole(counts) => {
-            let written = if shown { write_stdout(text: line_of(c: counts, o: o, width: width, title: title, titled: titled)) } else { true }
+            let written = if shown { written_line(c: counts, o: o, width: width, title: title, titled: titled) } else { true }
             Run { sums: added(a: r.sums, b: counts), inputs: r.inputs + 1, failed: r.failed or not written, stopped: not written }
         }
         | Cut(counts: counts, message: m) => {
-            let written = if shown { write_stdout(text: line_of(c: counts, o: o, width: width, title: title, titled: titled)) } else { true }
-            let said = complain(name: name, message: m)
+            let written = if shown { written_line(c: counts, o: o, width: width, title: title, titled: titled) } else { true }
+            let said = if written { complain(name: name, message: m) } else { false }
             Run { sums: added(a: r.sums, b: counts), inputs: r.inputs + 1, failed: true, stopped: not written }
         }
     }
@@ -1215,37 +1283,198 @@ fn report(args: List<Text>, k: i64, ended: Bool, skip: Bool, o: Options, l: Loca
 
 /// The exit code after `r`, once the totals are written when `o` asks for
 /// them: always, only, or when there was more than one input; and once a
-/// write that failed is reported.
+/// write of them that failed is reported. A run a failed write stopped
+/// writes nothing more.
 fn finish(o: Options, width: i64, r: Run) -> i32 / { stdout, stderr }
     requires 1 <= width and width <= 20
     ensures result == 0 or result == 1
 {
     let wanted = not r.stopped and (o.total == Always or o.total == Only or (o.total == Auto and r.inputs > 1))
     let written = if wanted { write_stdout(text: line_of(c: r.sums, o: o, width: width, title: "total", titled: o.total != Only)) } else { true }
-    if r.stopped or not written {
-        let said = write_stderr(text: "wc: write error\n")
+    if r.stopped {
         1
     } else {
-        if r.failed { 1 } else { 0 }
+        if not written {
+            let said = write_stderr(text: "wc: failed to print total\n")
+            1
+        } else {
+            if r.failed { 1 } else { 0 }
+        }
+    }
+}
+
+/// The list `list` as `wc` names it in an error: `-` for standard input.
+fn list_name(list: Text) -> Text
+    requires length(list) <= 131072
+    ensures length(result) <= 20 * 131072 + 2
+{
+    if list == "-" { "-" } else { quoted(list) }
+}
+
+/// `r` after `name`, the next name in the list `list`, `-` for standard
+/// input: the file it names, or standard input for `-` in a list that isn't
+/// standard input itself; or why it can't be counted. Every name is an
+/// input, as in uutils, so the next name's place in the list is one after
+/// `r`'s inputs.
+fn listed(r: Run, name: Text, o: Options, l: Locale, width: i64, list: Text) -> Run / { stdin, files, stdout, stderr }
+    requires 1 <= width and width <= 20 and length(list) <= 131072
+        and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes and 0 <= r.sums.longest)
+        and 0 <= r.inputs and r.inputs <= 4294967294
+    ensures counted(result.sums)
+{
+    let place = r.inputs + 1
+    let inputs = if place > 4294967294 { 4294967294 } else { place }
+    if name == "" {
+        let said = write_stderr(text: "wc: " + list_name(list) + ":" + decimal(place) + ": invalid zero-length file name\n")
+        Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
+    } else {
+        if name == "-" and list == "-" {
+            let said = write_stderr(text: "wc: when reading file names from standard input, no file name of '-' allowed\n")
+            Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
+        } else {
+            if length(name) > 131072 {
+                let said = complain(name: slice(name, 0, 131072), message: "File name too long")
+                Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
+            } else {
+                let next = operand(arg: name, o: o, l: l, width: width, r: r)
+                Run { sums: next.sums, inputs: if next.inputs > 4294967294 { 4294967294 } else { next.inputs }, failed: next.failed, stopped: next.stopped }
+            }
+        }
+    }
+}
+
+/// What the names in a list tell of the counts' width: the operands'
+/// `Sizes`, and how many names there are.
+record Sizing {
+    sizes: Sizes,
+    names: i64,
+}
+
+/// `s` after `name`, the next name in a list in a file.
+fn sized(s: Sizing, name: Text) -> Sizing / { files }
+    requires 0 <= s.sizes.total and 0 <= s.names and s.names <= 4294967294
+{
+    let names = if s.names < 4294967294 { s.names + 1 } else { s.names }
+    if name == "-" {
+        Sizing { sizes: Sizes { total: s.sizes.total, wide: true }, names: names }
+    } else {
+        match file_size(path: name) {
+            | Regular(bytes) => Sizing { sizes: Sizes { total: plus(a: s.sizes.total, b: if bytes < 0 { 0 } else { bytes }), wide: s.sizes.wide }, names: names }
+            | Other => Sizing { sizes: Sizes { total: s.sizes.total, wide: true }, names: names }
+            | Unknown => Sizing { sizes: s.sizes, names: names }
+        }
+    }
+}
+
+/// The width of every count for the names in `chunks`, a list in a file
+/// read whole: as for operands, but 1 for a list of none.
+fn list_width(chunks: Chunks, o: Options) -> i64 / { files }
+    ensures 1 <= result and result <= 20
+{
+    let first = Sizing { sizes: Sizes { total: 0, wide: false }, names: 0 }
+    let last = match fold name in items(chunks: chunks, separator: 0) from s = first: sized(s: s, name: name) {
+        | Ended(done) => done
+        | Interrupted(state: done, message: _) => done
+    }
+    if last.names == 0 { 1 } else { width(o: o, operands: last.names, s: last.sizes) }
+}
+
+/// `r` after the names in `names`, the list `list`, each counted and written
+/// as it arrives, until a write fails. A read of the list that fails ends it,
+/// and counts as an input.
+fn through(names: Items, o: Options, l: Locale, width: i64, list: Text) -> Run / { stdin, files, stdout, stderr }
+    requires 1 <= width and width <= 20 and length(list) <= 131072
+{
+    let zero = Counts { lines: 0, words: 0, chars: 0, bytes: 0, longest: 0 }
+    let first = Run { sums: zero, inputs: 0, failed: false, stopped: false }
+    match fold name in names from r = first: listed(r: r, name: name, o: o, l: l, width: width, list: list) until r.stopped {
+        | Ended(last) => last
+        | Interrupted(state: last, message: m) => {
+            let opened = write_stderr(text: "wc: " + list_name(list) + ": read error: ")
+            let reason = write_stderr(text: m)
+            let ended = write_stderr(text: "\n")
+            Run { sums: last.sums, inputs: plus(a: last.inputs, b: 1), failed: true, stopped: last.stopped }
+        }
+    }
+}
+
+/// The width of every count for the names in the list in the file `list`:
+/// read whole first when it is a regular file of at most 10 MiB, else 1.
+fn file_list_width(list: Text, o: Options) -> i64 / { files }
+    ensures 1 <= result and result <= 20
+{
+    let whole = match file_size(path: list) {
+        | Regular(bytes) => bytes <= 10485760
+        | Other => false
+        | Unknown => false
+    }
+    if whole {
+        match open_file(path: list) {
+            | File(chunks) => list_width(chunks: chunks, o: o)
+            | Missing(message) => 1
+        }
+    } else {
+        1
+    }
+}
+
+/// Exit code 1, once `wc` says it can't open the list `list` for `message`.
+fn cannot_open(list: Text, message: Text) -> i32 / { stderr }
+    requires length(list) <= 131072
+    ensures result == 1
+{
+    let opened = write_stderr(text: "wc: cannot open " + always_quoted(list) + " for reading: ")
+    let reason = write_stderr(text: message)
+    let ended = write_stderr(text: "\n")
+    1
+}
+
+/// The exit code of `wc --files0-from=list`. A list in a regular file of at
+/// most 10 MiB is read twice, first for the counts' width; any other is read
+/// once, and its counts are as wide as their digits.
+fn from_list(list: Text, o: Options, l: Locale) -> i32 / { stdin, files, stdout, stderr }
+    requires length(list) <= 131072
+{
+    if list == "-" {
+        finish(o: o, width: 1, r: through(names: items(chunks: stdin_chunks(), separator: 0), o: o, l: l, width: 1, list: list))
+    } else {
+        let w = file_list_width(list: list, o: o)
+        match open_file(path: list) {
+            | File(chunks) => finish(o: o, width: w, r: through(names: items(chunks: chunks, separator: 0), o: o, l: l, width: w, list: list))
+            | Missing(message) => cannot_open(list: list, message: message)
+        }
     }
 }
 
 fn main(args: List<Text>) -> i32 / { stdin, files, env, stdout, stderr }
     requires all a in args: length(a) <= 131072
 {
-    match parsed(args: args, k: 0, o: Options { lines: false, words: false, chars: false, bytes: false, longest: false, total: Auto }, ended: false, operands: 0) {
+    match parsed(args: args, k: 0, o: Options { lines: false, words: false, chars: false, bytes: false, longest: false, total: Auto }, ended: false, operands: 0, names: Operands) {
         | Wrong(message) => {
             let said = write_stderr(text: "wc: " + message + "Try 'wc --help' for more information.\n")
             1
         }
-        | Ready(options: given, operands: n) => {
-            let o = shown(given)
-            let l = locale()
-            let zero = Counts { lines: 0, words: 0, chars: 0, bytes: 0, longest: 0 }
-            let w = width(o: o, operands: n, s: sizes(args: args, k: 0, ended: false, skip: false, s: Sizes { total: 0, wide: false }))
-            let first = Run { sums: zero, inputs: 0, failed: false, stopped: false }
-            let r = if n == 0 { report_input(chunks: stdin_chunks(), o: o, l: l, width: w, title: "", titled: false, name: "standard input", r: first) } else { report(args: args, k: 0, ended: false, skip: false, o: o, l: l, width: w, r: first) }
-            finish(o: o, width: w, r: r)
+        | Ready(options: given, operands: n, names: names) => {
+            match names {
+                | FromList(name: list) => {
+                    if n > 0 {
+                        let extra = first_operand(args: args, k: 0, ended: false, skip: false)
+                        let said = write_stderr(text: "wc: extra operand " + always_quoted(extra) + "\nfile operands cannot be combined with --files0-from\nTry 'wc --help' for more information.\n")
+                        1
+                    } else {
+                        if length(list) > 131072 { 1 } else { from_list(list: list, o: shown(given), l: locale()) }
+                    }
+                }
+                | Operands => {
+                    let o = shown(given)
+                    let l = locale()
+                    let zero = Counts { lines: 0, words: 0, chars: 0, bytes: 0, longest: 0 }
+                    let w = width(o: o, operands: n, s: sizes(args: args, k: 0, ended: false, skip: false, s: Sizes { total: 0, wide: false }))
+                    let first = Run { sums: zero, inputs: 0, failed: false, stopped: false }
+                    let r = if n == 0 { report_input(chunks: stdin_chunks(), o: o, l: l, width: w, title: "", titled: false, name: "standard input", r: first) } else { report(args: args, k: 0, ended: false, skip: false, o: o, l: l, width: w, r: first) }
+                    finish(o: o, width: w, r: r)
+                }
+            }
         }
     }
 }
