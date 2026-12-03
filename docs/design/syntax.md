@@ -303,7 +303,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | Length and index | `length(list)`, `length(text)`, `list[k]`, `text[k]` |
 | Text | `a + b` joins two texts; `decimal(n)` is an integer's decimal text; `slice(text, from, to)` and `starts_with(text, prefix)` |
 | Records and variants | `Name { field: value, … }`, `value.field`, `Variant(field: value, …)`, `match value { \| Pattern => result … }` |
-| Call | `name(label: value, …)`; labels are required when the function has more than one parameter. A body or a decision table can call any function of its program; a specification and an example's arguments can't yet. A function can't call itself, directly or through others |
+| Call | `name(label: value, …)`; labels are required when the function has more than one parameter. A body or a decision table can call any function of its program; a specification and an example's arguments can't yet. A function calls itself only with a `decreases` measure, and functions that call each other are rejected |
 
 A call is proved through the callee's contract, never its body: the caller
 must meet the callee's `requires` wherever the call runs, and knows of the
