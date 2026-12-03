@@ -11,8 +11,10 @@ Sections 2 to 5 hold the one-way decisions. For them, the reference
 languages' sources were read at these commits: Dafny `cc23365`, Lean 4
 `3158840`, Verus `b067ab7`, Flix `ac41dd4`, Gleam's standard library
 `1767fcf` and Roc `4962c6b`. Issue trackers, forums and papers from 2025–2026
-were also read. Two models searched for leads; every lead cited here was
-re-read at its source, and agreement between the models counts for nothing.
+were also read. Several models searched for leads, among them one with
+access to posts on X and one reading Chinese-language sources. Every lead
+cited here was re-read at its source; leads that couldn't be were dropped,
+and agreement between the models counts for nothing.
 
 ## The target, read in full
 
@@ -135,6 +137,21 @@ decided together, before any of them has run in a real program.
 - One definition of equality and order for each type, used by the checker's
   encoding, the interpreter and the generated TypeScript, and tested across
   the two executors.
+- The order is part of the language reference: an enum orders by the order
+  its variants are declared in, and a record by its fields in declaration
+  order. Reordering either changes map iteration and output, so for a `pub`
+  type it is a breaking change. A built-in total order is still a choice
+  someone can mistake for meaning; a record of the fields that matter, in the
+  order that matters, is how a program says which order it means.
+
+The alternative most reviewers proposed is an explicit constraint, as Idris 2
+and Flix have: `Ord a` on the functions that sort or key a map, with derived
+instances. It costs constraint syntax and instance resolution, and Vero
+reports agents writing hollow Lean instances such as
+`instance : LE Float := fun _ _ => True` to pass proofs (`UNVERIFIED`, read
+in excerpt, [paper](https://arxiv.org/html/2608.13522)). A built-in order
+has no instance to forge. Adding a constraint later is an addition; removing
+a universal order later is not, so this is the one-way part of decision 2.
 
 Evidence that would change it:
 - a 13a function that can't be written without passing a function;
@@ -177,8 +194,16 @@ What verifiers that have floats report:
 - Rationals have a solver risk of their own: Z3 #8015 (2025-11-06) is an
   unsound non-linear lemma, about which one reporter wrote: "4.12.x falsely
   returns unsat ... cvc5 always returns sat"
-  ([issue](https://github.com/Z3Prover/z3/issues/8015)). Accord already runs
-  both solvers.
+  ([issue](https://github.com/Z3Prover/z3/issues/8015)). Z3 #8397 (closed,
+  2026-01-27) is another, on a quantified real formula: "cvc5 ... unsat",
+  "z3 ... sat" ([issue](https://github.com/Z3Prover/z3/issues/8397)). Accord
+  already runs both solvers.
+- Rationals can grow without bound, but not in `score.py`. `validate` caps a
+  row at 480 seconds, an arm has 60 rows, and each bootstrap repetition
+  computes its rates afresh and subtracts two of them; nothing accumulates
+  across the 10,000 repetitions. A rate's denominator stays below 28,800
+  times the scale of the seconds' decimals, and a difference's below its
+  square. This is read from the code, not measured; 13a measures it.
 - No study was found that compares how often models fail on real versus
   floating-point arithmetic. AlgoVeri (Zhao et al., 2026-02-10) is reported
   to credit Dafny's pass rates partly to unbounded integers; `UNVERIFIED`,
@@ -192,6 +217,18 @@ needs it. The irreversible part is the name and the meaning of `/` on them:
 rounding function, never by default. The ambitious route is `f64` now, which
 would reproduce Python's bytes; it waits on Dafny's own experience, which is
 months old and unreleased.
+
+The strongest objection is that the target is a Python program whose numbers
+are floats, so a rational port computes slightly different results. For
+this target, that costs nothing checked: CI compares `materials.py`'s
+outputs byte for byte, not `score.py`'s, and `score.py`'s self-tests compare
+values that are exact in both. A port meant to match a float program's
+output would need `f64`.
+
+When `f64` comes, its order has a standard answer: Koka's `float64` order
+"follows the `totalOrder` predicate as defined in IEEE 754-2008 exactly"
+(`lib/std/num/float64.kk`, line 620), which places every `NaN` and both
+zeros. Equality would then have to agree with that order, unlike IEEE `==`.
 
 Evidence that would change it:
 - 13a's bootstrap running too slowly on rationals whose denominators grow;
@@ -236,11 +273,49 @@ standard library and a program that uses it.
   DafnyBench's programs all "fit in a single file", so it says nothing about
   modules ([paper](https://arxiv.org/html/2406.08467v1)).
 
+- The three disagree on a spec function's body. Dafny exports it unless told
+  otherwise: "If no export sets are declared, then the implicit export set is
+  `export reveals *`" (`Modules.md`). Lean hides it unless told otherwise.
+  Verus makes the writer choose: "All `pub` `spec` functions must be marked
+  either `open` or `closed`; Verus will complain if the function lacks this
+  annotation" (guide, `spec_functions.md`).
+- Visible bodies cost proof time and stability. Dafny's guide measured one
+  example at 83,911 resource units with two functions opaque and 87,755
+  without, and adds: "For larger programs with larger functions, especially
+  with deep function call stacks, the difference can become much larger"
+  (`docs/VerificationOptimization/VerificationOptimization.md`, Dafny 4.0.0,
+  Z3 4.12.1). Dafny #1382 (open since 2021) asks whether revealing a body
+  inside one function should make it "transitively available to every
+  caller", which "could lead to timeouts"
+  ([issue](https://github.com/dafny-lang/dafny/issues/1382)).
+- Hidden bodies have their own risk: Lean's module system publishes "an axiom
+  stub" for an exported definition whose body stays private, and a stub that
+  dropped a definition's `partial` marking was a soundness bug, fixed in Lean
+  PR #14609 (2026-07-30, [PR](https://github.com/leanprover/lean4/pull/14609)).
+
 Accord already makes Dafny's split by kind. A caller's proof knows a `fn`
 only by its contract, and knows a `spec fn` by one unfolding of its body
 ([syntax, spec functions](syntax.md#spec-functions)). So across a package
 boundary, a `pub fn` is Dafny's `provides` and a `pub spec fn` is its
 `reveals`, with no export sets.
+
+Hiding a spec function's body, as Lean and Verus's `closed` do, works where
+the language has lemmas to state facts about the hidden function. Accord has
+none, so a hidden spec function would tell an importer only what Verus's
+guide shows for its `closed` `min`: that `min(10, 20)` "equals itself". So
+the body stays visible, and changing a `pub spec fn`'s body is a breaking
+change for its importers. Adding a `closed` marker later is an addition.
+
+This is the most contested point. Two of the reviewing models, in three
+answers, recommended the opposite: bodies hidden by default and revealed on request, as in Lean,
+Idris 2's `export` against `public export`, and Agda's `abstract`. They are
+right that a visible body couples importers to it; the answer above rests on
+Accord having no lemmas. A middle route is Verus's: every `pub spec fn` says
+`open` or `closed`, so the choice is written where a reviewer sees it.
+
+The standard library ships with Accord, so its version is Accord's; the
+receipt should record that version, so a proof that unfolded a library body
+names the body it unfolded.
 
 **Recommendation:** a folder stays one package; `import name` brings another
 package's `pub` declarations under its name (`json.parse`), compile-time
@@ -251,8 +326,9 @@ distribution, not by its name, so a user package with the same name gets
 nothing of its standing.
 
 Evidence that would change it: a 13a or 13b caller that needs to hide a
-`spec fn`'s body from its importers (Lean's reason for `@[expose]`), or a
-standard-library change that breaks a caller's proof through an unfolded body.
+`spec fn`'s body from its importers (Lean's reason for `@[expose]`), a
+standard-library change that breaks a caller's proof through an unfolded body,
+or proofs slowing down as importers unfold more bodies.
 
 ## 5. Calls to code outside Accord
 
@@ -305,6 +381,16 @@ What the reference verifiers do with assumed contracts:
   benchmark read (vericoding, AlgoVeri, AxDafny, Vero) filters out `assume`,
   axioms or `{:extern}` before counting a success; `UNVERIFIED` for AxDafny
   and Vero, read in excerpt.
+- Dafny #463 (open since 2019-12-16) shows an external `Abs` declared with
+  `ensures r >= 0` whose C# body returns `-42`: "statically-verified
+  properties of a Dafny program are not guaranteed to be true when parts of
+  that program are implemented externally"
+  ([issue](https://github.com/dafny-lang/dafny/issues/463)). An assumed
+  `ensures` is exactly what the recommendation forbids.
+- "Type only" still trusts more than types. A runtime operation is trusted to
+  return, so a proof that a function ends assumes every runtime operation it
+  calls ends; and it is trusted to touch only its declared effect. The
+  receipt should say both.
 
 **Recommendation:** keep stage 12's rule: operating-system operations are
 runtime operations, trusted for their type only. Write JSON, CSV and number
@@ -315,9 +401,25 @@ for. Two rules make "type only" hold: every type has a value, and a runtime
 operation's result is checked against its type's range where it enters.
 
 The strongest argument against: with no assumed `ensures`, nothing can be
-proved about what the operating system returned. If a target needs that, the
-addition is one named construct the receipt lists, never an `ensures` on a
-declaration.
+proved about what the operating system returned. The newest large projects
+use assumed contracts openly. Microsoft Research's PDD Kit, which verifies
+agent-written web apps in Verus, "wraps each trusted piece in a small
+function with an assumed contract ..., asks the developer to accept each one
+on its own, and writes a test for every assumed clause"; its login example
+rests on six such pieces, and the authors add: "The guarantees are only as
+strong as the six trusted pieces ... Tests support them, but nothing proves
+them" (Lavaee and Philipose, 2026-11-05,
+[post](https://www.microsoft.com/en-us/research/blog/formally-verifying-agent-written-full-stack-web-apps-with-pdd-kit/)).
+Google DeepMind's AlphaProof Code proof of `libsignal` rests on "about 27,000
+lines of trusted specifications and AArch64 semantics", and "some of the
+environment assumptions are argued informally" (Chaudhuri et al., 2026-11-10,
+[report](https://google-deepmind.github.io/code-verification/)).
+
+Neither target in stage 13 needs a fact about an operating-system result, so
+the rule stays for now. When a target does, PDD Kit is the template: an
+assumed contract is a named construct, accepted by a person one at a time,
+listed in the receipt as assumed, and paired with a test of each clause;
+never an `ensures` an agent can add to a declaration.
 
 Evidence that would change it: a 13b property that can't be stated without
 a fact about a runtime operation's result.
