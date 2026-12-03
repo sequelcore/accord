@@ -1,0 +1,119 @@
+/// Bytes the runtime reads from an input, one chunk at a time, until the input ends.
+runtime type Chunks
+
+/// The items of an input: the text between one separator byte and the next, read as the input arrives.
+runtime type Items
+
+/// How going through an input ended: the input ended, or reading it failed.
+runtime enum Fed<S> { Ended(state: S), Interrupted(state: S, message: Text) }
+
+/// What a step gives: the state to go on with, or the state to stop with.
+runtime enum Next<S> { Continue(state: S), Stop(state: S) }
+
+/// The file at a path, opened for reading, or why it couldn't be.
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+/// The bytes of one input, counted one chunk at a time.
+machine Counter {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant counted: 0 <= bytes
+}
+
+/// How the list went so far: the bytes counted, how many names were read, whether one failed, and whether writing failed.
+record Run {
+    bytes: i64,
+    names: i64,
+    failed: Bool,
+    stopped: Bool,
+}
+
+/// `a + b`, or the largest i64 when that is larger.
+fn plus(a: i64, b: i64) -> i64
+    requires 0 <= a and 0 <= b
+    ensures 0 <= result
+{
+    if a > 9223372036854775807 - b { 9223372036854775807 } else { a + b }
+}
+
+/// The bytes `chunks` holds.
+fn size(chunks: Chunks) -> i64
+    ensures 0 <= result
+{
+    match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+        | Ended(c) => c.bytes
+        | Interrupted(state: c, message: _) => c.bytes
+    }
+}
+
+/// `r` after `name`, the next name in the list: its size on standard output, or what is wrong with it on standard error.
+fn visited(r: Run, name: Text) -> Next<Run> / { files, stdout, stderr }
+    requires 0 <= r.bytes and 0 <= r.names
+    ensures match result {
+        | Continue(state: s) => 0 <= s.bytes and 0 <= s.names
+        | Stop(state: s) => 0 <= s.bytes and 0 <= s.names
+    }
+{
+    let names = plus(a: r.names, b: 1)
+    if name == "" {
+        let said = write_stderr(text: "-:" + decimal(names) + ": invalid zero-length file name\n")
+        Continue(state: Run { bytes: r.bytes, names: names, failed: true, stopped: false })
+    } else {
+        match open_file(path: name) {
+            | File(chunks) => {
+                let n = size(chunks: chunks)
+                let written = write_stdout(text: decimal(n) + " " + name + "\n")
+                let after = Run { bytes: plus(a: r.bytes, b: n), names: names, failed: r.failed or not written, stopped: not written }
+                if written { Continue(state: after) } else { Stop(state: after) }
+            }
+            | Missing(message) => {
+                let said = write_stderr(text: name + ": " + message + "\n")
+                Continue(state: Run { bytes: r.bytes, names: names, failed: true, stopped: false })
+            }
+        }
+    }
+}
+
+/// Writes the total unless writing already failed, and gives the exit code.
+fn finish(r: Run) -> i32 / { stdout, stderr }
+{
+    let written = if r.stopped { false } else { write_stdout(text: decimal(r.bytes) + " total\n") }
+    if not written {
+        let said = write_stderr(text: "write error\n")
+        1
+    } else {
+        if r.failed { 1 } else { 0 }
+    }
+}
+
+/// Counts the bytes of each file named in standard input, a list of names each ended by a zero byte.
+fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
+{
+    let first = Run { bytes: 0, names: 0, failed: false, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: visited(r: r, name: name) {
+        | Ended(last) => finish(r: last)
+        | Interrupted(state: last, message: m) => {
+            let said = write_stderr(text: "-: " + m + "\n")
+            let code = finish(r: last)
+            1
+        }
+    }
+}

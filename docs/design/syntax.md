@@ -716,3 +716,18 @@ Accepted on 2026-11-30, for stage 12, after the
     `\t`, `\r`, `\"`, `\\` and `\u{…}`, the escape SMT-LIB's strings use.
     A control character or one that changes the direction text is shown
     in is written only as its escape.
+
+Accepted on 2026-12-02, for stage 12, after a
+[probe](probes/2026-12-02-effectful-traversal/README.md) in which
+twenty-three model readers read three versions of a reduced `wc
+--files0-from`. None misled; the rule written before the runs kept the
+first by one reply, and the maintainers accepted it:
+
+17. **`fold` also hands items to a function with effects:** `fold name in
+    items from r = first: visited(r: r, name: name) until r.stopped` names
+    the state `r`, starts it at `first`, and calls the step once per item as
+    it arrives, giving the state the call returns to the next. `until`, which
+    may be left out, is checked after each step, and a traversal it stops
+    gives `Ended` with that state. The step's `requires` must hold of
+    `first`, and its `ensures` must give it again; that is all a proof knows
+    of the result. The repetition is the runtime's, as in decision 14.
