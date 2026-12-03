@@ -26,8 +26,9 @@ Taken on 2026-12-02:
   arrives on standard input, and a `fold` only feeds a pure machine whose
   state can't hold text. The runtime reads the items and drives the loop, as
   for `fold`, and calls an ordinary Accord function with effects for each
-  one, passing a state of any type along. Its syntax is settled by a probe,
-  as stages 9, 11 and 12's were.
+  one, passing a state, a record, along. A probe settled its syntax, as
+  stages 9, 11 and 12's were: `fold … from r = first: step(…) until …`,
+  [syntax decision 17](docs/design/syntax.md#decisions).
 
 Taken on 2026-11-29, from the
 [stage 12 brief](docs/design/stage-12-brief.md) ([#96](https://github.com/sequelcore/accord/issues/96)):
