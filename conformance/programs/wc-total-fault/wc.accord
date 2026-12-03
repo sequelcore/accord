@@ -1,0 +1,44 @@
+// expect: failed, passed, passed, passed
+// The wc port with a planted fault: `--total=a` reads as `auto`, though `always` begins with it too.
+
+/// When `wc` writes the line of totals.
+enum Total { Auto, Always, Only, Never }
+
+/// What the command line asks for: which counts, and when to write the
+/// totals.
+record Options {
+    lines: Bool,
+    words: Bool,
+    chars: Bool,
+    bytes: Bool,
+    total: Total,
+}
+
+/// How a value of `--total` reads.
+enum Choice { Chosen(total: Total), Ambiguous, Invalid }
+
+/// The value of `--total` that `value` names: exactly, or as the prefix of
+/// one value alone.
+fn choice(value: Text) -> Choice
+{
+    if value == "auto" { Chosen(total: Auto) } else {
+    if value == "always" { Chosen(total: Always) } else {
+    if value == "only" { Chosen(total: Only) } else {
+    if value == "never" { Chosen(total: Never) } else {
+        let auto = starts_with("auto", value)
+        let always = starts_with("always", value)
+        let only = starts_with("only", value)
+        let never = starts_with("never", value)
+        if value == "" { Ambiguous } else {
+        if auto { Chosen(total: Auto) } else {
+        if always { Chosen(total: Always) } else {
+        if only { Chosen(total: Only) } else {
+        if never { Chosen(total: Never) } else { Invalid }
+        }}}}
+    }}}}
+}
+
+example choice(value: "a") == Ambiguous
+example choice(value: "al") == Chosen(total: Always)
+example choice(value: "") == Ambiguous
+example choice(value: "nope") == Invalid

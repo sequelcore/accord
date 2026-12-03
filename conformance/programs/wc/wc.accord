@@ -1,0 +1,1024 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+
+// `wc`: the newlines, words, characters and bytes of each file named, or of
+// standard input, with a line of totals, as GNU's and uutils' `wc` write
+// them in a UTF-8 locale: `-c`, `-l`, `-m`, `-w`, their long forms and
+// `--total`. A word is a run of characters that aren't Unicode White_Space,
+// bytes that form no character included; a character is a well-formed UTF-8
+// sequence. The port reads no environment, so `LC_ALL` and `POSIXLY_CORRECT`
+// change nothing, and `-L`, `--files0-from`, `--help` and `--version` are
+// unknown options. A write that fails stops the run, saying only `write
+// error`, since the runtime gives no reason for one.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn file_size(path: Text) -> FileSize / { files }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+// `wc`'s command line, read as GNU's `getopt_long` reads it: options and
+// operands in any order, `--` ending the options, a long option by any
+// prefix that names it alone, and `--total`'s value after `=` or as the next
+// argument, by any prefix that names one value alone (`argmatch`).
+
+/// When `wc` writes the line of totals.
+enum Total { Auto, Always, Only, Never }
+
+/// What the command line asks for: which counts, and when to write the
+/// totals.
+record Options {
+    lines: Bool,
+    words: Bool,
+    chars: Bool,
+    bytes: Bool,
+    total: Total,
+}
+
+/// What an argument is, read from the left.
+enum Role {
+    /// A file to count, or `-` for standard input.
+    Operand,
+    /// `--`: every argument after it is an operand.
+    Ending,
+    /// An option, or a cluster of them, complete in itself.
+    Flag,
+    /// `--total` without `=`: its value is the next argument.
+    TakesNext,
+}
+
+/// The long option a name abbreviates: every long option `wc` reads begins
+/// with a letter of its own, so any prefix names one or none.
+enum Long { Bytes, Chars, Lines, Words, Totals, Unknown }
+
+fn long(name: Text) -> Long
+{
+    if name == "" {
+        Unknown
+    } else {
+        if starts_with("bytes", name) { Bytes } else {
+        if starts_with("chars", name) { Chars } else {
+        if starts_with("lines", name) { Lines } else {
+        if starts_with("words", name) { Words } else {
+        if starts_with("total", name) { Totals } else { Unknown }
+        }}}}
+    }
+}
+
+/// Where the name of the long option `arg` ends: at its `=`, or at its end.
+fn name_end(arg: Text) -> i64
+    requires starts_with(arg, "--") and length(arg) >= 2
+    ensures 2 <= result and result <= length(arg)
+{
+    let equals = position(text: arg, c: "=", k: 2)
+    if equals >= 0 { equals } else { length(arg) }
+}
+
+/// What `arg` is, after `--` or not.
+fn role(arg: Text, ended: Bool) -> Role
+{
+    if ended or arg == "-" or not starts_with(arg, "-") {
+        Operand
+    } else {
+        if arg == "--" {
+            Ending
+        } else {
+            if starts_with(arg, "--") and length(arg) >= 2 {
+                let end = name_end(arg)
+                if end == length(arg) and long(slice(arg, 2, end)) == Totals { TakesNext } else { Flag }
+            } else {
+                Flag
+            }
+        }
+    }
+}
+
+/// How a value of `--total` reads.
+enum Choice { Chosen(total: Total), Ambiguous, Invalid }
+
+/// The value of `--total` that `value` names: exactly, or as the prefix of
+/// one value alone.
+fn choice(value: Text) -> Choice
+{
+    if value == "auto" { Chosen(total: Auto) } else {
+    if value == "always" { Chosen(total: Always) } else {
+    if value == "only" { Chosen(total: Only) } else {
+    if value == "never" { Chosen(total: Never) } else {
+        let auto = starts_with("auto", value)
+        let always = starts_with("always", value)
+        let only = starts_with("only", value)
+        let never = starts_with("never", value)
+        if (auto and always) or value == "" { Ambiguous } else {
+        if auto { Chosen(total: Auto) } else {
+        if always { Chosen(total: Always) } else {
+        if only { Chosen(total: Only) } else {
+        if never { Chosen(total: Never) } else { Invalid }
+        }}}}
+    }}}}
+}
+
+/// What reading the command line gave: the options and how many operands
+/// there are, or what is wrong with it, as `wc` says it after `wc: `.
+enum Parsed { Ready(options: Options, operands: i64), Wrong(message: Text) }
+
+/// What a cluster of short options gave: the options, or a letter that
+/// names none.
+enum Cluster { Letters(options: Options), Stray(letter: Text) }
+
+/// `o` after the letters of the short options in `arg` from index `k` on.
+fn cluster(arg: Text, k: i64, o: Options) -> Cluster
+    requires 1 <= k
+    decreases length(arg) - k
+    ensures match result { | Letters(options: _) => true | Stray(letter) => length(letter) == 1 }
+{
+    if k >= length(arg) {
+        Letters(options: o)
+    } else {
+        let c = arg[k]
+        if c == "c" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: true, total: o.total }) } else {
+        if c == "l" { cluster(arg: arg, k: k + 1, o: Options { lines: true, words: o.words, chars: o.chars, bytes: o.bytes, total: o.total }) } else {
+        if c == "m" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: true, bytes: o.bytes, total: o.total }) } else {
+        if c == "w" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: true, chars: o.chars, bytes: o.bytes, total: o.total }) } else {
+            Stray(letter: c)
+        }}}}
+    }
+}
+
+/// What reading one option gave: the options after it and how many
+/// arguments it took, or what is wrong with it, after `wc: `.
+enum Step { Took(options: Options, used: i64), Refused(message: Text) }
+
+/// What is wrong with `value` as a value of `--total`, after `wc: `.
+fn wrong_total(value: Text, how: Text) -> Text
+    requires length(value) <= 131072 and length(how) <= 9
+    ensures length(result) <= 131072 + 120
+{
+    how + " argument '" + value + "' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\n"
+}
+
+/// `o` with `--total`'s value `value`, given in `used` arguments, or what
+/// is wrong with it.
+fn with_total(o: Options, value: Text, used: i64) -> Step
+    requires length(value) <= 131072
+    ensures match result { | Took(options: _, used: n) => n == used | Refused(message) => length(message) <= 131072 + 120 }
+{
+    match choice(value) {
+        | Chosen(total) => Took(options: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: o.bytes, total: total }, used: used)
+        | Ambiguous => Refused(message: wrong_total(value: value, how: "ambiguous"))
+        | Invalid => Refused(message: wrong_total(value: value, how: "invalid"))
+    }
+}
+
+/// `o` after the option `arg`, with `next` the argument after it when
+/// `has_next`.
+fn option_at(arg: Text, next: Text, has_next: Bool, o: Options) -> Step
+    requires length(arg) <= 131072 and length(next) <= 131072
+    ensures match result {
+        | Took(options: _, used: n) => n == 1 or (n == 2 and has_next)
+        | Refused(message) => length(message) <= 131072 + 120
+    }
+{
+    if starts_with(arg, "--") and length(arg) >= 2 {
+        let end = name_end(arg)
+        let has_value = end < length(arg)
+        match long(slice(arg, 2, end)) {
+            | Bytes => if has_value { Refused(message: "option '--bytes' doesn't allow an argument\n") } else { Took(options: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: true, total: o.total }, used: 1) }
+            | Chars => if has_value { Refused(message: "option '--chars' doesn't allow an argument\n") } else { Took(options: Options { lines: o.lines, words: o.words, chars: true, bytes: o.bytes, total: o.total }, used: 1) }
+            | Lines => if has_value { Refused(message: "option '--lines' doesn't allow an argument\n") } else { Took(options: Options { lines: true, words: o.words, chars: o.chars, bytes: o.bytes, total: o.total }, used: 1) }
+            | Words => if has_value { Refused(message: "option '--words' doesn't allow an argument\n") } else { Took(options: Options { lines: o.lines, words: true, chars: o.chars, bytes: o.bytes, total: o.total }, used: 1) }
+            | Totals => {
+                if has_value {
+                    with_total(o: o, value: slice(arg, end + 1, length(arg)), used: 1)
+                } else {
+                    if has_next { with_total(o: o, value: next, used: 2) } else { Refused(message: "option '--total' requires an argument\n") }
+                }
+            }
+            | Unknown => Refused(message: "unrecognized option '" + arg + "'\n")
+        }
+    } else {
+        match cluster(arg: arg, k: 1, o: o) {
+            | Letters(options: after) => Took(options: after, used: 1)
+            | Stray(letter) => Refused(message: "invalid option -- '" + letter + "'\n")
+        }
+    }
+}
+
+/// The options and operands in `args` from index `k` on, given `o` and the
+/// `operands` before it, `ended` once `--` has been read; or the first thing
+/// wrong with them.
+fn parsed(args: List<Text>, k: i64, o: Options, ended: Bool, operands: i64) -> Parsed
+    requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args) and 0 <= operands and operands <= k
+    decreases length(args) - k
+    ensures match result {
+        | Ready(options: _, operands: n) => 0 <= n and n <= length(args)
+        | Wrong(message) => length(message) <= 131072 + 120
+    }
+{
+    if k == length(args) {
+        Ready(options: o, operands: operands)
+    } else {
+        let arg = args[k]
+        let kind = role(arg: arg, ended: ended)
+        if kind == Operand {
+            parsed(args: args, k: k + 1, o: o, ended: ended, operands: operands + 1)
+        } else {
+            if kind == Ending {
+                parsed(args: args, k: k + 1, o: o, ended: true, operands: operands)
+            } else {
+                let has_next = k + 1 < length(args)
+                match option_at(arg: arg, next: if has_next { args[k + 1] } else { "" }, has_next: has_next, o: o) {
+                    | Took(options: after, used: n) => parsed(args: args, k: k + n, o: after, ended: ended, operands: operands)
+                    | Refused(message) => Wrong(message: message)
+                }
+            }
+        }
+    }
+}
+
+/// `o`, or the counts `wc` gives when none is asked for: newlines, words and
+/// bytes.
+fn shown(o: Options) -> Options
+{
+    if o.lines or o.words or o.chars or o.bytes { o } else { Options { lines: true, words: true, chars: false, bytes: true, total: o.total } }
+}
+
+/// How many counts `o` shows.
+fn columns(o: Options) -> i64
+    ensures 0 <= result and result <= 4
+{
+    (if o.lines { 1 } else { 0 }) + (if o.words { 1 } else { 0 }) + (if o.chars { 1 } else { 0 }) + (if o.bytes { 1 } else { 0 })
+}
+
+example role(arg: "--tot", ended: false) == TakesNext
+example role(arg: "--tot=al", ended: false) == Flag
+example role(arg: "-l", ended: true) == Operand
+example role(arg: "-", ended: false) == Operand
+example choice(value: "a") == Ambiguous
+example choice(value: "al") == Chosen(total: Always)
+example choice(value: "") == Ambiguous
+example choice(value: "nope") == Invalid
+example long(name: "ch") == Chars
+example long(name: "") == Unknown
+
+/// What `wc` counts in an input: its newlines, its words, its characters and
+/// its bytes.
+record Counts {
+    lines: i64,
+    words: i64,
+    chars: i64,
+    bytes: i64,
+}
+
+/// How far a count has gone through an input: the newlines, words and
+/// characters so far, whether the last character read is part of a word,
+/// and the UTF-8 sequence under way, if any: the bytes it still `need`s,
+/// the range from `lo` to `hi` its next byte must be in, and its first two
+/// bytes, `lead` and `second`, which tell whether it is a space.
+record Partial {
+    lines: i64,
+    words: i64,
+    chars: i64,
+    in_word: Bool,
+    need: i64,
+    lo: u8,
+    hi: u8,
+    lead: u8,
+    second: u8,
+}
+
+/// Whether the counts in `p` are well formed.
+spec fn sound(p: Partial) -> Bool
+{
+    0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3
+}
+
+/// The words in `p`, with the one an unfinished sequence starts when no word
+/// is under way: bytes that end no character are part of a word.
+spec fn potential(p: Partial) -> i64
+{
+    p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })
+}
+
+/// Whether byte `b`, a character of its own, is a space: a tab, a line
+/// feed, a vertical tab, a form feed, a carriage return or a space.
+fn ascii_space(b: u8) -> Bool
+{
+    b == 32 or (9 <= b and b <= 13)
+}
+
+/// Whether the two-byte character `lead`, `last` is a space: U+0085 or
+/// U+00A0.
+fn two_byte_space(lead: u8, last: u8) -> Bool
+{
+    lead == 194 and (last == 133 or last == 160)
+}
+
+/// Whether the three-byte character `lead`, `second`, `last` is a space:
+/// U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F or U+3000.
+fn three_byte_space(lead: u8, second: u8, last: u8) -> Bool
+{
+    let ogham = lead == 225 and second == 154 and last == 128
+    let general = lead == 226 and second == 128 and (last <= 138 or last == 168 or last == 169 or last == 175)
+    let math = lead == 226 and second == 129 and last == 159
+    let ideographic = lead == 227 and second == 128 and last == 128
+    ogham or general or math or ideographic
+}
+
+example three_byte_space(lead: 226, second: 128, last: 131) == true
+example three_byte_space(lead: 226, second: 128, last: 139) == false
+example two_byte_space(lead: 194, last: 160) == true
+
+/// `p` once the bytes of its unfinished sequence are counted as part of a
+/// word, as `wc` counts bytes that end no character.
+fn flushed(p: Partial) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) < 9223372036854775807
+    ensures sound(result) and result.need == 0 and result.words == potential(p)
+        and result.lines == p.lines and result.chars == p.chars
+{
+    Partial {
+        lines: p.lines,
+        words: if p.in_word or p.need == 0 { p.words } else { p.words + 1 },
+        chars: p.chars,
+        in_word: p.in_word or p.need > 0,
+        need: 0,
+        lo: 128,
+        hi: 191,
+        lead: 0,
+        second: 0,
+    }
+}
+
+/// `p` after a character that is a space or isn't.
+fn after_character(p: Partial, space: Bool, newline: Bool) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.lines < 9223372036854775807 and p.chars < 9223372036854775807
+        and p.words < 9223372036854775807
+    ensures sound(result) and result.need == 0
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and result.chars == p.chars + 1
+        and result.words <= p.words + (if p.in_word { 0 } else { 1 })
+{
+    Partial {
+        lines: if newline { p.lines + 1 } else { p.lines },
+        words: if space or p.in_word { p.words } else { p.words + 1 },
+        chars: p.chars + 1,
+        in_word: not space,
+        need: 0,
+        lo: 128,
+        hi: 191,
+        lead: 0,
+        second: 0,
+    }
+}
+
+/// `p`, with no sequence under way, after byte `b`: a character of its own,
+/// the first of a sequence (Unicode's table 3-7 of well-formed UTF-8), or a
+/// byte that starts none, which is part of a word.
+fn started(p: Partial, b: u8) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.need == 0 and p.lines < 9223372036854775807
+        and p.chars < 9223372036854775807 and p.words < 9223372036854775807
+    ensures sound(result)
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and p.chars <= result.chars and result.chars <= p.chars + 1
+        and potential(result) <= p.words + 1
+{
+    let word = p.in_word
+    let words = if p.in_word { p.words } else { p.words + 1 }
+    if b <= 127 {
+        after_character(p: p, space: ascii_space(b), newline: b == 10)
+    } else {
+        if b >= 194 and b <= 223 {
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0 }
+        } else {
+            if b == 224 {
+                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0 }
+            } else {
+                if (b >= 225 and b <= 236) or b == 238 or b == 239 {
+                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0 }
+                } else {
+                    if b == 237 {
+                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0 }
+                    } else {
+                        if b == 240 {
+                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0 }
+                        } else {
+                            if b >= 241 and b <= 243 {
+                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0 }
+                            } else {
+                                if b == 244 {
+                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0 }
+                                } else {
+                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `p` after byte `b`. A byte that doesn't continue the sequence under way
+/// ends it, its bytes part of a word, and is read afresh, as the maximal
+/// subparts of Unicode's chapter 3 are.
+fn step(p: Partial, b: u8) -> Partial
+    requires (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3) and p.lines < 9223372036854775807 and p.chars < 9223372036854775807
+        and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) < 9223372036854775807
+    ensures sound(result)
+        and p.lines <= result.lines and result.lines <= p.lines + 1
+        and p.chars <= result.chars and result.chars <= p.chars + 1
+        and potential(result) <= potential(p) + 1
+{
+    if p.need > 0 and p.lo <= b and b <= p.hi {
+        if p.need == 1 {
+            let space = two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b)
+            after_character(p: p, space: space, newline: false)
+        } else {
+            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: p.in_word, need: p.need - 1, lo: 128, hi: 191, lead: p.lead, second: b }
+        }
+    } else {
+        started(p: flushed(p), b: b)
+    }
+}
+
+/// `p` after the bytes of `chunk` from index `k` on.
+fn scan(chunk: Bytes, k: i64, p: Partial) -> Partial
+    requires 0 <= k and k <= length(chunk) and (0 <= p.lines and 0 <= p.words and 0 <= p.chars and 0 <= p.need and p.need <= 3)
+        and p.lines + (length(chunk) - k) <= 9223372036854775807
+        and p.chars + (length(chunk) - k) <= 9223372036854775807
+        and (p.words + (if p.need > 0 and not p.in_word { 1 } else { 0 })) + (length(chunk) - k) <= 9223372036854775807
+    decreases length(chunk) - k
+    ensures sound(result)
+        and result.lines <= p.lines + (length(chunk) - k)
+        and result.chars <= p.chars + (length(chunk) - k)
+        and potential(result) <= potential(p) + (length(chunk) - k)
+{
+    if k == length(chunk) { p } else { scan(chunk: chunk, k: k + 1, p: step(p: p, b: chunk[k])) }
+}
+
+/// Every count `wc` makes of an input, read a chunk at a time.
+machine Reading {
+    state {
+        lines: i64,
+        words: i64,
+        chars: i64,
+        bytes: i64,
+        in_word: Bool,
+        need: i64,
+        lo: u8,
+        hi: u8,
+        lead: u8,
+        second: u8,
+    }
+
+    init start() {
+        next { lines: 0, words: 0, chars: 0, bytes: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        let p = scan(chunk: chunk, k: 0, p: Partial { lines: lines, words: words, chars: chars, in_word: in_word, need: need, lo: lo, hi: hi, lead: lead, second: second })
+        next {
+            lines: p.lines,
+            words: p.words,
+            chars: p.chars,
+            bytes: bytes + length(chunk),
+            in_word: p.in_word,
+            need: p.need,
+            lo: p.lo,
+            hi: p.hi,
+            lead: p.lead,
+            second: p.second,
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+    invariant characters_within_bytes: 0 <= chars and chars <= bytes
+    invariant words_within_bytes: 0 <= words and words + (if need > 0 and not in_word { 1 } else { 0 }) <= bytes
+    invariant sequence_short: 0 <= need and need <= 3
+}
+
+/// The newlines and bytes of an input, when nothing else is asked for.
+machine Tally {
+    state {
+        lines: i64,
+        bytes: i64,
+    }
+
+    init begin() {
+        next { lines: 0, bytes: 0 }
+    }
+
+    event add(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next {
+            lines: lines + (count k in indices(chunk): chunk[k] == 10),
+            bytes: bytes + length(chunk),
+        }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+}
+
+example scan(chunk: [97, 32, 255, 32, 98, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 3, chars: 5, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+example scan(chunk: [226, 128, 32, 97, 98, 226, 128], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 2, chars: 3, in_word: true, need: 1, lo: 128, hi: 191, lead: 226, second: 128 }
+example scan(chunk: [97, 194, 160, 98, 227, 128, 128, 99], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 0, words: 3, chars: 5, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+example scan(chunk: [224, 128, 175, 32, 237, 160, 128, 10], k: 0, p: Partial { lines: 0, words: 0, chars: 0, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }) == Partial { lines: 1, words: 2, chars: 2, in_word: false, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
+
+// How `wc` writes a file's name where a shell could misread it: GNU's
+// `shell-escape` quoting style, as uutils' `quoting_style` writes it for a
+// name that is valid UTF-8.
+
+/// The first index from `k` on where `text` holds `c`, or -1.
+fn position(text: Text, c: Text, k: i64) -> i64
+    requires 0 <= k and k <= length(text)
+    decreases length(text) - k
+    ensures result == -1 or (k <= result and result < length(text))
+{
+    if k == length(text) { -1 } else { if text[k] == c { k } else { position(text: text, c: c, k: k + 1) } }
+}
+
+/// Whether `c`, one character, is an ASCII control character.
+fn ascii_control(c: Text) -> Bool
+{
+    c < " " or c == "\u{7F}"
+}
+
+/// Whether `c`, one character, is shown as octal escapes: a control
+/// character, or U+2028 or U+2029, which break a line as one does.
+fn unprintable(c: Text) -> Bool
+{
+    ascii_control(c) or ("\u{80}" <= c and c <= "\u{9F}") or c == "\u{2028}" or c == "\u{2029}"
+}
+
+/// The two octal digits of each number from 0 to 31, in order.
+fn octal_pairs() -> Text
+    ensures length(result) == 64
+{
+    "0001020304050607101112131415161720212223242526273031323334353637"
+}
+
+/// The two octal digits of `n`, from 0 to 31.
+fn octal(n: i64) -> Text
+    requires 0 <= n and n < 32
+    ensures length(result) == 2
+{
+    slice(octal_pairs(), 2 * n, 2 * n + 2)
+}
+
+/// The characters U+0000 to U+001F, in order.
+fn c0_controls() -> Text
+    ensures length(result) == 32
+{
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\t\n\u{B}\u{C}\r\u{E}\u{F}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1A}\u{1B}\u{1C}\u{1D}\u{1E}\u{1F}"
+}
+
+/// The characters U+0080 to U+009F, in order.
+fn c1_controls() -> Text
+    ensures length(result) == 32
+{
+    "\u{80}\u{81}\u{82}\u{83}\u{84}\u{85}\u{86}\u{87}\u{88}\u{89}\u{8A}\u{8B}\u{8C}\u{8D}\u{8E}\u{8F}\u{90}\u{91}\u{92}\u{93}\u{94}\u{95}\u{96}\u{97}\u{98}\u{99}\u{9A}\u{9B}\u{9C}\u{9D}\u{9E}\u{9F}"
+}
+
+/// The octal escapes of the UTF-8 bytes of `c`, an unprintable character.
+fn octal_escapes(c: Text) -> Text
+    ensures length(result) <= 12
+{
+    let low = position(text: c0_controls(), c: c, k: 0)
+    let high = position(text: c1_controls(), c: c, k: 0)
+    if low >= 0 {
+        "\\0" + octal(n: low)
+    } else {
+        if high >= 0 {
+            "\\302\\2" + octal(n: high)
+        } else {
+            if c == "\u{2028}" { "\\342\\200\\250" } else { if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" } }
+        }
+    }
+}
+
+/// How one character of a name is written.
+enum Escaped {
+    /// As itself.
+    Plain,
+    /// As itself, and the name must be quoted.
+    Forced,
+    /// A single quote inside single quotes, closed, escaped and reopened.
+    Apostrophe,
+    /// As `text`, inside a `$'…'` part, which the name must be quoted around.
+    Dollar(text: Text),
+}
+
+/// How `c`, one character, is written, inside single quotes or not.
+fn escaped(c: Text, single: Bool) -> Escaped
+    ensures match result {
+        | Plain => true
+        | Forced => true
+        | Apostrophe => true
+        | Dollar(text) => length(text) <= 12
+    }
+{
+    if c == "\u{7}" { Dollar(text: "\\a") } else {
+    if c == "\u{8}" { Dollar(text: "\\b") } else {
+    if c == "\t" { Dollar(text: "\\t") } else {
+    if c == "\n" { Dollar(text: "\\n") } else {
+    if c == "\u{B}" { Dollar(text: "\\v") } else {
+    if c == "\u{C}" { Dollar(text: "\\f") } else {
+    if c == "\r" { Dollar(text: "\\r") } else {
+    if c == "'" and single { Apostrophe } else {
+    if unprintable(c) { Dollar(text: octal_escapes(c)) } else {
+    if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced } else { Plain }
+    }}}}}}}}}
+}
+
+/// A name written so far: its text, whether that text ends inside a
+/// `$'…'` part, and whether the name must be quoted.
+record Written {
+    text: Text,
+    dollar: Bool,
+    quote: Bool,
+}
+
+/// `w` after the characters of `name` from index `k` on.
+fn written(name: Text, k: i64, single: Bool, w: Written) -> Written
+    requires 0 <= k and k <= length(name) and length(name) <= 131072
+        and length(w.text) <= 20 * k
+    decreases length(name) - k
+    ensures length(result.text) <= 20 * length(name)
+{
+    if k == length(name) {
+        w
+    } else {
+        let c = name[k]
+        let closed = if w.dollar { w.text + "''" } else { w.text }
+        let next = match escaped(c: c, single: single) {
+            | Plain => Written { text: closed + c, dollar: false, quote: w.quote }
+            | Forced => Written { text: closed + c, dollar: false, quote: true }
+            | Apostrophe => Written { text: w.text + "'\\''", dollar: false, quote: true }
+            | Dollar(text) => Written { text: (if w.dollar { w.text } else { w.text + "'$'" }) + text, dollar: true, quote: true }
+        }
+        written(name: name, k: k + 1, single: single, w: next)
+    }
+}
+
+/// Whether `name`, from index `k` on, holds a character that forces single
+/// quotes: a control character or one of `` "`$\^=! ``, a tab, a line
+/// feed or a carriage return.
+fn forces_single(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) {
+        false
+    } else {
+        if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
+    }
+}
+
+/// Whether `name`, from index `k` on, holds an unprintable character.
+fn has_unprintable(name: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(name)
+    decreases length(name) - k
+{
+    if k == length(name) { false } else { if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) } }
+}
+
+/// `name` as `wc` writes it in an error: as it is when a shell reads it so,
+/// and otherwise in quotes, single unless it holds a single quote and
+/// nothing that needs a `$'…'` part.
+pub fn quoted(name: Text) -> Text
+    requires length(name) <= 131072
+    ensures length(result) <= 20 * length(name) + 2
+{
+    let special = forces_single(name: name, k: 0)
+    let apostrophe = position(text: name, c: "'", k: 0) >= 0
+    let single = special or not apostrophe or has_unprintable(name: name, k: 0)
+    let w = written(name: name, k: 0, single: single, w: Written { text: "", dollar: false, quote: special or apostrophe or name == "" })
+    let around = w.quote or starts_with(name, "~") or starts_with(name, "#") or name == "{" or name == "}"
+    let mark = if single { "'" } else { "\"" }
+    if around { mark + w.text + mark } else { w.text }
+}
+
+/// `name` as `wc` writes it after the counts: as it is, unless it holds a
+/// line feed.
+pub fn title(name: Text) -> Text
+    requires length(name) <= 131072
+    ensures length(result) <= 20 * length(name) + 2
+{
+    if position(text: name, c: "\n", k: 0) >= 0 { quoted(name) } else { name }
+}
+
+example quoted(name: "some-dir1/12\n34.txt") == "'some-dir1/12'$'\\n''34.txt'"
+example quoted(name: "no such.txt") == "'no such.txt'"
+example quoted(name: "it's.txt") == "\"it's.txt\""
+example quoted(name: "plain.txt") == "plain.txt"
+example quoted(name: "~home") == "'~home'"
+example quoted(name: "a~b") == "a~b"
+example quoted(name: "#x") == "'#x'"
+example quoted(name: "{") == "'{'"
+example quoted(name: "{a}") == "{a}"
+example quoted(name: "") == "''"
+example quoted(name: "a\u{1}b") == "'a'$'\\001''b'"
+example quoted(name: "it's\n") == "'it'\\''s'$'\\n'"
+example quoted(name: "\nstart") == "''$'\\n''start'"
+example quoted(name: "a\tb c") == "'a'$'\\t''b c'"
+example quoted(name: "x'\u{85}") == "'x'\\'''$'\\302\\205'"
+example quoted(name: "\u{2028}") == "''$'\\342\\200\\250'"
+example quoted(name: "a=b") == "'a=b'"
+example quoted(name: "a\\b") == "'a\\b'"
+example quoted(name: "a\"b") == "'a\"b'"
+example quoted(name: "a:b") == "a:b"
+example quoted(name: "a(b)") == "'a(b)'"
+example quoted(name: "\u{7F}") == "''$'\\177'"
+example quoted(name: "\u{1B}[0m") == "''$'\\033''[0m'"
+example quoted(name: "é ü") == "'é ü'"
+example quoted(name: "\u{A0}") == "\u{A0}"
+example quoted(name: "''") == "\"''\""
+example quoted(name: "'\n'") == "''\\'''$'\\n'\\'''"
+example quoted(name: "\u{7}\u{8}\u{B}\u{C}\r") == "''$'\\a\\b\\v\\f\\r'"
+example title(name: "a b.txt") == "a b.txt"
+example title(name: "12\n34.txt") == "'12'$'\\n''34.txt'"
+
+/// Whether every count in `c` is at least 0.
+spec fn counted(c: Counts) -> Bool
+{
+    0 <= c.lines and 0 <= c.words and 0 <= c.chars and 0 <= c.bytes
+}
+
+/// How reading an input ended: at its end, or cut short by a read that
+/// failed, with the counts of what was read.
+enum Gathered { Whole(counts: Counts), Cut(counts: Counts, message: Text) }
+
+/// The counts of what `chunks` holds: every count when `every`, otherwise
+/// the newlines and bytes alone, which take no decoding. A sequence the
+/// input ends inside is part of a word.
+fn counts_of(chunks: Chunks, every: Bool) -> Gathered / { stdin, files }
+    ensures match result {
+        | Whole(counts) => counted(counts)
+        | Cut(counts: c, message: _) => counted(c)
+    }
+{
+    if every {
+        match fold chunk in chunks from Reading.start(): take(chunk: chunk) {
+            | Ended(r) => Whole(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: r.chars, bytes: r.bytes })
+            | Interrupted(state: r, message: m) => Cut(counts: Counts { lines: r.lines, words: r.words + (if r.need > 0 and not r.in_word { 1 } else { 0 }), chars: r.chars, bytes: r.bytes }, message: m)
+        }
+    } else {
+        match fold chunk in chunks from Tally.begin(): add(chunk: chunk) {
+            | Ended(t) => Whole(counts: Counts { lines: t.lines, words: 0, chars: 0, bytes: t.bytes })
+            | Interrupted(state: t, message: m) => Cut(counts: Counts { lines: t.lines, words: 0, chars: 0, bytes: t.bytes }, message: m)
+        }
+    }
+}
+
+/// `a + b`, or the largest `i64` when that is larger.
+fn plus(a: i64, b: i64) -> i64
+    requires 0 <= a and 0 <= b
+    ensures 0 <= result
+{
+    if a > 9223372036854775807 - b { 9223372036854775807 } else { a + b }
+}
+
+/// The counts of `a` and `b` together.
+fn added(a: Counts, b: Counts) -> Counts
+    requires (0 <= a.lines and 0 <= a.words and 0 <= a.chars and 0 <= a.bytes) and (0 <= b.lines and 0 <= b.words and 0 <= b.chars and 0 <= b.bytes)
+    ensures counted(result)
+{
+    Counts { lines: plus(a: a.lines, b: b.lines), words: plus(a: a.words, b: b.words), chars: plus(a: a.chars, b: b.chars), bytes: plus(a: a.bytes, b: b.bytes) }
+}
+
+/// `text` with spaces before it, to `width` characters.
+fn padded(text: Text, width: i64) -> Text
+    requires width <= 20 and length(text) <= 20
+    decreases width - length(text)
+    ensures length(result) <= 20
+{
+    if length(text) >= width { text } else { padded(text: " " + text, width: width) }
+}
+
+/// `line` with `n` after it, right-aligned to `width`, when `show`.
+fn column(line: Text, show: Bool, n: i64, width: i64) -> Text
+    requires length(line) <= 63 and 1 <= width and width <= 20
+    ensures length(result) <= length(line) + 21
+{
+    if not show {
+        line
+    } else {
+        let number = padded(text: decimal(n), width: width)
+        if line == "" { number } else { line + " " + number }
+    }
+}
+
+/// The counts `o` shows of `c`, in `wc`'s order: newlines, words,
+/// characters, bytes.
+fn columns_of(c: Counts, o: Options, width: i64) -> Text
+    requires 1 <= width and width <= 20
+    ensures length(result) <= 84
+{
+    let lines = column(line: "", show: o.lines, n: c.lines, width: width)
+    let words = column(line: lines, show: o.words, n: c.words, width: width)
+    let chars = column(line: words, show: o.chars, n: c.chars, width: width)
+    column(line: chars, show: o.bytes, n: c.bytes, width: width)
+}
+
+/// The line `wc` writes for `c`: the counts, then `title` when there is one.
+fn line_of(c: Counts, o: Options, width: i64, title: Text, titled: Bool) -> Text
+    requires 1 <= width and width <= 20 and length(title) <= 20 * 131072 + 2
+{
+    let counts = columns_of(c: c, o: o, width: width)
+    if not titled { counts + "\n" } else { if counts == "" { title + "\n" } else { counts + " " + title + "\n" } }
+}
+
+/// What the sizes of the operands tell of the counts' width: the bytes of
+/// the regular files together, and whether some operand is standard input
+/// or a file that isn't regular, whose size isn't known before it is read.
+record Sizes {
+    total: i64,
+    wide: Bool,
+}
+
+/// `s` after the operands in `args` from index `k` on; `skip` when the
+/// argument at `k` is `--total`'s value.
+fn sizes(args: List<Text>, k: i64, ended: Bool, skip: Bool, s: Sizes) -> Sizes / { files }
+    requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args) and 0 <= s.total
+    decreases length(args) - k
+    ensures 0 <= result.total
+{
+    if k == length(args) {
+        s
+    } else {
+        let arg = args[k]
+        if skip {
+            sizes(args: args, k: k + 1, ended: ended, skip: false, s: s)
+        } else {
+            match role(arg: arg, ended: ended) {
+                | Operand => {
+                    if arg == "-" {
+                        sizes(args: args, k: k + 1, ended: ended, skip: false, s: Sizes { total: s.total, wide: true })
+                    } else {
+                        match file_size(path: arg) {
+                            | Regular(bytes) => sizes(args: args, k: k + 1, ended: ended, skip: false, s: Sizes { total: plus(a: s.total, b: if bytes < 0 { 0 } else { bytes }), wide: s.wide })
+                            | Other => sizes(args: args, k: k + 1, ended: ended, skip: false, s: Sizes { total: s.total, wide: true })
+                            | Unknown => sizes(args: args, k: k + 1, ended: ended, skip: false, s: s)
+                        }
+                    }
+                }
+                | Ending => sizes(args: args, k: k + 1, ended: true, skip: false, s: s)
+                | Flag => sizes(args: args, k: k + 1, ended: ended, skip: false, s: s)
+                | TakesNext => sizes(args: args, k: k + 1, ended: ended, skip: true, s: s)
+            }
+        }
+    }
+}
+
+/// The width of every count: 1 when one count of one input is shown, or
+/// only the totals; for standard input alone, 7; otherwise the digits of
+/// the regular files' bytes together, at least 7 when some operand's size
+/// isn't known before it is read.
+fn width(o: Options, operands: i64, s: Sizes) -> i64
+    requires 0 <= s.total
+    ensures 1 <= result and result <= 20
+{
+    if o.total == Only or (columns(o) == 1 and operands <= 1) {
+        1
+    } else {
+        if operands == 0 {
+            7
+        } else {
+            let digits = length(decimal(s.total))
+            if s.wide and (s.total == 0 or digits < 7) { 7 } else { if s.total == 0 { 1 } else { digits } }
+        }
+    }
+}
+
+example width(o: Options { lines: true, words: true, chars: false, bytes: true, total: Auto }, operands: 2, s: Sizes { total: 1074, wide: false }) == 4
+example width(o: Options { lines: true, words: true, chars: false, bytes: true, total: Auto }, operands: 2, s: Sizes { total: 14, wide: true }) == 7
+example width(o: Options { lines: true, words: true, chars: false, bytes: true, total: Auto }, operands: 1, s: Sizes { total: 0, wide: false }) == 1
+example width(o: Options { lines: true, words: true, chars: false, bytes: true, total: Auto }, operands: 0, s: Sizes { total: 0, wide: false }) == 7
+example width(o: Options { lines: false, words: false, chars: false, bytes: true, total: Auto }, operands: 1, s: Sizes { total: 10001, wide: false }) == 1
+example width(o: Options { lines: true, words: true, chars: false, bytes: true, total: Only }, operands: 2, s: Sizes { total: 10001, wide: true }) == 1
+
+/// How the inputs went so far: their counts together, how many there were,
+/// whether one failed, and whether writing failed, which ends the run.
+record Run {
+    sums: Counts,
+    inputs: i64,
+    failed: Bool,
+    stopped: Bool,
+}
+
+/// Writes `wc: ` and `name`, then `message`, a reason the runtime gives.
+fn complain(name: Text, message: Text) -> Bool / { stderr }
+    requires length(name) <= 20 * 131072 + 2
+{
+    let opened = write_stderr(text: "wc: " + name + ": ")
+    let reason = write_stderr(text: message)
+    write_stderr(text: "\n")
+}
+
+/// `r` after counting `chunks`, an input called `title` after its counts
+/// and `name` in an error.
+fn report_input(chunks: Chunks, o: Options, width: i64, title: Text, titled: Bool, name: Text, r: Run) -> Run / { stdin, files, stdout, stderr }
+    requires 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes) and 0 <= r.inputs and r.inputs < 4294967295
+        and length(title) <= 20 * 131072 + 2 and length(name) <= 20 * 131072 + 2
+    ensures counted(result.sums) and 0 <= result.inputs and result.inputs <= r.inputs + 1
+{
+    let shown = o.total != Only
+    match counts_of(chunks: chunks, every: o.words or o.chars) {
+        | Whole(counts) => {
+            let written = if shown { write_stdout(text: line_of(c: counts, o: o, width: width, title: title, titled: titled)) } else { true }
+            Run { sums: added(a: r.sums, b: counts), inputs: r.inputs + 1, failed: r.failed or not written, stopped: not written }
+        }
+        | Cut(counts: counts, message: m) => {
+            let written = if shown { write_stdout(text: line_of(c: counts, o: o, width: width, title: title, titled: titled)) } else { true }
+            let said = complain(name: name, message: m)
+            Run { sums: added(a: r.sums, b: counts), inputs: r.inputs + 1, failed: true, stopped: not written }
+        }
+    }
+}
+
+/// `r` after the operand `arg`: standard input when it is `-`, otherwise
+/// the file it names, or why that can't be opened.
+fn operand(arg: Text, o: Options, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
+    requires length(arg) <= 131072 and 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes)
+        and 0 <= r.inputs and r.inputs < 4294967295
+    ensures counted(result.sums) and 0 <= result.inputs and result.inputs <= r.inputs + 1
+{
+    if arg == "-" {
+        report_input(chunks: stdin_chunks(), o: o, width: width, title: "-", titled: true, name: "standard input", r: r)
+    } else {
+        match open_file(path: arg) {
+            | File(chunks) => report_input(chunks: chunks, o: o, width: width, title: title(arg), titled: true, name: quoted(arg), r: r)
+            | Missing(message) => {
+                let said = complain(name: quoted(arg), message: message)
+                Run { sums: r.sums, inputs: r.inputs + 1, failed: true, stopped: false }
+            }
+        }
+    }
+}
+
+/// `r` after the operands in `args` from index `k` on, each counted and
+/// written in turn; `skip` when the argument at `k` is `--total`'s value.
+fn report(args: List<Text>, k: i64, ended: Bool, skip: Bool, o: Options, width: i64, r: Run) -> Run / { stdin, files, stdout, stderr }
+    requires (all a in args: length(a) <= 131072) and 0 <= k and k <= length(args)
+        and 1 <= width and width <= 20 and (0 <= r.sums.lines and 0 <= r.sums.words and 0 <= r.sums.chars and 0 <= r.sums.bytes) and 0 <= r.inputs and r.inputs <= k
+    decreases length(args) - k
+{
+    if k == length(args) or r.stopped {
+        r
+    } else {
+        let arg = args[k]
+        if skip {
+            report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: r)
+        } else {
+            match role(arg: arg, ended: ended) {
+                | Operand => report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: operand(arg: arg, o: o, width: width, r: r))
+                | Ending => report(args: args, k: k + 1, ended: true, skip: false, o: o, width: width, r: r)
+                | Flag => report(args: args, k: k + 1, ended: ended, skip: false, o: o, width: width, r: r)
+                | TakesNext => report(args: args, k: k + 1, ended: ended, skip: true, o: o, width: width, r: r)
+            }
+        }
+    }
+}
+
+/// The exit code after `r`, once the totals are written when `o` asks for
+/// them: always, only, or when there was more than one input; and once a
+/// write that failed is reported.
+fn finish(o: Options, width: i64, r: Run) -> i32 / { stdout, stderr }
+    requires 1 <= width and width <= 20
+    ensures result == 0 or result == 1
+{
+    let wanted = not r.stopped and (o.total == Always or o.total == Only or (o.total == Auto and r.inputs > 1))
+    let written = if wanted { write_stdout(text: line_of(c: r.sums, o: o, width: width, title: "total", titled: o.total != Only)) } else { true }
+    if r.stopped or not written {
+        let said = write_stderr(text: "wc: write error\n")
+        1
+    } else {
+        if r.failed { 1 } else { 0 }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
+    requires all a in args: length(a) <= 131072
+{
+    match parsed(args: args, k: 0, o: Options { lines: false, words: false, chars: false, bytes: false, total: Auto }, ended: false, operands: 0) {
+        | Wrong(message) => {
+            let said = write_stderr(text: "wc: " + message + "Try 'wc --help' for more information.\n")
+            1
+        }
+        | Ready(options: given, operands: n) => {
+            let o = shown(given)
+            let zero = Counts { lines: 0, words: 0, chars: 0, bytes: 0 }
+            let w = width(o: o, operands: n, s: sizes(args: args, k: 0, ended: false, skip: false, s: Sizes { total: 0, wide: false }))
+            let first = Run { sums: zero, inputs: 0, failed: false, stopped: false }
+            let r = if n == 0 { report_input(chunks: stdin_chunks(), o: o, width: w, title: "", titled: false, name: "standard input", r: first) } else { report(args: args, k: 0, ended: false, skip: false, o: o, width: w, r: first) }
+            finish(o: o, width: w, r: r)
+        }
+    }
+}

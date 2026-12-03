@@ -1,0 +1,4 @@
+wc: 'no such.txt': No such file or directory
+wc: "it's.txt": No such file or directory
+wc: '~home': No such file or directory
+wc: 'a=b': No such file or directory

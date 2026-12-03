@@ -1,0 +1,26 @@
+enum Shape { Dot, Line(size: i32) }
+
+record Span {
+    low: i32,
+    high: i32,
+}
+
+/// The span `width` long from `low`: a record built after a `let`.
+pub fn span(low: i32, width: i32) -> Span
+    requires 0 <= width and width <= 1000 and -1000 <= low and low <= 1000
+    ensures result.high - result.low == width
+{
+    let high = low + width
+    Span { low: low, high: high }
+}
+
+/// A line twice `size` long: a variant with fields built after a `let`.
+pub fn doubled(size: i32) -> Shape
+    requires 0 <= size and size <= 1000
+{
+    let twice = size + size
+    Line(size: twice)
+}
+
+example span(low: 1, width: 3) == Span { low: 1, high: 4 }
+example doubled(size: 2) == Line(size: 4)
