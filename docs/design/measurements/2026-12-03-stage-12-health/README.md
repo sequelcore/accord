@@ -80,7 +80,9 @@ the same way in all eleven runs. Two queries of `programs/wc` are settled
 `50670f4c0663cf9a.smt2` its model sets `p0 = [""]`, `p1 = 0`, the callee's
 variant to the last one, and the result of a call made with `p1 + 2`, past the
 callee's `requires`, to a text of 131,073 characters, which breaks the
-claimed limit of 131,072. Z3's `unsat` is wrong.
+claimed limit of 131,072. Z3's `unsat` is wrong. It reproduces on every run of
+Z3 5.3.3 with seed 5, and not on Z3 5.4.1 (released 2026-11-11), which answers
+`unknown` on both queries with each seed from 0 to 10.
 
 Accord counts an obligation as proved only when both solvers answer `unsat`,
 and when one answers `sat` and the other `unsat` the outcome is undecided,
