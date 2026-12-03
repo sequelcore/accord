@@ -1,0 +1,25 @@
+targets: 214; on both sides and identical: 163
+  identical, before: 1558 obligations, 519.0 s, 333 ms each
+  identical, after: 1558 obligations, 519.9 s, 334 ms each
+  identical targets whose outcomes changed: none
+  ratio after/before per target: median 1.00, from 0.80 to 1.26
+  run-to-run spread (max-min)/median: median 0.18, max 7.95
+    cases/spec-fn-index-fault.accord: 0.119 s -> 0.15 s (1.26)
+on both sides, changed: 1
+  cases/text-backslash.accord: 2 -> 2 obligations, 0.138 s -> 0.138 s, {'proved': 2} -> {'proved': 2}
+before: 164 targets, 1560 obligations, 519.1 s; outcomes {'not_inductive': 1, 'proved': 1445, 'refuted': 109, 'undecided': 4, 'weak_callee': 1}
+  undecided: cases/list-weak-callee.accord (1), cases/text-length-limit-fault.accord (1), cases/text-ordered-law.accord (1), programs/semver-numeric-fault (1)
+  weak_callee: cases/call-weak-contract.accord (1)
+after: 213 targets, 2227 obligations, 729.6 s; outcomes {'not_inductive': 1, 'proved': 2088, 'refuted': 131, 'undecided': 6, 'weak_callee': 1}
+  undecided: cases/list-weak-callee.accord (1), cases/text-concat-limit-fault.accord (2), cases/text-length-limit-fault.accord (1), cases/text-ordered-law.accord (1), programs/semver-numeric-fault (1)
+  weak_callee: cases/call-weak-contract.accord (1)
+new in after: 49 targets, 667 obligations, 209.5 s, 314 ms each
+slowest after:
+  programs/semver: 182.5 s, 47 obligations, runs [171.778, 189.905, 173.087, 182.5, 200.548]
+  programs/wc: 179.088 s, 393 obligations, runs [179.088, 181.455, 178.82, 180.531, 178.899]
+  programs/semver-prefix-fault: 67.022 s, 25 obligations, runs [69.924, 70.344, 67.022, 67.02, 65.468]
+  programs/semver-skip-fault: 59.878 s, 26 obligations, runs [59.935, 59.731, 59.842, 59.878, 61.194]
+  programs/semver-numeric-fault: 34.24 s, 7 obligations, runs [35.791, 34.648, 34.24, 33.946, 33.494]
+  cases/text-ordered-law.accord: 31.164 s, 1 obligations, runs [31.107, 31.177, 31.161, 31.164, 31.231]
+  cases/text-length-limit-fault.accord: 30.156 s, 2 obligations, runs [30.156, 30.158, 30.151, 30.149, 30.165]
+  cases/spec-fn-recursive.accord: 20.446 s, 7 obligations, runs [19.277, 19.326, 21.587, 20.446, 23.493]
