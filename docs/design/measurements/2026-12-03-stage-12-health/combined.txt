@@ -1,0 +1,55 @@
+target                                   queries stable lost unsettled contra | z3 s  cvc5 s | limit-waits (s) both-at-limit
+programs_wc                                 3430   3428    0         0      2 |   399    341 |  19 (  194)   0
+programs_wc-quote-fault                      522    522    0         0      0 |    21     19 |   0 (    0)   0
+programs_wc-overlong-fault                   294    294    0         0      0 |    10     13 |   0 (    0)   0
+programs_wc-words-fault                      269    269    0         0      0 |    10     13 |   0 (    0)   0
+cases_text-concat-limit-fault.accord           3      3    0         0      0 |    20      0 |   2 (   20)   0
+cases_bytes-range.accord                      41     41    0         0      0 |     2      2 |   0 (    0)   0
+cases_fold-step-first.accord                  23     23    0         0      0 |     2      1 |   0 (    0)   0
+cases_text-at.accord                          36     36    0         0      0 |     1      1 |   0 (    0)   0
+cases_let-chain.accord                        32     32    0         0      0 |     1      1 |   0 (    0)   0
+cases_fold-step.accord                         8      8    0         0      0 |     2      0 |   0 (    0)   0
+cases_text-slice.accord                       29     29    0         0      0 |     1      1 |   0 (    0)   0
+cases_let-tail.accord                         23     23    0         0      0 |     1      1 |   0 (    0)   0
+cases_bytes-in.accord                         15     15    0         0      0 |     1      1 |   0 (    0)   0
+cases_runtime.accord                          13     13    0         0      0 |     1      0 |   0 (    0)   0
+cases_effects.accord                          10     10    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-count.accord                       8      8    0         0      0 |     0      0 |   0 (    0)   0
+cases_machine-let-fault.accord                 8      8    0         0      0 |     0      0 |   0 (    0)   0
+cases_fold-init-requires-fault.accord          7      7    0         0      0 |     0      0 |   0 (    0)   0
+cases_fold-fault.accord                        7      7    0         0      0 |     0      0 |   0 (    0)   0
+cases_fold.accord                              6      6    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-decimal.accord                     10     10    0         0      0 |     0      0 |   0 (    0)   0
+cases_fold-step-fault.accord                   6      6    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-count-fault.accord                 5      5    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-decimal-join.accord                 3      3    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-backslash.accord                    4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_let.accord                               4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_let-fault.accord                         4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-concat-fault.accord                 4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-escapes.accord                      4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-equal.accord                       3      3    0         0      0 |     0      0 |   0 (    0)   0
+cases_fold-init-requires.accord                3      3    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-escaped-direction.accord            4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-escapes-fault.accord                3      3    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-concat.accord                       4      4    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-range-fault.accord                 2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-index-fault.accord                 2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_effects-fault.accord                     2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-concat-limit.accord                 3      3    0         0      0 |     0      0 |   0 (    0)   0
+cases_runtime-fresh-fault.accord               2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-in-fault.accord                    2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_runtime-let.accord                       2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-at-fault.accord                     2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_bytes-index.accord                       2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-decimal-fault.accord                2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-concat-order-fault.accord           2      2    0         0      0 |     0      0 |   0 (    0)   0
+cases_machine-let.accord                       1      1    0         0      0 |     0      0 |   0 (    0)   0
+cases_let-unused-fault.accord                  1      1    0         0      0 |     0      0 |   0 (    0)   0
+cases_text-slice-fault.accord                  1      1    0         0      0 |     0      0 |   0 (    0)   0
+cases_u8-overflow-fault.accord                 1      1    0         0      0 |     0      0 |   0 (    0)   0
+all                                         4872   4870    0         0      2 |   477    400 |  21 (  214)   0
+
+queries whose conclusion varies:
+  programs_wc/50670f4c0663cf9a.smt2: contradiction (base sat); perturbations {'sat': 9, 'both': 1}
+  programs_wc/54ecd41a2a32825f.smt2: contradiction (base sat); perturbations {'sat': 9, 'both': 1}

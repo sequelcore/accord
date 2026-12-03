@@ -1,0 +1,43 @@
+z3: 4872 queries: stable 4793, unsolvable 41, unstable 38
+  unstable: programs_wc/0688723f112ff51b.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/0bb82c4deeb8a5cd.smt2 {'unknown': 10, 'sat': 1}
+  unstable: programs_wc/0c68823f33c8c125.smt2 {'sat': 6, 'unknown': 5}
+  unstable: programs_wc/1175930304704e44.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/138dffc75cb8e02f.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/152641ac3e3a9cfe.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/1932c6a1f27ed09a.smt2 {'unknown': 5, 'sat': 6}
+  unstable: programs_wc/203007061fad9b6f.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/2212f9ea06be1e79.smt2 {'unknown': 10, 'sat': 1}
+  unstable: programs_wc/46effbd3de00f08b.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/4d1653386b49ec14.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/50670f4c0663cf9a.smt2 {'unknown': 10, 'unsat': 1}
+  unstable: programs_wc/52e1549a16b26773.smt2 {'sat': 8, 'unknown': 3}
+  unstable: programs_wc/542053e71960d48b.smt2 {'sat': 3, 'unknown': 8}
+  unstable: programs_wc/5454e5174c2101cc.smt2 {'unknown': 10, 'sat': 1}
+  unstable: programs_wc/54ecd41a2a32825f.smt2 {'unknown': 10, 'unsat': 1}
+  unstable: programs_wc/5596fa227a4debae.smt2 {'sat': 8, 'unknown': 3}
+  unstable: programs_wc/57f95b05b1b0ca6b.smt2 {'unknown': 4, 'sat': 7}
+  unstable: programs_wc/5f45f24f91a3e4ca.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/5f785ba4d198b91a.smt2 {'sat': 8, 'unknown': 3}
+  unstable: programs_wc/61c1cc27f7c2b8c8.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/623a367105e88baa.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/65a076aff6bf733e.smt2 {'sat': 3, 'unknown': 8}
+  unstable: programs_wc/756b48d4dbd30d3c.smt2 {'sat': 8, 'unknown': 3}
+  unstable: programs_wc/7b6c815b272c109f.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/86ff4cc7dffa2f8b.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/89156be620782e1b.smt2 {'sat': 9, 'unknown': 2}
+  unstable: programs_wc/89b2fb84fc7eb2e9.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/93ffb6e4f252a047.smt2 {'unknown': 9, 'sat': 2}
+  unstable: programs_wc/968b4b1ac685bdb0.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/a1dd09b83040863f.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/aaae34591b8555fe.smt2 {'unknown': 2, 'sat': 9}
+  unstable: programs_wc/ace0ab9eabc6745a.smt2 {'sat': 8, 'unknown': 3}
+  unstable: programs_wc/b589aa9a36da1c5b.smt2 {'unknown': 5, 'sat': 6}
+  unstable: programs_wc/c217b655e329243d.smt2 {'sat': 7, 'unknown': 4}
+  unstable: programs_wc/c4cf5bf78305e26d.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/ca25b6eb9fa72343.smt2 {'sat': 10, 'unknown': 1}
+  unstable: programs_wc/e4d11f8e722feb74.smt2 {'sat': 7, 'unknown': 4}
+  unsolvable, answering unknown: 41
+cvc5: 4872 queries: stable 4869, stable, slow 1, unsolvable 2
+  stable, slow: programs_wc/0761d9951b1638f0.smt2 {'unsat': 11}
+  unsolvable, answering unknown: 2
