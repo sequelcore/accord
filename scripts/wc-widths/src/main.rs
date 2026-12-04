@@ -32,12 +32,25 @@ fn tree(runs: &[(u32, usize)], lo: usize, hi: usize, depth: usize, out: &mut Str
         out.push_str(&format!("{pad}{}\n", runs[lo].1));
         return;
     }
+    out.push_str(&pad);
+    branch(runs, lo, hi, depth, out);
+}
+
+/// `if c < … { … } else …` for `runs[lo..=hi]`, `lo < hi`, after its
+/// indentation: an upper half that splits again continues as `else if`.
+fn branch(runs: &[(u32, usize)], lo: usize, hi: usize, depth: usize, out: &mut String) {
+    let pad = "    ".repeat(depth);
     let mid = (lo + hi).div_ceil(2);
-    out.push_str(&format!("{pad}if c < {} {{\n", runs[mid].0));
+    out.push_str(&format!("if c < {} {{\n", runs[mid].0));
     tree(runs, lo, mid - 1, depth + 1, out);
-    out.push_str(&format!("{pad}}} else {{\n"));
-    tree(runs, mid, hi, depth + 1, out);
-    out.push_str(&format!("{pad}}}\n"));
+    if mid == hi {
+        out.push_str(&format!("{pad}}} else {{\n"));
+        tree(runs, mid, hi, depth + 1, out);
+        out.push_str(&format!("{pad}}}\n"));
+    } else {
+        out.push_str(&format!("{pad}}} else "));
+        branch(runs, mid, hi, depth, out);
+    }
 }
 
 /// The code points the examples name: controls, ASCII, a combining mark,

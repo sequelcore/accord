@@ -134,9 +134,18 @@ impl Parser<'_> {
             let then = self.step()?;
             self.expect_sym("}")?;
             self.expect_word("else")?;
-            self.expect_sym("{")?;
-            let otherwise = self.step()?;
-            self.expect_sym("}")?;
+            let otherwise = if self.at_word("if") {
+                self.step()?
+            } else {
+                let line = self.line();
+                self.expect_sym("{")?;
+                let otherwise = self.step()?;
+                self.expect_sym("}")?;
+                if matches!(otherwise, Expr::If(..)) {
+                    return Err(Diagnostic::new(line, super::expr::ELSE_IF));
+                }
+                otherwise
+            };
             return Ok(Expr::If(
                 Box::new(condition),
                 Box::new(then),

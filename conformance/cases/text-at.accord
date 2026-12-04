@@ -16,9 +16,7 @@ fn has_control(name: Text, k: i64) -> Bool
 {
     if k == length(name) {
         false
-    } else {
-        if name[k] < " " or name[k] == "\u{7f}" { true } else { has_control(name: name, k: k + 1) }
-    }
+    } else if name[k] < " " or name[k] == "\u{7f}" { true } else { has_control(name: name, k: k + 1) }
 }
 
 /// The k-th code point is one code point, an emoji included.

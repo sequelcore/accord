@@ -11,7 +11,7 @@ fn position(text: Text, c: Text, k: i64) -> i64
     decreases length(text) - k
     ensures result == -1 or (k <= result and result < length(text))
 {
-    if k == length(text) { -1 } else { if text[k] == c { k } else { position(text: text, c: c, k: k + 1) } }
+    if k == length(text) { -1 } else if text[k] == c { k } else { position(text: text, c: c, k: k + 1) }
 }
 
 /// Whether `c`, one character, is an ASCII control character.
@@ -64,13 +64,9 @@ fn octal_escapes(c: Text) -> Text
     let high = position(text: c1_controls(), c: c, k: 0)
     if low >= 0 {
         "\\0" + octal(n: low)
-    } else {
-        if high >= 0 {
-            "\\302\\2" + octal(n: high)
-        } else {
-            if c == "\u{2028}" { "\\342\\200\\250" } else { if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" } }
-        }
-    }
+    } else if high >= 0 {
+        "\\302\\2" + octal(n: high)
+    } else if c == "\u{2028}" { "\\342\\200\\250" } else if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" }
 }
 
 /// How one character of a name is written.
@@ -94,17 +90,17 @@ fn escaped(c: Text, single: Bool) -> Escaped
         | Dollar(text) => length(text) <= 12
     }
 {
-    if c == "\u{7}" { Dollar(text: "\\a") } else {
-    if c == "\u{8}" { Dollar(text: "\\b") } else {
-    if c == "\t" { Dollar(text: "\\t") } else {
-    if c == "\n" { Dollar(text: "\\n") } else {
-    if c == "\u{B}" { Dollar(text: "\\v") } else {
-    if c == "\u{C}" { Dollar(text: "\\f") } else {
-    if c == "\r" { Dollar(text: "\\r") } else {
-    if c == "'" and single { Apostrophe } else {
-    if unprintable(c) { Dollar(text: octal_escapes(c)) } else {
-    if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced } else { Plain }
-    }}}}}}}}}
+    if c == "\u{7}" { Dollar(text: "\\a") }
+    else if c == "\u{8}" { Dollar(text: "\\b") }
+    else if c == "\t" { Dollar(text: "\\t") }
+    else if c == "\n" { Dollar(text: "\\n") }
+    else if c == "\u{B}" { Dollar(text: "\\v") }
+    else if c == "\u{C}" { Dollar(text: "\\f") }
+    else if c == "\r" { Dollar(text: "\\r") }
+    else if c == "'" and single { Apostrophe }
+    else if unprintable(c) { Dollar(text: octal_escapes(c)) }
+    else if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced }
+    else { Plain }
 }
 
 /// A name written so far: its text, whether that text ends inside a
@@ -146,9 +142,7 @@ fn forces_single(name: Text, k: i64) -> Bool
 {
     if k == length(name) {
         false
-    } else {
-        if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
-    }
+    } else if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
 }
 
 /// Whether `name`, from index `k` on, holds an unprintable character.
@@ -156,7 +150,7 @@ fn has_unprintable(name: Text, k: i64) -> Bool
     requires 0 <= k and k <= length(name)
     decreases length(name) - k
 {
-    if k == length(name) { false } else { if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) } }
+    if k == length(name) { false } else if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) }
 }
 
 /// `name` as `wc` writes it in an error: as it is when a shell reads it so,

@@ -2,7 +2,8 @@ spec fn first_true(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
 {
     if k < 0 or k >= length(xs) { k }
-    else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+    else if xs[k] { k }
+    else { first_true(xs: xs, k: k + 1) }
 }
 
 pub fn find(xs: List<Bool>, k: i64) -> i64
@@ -10,7 +11,7 @@ pub fn find(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
     ensures result == first_true(xs: xs, k: k)
 {
-    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+    if k == length(xs) { k } else if xs[k] { k } else { find(xs: xs, k: k + 1) }
 }
 
 example find(xs: [false, true], k: 0) == 1

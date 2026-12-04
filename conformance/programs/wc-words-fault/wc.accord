@@ -126,36 +126,22 @@ fn started(p: Partial, b: u8) -> Partial
     let words = if p.in_word { p.words } else { p.words + 1 }
     if b <= 127 {
         after_character(p: p, space: ascii_space(b), newline: b == 10)
+    } else if b >= 194 and b <= 223 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0 }
+    } else if b == 224 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0 }
+    } else if (b >= 225 and b <= 236) or b == 238 or b == 239 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0 }
+    } else if b == 237 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0 }
+    } else if b == 240 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0 }
+    } else if b >= 241 and b <= 243 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0 }
+    } else if b == 244 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0 }
     } else {
-        if b >= 194 and b <= 223 {
-            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0 }
-        } else {
-            if b == 224 {
-                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0 }
-            } else {
-                if (b >= 225 and b <= 236) or b == 238 or b == 239 {
-                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0 }
-                } else {
-                    if b == 237 {
-                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0 }
-                    } else {
-                        if b == 240 {
-                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0 }
-                        } else {
-                            if b >= 241 and b <= 243 {
-                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0 }
-                            } else {
-                                if b == 244 {
-                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0 }
-                                } else {
-                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0 }
     }
 }
 

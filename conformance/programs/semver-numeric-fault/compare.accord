@@ -28,12 +28,12 @@ pub fn compare_identifiers(x: PreId, y: PreId) -> i32
 {
     match x {
         | Numeric(d) => match y {
-            | Numeric(e) => if d < e { -1 } else { if e < d { 1 } else { 0 } }
+            | Numeric(e) => if d < e { -1 } else if e < d { 1 } else { 0 }
             | Alpha(_) => -1
         }
         | Alpha(s) => match y {
             | Numeric(_) => 1
-            | Alpha(t) => if s < t { -1 } else { if t < s { 1 } else { 0 } }
+            | Alpha(t) => if s < t { -1 } else if t < s { 1 } else { 0 }
         }
     }
 }

@@ -176,7 +176,7 @@ arithmetic carries no range obligation.
 spec fn first_true(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
 {
-    if k < 0 or k >= length(xs) { k } else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+    if k < 0 or k >= length(xs) { k } else if xs[k] { k } else { first_true(xs: xs, k: k + 1) }
 }
 
 fn find(xs: List<Bool>, k: i64) -> i64
@@ -184,7 +184,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
     ensures result == first_true(xs: xs, k: k)
 {
-    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+    if k == length(xs) { k } else if xs[k] { k } else { find(xs: xs, k: k + 1) }
 }
 ```
 
@@ -298,7 +298,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
 | Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` on integers and texts; `in` from an element to a list |
 | Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
-| Choice | `if condition { a } else { b }`, always with `else` |
+| Choice | `if condition { a } else { b }`, always with `else`; `else if condition { … }` chains another condition, and an `else` block that holds only an `if` is an error |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
 | Length and index | `length(list)`, `length(text)`, `list[k]`, `text[k]` |
 | Text | `a + b` joins two texts; `decimal(n)` is an integer's decimal text; `slice(text, from, to)` and `starts_with(text, prefix)` |
@@ -309,6 +309,20 @@ A call is proved through the callee's contract, never its body: the caller
 must meet the callee's `requires` wherever the call runs, and knows of the
 result only what the callee's `ensures` say. Changing a callee's body alone
 leaves its callers' proofs current; changing its contract doesn't.
+
+A chain of conditions, and a call that labels each of its arguments:
+
+```accord
+fn grade(score: i64, pass: i64, merit: i64) -> Text
+    requires pass <= merit
+{
+    if score >= merit { "merit" }
+    else if score >= pass { "pass" }
+    else { "fail" }
+}
+
+example grade(score: 72, pass: 50, merit: 70) == "merit"
+```
 
 Blocks are expressions: the last expression is the block's value. There is no
 `return`: an early exit is a decision table. A block can stand wherever an
@@ -799,3 +813,14 @@ first by one reply, and the maintainers accepted it:
     gives `Ended` with that state. The step's `requires` must hold of
     `first`, and its `ensures` must give it again; that is all a proof knows
     of the result. The repetition is the runtime's, as in decision 14.
+
+Accepted on 2026-12-03, for stage 13
+([#142](https://github.com/sequelcore/accord/issues/142)), after a
+[probe](probes/2026-12-03-two-spellings/README.md) in which models wrote the
+same tasks in Accord's spelling and in two others, and seven of the
+programs rejected in Accord's spelling chained conditions as `else if`:
+
+18. **Conditions chain as `else if`, and only so.** `else { if … }`, an
+    `else` block that holds only an `if`, is an error that names
+    `else if`, so a chain has one spelling. With no formatter, the parser
+    keeps it.

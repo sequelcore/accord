@@ -5,5 +5,5 @@ fn clamp(value: i64, low: i64, high: i64) -> i64
     ensures value < low implies result == low
     ensures value > high implies result == high
 {
-    if value < low { low } else { if value > high { high } else { value } }
+    if value < low { low } else if value > high { high } else { value }
 }

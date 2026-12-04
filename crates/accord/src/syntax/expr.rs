@@ -7,6 +7,10 @@ use super::token::Token;
 use super::{Arith, Arm, Binding, Expr, Fold, MAX_NESTING, Op, Quantifier, Range, Start};
 use crate::Diagnostic;
 
+/// Chained conditions have one spelling: an `else` block holding only an
+/// `if` is refused in favour of `else if`.
+pub(super) const ELSE_IF: &str = "write `else if`, not an `else` block that holds only an `if`";
+
 impl Parser<'_> {
     pub(super) fn expr(&mut self) -> Result<Expr, Diagnostic> {
         self.enter()?;
@@ -459,7 +463,16 @@ impl Parser<'_> {
             let condition = self.expr()?;
             let then = self.block()?;
             self.expect_word("else")?;
-            let otherwise = self.block()?;
+            let otherwise = if self.at_word("if") {
+                self.atom()?
+            } else {
+                let line = self.line();
+                let block = self.block()?;
+                if matches!(block, Expr::If(..)) {
+                    return Err(Diagnostic::new(line, ELSE_IF));
+                }
+                block
+            };
             return Ok(Expr::If(
                 Box::new(condition),
                 Box::new(then),
