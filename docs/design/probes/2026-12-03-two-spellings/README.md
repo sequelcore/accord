@@ -92,6 +92,14 @@ every program in the repository, with no alias for the old spelling.
   TypeScript-like spelling would also use `&&`, which `symbolic` measures
   separately.
 
+## Deviation, recorded after the run and before scoring
+
+OpenRouter refused 36 of `x-ai/grok-4.7`'s 60 runs with `HTTP 402 Payment
+Required`, on both attempts: the request never reached the model. Scoring
+them as failures would count the account's credit as the model's spelling.
+They are excluded, and a pair missing either side drops out of the paired
+differences. Every other model has all 60 runs.
+
 ## Run
 
 `OPENROUTER_API_KEY=... python run.py <models> 2`, then `python score.py`

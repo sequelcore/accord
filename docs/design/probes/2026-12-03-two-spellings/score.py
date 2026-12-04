@@ -88,14 +88,16 @@ def interval(pairs: list[tuple[int, int]], seed: int = 3) -> tuple[float, float]
 
 
 def latest() -> list[dict]:
-    """Each run's last attempt."""
+    """Each run's last attempt, without the runs OpenRouter refused for payment: they never reached the model."""
     runs = {}
     for line in (HERE / "replies.jsonl").read_text(encoding="utf-8").splitlines():
         r = json.loads(line)
         key = (r["model"], r["task"], r["form"], r["rep"])
         if key not in runs or r["attempt"] > runs[key]["attempt"]:
             runs[key] = r
-    return list(runs.values())
+    refused = {k for k, r in runs.items() if "402" in (r.get("error") or "")}
+    print(f"excluded, refused for payment: {len(refused)} runs", flush=True)
+    return [r for k, r in runs.items() if k not in refused]
 
 
 def score() -> None:
