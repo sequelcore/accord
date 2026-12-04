@@ -100,6 +100,43 @@ them as failures would count the account's credit as the model's spelling.
 They are excluded, and a pair missing either side drops out of the paired
 differences. Every other model has all 60 runs.
 
+## Result (2026-12-03)
+
+**Keep `current`, for both alternatives.** Neither spelling moved
+acceptance by more than two points, well inside the noise. 420 runs asked,
+384 scored after the exclusion above, cost $0.98. Judgments are in
+[`answers.csv`](answers.csv), replies in [`replies.jsonl`](replies.jsonl).
+
+| Form | Front end accepted | Verified success |
+| --- | --- | --- |
+| `current` | 119/129 (92%) | 119/129 |
+| `familiar` | 120/128 (94%) | 120/128 |
+| `symbolic` | 116/127 (91%) | 116/127 |
+
+| Paired difference | Front end | 95% interval | Decision |
+| --- | --- | --- | --- |
+| `familiar` − `current`, 128 pairs | +1.6 points | [−3.9, +7.0] | keep `current` |
+| `symbolic` − `current`, 127 pairs | −0.8 points | [−7.1, +5.5] | keep `current` |
+
+- **Every program the front end accepted was verified and passed every
+  hidden example**, in every form. What fails a cold start is getting
+  past the parser, not the contract.
+- **None of the 29 rejections comes from the spelling.** No reply used a
+  token foreign to its form, and every rejection breaks a rule all three
+  forms share:
+
+  | Cause | `current` | `familiar` | `symbolic` |
+  | --- | --- | --- | --- |
+  | a call with several arguments and no labels | 6 | 5 | 5 |
+  | `else if` | 3 | 2 | 2 |
+  | `decide` inside a `{ }` block | 1 | 1 | 4 |
+
+  The reference page states all three rules. They are what to address:
+  in the reference, in the errors, or in the language.
+- **Per model,** Qwen gained most from either alternative (14/20 current,
+  17 familiar, 16 symbolic); every other model moved by at most two runs.
+  With 20 runs per model and form that is not a finding.
+
 ## Run
 
 `OPENROUTER_API_KEY=... python run.py <models> 2`, then `python score.py`
