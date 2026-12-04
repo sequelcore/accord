@@ -1,8 +1,9 @@
 //! Values, and reading a solver's value for a parameter.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
-use crate::syntax::{Type, literal, quoted};
+use crate::syntax::{Ordered, Type, literal, quoted};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Value {
@@ -56,6 +57,36 @@ impl Value {
             Value::Record(name, fields) => format!("{name} {{ {} }}", labelled(fields)),
             Value::Runtime(_, which) => which.clone(),
         }
+    }
+}
+
+/// Where `a` comes against `b` in the built-in order, both of the type
+/// `ordered` names. UTF-8 orders strings by their code points, so Rust's
+/// order on `str` is the order of code points.
+pub(crate) fn order(a: &Value, b: &Value, ordered: &Ordered) -> Ordering {
+    let fields = |x: &[(String, Value)], y: &[(String, Value)]| {
+        x.iter()
+            .zip(y)
+            .map(|((_, x), (_, y))| order(x, y, ordered))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+    };
+    match (a, b) {
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Text(x), Value::Text(y)) => x.cmp(y),
+        (Value::Record(_, x), Value::Record(_, y)) => fields(x, y),
+        (Value::Variant(owner, v, x), Value::Variant(_, w, y)) => {
+            let rank = |variant: &String| {
+                ordered
+                    .ranks
+                    .iter()
+                    .find(|(e, _)| e == owner)
+                    .and_then(|(_, variants)| variants.iter().position(|n| n == variant))
+            };
+            rank(v).cmp(&rank(w)).then_with(|| fields(x, y))
+        }
+        _ => unreachable!("`check` orders only booleans, integers, texts, enums and records"),
     }
 }
 

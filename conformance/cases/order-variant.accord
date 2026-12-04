@@ -1,0 +1,15 @@
+// expect: proved, passed, passed, passed, passed
+// Variants with fields are ordered by variant, then by their fields;
+// `false` comes before `true`.
+enum Bound { Open, Below(limit: i64), Flag(on: Bool) }
+
+fn lowest(a: Bound, b: Bound) -> Bound
+    ensures result <= a and result <= b
+{
+    if b < a { b } else { a }
+}
+
+example lowest(a: Bound.Below(limit: 3), b: Bound.Below(limit: 2)) == Bound.Below(limit: 2)
+example lowest(a: Bound.Flag(on: true), b: Bound.Below(limit: 9)) == Bound.Below(limit: 9)
+example lowest(a: Bound.Flag(on: true), b: Bound.Flag(on: false)) == Bound.Flag(on: false)
+example lowest(a: Bound.Below(limit: -5), b: Bound.Open) == Bound.Open

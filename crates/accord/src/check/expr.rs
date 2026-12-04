@@ -283,18 +283,19 @@ impl Scope<'_> {
                 Ok(Type::Bool)
             }
             Expr::Binary(op, left, right) => {
-                let (ty, texts) = self.binary(*op, left, right)?;
-                if texts {
+                let (ty, ordered) = self.binary(*op, left, right)?;
+                if let Some(ordered) = ordered {
                     let blank = || Box::new(Expr::Bool(false));
-                    *expr = Expr::TextOrder(
+                    *expr = Expr::Order(
                         *op,
                         std::mem::replace(left, blank()),
                         std::mem::replace(right, blank()),
+                        ordered,
                     );
                 }
                 Ok(ty)
             }
-            Expr::TextOrder(op, left, right) => self.binary(*op, left, right).map(|(ty, _)| ty),
+            Expr::Order(op, left, right, _) => self.binary(*op, left, right).map(|(ty, _)| ty),
             Expr::Call(name, args, site) => {
                 let line = site.line;
                 if let Some(Type::Enum(owner)) = expected

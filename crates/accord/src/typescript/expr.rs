@@ -9,6 +9,8 @@ use crate::syntax::{
     Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
 };
 
+use super::structured::less;
+
 /// Where an expression is evaluated.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Context {
@@ -224,7 +226,7 @@ impl Scope<'_> {
     pub(super) fn wrapped(&self, expr: &Expr, want: Option<Width>) -> String {
         let operator = match expr {
             Expr::Binary(op, ..) => *op != Op::In,
-            Expr::TextOrder(..)
+            Expr::Order(..)
             | Expr::Arith(..)
             | Expr::Concat(..)
             | Expr::If(..)
@@ -353,14 +355,26 @@ impl Scope<'_> {
                 )
             }
             Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
-            Expr::TextOrder(op, left, right) => {
-                let (a, b) = (self.bare(left, None), self.bare(right, None));
+            // `false` comes before `true`.
+            Expr::Order(op, left, right, ordered) if ordered.ty == Type::Bool => {
+                let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));
                 match op {
-                    Op::Lt => format!("textLess$({a}, {b})"),
-                    Op::Le => format!("!textLess$({b}, {a})"),
-                    Op::Gt => format!("textLess$({b}, {a})"),
-                    Op::Ge => format!("!textLess$({a}, {b})"),
-                    _ => unreachable!("`check` writes only orderings as a `TextOrder`"),
+                    Op::Lt => format!("!{a} && {b}"),
+                    Op::Le => format!("!{a} || {b}"),
+                    Op::Gt => format!("{a} && !{b}"),
+                    Op::Ge => format!("{a} || !{b}"),
+                    _ => unreachable!("`check` writes only orderings as an `Order`"),
+                }
+            }
+            Expr::Order(op, left, right, ordered) => {
+                let (a, b) = (self.bare(left, None), self.bare(right, None));
+                let less = |x: &str, y: &str| less(&ordered.ty, x, y);
+                match op {
+                    Op::Lt => less(&a, &b),
+                    Op::Le => format!("!{}", less(&b, &a)),
+                    Op::Gt => less(&b, &a),
+                    Op::Ge => format!("!{}", less(&a, &b)),
+                    _ => unreachable!("`check` writes only orderings as an `Order`"),
                 }
             }
             Expr::Index(list, index, _) => self.index(list, index),

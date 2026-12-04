@@ -190,8 +190,18 @@ impl<'a> Renamer<'a> {
                 self.expr(rest, params);
             }
             Expr::Not(inner) | Expr::Neg(inner, _) => self.expr(inner, params),
+            Expr::Order(_, left, right, ordered) => {
+                self.expr(left, params);
+                self.expr(right, params);
+                ordered.ty = self.ty(&ordered.ty);
+                for (owner, variants) in &mut ordered.ranks {
+                    for variant in variants.iter_mut() {
+                        self.variant(&mut owner.clone(), variant);
+                    }
+                    *owner = format!("E{}", self.enum_index(owner));
+                }
+            }
             Expr::Binary(_, left, right)
-            | Expr::TextOrder(_, left, right)
             | Expr::Arith(_, left, right, _)
             | Expr::Concat(left, right, _) => {
                 self.expr(left, params);

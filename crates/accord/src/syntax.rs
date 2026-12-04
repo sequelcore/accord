@@ -216,9 +216,10 @@ pub(crate) enum Expr {
     /// `length(text)`: how many code points the text holds. Only the checker
     /// writes one, from a `length` whose argument is a `Text`.
     TextLength(Box<Expr>, usize),
-    /// `<`, `<=`, `>` or `>=` between texts, which compares code points in
-    /// order. Only the checker writes one, from a comparison of texts.
-    TextOrder(Op, Box<Expr>, Box<Expr>),
+    /// `<`, `<=`, `>` or `>=` between values of a type other than an
+    /// integer, in the built-in order. Only the checker writes one, from a
+    /// comparison of such values.
+    Order(Op, Box<Expr>, Box<Expr>, Ordered),
     /// `a + b` between texts: `a` followed by `b`. Only the checker writes
     /// one, from a `+` whose operands are `Text`; it keeps the `+`'s site
     /// for the obligation that the text it makes fits in a `Text`.
@@ -238,6 +239,19 @@ pub(crate) enum Expr {
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
     Fold(Box<Fold>),
+}
+
+/// What an [`Expr::Order`] compares. The built-in order puts `false` before
+/// `true`, texts by code point, an enum's variants as declared and then by
+/// their fields, and records by their first field, then by the next where
+/// the first are equal.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Ordered {
+    /// The type of both values: `Bool`, `Text`, an enum or a record.
+    pub ty: Type,
+    /// The variants, in the order declared, of each enum a value of `ty`
+    /// holds, `ty` included.
+    pub ranks: Vec<(String, Vec<String>)>,
 }
 
 /// A `fold` as written: the runtime takes each item `source` gives, until
@@ -410,7 +424,7 @@ impl Expr {
             | Expr::Index(.., site) => site.line,
             Expr::Fold(fold) => fold.site.line,
             Expr::Not(inner) | Expr::Is(inner, ..) => inner.line(),
-            Expr::Binary(_, left, _) | Expr::TextOrder(_, left, _) | Expr::If(left, _, _) => {
+            Expr::Binary(_, left, _) | Expr::Order(_, left, ..) | Expr::If(left, _, _) => {
                 left.line()
             }
             Expr::Bool(_) => 0,
@@ -432,7 +446,7 @@ impl Expr {
             | Expr::Field(inner, ..)
             | Expr::Is(inner, ..) => vec![inner],
             Expr::Binary(_, left, right)
-            | Expr::TextOrder(_, left, right)
+            | Expr::Order(_, left, right, _)
             | Expr::Arith(_, left, right, _)
             | Expr::Concat(left, right, _)
             | Expr::StartsWith(left, right, _)
@@ -497,7 +511,7 @@ impl Expr {
             | Expr::Field(inner, ..)
             | Expr::Is(inner, ..) => vec![inner],
             Expr::Binary(_, left, right)
-            | Expr::TextOrder(_, left, right)
+            | Expr::Order(_, left, right, _)
             | Expr::Arith(_, left, right, _)
             | Expr::Concat(left, right, _)
             | Expr::StartsWith(left, right, _)

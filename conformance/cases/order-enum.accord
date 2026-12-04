@@ -1,0 +1,13 @@
+// expect: proved, proved, passed, passed
+// Variants are ordered as their enum declares them.
+enum Arm { Code, Specification, Review }
+
+fn earlier(a: Arm, b: Arm) -> Arm
+    ensures result <= a and result <= b
+    ensures result == a or result == b
+{
+    if a <= b { a } else { b }
+}
+
+example earlier(a: Arm.Review, b: Arm.Code) == Arm.Code
+example earlier(a: Arm.Specification, b: Arm.Review) == Arm.Specification

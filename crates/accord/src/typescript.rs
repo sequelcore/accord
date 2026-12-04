@@ -468,6 +468,26 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     if text {
         items.push(TEXT_CHECK.to_string());
     }
+    // Each order a written order calls, and each one those call in turn.
+    let ordered: Vec<Type> = program
+        .enums
+        .iter()
+        .map(|e| Type::Enum(e.name.clone()))
+        .chain(program.records.iter().map(|r| Type::Record(r.name.clone())))
+        .collect();
+    let mut written_orders: Vec<&Type> = Vec::new();
+    while let Some(ty) = ordered.iter().find(|ty| {
+        let (Type::Enum(name) | Type::Record(name)) = ty else {
+            return false;
+        };
+        !written_orders.contains(ty)
+            && items
+                .iter()
+                .any(|item| item.contains(&format!("less{name}$(")))
+    }) {
+        written_orders.push(ty);
+        items.extend(structured::order(ty, program));
+    }
     // A name ending in `$` is never an Accord name, so only a call the
     // writer made spells a helper's.
     for (call, helper) in TEXT_HELPERS.iter().chain(&structured::HELPERS) {

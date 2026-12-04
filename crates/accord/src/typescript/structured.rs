@@ -391,6 +391,106 @@ pub(super) fn outer_copy(s: &Structured, program: &Program) -> String {
     out + "}\n"
 }
 
+/// That `a` comes before `b` in the built-in order, both of `ty`: a call,
+/// or for a field, a comparison.
+pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
+    match ty {
+        Type::Bool => format!("!{a} && {b}"),
+        Type::Int(_) => format!("{a} < {b}"),
+        Type::Text => format!("textLess$({a}, {b})"),
+        Type::Enum(name) | Type::Record(name) => format!("less{name}$({a}, {b})"),
+        Type::List(_) | Type::Bytes | Type::Runtime(_) => {
+            unreachable!("`check` orders no list and no runtime value")
+        }
+    }
+}
+
+/// The statements that return whether `a`'s fields come before `b`'s: the
+/// first that differ decides.
+fn fields_less(fields: &[(String, Type)], program: &Program) -> String {
+    let mut out = String::new();
+    for (index, (field, ty)) in fields.iter().enumerate() {
+        let (x, y) = (format!("a.{}", camel(field)), format!("b.{}", camel(field)));
+        let here = less(ty, &x, &y);
+        if index + 1 == fields.len() {
+            return out + &format!("return {here};\n");
+        }
+        let differ = if is_structured(ty, program) {
+            format!("!equal$({x}, {y})")
+        } else {
+            format!("{x} !== {y}")
+        };
+        out += &format!("if ({differ}) {{\n  return {here};\n}}\n");
+    }
+    out + "return false;\n"
+}
+
+/// `less<Type>$`, the built-in order on an enum or a record: an enum's
+/// variants as declared, then by their fields; a record's fields in order.
+pub(super) fn order(ty: &Type, program: &Program) -> Option<String> {
+    let own = inner(ty, program);
+    let (name, body) = match ty {
+        Type::Record(name) => {
+            let r = program.records.iter().find(|r| r.name == *name)?;
+            (name, fields_less(&r.fields, program))
+        }
+        Type::Enum(name) => {
+            let e = program.enums.iter().find(|e| e.name == *name)?;
+            let texts: Vec<String> = e
+                .variants
+                .iter()
+                .map(|v| super::expr::string(&e.text(v)))
+                .collect();
+            let plain = e.fields.iter().any(Vec::is_empty);
+            let fielded = !e.fields.iter().all(Vec::is_empty);
+            let tag = match (plain, fielded) {
+                (true, true) => "typeof value$ === \"string\" ? value$ : value$.$kind",
+                (true, false) => "value$",
+                _ => "value$.$kind",
+            };
+            let mut body = format!(
+                "const order$ = [{}];\nconst rank$ = (value$: {own}): number => order$.indexOf({tag});\n",
+                texts.join(", ")
+            );
+            if !fielded {
+                body += "return rank$(a) < rank$(b);\n";
+                return Some(less_function(name, &own, &body));
+            }
+            body += "if (rank$(a) !== rank$(b)) {\n  return rank$(a) < rank$(b);\n}\n";
+            for (fields, text) in e.fields.iter().zip(&texts) {
+                if fields.is_empty() {
+                    continue;
+                }
+                let is = |v: &str| {
+                    if plain {
+                        format!("typeof {v} !== \"string\" && {v}.$kind === {text}")
+                    } else {
+                        format!("{v}.$kind === {text}")
+                    }
+                };
+                body += &format!(
+                    "if ({} && {}) {{\n{}}}\n",
+                    is("a"),
+                    is("b"),
+                    indent(&fields_less(fields, program))
+                );
+            }
+            body += "return false;\n";
+            (name, body)
+        }
+        _ => return None,
+    };
+    Some(less_function(name, &own, &body))
+}
+
+/// `less<name>$`, of values written `own`, returning as `body` does.
+fn less_function(name: &str, own: &str, body: &str) -> String {
+    format!(
+        "// Whether `a` comes before `b` in Accord's order.\nfunction less{name}$(a: {own}, b: {own}): boolean {{\n{}}}\n",
+        indent(body)
+    )
+}
+
 /// The helpers structured values need, each with the call that shows a
 /// module uses it.
 pub(super) const HELPERS: [(&str, &str); 2] = [

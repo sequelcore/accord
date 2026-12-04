@@ -147,7 +147,7 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
         | Expr::StartsWith(..)
         | Expr::Is(..) => expr.children().into_iter().for_each(|c| callees(c, out)),
         Expr::Binary(_, left, right)
-        | Expr::TextOrder(_, left, right)
+        | Expr::Order(_, left, right, _)
         | Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _) => {
             callees(left, out);

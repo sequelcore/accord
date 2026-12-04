@@ -3,16 +3,17 @@
 use super::expr::Scope;
 use super::type_name;
 use crate::Diagnostic;
-use crate::syntax::{Expr, Op, Type, Width};
+use crate::syntax::{Expr, Op, Ordered, Type, Width};
 
 impl Scope<'_> {
-    /// The type of `left op right`, and whether it orders texts.
+    /// The type of `left op right`, and what it orders when it orders values
+    /// other than integers.
     pub(super) fn binary(
         &self,
         op: Op,
         left: &mut Expr,
         right: &mut Expr,
-    ) -> Result<(Type, bool), Diagnostic> {
+    ) -> Result<(Type, Option<Ordered>), Diagnostic> {
         // A `true` or `false` carries no line; the other side does.
         let line = match left.line() {
             0 => right.line(),
@@ -43,7 +44,7 @@ impl Scope<'_> {
                     (self.infer(left, element.as_ref())?, list)
                 };
                 if list == holding(&element) {
-                    Ok((Type::Bool, false))
+                    Ok((Type::Bool, None))
                 } else {
                     Err(Diagnostic::new(
                         line,
@@ -67,19 +68,42 @@ impl Scope<'_> {
                         line,
                         format!("`{name}` is a runtime type, whose values Accord can't compare"),
                     ))
-                } else if ordered && !matches!(l, Type::Int(_) | Type::Text) {
+                } else if !ordered || matches!(l, Type::Int(_)) {
+                    Ok((Type::Bool, None))
+                } else if self.types.holds(&l, &|t| matches!(t, Type::Runtime(_))) {
                     Err(Diagnostic::new(
                         line,
-                        "only integers and texts can be ordered",
+                        format!(
+                            "`{}` can't be ordered: it holds a runtime type's value",
+                            type_name(&l)
+                        ),
+                    ))
+                } else if self
+                    .types
+                    .holds(&l, &|t| matches!(t, Type::List(_) | Type::Bytes))
+                {
+                    Err(Diagnostic::new(
+                        line,
+                        format!(
+                            "`{}` can't be ordered: lists have no order yet",
+                            type_name(&l)
+                        ),
                     ))
                 } else {
-                    Ok((Type::Bool, ordered && l == Type::Text))
+                    let ranks = self
+                        .types
+                        .enums
+                        .iter()
+                        .filter(|e| self.types.holds(&l, &|t| *t == Type::Enum(e.name.clone())))
+                        .map(|e| (e.name.clone(), e.variants.clone()))
+                        .collect();
+                    Ok((Type::Bool, Some(Ordered { ty: l, ranks })))
                 }
             }
             Op::And | Op::Or | Op::Implies => {
                 self.condition(left)?;
                 self.condition(right)?;
-                Ok((Type::Bool, false))
+                Ok((Type::Bool, None))
             }
         }
     }

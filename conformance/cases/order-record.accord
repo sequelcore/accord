@@ -1,0 +1,22 @@
+// expect: proved, proved, passed, passed, passed, passed
+// Records are ordered by their first field, then by the next where the
+// first are equal.
+record Slot { day: i32, hour: i32 }
+
+record Pair { reviewer: Text, task: Text }
+
+fn first(a: Slot, b: Slot) -> Slot
+    ensures result <= a and result <= b
+    ensures result == a or result == b
+{
+    if a < b { a } else { b }
+}
+
+fn first_pair(a: Pair, b: Pair) -> Pair {
+    if a < b { a } else { b }
+}
+
+example first(a: Slot { day: 2, hour: 1 }, b: Slot { day: 1, hour: 9 }) == Slot { day: 1, hour: 9 }
+example first(a: Slot { day: 1, hour: 2 }, b: Slot { day: 1, hour: 1 }) == Slot { day: 1, hour: 1 }
+example first_pair(a: Pair { reviewer: "b", task: "a" }, b: Pair { reviewer: "a", task: "z" }) == Pair { reviewer: "a", task: "z" }
+example first_pair(a: Pair { reviewer: "a", task: "b" }, b: Pair { reviewer: "a", task: "a" }) == Pair { reviewer: "a", task: "a" }

@@ -459,16 +459,14 @@ impl Env<'_> {
                 Ok(Value::Text(joined))
             }
             Expr::Decimal(value, _) => Ok(Value::Text(self.int(value)?.to_string())),
-            // UTF-8 orders strings by their code points, so Rust's order on
-            // `str` is the order of code points.
-            Expr::TextOrder(op, left, right) => {
-                let (a, b) = (self.text(left)?, self.text(right)?);
+            Expr::Order(op, left, right, ordered) => {
+                let order = super::value::order(&self.eval(left)?, &self.eval(right)?, ordered);
                 Ok(Value::Bool(match op {
-                    Op::Lt => a < b,
-                    Op::Le => a <= b,
-                    Op::Gt => a > b,
-                    Op::Ge => a >= b,
-                    _ => unreachable!("`check` writes only orderings as a `TextOrder`"),
+                    Op::Lt => order.is_lt(),
+                    Op::Le => order.is_le(),
+                    Op::Gt => order.is_gt(),
+                    Op::Ge => order.is_ge(),
+                    _ => unreachable!("`check` writes only orderings as an `Order`"),
                 }))
             }
             // The state a transition ends in, as its fields' values in order.

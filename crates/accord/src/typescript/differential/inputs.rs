@@ -34,7 +34,7 @@ fn texts(expr: &Expr, found: &mut Vec<String>) {
         | Expr::TextLength(inner, _)
         | Expr::Decimal(inner, _) => texts(inner, found),
         Expr::Binary(_, l, r)
-        | Expr::TextOrder(_, l, r)
+        | Expr::Order(_, l, r, _)
         | Expr::Arith(_, l, r, _)
         | Expr::Concat(l, r, _) => {
             texts(l, found);

@@ -111,7 +111,7 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
         | Expr::StartsWith(..)
         | Expr::Is(..) => expr.children().into_iter().for_each(each),
         Expr::Binary(_, left, right)
-        | Expr::TextOrder(_, left, right)
+        | Expr::Order(_, left, right, _)
         | Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _)
         | Expr::Index(left, right, _) => {
