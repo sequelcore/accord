@@ -1,0 +1,107 @@
+// review/review::accord
+
+/// The three ways a reviewer can be shown a task.
+pub enum Arm { Code, Specification, Review }
+
+/// One reviewer's answer to one task.
+pub record Row {
+    reviewer: Text,
+    task: Text,
+    arm: Arm,
+    found: Bool,
+}
+
+/// A reviewer and a task: what must not repeat among the rows.
+pub record Pair {
+    reviewer: Text,
+    task: Text,
+}
+
+pub fn pair(row: Row) -> Pair
+{
+    Pair { reviewer: row.reviewer, task: row.task }
+}
+
+pub fn name(arm: Arm) -> Text
+{
+    match arm {
+        | Code          => "code"
+        | Specification => "specification"
+        | Review        => "review"
+    }
+}
+
+fn blank(text: Text) -> Bool
+{
+    text == ""
+}
+
+pub fn valid(row: Row) -> Bool
+{
+    not blank(row.reviewer) and not blank(row.task)
+}
+
+/// The largest of the values, in Accord's order of values.
+pub fn largest<T>(xs: List<T>) -> T
+    requires length(xs) > 0
+{
+    largest_from(xs: xs, k: 1, best: xs[0])
+}
+
+fn largest_from<T>(xs: List<T>, k: i64, best: T) -> T
+    requires 0 <= k and k <= length(xs)
+    decreases length(xs) - k
+{
+    if k == length(xs) { best }
+    else if xs[k] > best { largest_from(xs: xs, k: k + 1, best: xs[k]) }
+    else { largest_from(xs: xs, k: k + 1, best: best) }
+}
+
+// main/main.accord
+
+import review
+
+/// Whether some reviewer answered some task twice, among the rows from `k`.
+fn repeated(rows: List<review::Row>, k: i64, seen: Set<review::Pair>) -> Bool
+    requires 0 <= k and k <= length(rows)
+    decreases length(rows) - k
+{
+    if k == length(rows) { false }
+    else if review::pair(rows[k]) in seen { true }
+    else { repeated(rows: rows, k: k + 1, seen: insert(seen, review::pair(rows[k]))) }
+}
+
+/// For each arm, how many of the rows from `k` found the defect, added to `counts`.
+fn tally(rows: List<review::Row>, k: i64, counts: Map<review::Arm, i64>) -> Map<review::Arm, i64>
+    requires 0 <= k and k <= length(rows)
+    decreases length(rows) - k
+{
+    if k == length(rows) { counts }
+    else if not rows[k].found { tally(rows: rows, k: k + 1, counts: counts) }
+    else {
+        let arm = rows[k].arm
+        let before = if arm in counts { counts[arm] } else { 0 }
+        tally(rows: rows, k: k + 1, counts: insert(counts, arm, before + 1))
+    }
+}
+
+/// A line for each of the arms from `k`: its name and its count.
+fn lines(counts: Map<review::Arm, i64>, arms: List<review::Arm>, k: i64) -> Text
+    requires 0 <= k and k <= length(arms)
+    requires all a in arms: a in counts
+    decreases length(arms) - k
+{
+    if k == length(arms) { "" }
+    else { review::name(arms[k]) + " " + decimal(counts[arms[k]]) + "\n" + lines(counts: counts, arms: arms, k: k + 1) }
+}
+
+/// `repeated` if a reviewer answered a task twice; otherwise a line for
+/// each arm that found the defect at least once.
+pub fn report(rows: List<review::Row>) -> Text
+{
+    if repeated(rows: rows, k: 0, seen: Set.empty) { "repeated\n" }
+    else {
+        let counts = tally(rows: rows, k: 0, counts: Map.empty)
+        lines(counts: counts, arms: keys(counts), k: 0)
+    }
+}

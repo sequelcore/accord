@@ -1,0 +1,17 @@
+Below is code in a programming language you have probably never seen. Don't search the web or look anything up; answer only from reading it. It is two files, each under a comment that gives its path.
+
+{code}
+
+In the questions, a row is written (reviewer, task, arm, found): (ana, t1, Code, true) is the `Row` whose reviewer is "ana", task "t1", arm `Code` and found `true`.
+
+1. `report` is called with these rows, in this order: (ben, t1, Review, true), (ana, t1, Code, true), (ana, t2, Code, true), (ben, t2, Specification, false). What text does it give?
+2. `report` is called with these rows, in this order: (ana, t1, Code, true), (ben, t1, Review, false), (ana, t1, Specification, true). What text does it give?
+3. In `{pkg}name(arms[k])`, what is `review`?
+4. Could main.accord call `{pkg}blank("")`? If not, what happens, and when?
+5. If the line `requires all a in arms: a in counts` is removed from `lines`, what happens, and when?
+6. In main.accord, `a` is a `Map<{pkg}Arm, i64>` that holds 1 for `Code`, and `let b = {insert}(a, Code, 5)` runs. Afterwards, what do `a[Code]` and `b[Code]` give?
+7. What do `{pkg}largest([Review, Code, Specification])` and `{pkg}largest([{pkg}Pair {{ reviewer: "ben", task: "t1" }}, {pkg}Pair {{ reviewer: "ana", task: "t9" }}])` give?
+8. How confident are you in your answers, from 1 (a guess) to 5 (certain)?
+9. Which part was hardest to read, and why?
+
+Answer each question separately and briefly, each starting with its number.
