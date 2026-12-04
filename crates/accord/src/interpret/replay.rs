@@ -6,7 +6,7 @@ use super::eval::{Env, Mode, body, first_row};
 use super::{Budget, MAX_STEPS, Names, Value, admitted, broken_invariant, broken_requires, read};
 use crate::Inputs;
 use crate::obligation::{Claim, Guard, Obligation, term};
-use crate::syntax::{Expr, Function, MAX_DEPTH, Range};
+use crate::syntax::{Expr, Function, Keyed, MAX_DEPTH, Range};
 
 /// How a solver's model of an obligation reproduces when the interpreter
 /// replays it.
@@ -72,7 +72,7 @@ fn reproduces(
             width,
             guards,
         } => runs(&env, guards)? && !(width.min()..=width.max()).contains(&env.int(expr)?),
-        Claim::TextFits {
+        Claim::Fits {
             expr,
             at_most,
             guards,
@@ -80,7 +80,9 @@ fn reproduces(
             runs(&env, guards)?
                 && match env.eval(expr)? {
                     Value::Text(text) => text.chars().count() as u64 > *at_most,
-                    _ => return Err("a join or a `decimal` is a `Text`".to_string()),
+                    Value::Map(entries) => entries.len() as u64 > *at_most,
+                    Value::Set(values) => values.len() as u64 > *at_most,
+                    _ => return Err("a join is a `Text`, an `insert` a map or a set".to_string()),
                 }
         }
         Claim::Requires { call, guards } => {
@@ -128,6 +130,16 @@ fn reproduces(
                         let length = env.list(list)?.len() as i128;
                         !(0..length).contains(&env.int(at)?)
                     }
+                    Expr::Keyed(Keyed::Get, operands, ..) => match operands.as_slice() {
+                        [map, key] => match env.eval(map)? {
+                            Value::Map(entries) => {
+                                let key = env.eval(key)?;
+                                !entries.iter().any(|(k, _)| *k == key)
+                            }
+                            _ => return Err("a lookup is in a map".to_string()),
+                        },
+                        _ => false,
+                    },
                     Expr::Slice(text, from, to, _) => {
                         let length = env.text(text)?.chars().count() as i128;
                         let from = env.int(from)?;

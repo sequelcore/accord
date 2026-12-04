@@ -86,6 +86,7 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
     };
     match ty {
         Type::Runtime(_) => unreachable!("`accord build` refuses a runtime declaration"),
+        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],
         Type::Int(width) => {
             let (low, high) = match width {

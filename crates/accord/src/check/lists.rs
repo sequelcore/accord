@@ -60,16 +60,16 @@ impl Scope<'_> {
         })
     }
 
-    /// Checks `length(value)`, an `i64`, and says whether it measures a text
-    /// rather than a list.
-    pub(super) fn length(&self, value: &mut Expr, line: usize) -> Result<bool, Diagnostic> {
+    /// Checks `length(value)`, an `i64`, and gives the type it measures.
+    pub(super) fn length(&self, value: &mut Expr, line: usize) -> Result<Type, Diagnostic> {
         match self.infer(value, None)? {
-            Type::List(_) | Type::Bytes => Ok(false),
-            Type::Text => Ok(true),
+            ty @ (Type::List(_) | Type::Bytes | Type::Text | Type::Map(..) | Type::Set(_)) => {
+                Ok(ty)
+            }
             other => Err(Diagnostic::new(
                 line,
                 format!(
-                    "`length` needs a list, `Bytes` or a text, not a `{}`",
+                    "`length` needs a list, `Bytes`, a text, a map or a set, not a `{}`",
                     type_name(&other)
                 ),
             )),
@@ -92,30 +92,35 @@ impl Scope<'_> {
         ))
     }
 
-    /// The type of `list[index]`: the list's element type, or `Text` for
-    /// a text's code point; and whether `list` is a text.
+    /// The type of `list[index]`: the list's element type, `Text` for a
+    /// text's code point, or a map's value type; and the type indexed.
     pub(super) fn index(
         &self,
         list: &mut Expr,
         index: &mut Expr,
         line: usize,
-    ) -> Result<(Type, bool), Diagnostic> {
+    ) -> Result<(Type, Type), Diagnostic> {
         self.may_index(line)?;
-        let (element, text) = match self.infer(list, None)? {
-            Type::List(element) => (*element, false),
-            Type::Bytes => (Type::Int(Width::U8), false),
-            Type::Text => (Type::Text, true),
+        let indexed = self.infer(list, None)?;
+        let element = match &indexed {
+            Type::List(element) => (**element).clone(),
+            Type::Bytes => Type::Int(Width::U8),
+            Type::Text => Type::Text,
+            Type::Map(key, value) => {
+                self.value(index, key, "a map is looked up by its key type")?;
+                return Ok(((**value).clone(), indexed));
+            }
             other => {
                 return Err(Diagnostic::new(
                     list.line(),
                     format!(
-                        "only a list, `Bytes` or a text can be indexed, not a `{}`",
-                        type_name(&other)
+                        "only a list, `Bytes`, a text or a map can be indexed, not a `{}`",
+                        type_name(other)
                     ),
                 ));
             }
         };
         self.value(index, &Type::Int(Width::I64), "an index must be an `i64`")?;
-        Ok((element, text))
+        Ok((element, indexed))
     }
 }

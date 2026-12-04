@@ -115,6 +115,26 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             .in_file(names.get(file).map_or("", String::as_str)));
         }
     }
+    let fields = program
+        .records
+        .iter()
+        .flat_map(|r| r.fields.iter().map(move |(_, t)| (t, r.line, r.file)))
+        .chain(program.enums.iter().flat_map(|e| {
+            e.fields
+                .iter()
+                .flatten()
+                .map(move |(_, t)| (t, e.line, e.file))
+        }));
+    let signatures = program.functions.iter().filter(|f| !f.spec).flat_map(|f| {
+        f.params
+            .iter()
+            .map(|(_, t)| t)
+            .chain([&f.ret])
+            .map(move |t| (t, f.line, f.file))
+    });
+    if let Some((_, line, file)) = fields.chain(signatures).find(|(t, ..)| keyed(t)) {
+        return refuse("a map or a set", line, file);
+    }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
     for function in program.functions.iter().filter(|f| !f.spec) {
@@ -136,6 +156,9 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             Body::Runtime | Body::Fold(_) => Vec::new(),
         };
         while let Some(expr) = pending.pop() {
+            if let Expr::Keyed(.., site) = expr {
+                return refuse("a map or a set", site.line, function.file);
+            }
             if let Expr::Quantified(_, _, _, condition, line) = expr
                 && code.suspending(condition)
             {
@@ -172,6 +195,16 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         }
     }
     Ok(())
+}
+
+/// Whether `ty` is or holds a map or a set, which no TypeScript is written
+/// for yet; a record or enum that holds one is refused where it is declared.
+fn keyed(ty: &Type) -> bool {
+    match ty {
+        Type::Map(..) | Type::Set(_) => true,
+        Type::List(element) => keyed(element),
+        _ => false,
+    }
 }
 
 /// The public machines declared in `file`.

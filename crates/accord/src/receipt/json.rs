@@ -29,6 +29,10 @@ fn type_json(ty: &Type) -> Value {
         Type::Record(name) => json!({"kind": "record", "name": name}),
         Type::List(element) => json!({"kind": "list", "element": type_json(element)}),
         Type::Bytes => json!({"kind": "bytes"}),
+        Type::Map(key, value) => {
+            json!({"kind": "map", "key": type_json(key), "value": type_json(value)})
+        }
+        Type::Set(element) => json!({"kind": "set", "element": type_json(element)}),
         Type::Runtime(name) => json!({"kind": "runtime", "name": name}),
     }
 }
@@ -44,7 +48,11 @@ fn value_json(value: crate::interpret::Value) -> Value {
             json!({"variant": variant, "fields": fields_json(fields)})
         }
         V::Record(_, fields) => fields_json(fields),
-        V::List(items) => items.iter().cloned().map(value_json).collect(),
+        V::List(items) | V::Set(items) => items.iter().cloned().map(value_json).collect(),
+        V::Map(entries) => entries
+            .iter()
+            .map(|(k, v)| json!([value_json(k.clone()), value_json(v.clone())]))
+            .collect(),
         V::Runtime(_, which) => json!(which),
     }
 }

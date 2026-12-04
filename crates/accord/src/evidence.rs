@@ -147,7 +147,7 @@ pub(crate) fn report(
                     obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
                     obligation::Claim::Covered => ObligationKind::Coverage,
                     obligation::Claim::Reaches(_) => ObligationKind::RowReachability,
-                    obligation::Claim::InRange { .. } | obligation::Claim::TextFits { .. } => {
+                    obligation::Claim::InRange { .. } | obligation::Claim::Fits { .. } => {
                         ObligationKind::Overflow
                     }
                     obligation::Claim::Requires { .. } => ObligationKind::Precondition,

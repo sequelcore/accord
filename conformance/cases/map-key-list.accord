@@ -1,0 +1,5 @@
+// expect: error
+// A map's keys need the built-in order, which lists don't have yet.
+fn first(m: Map<List<i64>, Bool>) -> i64 {
+    length(m)
+}

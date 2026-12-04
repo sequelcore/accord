@@ -1,11 +1,12 @@
 //! What each obligation claims, and the claim an operation carries.
 
 use super::calls::{has_requires, requires_of, traversal_of};
+use super::keyed::keyed_term;
 use super::lengths::MAX_TEXT_LENGTH;
-use super::lists::in_bounds;
+use super::lists::{MAX_LENGTH, in_bounds};
 use super::operations::{Guard, Operation};
 use super::smt::{in_range, term};
-use crate::syntax::{ClauseKind, Expr, Function, Program, Site, Width};
+use crate::syntax::{ClauseKind, Expr, Function, Keyed, Program, Site, Width};
 
 /// What an obligation states, for admitted inputs (every `requires` holds).
 pub(crate) enum Claim<'a> {
@@ -28,8 +29,9 @@ pub(crate) enum Claim<'a> {
         guards: Vec<Guard<'a>>,
     },
     /// Where the guards hold, the text the join `expr` makes holds at most
-    /// `at_most` code points.
-    TextFits {
+    /// `at_most` code points, or the map or set `insert` makes that many
+    /// keys.
+    Fits {
         expr: &'a Expr,
         at_most: u64,
         guards: Vec<Guard<'a>>,
@@ -151,7 +153,7 @@ pub(super) fn claim_of<'a>(
         Expr::Concat(.., site) => (
             format!("`{}` stays within `Text`'s length", site.text),
             site.line,
-            Claim::TextFits {
+            Claim::Fits {
                 expr,
                 at_most: MAX_TEXT_LENGTH,
                 guards,
@@ -178,6 +180,32 @@ pub(super) fn claim_of<'a>(
                 format!("(not {})", requires_of(program, expr)),
             )
         }
+        Expr::Keyed(Keyed::Insert, _, ordered, site) => (
+            format!("`{}` holds at most {MAX_LENGTH} keys", site.text),
+            site.line,
+            Claim::Fits {
+                expr,
+                at_most: MAX_LENGTH,
+                guards,
+            },
+            format!(
+                "(not (<= {} {MAX_LENGTH}))",
+                keyed_term(Keyed::Size, &ordered.ty, vec![term(expr)])
+            ),
+        ),
+        Expr::Keyed(Keyed::Get, operands, ordered, site) => (
+            format!("`{}` is a key of its map", site.text),
+            site.line,
+            Claim::InBounds {
+                index: expr,
+                guards,
+                ensures,
+            },
+            format!(
+                "(not {})",
+                keyed_term(Keyed::Has, &ordered.ty, operands.iter().map(term).collect())
+            ),
+        ),
         Expr::Index(list, index, site) => (
             format!("`{}` is within its list", site.text),
             site.line,

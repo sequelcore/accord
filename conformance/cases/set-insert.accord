@@ -1,0 +1,18 @@
+// expect: proved, proved, proved, proved, proved, passed, passed
+// A set holds each value once.
+record Pair { reviewer: Text, task: Text }
+
+fn seen(s: Set<Pair>, p: Pair) -> Set<Pair>
+    requires length(s) < 1000
+    ensures p in result
+    ensures length(result) >= length(s)
+{
+    insert(s, p)
+}
+
+fn twice(n: i64) -> i64 {
+    length(insert(insert(Set.empty, n), n))
+}
+
+example seen(s: Set.empty, p: Pair { reviewer: "a", task: "t" }) == insert(Set.empty, Pair { reviewer: "a", task: "t" })
+example twice(n: 2) == 1

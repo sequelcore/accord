@@ -25,6 +25,24 @@ impl Parser<'_> {
                 self.expect_sym(">")?;
                 Type::List(Box::new(element))
             }
+            "Map" | "Set" if self.at_sym("<") => {
+                self.pos += 1;
+                self.enter()?;
+                let key = self.ty();
+                let value = match key {
+                    Ok(_) if name == "Map" => {
+                        self.expect_sym(",").and_then(|()| self.ty()).map(Some)
+                    }
+                    _ => Ok(None),
+                };
+                self.nesting -= 1;
+                let (key, value) = (Box::new(key?), value?);
+                self.expect_sym(">")?;
+                match value {
+                    Some(value) => Type::Map(key, Box::new(value)),
+                    None => Type::Set(key),
+                }
+            }
             // What a `fold` over the machine gives, which the checker
             // declares as an enum.
             "Fed" if self.at_sym("<") => {

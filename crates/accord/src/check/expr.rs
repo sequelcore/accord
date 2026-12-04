@@ -5,7 +5,7 @@ use super::Types;
 use super::calls::Signature;
 use super::type_name;
 use crate::Diagnostic;
-use crate::syntax::{Arith, Expr, Type, Width};
+use crate::syntax::{Arith, Expr, Keyed, Op, Site, Type, Width};
 
 pub(super) struct Scope<'a> {
     pub types: Types<'a>,
@@ -35,7 +35,8 @@ impl Scope<'_> {
 
     /// Whether `expr` takes its type from its context: a bare variant (a name
     /// that isn't `result` or a parameter, or a variant built like a call),
-    /// an integer literal, or arithmetic made only of those.
+    /// an integer literal, an empty map or set, or arithmetic made only of
+    /// those.
     pub(super) fn needs_context(&self, expr: &Expr) -> bool {
         match expr {
             Expr::Name(name, _) => name != "result" && self.param(name).is_none(),
@@ -44,6 +45,9 @@ impl Scope<'_> {
                     && self.types.enums.iter().any(|e| e.variants.contains(name))
             }
             Expr::Int(..) => true,
+            Expr::Variant(owner, name, _) => {
+                matches!(owner.as_str(), "Map" | "Set") && name == "empty"
+            }
             Expr::List(items, ..) => items.iter().all(|item| self.needs_context(item)),
             Expr::Neg(inner, _) => self.needs_context(inner),
             Expr::Arith(_, left, right, _) => self.needs_context(left) && self.needs_context(right),
@@ -265,6 +269,14 @@ impl Scope<'_> {
                 *expr = Expr::Field(Box::new(value), None, std::mem::take(name), *line);
                 self.infer(expr, expected)
             }
+            Expr::Variant(owner, name, line)
+                if matches!(owner.as_str(), "Map" | "Set") && name == "empty" =>
+            {
+                let (keyed, ty) = self.empty(owner, expected, *line)?;
+                *expr = keyed;
+                Ok(ty)
+            }
+            Expr::Keyed(keyed, _, ordered, _) => Ok(Self::keyed_type(*keyed, ordered)),
             Expr::Variant(owner, name, line) => {
                 if !self.types.enums.iter().any(|e| e.name == *owner) {
                     Err(Diagnostic::new(*line, format!("unknown type `{owner}`")))
@@ -284,8 +296,22 @@ impl Scope<'_> {
             }
             Expr::Binary(op, left, right) => {
                 let (ty, ordered) = self.binary(*op, left, right)?;
-                if let Some(ordered) = ordered {
-                    let blank = || Box::new(Expr::Bool(false));
+                let blank = || Box::new(Expr::Bool(false));
+                // `binary` orders nothing for `in`: what it gives there is the
+                // map or set the key is looked for in.
+                if let (Op::In, Some(ordered)) = (*op, &ordered) {
+                    let site = Site {
+                        width: None,
+                        text: String::new(),
+                        line: left.line(),
+                        call: None,
+                    };
+                    let operands = vec![
+                        *std::mem::replace(right, blank()),
+                        *std::mem::replace(left, blank()),
+                    ];
+                    *expr = Expr::Keyed(Keyed::Has, operands, Box::new(ordered.clone()), site);
+                } else if let Some(ordered) = ordered {
                     *expr = Expr::Order(
                         *op,
                         std::mem::replace(left, blank()),
@@ -296,6 +322,11 @@ impl Scope<'_> {
                 Ok(ty)
             }
             Expr::Order(op, left, right, _) => self.binary(*op, left, right).map(|(ty, _)| ty),
+            Expr::Call(name, args, site) if super::keyed::BUILT_IN.contains(&name.as_str()) => {
+                let (keyed, ty) = self.keyed_call(name, args, expected, site)?;
+                *expr = keyed;
+                Ok(ty)
+            }
             Expr::Call(name, args, site) => {
                 let line = site.line;
                 if let Some(Type::Enum(owner)) = expected
@@ -358,12 +389,22 @@ impl Scope<'_> {
                 self.quantified(*quantifier, name, range, condition, *line)
             }
             Expr::Length(list, line) => {
-                if self.length(list, *line)? {
-                    *expr = Expr::TextLength(
-                        std::mem::replace(list, Box::new(Expr::Bool(false))),
-                        *line,
-                    );
-                }
+                let line = *line;
+                let measured = self.length(list, line)?;
+                let list = std::mem::replace(list, Box::new(Expr::Bool(false)));
+                *expr = match measured {
+                    Type::Text => Expr::TextLength(list, line),
+                    ty @ (Type::Map(..) | Type::Set(_)) => {
+                        let site = Site {
+                            width: None,
+                            text: String::new(),
+                            line,
+                            call: None,
+                        };
+                        Expr::Keyed(Keyed::Size, vec![*list], Box::new(self.ordered(ty)), site)
+                    }
+                    _ => Expr::Length(list, line),
+                };
                 Ok(Type::Int(Width::I64))
             }
             Expr::TextLength(text, line) => {
@@ -375,12 +416,23 @@ impl Scope<'_> {
                 "`next` can only end an init or an event",
             )),
             Expr::Index(list, index, site) => {
-                let (element, text) = self.index(list, index, site.line)?;
-                // A text's code point is the slice of one at the index.
-                if text {
-                    let taken =
-                        |e: &mut Box<Expr>| std::mem::replace(e, Box::new(Expr::Bool(false)));
-                    *expr = Expr::Slice(taken(list), taken(index), None, site.clone());
+                let (element, indexed) = self.index(list, index, site.line)?;
+                let taken = |e: &mut Box<Expr>| std::mem::replace(e, Box::new(Expr::Bool(false)));
+                match indexed {
+                    // A text's code point is the slice of one at the index.
+                    Type::Text => {
+                        *expr = Expr::Slice(taken(list), taken(index), None, site.clone());
+                    }
+                    ty @ Type::Map(..) => {
+                        let operands = vec![*taken(list), *taken(index)];
+                        *expr = Expr::Keyed(
+                            Keyed::Get,
+                            operands,
+                            Box::new(self.ordered(ty)),
+                            site.clone(),
+                        );
+                    }
+                    _ => {}
                 }
                 Ok(element)
             }

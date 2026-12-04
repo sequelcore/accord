@@ -84,6 +84,9 @@ fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
                 .into()
         }
         (Value::List(_), other) => unreachable!("a list given as a `{}`", other.name()),
+        (Value::Map(_) | Value::Set(_), _) => {
+            unreachable!("`accord build` refuses maps and sets")
+        }
         (Value::Runtime(..), _) => {
             unreachable!("no module the differential test runs takes a runtime value")
         }
@@ -99,6 +102,7 @@ fn holds_unsafe(value: &Value) -> bool {
         Value::Variant(_, _, fields) | Value::Record(_, fields) => {
             fields.iter().any(|(_, v)| holds_unsafe(v))
         }
+        Value::Map(_) | Value::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Value::Bool(_) | Value::Text(_) | Value::Runtime(..) => false,
     }
 }

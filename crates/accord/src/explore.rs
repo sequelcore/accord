@@ -293,7 +293,12 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
                     .map(|bytes| Value::list(bytes.iter().map(|b| Value::Int(*b)).collect()))
                     .collect(),
             ),
-            Type::Text | Type::List(_) | Type::Record(_) | Type::Runtime(_) => None,
+            Type::Text
+            | Type::List(_)
+            | Type::Map(..)
+            | Type::Set(_)
+            | Type::Record(_)
+            | Type::Runtime(_) => None,
         };
         (name.as_str(), domain)
     })

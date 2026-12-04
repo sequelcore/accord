@@ -1,0 +1,31 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed
+// A map gains an entry through `insert`, which gives a new map and leaves
+// its argument unchanged; a lookup needs its key in the map.
+fn tally(counts: Map<Text, i64>, key: Text) -> Map<Text, i64>
+    requires length(counts) < 1000
+    ensures key in result
+{
+    let before = if key in counts { counts[key] } else { 0 }
+    if before >= 1000 { counts } else { insert(counts, key, before + 1) }
+}
+
+fn size_after(m: Map<i64, Bool>, k: i64) -> i64
+    requires length(m) < 1000
+    requires not k in m
+    ensures result == length(m) + 1
+{
+    length(insert(m, k, true))
+}
+
+fn unchanged(m: Map<i64, Bool>, k: i64) -> Bool
+    requires length(m) < 1000
+    requires not k in m
+    ensures result
+{
+    let bigger = insert(m, k, true)
+    not k in m and k in bigger
+}
+
+example tally(counts: Map.empty, key: "a") == insert(Map.empty, "a", 1)
+example tally(counts: insert(Map.empty, "a", 4), key: "a") == insert(Map.empty, "a", 5)
+example size_after(m: insert(Map.empty, 3, false), k: 1) == 2

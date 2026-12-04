@@ -279,6 +279,24 @@ fn find(xs: List<Bool>, k: i64) -> i64
   Every byte a proof reads from it is from 0 to 255, and it holds at most
   4,294,967,295 bytes, as a list does. `accord build` writes it as a
   `Uint8Array` ([TypeScript output](../typescript.md)).
+- `Map<K, V>`: a map from keys of type `K` to values of type `V`, each key
+  once; `Set<T>`: values of type `T`, each once. `K` and `T` need the
+  built-in order (below), so they hold no list, and neither holds a runtime
+  value. `Map.empty` and `Set.empty` take their type from where they are
+  written. `insert(map, key, value)` and `insert(set, value)` give a new map
+  or set and leave their argument unchanged; a key already in a map takes
+  the new value. `key in map` and `value in set` ask whether it is there,
+  `length` counts the keys, and `map[key]` is the key's value: that the key
+  is in the map is an obligation, proved when the program is checked, not
+  tested when it runs. `keys(map)` and `keys(set)` are a list of the keys
+  in the built-in order, not the order they were inserted: the keys of a
+  map given 3 and then 1 are `[1, 3]`. Every
+  map and set is assumed to hold at most 4,294,967,295 keys, as a list
+  does, and an `insert` is an obligation that what it gives does too, as a
+  join is for a text (`conformance/cases/map-*.accord`,
+  `set-insert.accord`). A counterexample with a map or a set comes only
+  from the small inputs tried, since the solvers' values for one can't be
+  read back. `accord build` doesn't write them as TypeScript yet.
 - `i32`, `i64`: signed integers of that width. Arithmetic that could leave the
   range is an obligation; the program can't overflow. The obligation holds
   under the conditions that make the operation run: only the branch of an
@@ -310,7 +328,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | Kind | Forms |
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
-| Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` in the built-in order, on any type that holds no list and no runtime value; `in` from an element to a list |
+| Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` in the built-in order, on any type that holds no list, map, set or runtime value; `in` from an element to a list, or from a key to a map or a set |
 | Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
 | Choice | `if condition { a } else { b }`, always with `else`; `else if condition { … }` chains another condition, and an `else` block that holds only an `if` is an error |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
@@ -843,8 +861,9 @@ Accepted on 2026-12-03, for stage 13
 ([#142](https://github.com/sequelcore/accord/issues/142)), after a
 [probe](probes/2026-12-03-generics-imports-maps/README.md) in which eight
 models read a reduced E2 scorer in three spellings. Every spelling was read
-as meant, and the rule written before the runs kept the first. Not
-implemented yet:
+as meant, and the rule written before the runs kept the first. Maps and
+sets are implemented, with the four statements below in the reference;
+packages and type parameters are not yet:
 
 19. **A package's declarations are reached as `package.name`,** the
     separator a field and a qualified variant already use. **A map or set

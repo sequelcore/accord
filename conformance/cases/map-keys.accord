@@ -1,0 +1,18 @@
+// expect: proved, proved, passed, passed
+// `keys` gives a map's keys in the built-in order, not the order they were
+// inserted.
+enum Arm { Code, Specification, Review }
+
+fn first(m: Map<Arm, i64>) -> Arm
+    requires length(m) > 0
+    ensures result in m
+{
+    keys(m)[0]
+}
+
+fn sorted(m: Map<i64, Bool>) -> List<i64> {
+    keys(m)
+}
+
+example first(m: insert(insert(Map.empty, Arm.Review, 1), Arm.Code, 2)) == Arm.Code
+example sorted(m: insert(insert(Map.empty, 3, true), 1, false)) == [1, 3]
