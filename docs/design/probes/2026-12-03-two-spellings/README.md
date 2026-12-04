@@ -1,7 +1,8 @@
 # Probe: two spellings, models writing
 
-**Status:** registered on 2026-12-03, before any run. The question, forms,
-measures and decision rule don't change after the first run.
+**Status:** registered on 2026-12-03, before any run, and run the same day;
+the [result](#result-2026-12-03) keeps Accord's current spelling. The
+question, forms, measures and decision rule didn't change after the run.
 
 ## Question
 
