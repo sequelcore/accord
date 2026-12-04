@@ -10,7 +10,7 @@ fn area(size: Size, scale: i32) -> i32
     match size {
         | Small    => 0
         | Sized(n) => {
-            let side = if n < 0 { 0 } else { if n > 100 { 100 } else { n } }
+            let side = if n < 0 { 0 } else if n > 100 { 100 } else { n }
             let scaled = side * scale
             scaled
         }

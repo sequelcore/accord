@@ -21,21 +21,22 @@ enum Choice { Chosen(total: Total), Ambiguous, Invalid }
 /// one value alone.
 fn choice(value: Text) -> Choice
 {
-    if value == "auto" { Chosen(total: Auto) } else {
-    if value == "always" { Chosen(total: Always) } else {
-    if value == "only" { Chosen(total: Only) } else {
-    if value == "never" { Chosen(total: Never) } else {
+    if value == "auto" { Chosen(total: Auto) }
+    else if value == "always" { Chosen(total: Always) }
+    else if value == "only" { Chosen(total: Only) }
+    else if value == "never" { Chosen(total: Never) }
+    else {
         let auto = starts_with("auto", value)
         let always = starts_with("always", value)
         let only = starts_with("only", value)
         let never = starts_with("never", value)
-        if value == "" { Ambiguous } else {
-        if auto { Chosen(total: Auto) } else {
-        if always { Chosen(total: Always) } else {
-        if only { Chosen(total: Only) } else {
-        if never { Chosen(total: Never) } else { Invalid }
-        }}}}
-    }}}}
+        if value == "" { Ambiguous }
+        else if auto { Chosen(total: Auto) }
+        else if always { Chosen(total: Always) }
+        else if only { Chosen(total: Only) }
+        else if never { Chosen(total: Never) }
+        else { Invalid }
+    }
 }
 
 example choice(value: "a") == Ambiguous

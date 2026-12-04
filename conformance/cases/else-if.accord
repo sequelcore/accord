@@ -1,0 +1,15 @@
+// expect: proved, proved, proved, passed, passed, passed
+// open: determined
+// `else if` chains conditions; each branch is a block, and the last is `else`.
+fn clamp(x: i64, low: i64, high: i64) -> i64
+    requires low <= high
+    ensures x < low implies result == low
+    ensures x > high implies result == high
+    ensures (x >= low and x <= high) implies result == x
+{
+    if x < low { low } else if x > high { high } else { x }
+}
+
+example clamp(x: -4, low: 0, high: 10) == 0
+example clamp(x: 14, low: 0, high: 10) == 10
+example clamp(x: 7, low: 0, high: 10) == 7

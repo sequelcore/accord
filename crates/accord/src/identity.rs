@@ -356,7 +356,7 @@ fn twice(n: i32) -> i32
     const SPEC: &str = "spec fn first_true(xs: List<Bool>, k: i64) -> i64
     decreases length(xs) - k
 {
-    if k < 0 or k >= length(xs) { k } else { if xs[k] { k } else { first_true(xs: xs, k: k + 1) } }
+    if k < 0 or k >= length(xs) { k } else if xs[k] { k } else { first_true(xs: xs, k: k + 1) }
 }
 
 spec fn found(xs: List<Bool>, k: i64) -> Bool
@@ -370,7 +370,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
     ensures result == first_true(xs: xs, k: k)
     ensures found(xs: xs, k: k) implies result < length(xs)
 {
-    if k == length(xs) { k } else { if xs[k] { k } else { find(xs: xs, k: k + 1) } }
+    if k == length(xs) { k } else if xs[k] { k } else { find(xs: xs, k: k + 1) }
 }
 ";
 
@@ -383,7 +383,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
     #[test]
     fn a_spec_function_body_change_changes_its_callers_identity() {
         // `found` calls `first_true`, so `find` reaches it twice.
-        let other = SPEC.replace("{ if xs[k] { k }", "{ if xs[k] { k + 1 }");
+        let other = SPEC.replace("else if xs[k] { k }", "else if xs[k] { k + 1 }");
         let (before, after) = (identities(SPEC), identities(&other));
         for index in 0..3 {
             assert_ne!(before[index].1, after[index].1, "{}", before[index].0);

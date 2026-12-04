@@ -79,16 +79,14 @@ fn long(name: Text) -> Long
 {
     if name == "" {
         Unknown
-    } else {
-        if starts_with("bytes", name) { Bytes } else {
-        if starts_with("chars", name) { Chars } else {
-        if starts_with("files0-from", name) { Files0 } else {
-        if starts_with("lines", name) { Lines } else {
-        if starts_with("max-line-length", name) { Longest } else {
-        if starts_with("words", name) { Words } else {
-        if starts_with("total", name) { Totals } else { Unknown }
-        }}}}}}
-    }
+    } else if starts_with("bytes", name) { Bytes }
+    else if starts_with("chars", name) { Chars }
+    else if starts_with("files0-from", name) { Files0 }
+    else if starts_with("lines", name) { Lines }
+    else if starts_with("max-line-length", name) { Longest }
+    else if starts_with("words", name) { Words }
+    else if starts_with("total", name) { Totals }
+    else { Unknown }
 }
 
 /// Where the name of the long option `arg` ends: at its `=`, or at its end.
@@ -105,18 +103,14 @@ fn role(arg: Text, ended: Bool) -> Role
 {
     if ended or arg == "-" or not starts_with(arg, "-") {
         Operand
+    } else if arg == "--" {
+        Ending
+    } else if starts_with(arg, "--") and length(arg) >= 2 {
+        let end = name_end(arg)
+        let named = long(slice(arg, 2, end))
+        if end == length(arg) and (named == Totals or named == Files0) { TakesNext } else { Flag }
     } else {
-        if arg == "--" {
-            Ending
-        } else {
-            if starts_with(arg, "--") and length(arg) >= 2 {
-                let end = name_end(arg)
-                let named = long(slice(arg, 2, end))
-                if end == length(arg) and (named == Totals or named == Files0) { TakesNext } else { Flag }
-            } else {
-                Flag
-            }
-        }
+        Flag
     }
 }
 
@@ -127,21 +121,22 @@ enum Choice { Chosen(total: Total), Ambiguous, Invalid }
 /// one value alone.
 fn choice(value: Text) -> Choice
 {
-    if value == "auto" { Chosen(total: Auto) } else {
-    if value == "always" { Chosen(total: Always) } else {
-    if value == "only" { Chosen(total: Only) } else {
-    if value == "never" { Chosen(total: Never) } else {
+    if value == "auto" { Chosen(total: Auto) }
+    else if value == "always" { Chosen(total: Always) }
+    else if value == "only" { Chosen(total: Only) }
+    else if value == "never" { Chosen(total: Never) }
+    else {
         let auto = starts_with("auto", value)
         let always = starts_with("always", value)
         let only = starts_with("only", value)
         let never = starts_with("never", value)
-        if (auto and always) or value == "" { Ambiguous } else {
-        if auto { Chosen(total: Auto) } else {
-        if always { Chosen(total: Always) } else {
-        if only { Chosen(total: Only) } else {
-        if never { Chosen(total: Never) } else { Invalid }
-        }}}}
-    }}}}
+        if (auto and always) or value == "" { Ambiguous }
+        else if auto { Chosen(total: Auto) }
+        else if always { Chosen(total: Always) }
+        else if only { Chosen(total: Only) }
+        else if never { Chosen(total: Never) }
+        else { Invalid }
+    }
 }
 
 /// Where the names to count come from: the operands, or the list
@@ -167,13 +162,14 @@ fn cluster(arg: Text, k: i64, o: Options) -> Cluster
         Letters(options: o)
     } else {
         let c = arg[k]
-        if c == "c" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: true, longest: o.longest, total: o.total }) } else {
-        if c == "l" { cluster(arg: arg, k: k + 1, o: Options { lines: true, words: o.words, chars: o.chars, bytes: o.bytes, longest: o.longest, total: o.total }) } else {
-        if c == "m" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: true, bytes: o.bytes, longest: o.longest, total: o.total }) } else {
-        if c == "w" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: true, chars: o.chars, bytes: o.bytes, longest: o.longest, total: o.total }) } else {
-        if c == "L" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: o.bytes, longest: true, total: o.total }) } else {
+        if c == "c" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: true, longest: o.longest, total: o.total }) }
+        else if c == "l" { cluster(arg: arg, k: k + 1, o: Options { lines: true, words: o.words, chars: o.chars, bytes: o.bytes, longest: o.longest, total: o.total }) }
+        else if c == "m" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: true, bytes: o.bytes, longest: o.longest, total: o.total }) }
+        else if c == "w" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: true, chars: o.chars, bytes: o.bytes, longest: o.longest, total: o.total }) }
+        else if c == "L" { cluster(arg: arg, k: k + 1, o: Options { lines: o.lines, words: o.words, chars: o.chars, bytes: o.bytes, longest: true, total: o.total }) }
+        else {
             Stray(letter: c)
-        }}}}}
+        }
     }
 }
 
@@ -225,16 +221,12 @@ fn option_at(arg: Text, next: Text, has_next: Bool, o: Options) -> Step
             | Totals => {
                 if has_value {
                     with_total(o: o, value: slice(arg, end + 1, length(arg)), used: 1)
-                } else {
-                    if has_next { with_total(o: o, value: next, used: 2) } else { Refused(message: "option '--total' requires an argument\n") }
-                }
+                } else if has_next { with_total(o: o, value: next, used: 2) } else { Refused(message: "option '--total' requires an argument\n") }
             }
             | Files0 => {
                 if has_value {
                     Listed(list: slice(arg, end + 1, length(arg)), used: 1)
-                } else {
-                    if has_next { Listed(list: next, used: 2) } else { Refused(message: "option '--files0-from' requires an argument\n") }
-                }
+                } else if has_next { Listed(list: next, used: 2) } else { Refused(message: "option '--files0-from' requires an argument\n") }
             }
             | Unknown => Refused(message: "unrecognized option '" + arg + "'\n")
         }
@@ -265,16 +257,14 @@ fn parsed(args: List<Text>, k: i64, o: Options, ended: Bool, operands: i64, name
         let kind = role(arg: arg, ended: ended)
         if kind == Operand {
             parsed(args: args, k: k + 1, o: o, ended: ended, operands: operands + 1, names: names)
+        } else if kind == Ending {
+            parsed(args: args, k: k + 1, o: o, ended: true, operands: operands, names: names)
         } else {
-            if kind == Ending {
-                parsed(args: args, k: k + 1, o: o, ended: true, operands: operands, names: names)
-            } else {
-                let has_next = k + 1 < length(args)
-                match option_at(arg: arg, next: if has_next { args[k + 1] } else { "" }, has_next: has_next, o: o) {
-                    | Took(options: after, used: n) => parsed(args: args, k: k + n, o: after, ended: ended, operands: operands, names: names)
-                    | Listed(list: list, used: n) => parsed(args: args, k: if n == 1 { k + 1 } else { k + 2 }, o: o, ended: ended, operands: operands, names: FromList(name: list))
-                    | Refused(message) => Wrong(message: message)
-                }
+            let has_next = k + 1 < length(args)
+            match option_at(arg: arg, next: if has_next { args[k + 1] } else { "" }, has_next: has_next, o: o) {
+                | Took(options: after, used: n) => parsed(args: args, k: k + n, o: after, ended: ended, operands: operands, names: names)
+                | Listed(list: list, used: n) => parsed(args: args, k: if n == 1 { k + 1 } else { k + 2 }, o: o, ended: ended, operands: operands, names: FromList(name: list))
+                | Refused(message) => Wrong(message: message)
             }
         }
     }
@@ -437,9 +427,7 @@ fn point(lead: u8, second: u8, third: u8, last: u8) -> i64
     let z = widened(b: last) - 128
     if lead < 224 {
         (l - 192) * 64 + z
-    } else {
-        if lead < 240 { (l - 224) * 4096 + s * 64 + z } else { (l - 240) * 262144 + s * 4096 + t * 64 + z }
-    }
+    } else if lead < 240 { (l - 224) * 4096 + s * 64 + z } else { (l - 240) * 262144 + s * 4096 + t * 64 + z }
 }
 
 example point(lead: 195, second: 0, third: 0, last: 169) == 233
@@ -497,8 +485,8 @@ fn after_character(p: Partial, space: Bool, newline: Bool, ends: Bool, tab: Bool
         second: 0,
         third: 0,
         posix: p.posix,
-        current: if ends { 0 } else { if tab { p.current - p.phase + 8 } else { p.current + w } },
-        phase: if ends or tab { 0 } else { if p.phase + w >= 8 { p.phase + w - 8 } else { p.phase + w } },
+        current: if ends { 0 } else if tab { p.current - p.phase + 8 } else { p.current + w },
+        phase: if ends or tab { 0 } else if p.phase + w >= 8 { p.phase + w - 8 } else { p.phase + w },
         longest: if ends and p.current > p.longest { p.current } else { p.longest },
     }
 }
@@ -520,36 +508,22 @@ fn started(p: Partial, b: u8) -> Partial
     let words = if p.in_word { p.words } else { p.words + 1 }
     if b <= 127 {
         after_character(p: p, space: ascii_space(b), newline: b == 10, ends: b == 10 or b == 12 or b == 13, tab: b == 9, w: if b < 32 or b == 127 { 0 } else { 1 })
+    } else if b >= 194 and b <= 223 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if b == 224 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if (b >= 225 and b <= 236) or b == 238 or b == 239 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if b == 237 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if b == 240 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if b >= 241 and b <= 243 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
+    } else if b == 244 {
+        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
     } else {
-        if b >= 194 and b <= 223 {
-            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 1, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-        } else {
-            if b == 224 {
-                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 160, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-            } else {
-                if (b >= 225 and b <= 236) or b == 238 or b == 239 {
-                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                } else {
-                    if b == 237 {
-                        Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 2, lo: 128, hi: 159, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                    } else {
-                        if b == 240 {
-                            Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 144, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                        } else {
-                            if b >= 241 and b <= 243 {
-                                Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 191, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                            } else {
-                                if b == 244 {
-                                    Partial { lines: p.lines, words: p.words, chars: p.chars, in_word: word, need: 3, lo: 128, hi: 143, lead: b, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                                } else {
-                                    Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Partial { lines: p.lines, words: words, chars: p.chars, in_word: true, need: 0, lo: 128, hi: 191, lead: 0, second: 0, third: 0, posix: p.posix, current: p.current, phase: p.phase, longest: p.longest }
     }
 }
 
@@ -705,7 +679,7 @@ fn position(text: Text, c: Text, k: i64) -> i64
     decreases length(text) - k
     ensures result == -1 or (k <= result and result < length(text))
 {
-    if k == length(text) { -1 } else { if text[k] == c { k } else { position(text: text, c: c, k: k + 1) } }
+    if k == length(text) { -1 } else if text[k] == c { k } else { position(text: text, c: c, k: k + 1) }
 }
 
 /// Whether `c`, one character, is an ASCII control character.
@@ -758,13 +732,9 @@ fn octal_escapes(c: Text) -> Text
     let high = position(text: c1_controls(), c: c, k: 0)
     if low >= 0 {
         "\\0" + octal(n: low)
-    } else {
-        if high >= 0 {
-            "\\302\\2" + octal(n: high)
-        } else {
-            if c == "\u{2028}" { "\\342\\200\\250" } else { if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" } }
-        }
-    }
+    } else if high >= 0 {
+        "\\302\\2" + octal(n: high)
+    } else if c == "\u{2028}" { "\\342\\200\\250" } else if c == "\u{2029}" { "\\342\\200\\251" } else { "\\177" }
 }
 
 /// How one character of a name is written.
@@ -788,17 +758,17 @@ fn escaped(c: Text, single: Bool) -> Escaped
         | Dollar(text) => length(text) <= 12
     }
 {
-    if c == "\u{7}" { Dollar(text: "\\a") } else {
-    if c == "\u{8}" { Dollar(text: "\\b") } else {
-    if c == "\t" { Dollar(text: "\\t") } else {
-    if c == "\n" { Dollar(text: "\\n") } else {
-    if c == "\u{B}" { Dollar(text: "\\v") } else {
-    if c == "\u{C}" { Dollar(text: "\\f") } else {
-    if c == "\r" { Dollar(text: "\\r") } else {
-    if c == "'" and single { Apostrophe } else {
-    if unprintable(c) { Dollar(text: octal_escapes(c)) } else {
-    if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced } else { Plain }
-    }}}}}}}}}
+    if c == "\u{7}" { Dollar(text: "\\a") }
+    else if c == "\u{8}" { Dollar(text: "\\b") }
+    else if c == "\t" { Dollar(text: "\\t") }
+    else if c == "\n" { Dollar(text: "\\n") }
+    else if c == "\u{B}" { Dollar(text: "\\v") }
+    else if c == "\u{C}" { Dollar(text: "\\f") }
+    else if c == "\r" { Dollar(text: "\\r") }
+    else if c == "'" and single { Apostrophe }
+    else if unprintable(c) { Dollar(text: octal_escapes(c)) }
+    else if position(text: "`$&*()|[;\\'\"<>?! ", c: c, k: 0) >= 0 { Forced }
+    else { Plain }
 }
 
 /// A name written so far: its text, whether that text ends inside a
@@ -840,9 +810,7 @@ fn forces_single(name: Text, k: i64) -> Bool
 {
     if k == length(name) {
         false
-    } else {
-        if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
-    }
+    } else if ascii_control(name[k]) or position(text: "\"`$\\^=!", c: name[k], k: 0) >= 0 { true } else { forces_single(name: name, k: k + 1) }
 }
 
 /// Whether `name`, from index `k` on, holds an unprintable character.
@@ -850,7 +818,7 @@ fn has_unprintable(name: Text, k: i64) -> Bool
     requires 0 <= k and k <= length(name)
     decreases length(name) - k
 {
-    if k == length(name) { false } else { if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) } }
+    if k == length(name) { false } else if unprintable(name[k]) { true } else { has_unprintable(name: name, k: k + 1) }
 }
 
 /// `name` as `wc` writes it in an error: as it is when a shell reads it so,
@@ -972,7 +940,7 @@ fn encoding_end(text: Text, k: i64) -> i64
     decreases length(text) - k
     ensures k <= result and result <= length(text)
 {
-    if k == length(text) { k } else { if text[k] == "." or text[k] == "@" { k } else { encoding_end(text: text, k: k + 1) } }
+    if k == length(text) { k } else if text[k] == "." or text[k] == "@" { k } else { encoding_end(text: text, k: k + 1) }
 }
 
 /// Whether each byte is a character in the locale `name`: none, `C` or
@@ -1019,7 +987,7 @@ fn locale() -> Locale / { env }
     let lc_all = value_of(v: environment(name: "LC_ALL"))
     let lc_ctype = value_of(v: environment(name: "LC_CTYPE"))
     let lang = value_of(v: environment(name: "LANG"))
-    let name = if lc_all != "" { lc_all } else { if lc_ctype != "" { lc_ctype } else { lang } }
+    let name = if lc_all != "" { lc_all } else if lc_ctype != "" { lc_ctype } else { lang }
     let posix = match environment(name: "POSIXLY_CORRECT") {
         | Set(value) => true
         | Unset => false
@@ -1116,7 +1084,7 @@ fn line_of(c: Counts, o: Options, width: i64, title: Text, titled: Bool) -> Text
     requires 1 <= width and width <= 20 and length(title) <= 20 * 131072 + 2
 {
     let counts = columns_of(c: c, o: o, width: width)
-    if not titled { counts + "\n" } else { if counts == "" { title + "\n" } else { counts + " " + title + "\n" } }
+    if not titled { counts + "\n" } else if counts == "" { title + "\n" } else { counts + " " + title + "\n" }
 }
 
 /// What the sizes of the operands tell of the counts' width: the bytes of
@@ -1171,13 +1139,11 @@ fn width(o: Options, operands: i64, s: Sizes) -> i64
 {
     if o.total == Only or (columns(o) == 1 and operands <= 1) {
         1
+    } else if operands == 0 {
+        7
     } else {
-        if operands == 0 {
-            7
-        } else {
-            let digits = length(decimal(s.total))
-            if s.wide and (s.total == 0 or digits < 7) { 7 } else { if s.total == 0 { 1 } else { digits } }
-        }
+        let digits = length(decimal(s.total))
+        if s.wide and (s.total == 0 or digits < 7) { 7 } else if s.total == 0 { 1 } else { digits }
     }
 }
 
@@ -1293,14 +1259,10 @@ fn finish(o: Options, width: i64, r: Run) -> i32 / { stdout, stderr }
     let written = if wanted { write_stdout(text: line_of(c: r.sums, o: o, width: width, title: "total", titled: o.total != Only)) } else { true }
     if r.stopped {
         1
-    } else {
-        if not written {
-            let said = write_stderr(text: "wc: failed to print total\n")
-            1
-        } else {
-            if r.failed { 1 } else { 0 }
-        }
-    }
+    } else if not written {
+        let said = write_stderr(text: "wc: failed to print total\n")
+        1
+    } else if r.failed { 1 } else { 0 }
 }
 
 /// The list `list` as `wc` names it in an error: `-` for standard input.
@@ -1327,19 +1289,15 @@ fn listed(r: Run, name: Text, o: Options, l: Locale, width: i64, list: Text) -> 
     if name == "" {
         let said = write_stderr(text: "wc: " + list_name(list) + ":" + decimal(place) + ": invalid zero-length file name\n")
         Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
+    } else if name == "-" and list == "-" {
+        let said = write_stderr(text: "wc: when reading file names from standard input, no file name of '-' allowed\n")
+        Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
+    } else if length(name) > 131072 {
+        let said = complain(name: slice(name, 0, 131072), message: "File name too long")
+        Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
     } else {
-        if name == "-" and list == "-" {
-            let said = write_stderr(text: "wc: when reading file names from standard input, no file name of '-' allowed\n")
-            Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
-        } else {
-            if length(name) > 131072 {
-                let said = complain(name: slice(name, 0, 131072), message: "File name too long")
-                Run { sums: r.sums, inputs: inputs, failed: true, stopped: false }
-            } else {
-                let next = operand(arg: name, o: o, l: l, width: width, r: r)
-                Run { sums: next.sums, inputs: if next.inputs > 4294967294 { 4294967294 } else { next.inputs }, failed: next.failed, stopped: next.stopped }
-            }
-        }
+        let next = operand(arg: name, o: o, l: l, width: width, r: r)
+        Run { sums: next.sums, inputs: if next.inputs > 4294967294 { 4294967294 } else { next.inputs }, failed: next.failed, stopped: next.stopped }
     }
 }
 
@@ -1461,9 +1419,7 @@ fn main(args: List<Text>) -> i32 / { stdin, files, env, stdout, stderr }
                         let extra = first_operand(args: args, k: 0, ended: false, skip: false)
                         let said = write_stderr(text: "wc: extra operand " + always_quoted(extra) + "\nfile operands cannot be combined with --files0-from\nTry 'wc --help' for more information.\n")
                         1
-                    } else {
-                        if length(list) > 131072 { 1 } else { from_list(list: list, o: shown(given), l: locale()) }
-                    }
+                    } else if length(list) > 131072 { 1 } else { from_list(list: list, o: shown(given), l: locale()) }
                 }
                 | Operands => {
                     let o = shown(given)

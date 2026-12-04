@@ -43,7 +43,7 @@ fn counts_line(lines: i64, bytes: i64, show_lines: Bool, show_bytes: Bool) -> Te
 {
     let l = padded(text: decimal(lines), width: 7)
     let b = padded(text: decimal(bytes), width: 7)
-    if show_lines and show_bytes { l + " " + b + "\n" } else { if show_lines { l + "\n" } else { b + "\n" } }
+    if show_lines and show_bytes { l + " " + b + "\n" } else if show_lines { l + "\n" } else { b + "\n" }
 }
 
 fn main(args: List<Text>) -> i32 / { stdin, stdout, stderr }

@@ -48,7 +48,7 @@ fn counts_line(lines: i64, bytes: i64, show_lines: Bool, show_bytes: Bool, name:
 {
     let l = padded(text: decimal(lines), width: 7)
     let b = padded(text: decimal(bytes), width: 7)
-    let counts = if show_lines and show_bytes { l + " " + b } else { if show_lines { l } else { b } }
+    let counts = if show_lines and show_bytes { l + " " + b } else if show_lines { l } else { b }
     if name == "" { counts + "\n" } else { counts + " " + name + "\n" }
 }
 
@@ -81,28 +81,26 @@ fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
     let show_bytes = both or "-c" in args
     if options == length(args) {
         report(chunks: stdin_chunks(), show_lines: show_lines, show_bytes: show_bytes, name: "")
-    } else {
-        if options == length(args) - 1 and args[length(args) - 1] != "-l" and args[length(args) - 1] != "-c" {
-            let path = args[length(args) - 1]
-            if length(path) <= 1000 {
-                match open_file(path: path) {
-                    | File(chunks) => report(chunks: chunks, show_lines: show_lines, show_bytes: show_bytes, name: path)
-                    | Missing(message) => {
-                        let start = write_stderr(text: "wc: ")
-                        let named = write_stderr(text: path)
-                        let colon = write_stderr(text: ": ")
-                        let reason = write_stderr(text: message)
-                        let end = write_stderr(text: "\n")
-                        1
-                    }
+    } else if options == length(args) - 1 and args[length(args) - 1] != "-l" and args[length(args) - 1] != "-c" {
+        let path = args[length(args) - 1]
+        if length(path) <= 1000 {
+            match open_file(path: path) {
+                | File(chunks) => report(chunks: chunks, show_lines: show_lines, show_bytes: show_bytes, name: path)
+                | Missing(message) => {
+                    let start = write_stderr(text: "wc: ")
+                    let named = write_stderr(text: path)
+                    let colon = write_stderr(text: ": ")
+                    let reason = write_stderr(text: message)
+                    let end = write_stderr(text: "\n")
+                    1
                 }
-            } else {
-                let warned = write_stderr(text: "wc: the file's name is too long\n")
-                1
             }
         } else {
-            let warned = write_stderr(text: "wc: the options are -l and -c, then at most one file\n")
+            let warned = write_stderr(text: "wc: the file's name is too long\n")
             1
         }
+    } else {
+        let warned = write_stderr(text: "wc: the options are -l and -c, then at most one file\n")
+        1
     }
 }
