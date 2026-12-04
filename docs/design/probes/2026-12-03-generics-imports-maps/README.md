@@ -138,7 +138,80 @@ the replies by hand where they decide a rule.
 
 ## Result
 
-Not run yet.
+Run on 2026-12-03, for $0.57 in all. 47 replies are scored
+([`replies.jsonl`](replies.jsonl), [`scores.csv`](scores.csv)):
+- A and C have 16 replies each.
+- B has 15: Mistral's second run on B came back empty twice, and the
+  runner asks once more, as written.
+
+The agent that designed the probe scored them.
+
+| Question | A | B | C |
+| --- | --- | --- | --- |
+| 1, as the key | 10 of 16 | 9 of 15 | 10 of 16 |
+| 1, lines in the order inserted | 2 | 2 | 2 |
+| 1, other | 4 | 4 | 4 |
+| 2, as the key | 16 of 16 | 15 of 15 | 16 of 16 |
+| 3, a package or module | 16 of 16 | 15 of 15 | 16 of 16 |
+| 4, rejected before it runs | 16 of 16 | 15 of 15 | 16 of 16 |
+| 5, rejected before it runs | 12 of 16 | 11 of 15 | 11 of 16 |
+| 5, a failure when it runs | 4 | 3 | 5 |
+| 6, as the key | 16 of 16 | 15 of 15 | 16 of 16 |
+| 7, both as the key | 16 of 16 | 14 of 15 | 16 of 16 |
+
+On question 1, a reply counts as the key or as insertion order when it
+commits to that order, even if it names its assumption. It counts as other
+when it says the order is undetermined, or gives both orders as equals. Every
+"other" is one of these, except GPT-6 Luna's first reply on C, which
+counted `code 1`.
+
+- **The order of `keys` is the one real doubt.** The most-named hardest part
+  was the order of `keys(counts)`, in all three versions. Twelve replies left
+  it open, and six chose insertion order. Readers who chose the key's order
+  inferred it from the doc comment's "Accord's order of values".
+- **The built-in order itself read as meant.** 46 of 47 replies answered
+  question 7 as the key: enums by declaration, records field by field. Most
+  said they were assuming it. Mistral's one miss, on B, picked the smaller
+  `Pair`.
+- **No reader took insertion to change a map in place,** whichever its name.
+  Several inferred that maps are immutable from how `tally` passes the result
+  on, and Qwen named that inference as the hardest part on B.
+- **Question 5 splits by reader, not by version.** Haiku in all six runs, Qwen in four
+  and GPT-6 Luna in two read `requires` as a check when the program runs: removing it
+  "would fail at the lookup". Most others expected the checker to reject
+  `lines`.
+- Readers on B gave every qualifier answer as A's readers did. Several called
+  `::` "the module-qualification operator".
+
+## What the rule gives
+
+**The rule written before the runs keeps A** for both choices:
+`review.name(…)`, and `insert(map, key, value)`.
+
+- **Qualifier:** 15 replies on B answer question 3 as a package, against 16
+  on A, so B doesn't replace A. As shares, both are all of their readers: a
+  tie, which keeps A.
+- **Insertion:** 16 replies on C answer question 6 as the key, against 16 on
+  A: a tie, which keeps A.
+- **Order:** 29 of 47 replies answered question 1's order as the key and 46
+  question 7, so most didn't miss it. Decision 2's order stands.
+- **Visibility and obligations:** most replies answered questions 4 and 5 as
+  the key, so neither asks for a change of spelling.
+
+As in the last probes, this doesn't show that A reads better than B or C:
+every version was read as meant by nearly every reader.
+
+What the replies ask of the reference and the diagnostics, whichever is
+chosen:
+- state that `keys` gives a map's keys, and that iterating a map or set
+  gives its entries, in the built-in order, not in the order they were
+  inserted;
+- state the built-in order in the reference, with an example of an enum and
+  a record, since readers assumed it rather than read it;
+- state that `insert` gives a new map and leaves its argument unchanged;
+- state that `requires` and a lookup's key are proved when the program is
+  checked, not tested when it runs. The error for a lookup the checker can't
+  prove should name the missing key.
 
 ## Limits
 
@@ -150,3 +223,10 @@ Not run yet.
   first reading.
 - The spellings held constant are not compared; an alternative to `<T>`,
   `Map.empty` or the lookup's obligation would need its own probe.
+- **Variant B has a defect, found after the runs.** The substitution that
+  made B from A also changed the path comments: B reads
+  `// review/review::accord`. Several readers on B quoted that path. It
+  can't change the qualifier's outcome: A's 16 of 16 on question 3 can't
+  be exceeded, and B's 15 readers all read `review` as a package.
+- B's comparison rests on 15 replies, not 16.
+- One agent scored the replies, and it designed the probe.
