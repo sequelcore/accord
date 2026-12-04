@@ -36,10 +36,10 @@ const SUCC: &str = "Fuel.succ";
 /// The fuel `f.unfold` is given, as its axioms bind it.
 const GIVEN: &str = "q!fuel";
 
-/// Whether a value of `ty` holds a list, anywhere inside.
+/// Whether a value of `ty` holds a list, a map or a set, anywhere inside.
 fn holds_list(ty: &Type, program: &Program) -> bool {
     match ty {
-        Type::List(_) | Type::Bytes => true,
+        Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) => true,
         Type::Record(name) => program
             .records
             .iter()

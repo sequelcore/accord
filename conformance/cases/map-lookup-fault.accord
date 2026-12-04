@@ -1,0 +1,5 @@
+// expect: refuted
+// A lookup of a key the map may lack is refuted.
+fn get(m: Map<i64, i64>, k: i64) -> i64 {
+    m[k]
+}

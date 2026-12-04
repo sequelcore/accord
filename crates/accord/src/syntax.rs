@@ -27,6 +27,11 @@ pub enum Type {
     List(Box<Type>),
     /// An immutable sequence of `u8`.
     Bytes,
+    /// A map from keys of the first type to values of the second, each key
+    /// once, its keys in the built-in order.
+    Map(Box<Type>, Box<Type>),
+    /// A set of values of this type, each once, in the built-in order.
+    Set(Box<Type>),
     /// An enum, by name. The parser reads every name it doesn't know as an
     /// enum; the checker turns a record's name into [`Type::Record`].
     Enum(String),
@@ -85,6 +90,8 @@ impl Type {
             Self::Text => "Text".to_string(),
             Self::List(element) => format!("List<{}>", element.name()),
             Self::Bytes => "Bytes".to_string(),
+            Self::Map(key, value) => format!("Map<{}, {}>", key.name(), value.name()),
+            Self::Set(element) => format!("Set<{}>", element.name()),
             Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name.clone(),
         }
     }
@@ -234,11 +241,34 @@ pub(crate) enum Expr {
     /// `starts_with(text, prefix)`: whether `text` begins with `prefix`,
     /// with its line.
     StartsWith(Box<Expr>, Box<Expr>, usize),
+    /// An operation on a map or a set, its operands, what it works on, and
+    /// where it is. Only the checker writes one, from `Map.empty`,
+    /// `Set.empty`, `insert`, `keys`, `m[k]`, `k in m` and `length(m)`.
+    Keyed(Keyed, Vec<Expr>, Box<Ordered>, Site),
     /// `fold chunk in chunks from Machine.init(…): event(chunk: chunk)`, or
     /// `fold name in items from r = first: step(…) until condition`. The
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
     Fold(Box<Fold>),
+}
+
+/// An operation on a map or a set, and the operands an [`Expr::Keyed`]
+/// holds for it, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Keyed {
+    /// `Map.empty` or `Set.empty`: none.
+    Empty,
+    /// `insert(map, key, value)` or `insert(set, value)`: the map or set,
+    /// then the key and value or the value. It gives a new map or set.
+    Insert,
+    /// `map[key]`: the map and the key, which must be in it.
+    Get,
+    /// `key in map` or `value in set`: the map or set, then the key or value.
+    Has,
+    /// `keys(map)` or `keys(set)`, a list in the built-in order: the map or set.
+    Keys,
+    /// `length(map)` or `length(set)`, an `i64`: the map or set.
+    Size,
 }
 
 /// What an [`Expr::Order`] compares. The built-in order puts `false` before
@@ -247,7 +277,8 @@ pub(crate) enum Expr {
 /// the first are equal.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Ordered {
-    /// The type of both values: `Bool`, `Text`, an enum or a record.
+    /// The type of both values: `Bool`, `Text`, an enum or a record. In an
+    /// [`Expr::Keyed`], the map or set, whose keys are ordered.
     pub ty: Type,
     /// The variants, in the order declared, of each enum a value of `ty`
     /// holds, `ty` included.
@@ -421,6 +452,7 @@ impl Expr {
             | Expr::Slice(.., site)
             | Expr::Neg(_, site)
             | Expr::Call(.., site)
+            | Expr::Keyed(.., site)
             | Expr::Index(.., site) => site.line,
             Expr::Fold(fold) => fold.site.line,
             Expr::Not(inner) | Expr::Is(inner, ..) => inner.line(),
@@ -437,7 +469,7 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) => items.iter().collect(),
+            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter().collect(),
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
@@ -502,7 +534,7 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) => items.iter_mut().collect(),
+            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter_mut().collect(),
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)

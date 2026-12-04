@@ -192,6 +192,11 @@ Result values use the same shape without name. Types are:
   decoded element values, including an empty array.
 - `{"kind":"bytes"}`: value is a JSON array of the bytes as exact decimal
   strings, including an empty array.
+- `{"kind":"map","key":{"kind":"text"},"value":{"kind":"integer","width":"i64"}}`:
+  value is a JSON array of `[key, value]` pairs, each decoded, in the
+  built-in order of the keys.
+- `{"kind":"set","element":{"kind":"text"}}`: value is a JSON array of
+  decoded values in the built-in order.
 - `{"kind":"runtime","name":"Chunks"}`: a `runtime type`, whose values only
   the runtime makes; no witness holds one.
 

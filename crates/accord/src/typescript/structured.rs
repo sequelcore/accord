@@ -94,6 +94,7 @@ pub(super) fn outer(ty: &Type) -> String {
         Type::Text => "string".to_string(),
         Type::List(element) => array(&outer(element), element),
         Type::Bytes => "Uint8Array".to_string(),
+        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Runtime(name) | Type::Enum(name) | Type::Record(name) => name.clone(),
     }
 }
@@ -399,8 +400,8 @@ pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
         Type::Int(_) => format!("{a} < {b}"),
         Type::Text => format!("textLess$({a}, {b})"),
         Type::Enum(name) | Type::Record(name) => format!("less{name}$({a}, {b})"),
-        Type::List(_) | Type::Bytes | Type::Runtime(_) => {
-            unreachable!("`check` orders no list and no runtime value")
+        Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
+            unreachable!("`check` orders no list, map, set or runtime value")
         }
     }
 }

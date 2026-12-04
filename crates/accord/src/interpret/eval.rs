@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::machine::traverse;
+use super::value::insert;
 use super::{Host, Value, broken_requires, meets};
-use crate::obligation::{Guard, MAX_TEXT_LENGTH, term};
+use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
-    Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op, Owner,
-    Quantifier, Range, STATE, Stepped, Traversal, fed,
+    Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH, Op,
+    Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -223,6 +224,55 @@ impl Env<'_> {
                 }
             }
         }
+    }
+
+    /// The value of an operation on a map or a set.
+    fn keyed(
+        &self,
+        keyed: Keyed,
+        operands: &[Expr],
+        ordered: &Ordered,
+        site: &Site,
+    ) -> Result<Value, String> {
+        let values = operands
+            .iter()
+            .map(|o| self.eval(o))
+            .collect::<Result<Vec<_>, _>>()?;
+        let entries = |collection: &Value| -> Vec<Value> {
+            match collection {
+                Value::Map(entries) => entries.iter().map(|(k, _)| k.clone()).collect(),
+                Value::Set(values) => (**values).clone(),
+                _ => unreachable!("`check` applies a map's operations only to a map or a set"),
+            }
+        };
+        Ok(match (keyed, values.as_slice()) {
+            (Keyed::Empty, _) => match ordered.ty {
+                Type::Map(..) => Value::Map(Arc::new(Vec::new())),
+                _ => Value::Set(Arc::new(Vec::new())),
+            },
+            (Keyed::Insert, [collection, key, rest @ ..]) => {
+                let grown = insert(collection, key.clone(), rest.first().cloned(), ordered);
+                if self.mode == Mode::Code && entries(&grown).len() as u64 > MAX_LENGTH {
+                    return Err(format!(
+                        "`{}` holds more entries than a map holds",
+                        site.text
+                    ));
+                }
+                grown
+            }
+            (Keyed::Get, [Value::Map(entries), key]) => entries
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone())
+                .ok_or(format!(
+                    "`{}` looks up a key the map doesn't hold",
+                    site.text
+                ))?,
+            (Keyed::Has, [collection, key]) => Value::Bool(entries(collection).contains(key)),
+            (Keyed::Keys, [collection]) => Value::list(entries(collection)),
+            (Keyed::Size, [collection]) => Value::Int(entries(collection).len() as i128),
+            _ => unreachable!("`check` gives each operation on a map its operands"),
+        })
     }
 
     pub(super) fn eval(&self, expr: &Expr) -> Result<Value, String> {
@@ -475,6 +525,9 @@ impl Env<'_> {
                 .map(|(_, value)| self.eval(value))
                 .collect::<Result<_, _>>()
                 .map(Value::list),
+            Expr::Keyed(keyed, operands, ordered, site) => {
+                self.keyed(*keyed, operands, ordered, site)
+            }
             Expr::Index(list, index, site) => {
                 let items = self.list(list)?;
                 usize::try_from(self.int(index)?)

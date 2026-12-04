@@ -1,7 +1,9 @@
 //! Normalizing a function: its names replaced by positions, and the
 //! canonical text its identity hashes.
 
-use crate::syntax::{Body, ClauseKind, Enum, Expr, Function, Owner, Program, Record, Type};
+use crate::syntax::{
+    Body, ClauseKind, Enum, Expr, Function, Ordered, Owner, Program, Record, Type,
+};
 
 /// The name of the field at `index`, normalized.
 fn field_name(index: usize) -> String {
@@ -112,6 +114,8 @@ impl<'a> Renamer<'a> {
             Type::Enum(name) => Type::Enum(format!("E{}", self.enum_index(name))),
             Type::Record(name) => Type::Record(format!("R{}", self.record_index(name))),
             Type::List(element) => Type::List(Box::new(self.ty(element))),
+            Type::Map(key, value) => Type::Map(Box::new(self.ty(key)), Box::new(self.ty(value))),
+            Type::Set(element) => Type::Set(Box::new(self.ty(element))),
             other => other.clone(),
         }
     }
@@ -193,13 +197,13 @@ impl<'a> Renamer<'a> {
             Expr::Order(_, left, right, ordered) => {
                 self.expr(left, params);
                 self.expr(right, params);
-                ordered.ty = self.ty(&ordered.ty);
-                for (owner, variants) in &mut ordered.ranks {
-                    for variant in variants.iter_mut() {
-                        self.variant(&mut owner.clone(), variant);
-                    }
-                    *owner = format!("E{}", self.enum_index(owner));
+                self.ordered(ordered);
+            }
+            Expr::Keyed(_, operands, ordered, _) => {
+                for operand in operands {
+                    self.expr(operand, params);
                 }
+                self.ordered(ordered);
             }
             Expr::Binary(_, left, right)
             | Expr::Arith(_, left, right, _)
@@ -251,6 +255,17 @@ impl<'a> Renamer<'a> {
                 }
             }
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) => {}
+        }
+    }
+
+    /// `ordered` with its type and its enums' variants normalized.
+    fn ordered(&mut self, ordered: &mut Ordered) {
+        ordered.ty = self.ty(&ordered.ty);
+        for (owner, variants) in &mut ordered.ranks {
+            for variant in variants.iter_mut() {
+                self.variant(&mut owner.clone(), variant);
+            }
+            *owner = format!("E{}", self.enum_index(owner));
         }
     }
 

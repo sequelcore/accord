@@ -2,6 +2,7 @@
 //! ending every script shares.
 
 use super::calls::apply;
+use super::keyed;
 use super::lists::{MAX_LENGTH, contains, in_bounds, quantified};
 use super::specs::{reveals, spec_definitions};
 use crate::syntax::{
@@ -15,6 +16,7 @@ pub(crate) fn sort(ty: &Type) -> String {
         Type::Text => "String".to_string(),
         Type::List(element) => format!("(Seq {})", sort(element)),
         Type::Bytes => "(Seq Int)".to_string(),
+        Type::Map(..) | Type::Set(_) => keyed::symbol(ty, ""),
         Type::Runtime(name) => format!("rt.{name}"),
         Type::Enum(name) | Type::Record(name) => name.clone(),
     }
@@ -106,6 +108,9 @@ pub(crate) fn term(expr: &Expr) -> String {
             }
         }
         Expr::Index(list, index, _) => format!("(seq.nth {} {})", term(list), term(index)),
+        Expr::Keyed(keyed, operands, ordered, _) => {
+            keyed::keyed_term(*keyed, &ordered.ty, operands.iter().map(term).collect())
+        }
         Expr::Slice(text, from, None, _) => format!("(str.at {} {})", term(text), term(from)),
         Expr::Slice(text, from, Some(to), _) => {
             let from = term(from);
@@ -236,6 +241,12 @@ fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<Str
             "(and (<= (seq.len {term}) {MAX_LENGTH}) (forall ((byte! Int)) (=> {} {})))",
             in_bounds(term, "byte!"),
             in_range(&format!("(seq.nth {term} byte!)"), Width::U8)
+        )),
+        Type::Map(..) | Type::Set(_) => Some(keyed::fits(
+            term,
+            ty,
+            &|term, ty| fits_at(term, ty, program, depth + 1),
+            depth,
         )),
         Type::Record(name) => {
             let record = program.records.iter().find(|r| r.name == *name)?;
@@ -419,18 +430,22 @@ fn constructors(e: &Enum) -> String {
 /// What every script about `program` declares before its parameters: its
 /// enums and records, then its spec functions.
 pub(crate) fn definitions(program: &Program) -> String {
-    datatypes(program) + &orders(program) + &spec_definitions(program)
+    keyed::sorts(program)
+        + &datatypes(program)
+        + &orders(program)
+        + &keyed::operations(program)
+        + &spec_definitions(program)
 }
 
 /// That `a` comes before `b` in the built-in order, both values of `ty`.
-fn less(ty: &Type, a: &str, b: &str) -> String {
+pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {
         Type::Bool => format!("(and (not {a}) {b})"),
         Type::Int(_) => format!("(< {a} {b})"),
         Type::Text => format!("(str.< {a} {b})"),
         Type::Enum(name) | Type::Record(name) => format!("({name}.< {a} {b})"),
-        Type::List(_) | Type::Bytes | Type::Runtime(_) => {
-            unreachable!("`check` orders no list and no runtime value")
+        Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
+            unreachable!("`check` orders no list, map, set or runtime value")
         }
     }
 }
@@ -457,7 +472,7 @@ fn fields_less(fields: &[(String, &Type)], a: &str, b: &str) -> String {
 fn orderable(ty: &Type, program: &Program) -> bool {
     match ty {
         Type::Bool | Type::Int(_) | Type::Text => true,
-        Type::List(_) | Type::Bytes | Type::Runtime(_) => false,
+        Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => false,
         Type::Record(name) => program
             .records
             .iter()

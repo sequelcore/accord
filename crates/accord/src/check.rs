@@ -6,6 +6,7 @@ mod calls;
 mod example;
 mod expr;
 mod fold;
+mod keyed;
 mod lists;
 mod machine;
 mod operators;
@@ -44,7 +45,8 @@ impl Types<'_> {
     /// element, a record's fields, each variant's fields.
     fn parts(&self, ty: &Type) -> Vec<Type> {
         match ty {
-            Type::List(element) => vec![(**element).clone()],
+            Type::List(element) | Type::Set(element) => vec![(**element).clone()],
+            Type::Map(key, value) => vec![(**key).clone(), (**value).clone()],
             Type::Bytes => vec![Type::Int(Width::U8)],
             Type::Record(name) => self
                 .record(name)
@@ -95,7 +97,11 @@ fn resolve(ty: &mut Type, records: &[Record], runtime: &[String]) {
         Type::Enum(name) if runtime.contains(name) => {
             *ty = Type::Runtime(std::mem::take(name));
         }
-        Type::List(element) => resolve(element, records, runtime),
+        Type::List(element) | Type::Set(element) => resolve(element, records, runtime),
+        Type::Map(key, value) => {
+            resolve(key, records, runtime);
+            resolve(value, records, runtime);
+        }
         _ => {}
     }
 }
@@ -148,7 +154,9 @@ fn check_declared(types: Types) -> Result<(), Diagnostic> {
         .chain(types.records.iter().map(|r| (&r.name, r.line)))
         .collect();
     for (index, (name, line)) in declared.iter().enumerate() {
-        if *name == "Bool" || declared[..index].iter().any(|(other, _)| other == name) {
+        if ["Bool", "Map", "Set"].contains(&name.as_str())
+            || declared[..index].iter().any(|(other, _)| other == name)
+        {
             return Err(Diagnostic::new(
                 *line,
                 format!("the type `{name}` is already defined"),
@@ -217,10 +225,32 @@ fn check_enums(enums: &[Enum]) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// A list of bytes is `Bytes`, and a list holds no value only the runtime
-/// makes.
-fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
+/// A list of bytes is `Bytes`; a list, map or set holds no value only the
+/// runtime makes; and the keys of a map and the values of a set have the
+/// built-in order.
+pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
     match ty {
+        Type::Map(key, _) | Type::Set(key) => {
+            for part in types.parts(ty) {
+                check_type(types, &part, line)?;
+            }
+            if types.holds(ty, &|t| matches!(t, Type::Runtime(_))) {
+                return Err(Diagnostic::new(
+                    line,
+                    format!("`{}` can't hold a runtime type's value", type_name(ty)),
+                ));
+            }
+            if types.holds(key, &|t| matches!(t, Type::List(_) | Type::Bytes)) {
+                return Err(Diagnostic::new(
+                    line,
+                    format!(
+                        "`{}` has no order, which a map's keys and a set's values need: lists have no order yet",
+                        type_name(key)
+                    ),
+                ));
+            }
+            Ok(())
+        }
         Type::List(element) => {
             check_type(types, element, line)?;
             if matches!(**element, Type::Int(Width::U8)) {
@@ -243,6 +273,12 @@ fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
 /// Every function's name once across the folder.
 fn check_names(program: &Program) -> Result<(), Diagnostic> {
     for (index, f) in program.functions.iter().enumerate() {
+        if keyed::BUILT_IN.contains(&f.name.as_str()) {
+            return Err(Diagnostic::new(
+                f.line,
+                format!("`{}` is a built-in function", f.name),
+            ));
+        }
         if program.functions[..index].iter().any(|o| o.name == f.name) {
             return Err(Diagnostic::new(
                 f.line,

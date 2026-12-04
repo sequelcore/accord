@@ -12,6 +12,10 @@ pub(crate) enum Value {
     Text(String),
     /// Shared, so reading or passing a list never copies it.
     List(Arc<Vec<Value>>),
+    /// A map's entries, each key once, in the built-in order of the keys.
+    Map(Arc<Vec<(Value, Value)>>),
+    /// A set's values, each once, in the built-in order.
+    Set(Arc<Vec<Value>>),
     /// An enum's variant: the enum, the variant, and its fields, each with
     /// its name, in their declared order.
     Variant(String, String, Vec<(String, Value)>),
@@ -52,6 +56,12 @@ impl Value {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Value::Map(entries) => entries.iter().fold("Map.empty".to_string(), |map, (k, v)| {
+                format!("insert({map}, {}, {})", k.source(), v.source())
+            }),
+            Value::Set(values) => values.iter().fold("Set.empty".to_string(), |set, v| {
+                format!("insert({set}, {})", v.source())
+            }),
             Value::Variant(owner, name, fields) if fields.is_empty() => format!("{owner}.{name}"),
             Value::Variant(owner, name, fields) => format!("{owner}.{name}({})", labelled(fields)),
             Value::Record(name, fields) => format!("{name} {{ {} }}", labelled(fields)),
@@ -87,6 +97,46 @@ pub(crate) fn order(a: &Value, b: &Value, ordered: &Ordered) -> Ordering {
             rank(v).cmp(&rank(w)).then_with(|| fields(x, y))
         }
         _ => unreachable!("`check` orders only booleans, integers, texts, enums and records"),
+    }
+}
+
+/// `collection` with `value` added under `key` for a map, or `key` added for
+/// a set, in the built-in order of its keys. A key already there keeps its
+/// place, and in a map takes the new value.
+pub(crate) fn insert(
+    collection: &Value,
+    key: Value,
+    value: Option<Value>,
+    ordered: &Ordered,
+) -> Value {
+    let find = |keys: &mut dyn Iterator<Item = &Value>| {
+        let mut at = 0;
+        for k in keys {
+            match order(k, &key, ordered) {
+                Ordering::Less => at += 1,
+                Ordering::Equal => return Ok(at),
+                Ordering::Greater => break,
+            }
+        }
+        Err(at)
+    };
+    match (collection, value) {
+        (Value::Map(entries), Some(value)) => {
+            let mut entries = (**entries).clone();
+            match find(&mut entries.iter().map(|(k, _)| k)) {
+                Ok(at) => entries[at].1 = value,
+                Err(at) => entries.insert(at, (key, value)),
+            }
+            Value::Map(Arc::new(entries))
+        }
+        (Value::Set(values), None) => {
+            let mut values = (**values).clone();
+            if let Err(at) = find(&mut values.iter()) {
+                values.insert(at, key);
+            }
+            Value::Set(Arc::new(values))
+        }
+        _ => unreachable!("`check` inserts a key and a value into a map, a value into a set"),
     }
 }
 
@@ -164,6 +214,40 @@ impl Reader<'_> {
         match word.as_str() {
             "true" => return Some(Value::Bool(true)),
             "false" => return Some(Value::Bool(false)),
+            // What `Value::source` writes holds its entries in order, so
+            // each is added after the last.
+            "insert" if self.eat("(") => {
+                let collection = self.value()?;
+                self.eat(",").then_some(())?;
+                let first = self.value()?;
+                let value = if self.eat(",") {
+                    Some(self.value()?)
+                } else {
+                    None
+                };
+                self.eat(")").then_some(())?;
+                return match (collection, value) {
+                    (Value::Map(entries), Some(value)) => {
+                        let mut entries = (*entries).clone();
+                        entries.push((first, value));
+                        Some(Value::Map(Arc::new(entries)))
+                    }
+                    (Value::Set(values), None) => {
+                        let mut values = (*values).clone();
+                        values.push(first);
+                        Some(Value::Set(Arc::new(values)))
+                    }
+                    _ => None,
+                };
+            }
+            "Map" | "Set" if self.rest().starts_with(".empty") => {
+                self.at += ".empty".len();
+                return Some(if word == "Map" {
+                    Value::Map(Arc::new(Vec::new()))
+                } else {
+                    Value::Set(Arc::new(Vec::new()))
+                });
+            }
             _ => {}
         }
         if let Ok(n) = word.parse() {
@@ -192,7 +276,12 @@ fn shaped(value: &Value, ty: &Type) -> bool {
         (Value::Bool(_), Type::Bool)
         | (Value::Int(_), Type::Int(_))
         | (Value::Text(_), Type::Text) => true,
-        (Value::List(items), Type::List(element)) => items.iter().all(|i| shaped(i, element)),
+        (Value::List(items), Type::List(element)) | (Value::Set(items), Type::Set(element)) => {
+            items.iter().all(|i| shaped(i, element))
+        }
+        (Value::Map(entries), Type::Map(key, value)) => entries
+            .iter()
+            .all(|(k, v)| shaped(k, key) && shaped(v, value)),
         (Value::List(items), Type::Bytes) => items
             .iter()
             .all(|i| matches!(i, Value::Int(n) if (0..=255).contains(n))),

@@ -148,6 +148,7 @@ pub(super) fn field_check(
         return (out, text, value);
     }
     match ty {
+        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => {
             out += &throw(
                 &format!("typeof {p} !== \"boolean\""),
@@ -329,6 +330,7 @@ fn item_checks(
         return (out, text);
     }
     match ty {
+        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => {
             out += &throw(
                 &format!("typeof {item} !== \"boolean\""),

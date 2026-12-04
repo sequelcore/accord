@@ -1,0 +1,5 @@
+// expect: error
+// `Map.empty` takes its type from where it is written.
+fn none() -> i64 {
+    length(Map.empty)
+}

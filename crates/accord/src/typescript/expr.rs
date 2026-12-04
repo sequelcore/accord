@@ -243,6 +243,7 @@ impl Scope<'_> {
     pub(super) fn bare(&self, expr: &Expr, want: Option<Width>) -> String {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
+            Expr::Keyed(..) => unreachable!("`accord build` refuses maps and sets"),
             Expr::Bool(b) => b.to_string(),
             Expr::Int(n, _) => match (self.context, want) {
                 (Context::Spec, _) | (Context::Code, Some(Width::I64)) => format!("{n}n"),

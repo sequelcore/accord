@@ -29,6 +29,7 @@ use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
 mod calls;
 mod claims;
+mod keyed;
 mod lengths;
 mod lists;
 mod operations;
@@ -40,6 +41,7 @@ use calls::{call_facts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
 pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_decimal, takes_text_length};
+pub(crate) use lists::MAX_LENGTH;
 use lists::list_facts;
 pub(crate) use operations::Guard;
 use operations::{

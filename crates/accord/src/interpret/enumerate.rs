@@ -7,7 +7,10 @@
 use super::replay::{Replay, replay};
 use super::value::Value;
 use crate::obligation::{Obligation, Polarity};
-use crate::syntax::{Program, Type, Width};
+use std::sync::Arc;
+
+use super::value::insert;
+use crate::syntax::{Ordered, Program, Type, Width};
 use crate::{Inputs, Outcome, Refutation};
 
 /// The most combinations of parameters tried for one obligation.
@@ -143,6 +146,41 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
                 .take(LIST_ELEMENTS)
                 .collect();
             lists(&elements, MAX_LIST)
+        }
+        // An empty one, one of each of a few keys, and two of them.
+        Type::Map(..) | Type::Set(_) => {
+            let ordered = Ordered {
+                ty: ty.clone(),
+                ranks: program
+                    .enums
+                    .iter()
+                    .map(|e| (e.name.clone(), e.variants.clone()))
+                    .collect(),
+            };
+            let (key, value) = match ty {
+                Type::Map(key, value) => (&**key, values(value, program).into_iter().next()),
+                Type::Set(element) => (&**element, None),
+                _ => unreachable!("matched above"),
+            };
+            let (empty, absent) = match ty {
+                Type::Map(..) => (Value::Map(Arc::new(Vec::new())), value.is_none()),
+                _ => (Value::Set(Arc::new(Vec::new())), false),
+            };
+            if absent {
+                return vec![empty];
+            }
+            let keys: Vec<Value> = values(key, program)
+                .into_iter()
+                .take(FIELD_VALUES)
+                .collect();
+            let one = |from: &Value, k: &Value| insert(from, k.clone(), value.clone(), &ordered);
+            let mut out = vec![empty.clone()];
+            out.extend(keys.iter().map(|k| one(&empty, k)));
+            out.extend(
+                keys.windows(2)
+                    .map(|pair| one(&one(&empty, &pair[0]), &pair[1])),
+            );
+            out
         }
         Type::Enum(name) => {
             let Some(e) = program.enums.iter().find(|e| e.name == *name) else {

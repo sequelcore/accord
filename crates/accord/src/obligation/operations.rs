@@ -6,7 +6,7 @@ use super::calls::{has_requires, requires_of};
 use super::claims::decimal_length;
 use super::lists::{at_index, in_bounds, index_name};
 use super::smt::{all, in_range, term};
-use crate::syntax::{Arm, Body, Expr, Function, Op, Owner, Program};
+use crate::syntax::{Arm, Body, Expr, Function, Keyed, Op, Owner, Program};
 
 /// A condition that must have a given value for code to run; `None` is a
 /// row's `otherwise`, which always holds.
@@ -49,6 +49,7 @@ fn carries_obligation(expr: &Expr) -> bool {
             | Expr::Call(..)
             | Expr::Index(..)
             | Expr::Slice(..)
+            | Expr::Keyed(Keyed::Insert | Keyed::Get, ..)
     )
 }
 /// Every arithmetic operation, call and index in `expr`, in the order they
@@ -100,7 +101,9 @@ fn operations<'a>(
                 .into_iter()
                 .for_each(|child| each(child, out));
         }
-        Expr::List(items, ..) => items.iter().for_each(|item| each(item, out)),
+        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+            items.iter().for_each(|item| each(item, out))
+        }
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
         Expr::If(condition, then, otherwise) => {
             each(condition, out);
@@ -208,7 +211,7 @@ pub(super) fn spec_indexes<'a>(
             .children()
             .into_iter()
             .for_each(|child| spec_indexes(child, guards, bound, out)),
-        Expr::List(items, ..) => items
+        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items
             .iter()
             .for_each(|i| spec_indexes(i, guards, bound, out)),
         Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => args
@@ -233,7 +236,10 @@ pub(super) fn spec_indexes<'a>(
         | Expr::Variant(..)
         | Expr::Next(..) => {}
     }
-    if matches!(expr, Expr::Index(..) | Expr::Slice(..)) {
+    if matches!(
+        expr,
+        Expr::Index(..) | Expr::Slice(..) | Expr::Keyed(Keyed::Get, ..)
+    ) {
         out.push(Operation {
             expr,
             guards: guards.to_vec(),

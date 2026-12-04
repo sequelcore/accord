@@ -7,7 +7,7 @@ use crate::syntax::{Expr, Op, Ordered, Type, Width};
 
 impl Scope<'_> {
     /// The type of `left op right`, and what it orders when it orders values
-    /// other than integers.
+    /// other than integers; for `in` on a map or a set, the map or set.
     pub(super) fn binary(
         &self,
         op: Op,
@@ -36,6 +36,10 @@ impl Scope<'_> {
                     (element, self.infer(right, Some(&list))?)
                 } else {
                     let list = self.infer(right, None)?;
+                    if let Type::Map(key, _) | Type::Set(key) = &list {
+                        self.value(left, key, "`in` on a map or a set needs its key type")?;
+                        return Ok((Type::Bool, Some(self.ordered(list))));
+                    }
                     let element = match &list {
                         Type::List(t) => Some((**t).clone()),
                         Type::Bytes => Some(Type::Int(Width::U8)),
@@ -89,15 +93,13 @@ impl Scope<'_> {
                             type_name(&l)
                         ),
                     ))
+                } else if matches!(l, Type::Map(..) | Type::Set(_)) {
+                    Err(Diagnostic::new(
+                        line,
+                        format!("`{}` can't be ordered", type_name(&l)),
+                    ))
                 } else {
-                    let ranks = self
-                        .types
-                        .enums
-                        .iter()
-                        .filter(|e| self.types.holds(&l, &|t| *t == Type::Enum(e.name.clone())))
-                        .map(|e| (e.name.clone(), e.variants.clone()))
-                        .collect();
-                    Ok((Type::Bool, Some(Ordered { ty: l, ranks })))
+                    Ok((Type::Bool, Some(self.ordered(l))))
                 }
             }
             Op::And | Op::Or | Op::Implies => {
