@@ -52,7 +52,7 @@ not_proved   trusted_components: The parser, obligation generator, solvers, and 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     tool_may_change_files (gate-rule.accord): verified
 function     fn gate_verdict(outcome: ProofOutcome, failure: Text, sent: List<Text>) -> GateVerdict (gate-rule.accord)
-review_hash  0cc681e8756d5b6c307d7e6370a1ceb752796b53ac72e5e88ab81487756c6c47
+review_hash  451358105175d29a5f16ed2597a00c795a74a1f0d1c2f5fdc300c694e87fe067
 type         enum ProofOutcome { Passed, Failed, Vacuous, TimedOut, Cancelled, NotStarted }
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       gate_verdict (gate-rule.accord) (unchecked): Accept a passed proof; send a failed or vacuous proof back once per failure; identify repetition as no progress; ask the operator about interrupted or unstarted work.
@@ -97,7 +97,7 @@ not_proved   list_assumptions: Every list is assumed to hold at most 4,294,967,2
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     gate_verdict (gate-rule.accord): verified
 function     fn command_verdict(outcome: ProofOutcome, failure: Text, sent: List<Text>, preexisting: Bool) -> GateVerdict (gate-rule.accord)
-review_hash  c1d4dff2f0158f37bfe2997b9ddaaebe6fffbb07ed7c35bb8bd1f1d2ab8328da
+review_hash  125016ccc83193874e2d14d258c12d74cc6b3aca3bcdd7aad460ba34290789ca
 type         enum ProofOutcome { Passed, Failed, Vacuous, TimedOut, Cancelled, NotStarted }
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       command_verdict (gate-rule.accord) (unchecked): Treat an already present command failure as the operator's; otherwise accept passed proofs, send failures back once, and identify interrupted work or repetition.
@@ -130,7 +130,7 @@ not_proved   list_assumptions: Every list is assumed to hold at most 4,294,967,2
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     command_verdict (gate-rule.accord): verified
 function     fn keeps_working(verdicts: List<GateVerdict>) -> Bool (gate-rule.accord)
-review_hash  2c7d51ca593ae04ba565e3341c7be7b58c471c452358cdf82dda44811a77ba6d
+review_hash  e33a2ea203bb87d4976359b9c27453aec65a9ac0c605821622fa08a88d3814d7
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       keeps_working (gate-rule.accord) (unchecked): Continue while at least one verdict requests another attempt.
 specification line 65: ensures result implies SendBack in verdicts

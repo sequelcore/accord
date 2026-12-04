@@ -293,13 +293,24 @@ fn find(xs: List<Bool>, k: i64) -> i64
   qualified (`ProofOutcome.Passed`) where it isn't. The canonical form uses
   the bare variant wherever it can, so a qualified variant appears only where
   it is needed.
+- The built-in order is what `<`, `<=`, `>` and `>=` compare. Integers are
+  ordered by value, `false` comes before `true`, and texts by code point, as
+  above. An enum's variants come in the order they are declared, and two
+  values of the same variant by their fields, the first that differ
+  deciding: with `enum Arm { Code, Specification, Review }`, `Code < Review`,
+  and with `enum Bound { Open, Below(limit: i64) }`, `Open < Below(limit: -5)`
+  and `Below(limit: 2) < Below(limit: 3)`. Records are ordered by their
+  fields in the order declared: with `record Slot { day: i32, hour: i32 }`,
+  `Slot { day: 1, hour: 9 } < Slot { day: 2, hour: 1 }`. Lists have no
+  order yet and runtime types have none, nor does any type that holds either
+  (`conformance/cases/order-*.accord`).
 
 ## Expressions
 
 | Kind | Forms |
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
-| Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` on integers and texts; `in` from an element to a list |
+| Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` in the built-in order, on any type that holds no list and no runtime value; `in` from an element to a list |
 | Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
 | Choice | `if condition { a } else { b }`, always with `else`; `else if condition { … }` chains another condition, and an `else` block that holds only an `if` is an error |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |

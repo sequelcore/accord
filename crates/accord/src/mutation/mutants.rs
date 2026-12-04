@@ -72,7 +72,7 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
     }
     match expr {
         Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
-        Expr::Binary(op, left, right) | Expr::TextOrder(op, left, right) => {
+        Expr::Binary(op, left, right) | Expr::Order(op, left, right, _) => {
             if let Some(to) = swap(*op)
                 && at(n)
             {

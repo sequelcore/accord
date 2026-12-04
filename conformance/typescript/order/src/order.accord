@@ -1,0 +1,36 @@
+enum Arm { Code, Specification, Review }
+
+enum Bound { Open, Below(limit: i64), Flag(on: Bool) }
+
+record Pair { reviewer: Text, task: Text, arm: Arm, done: Bool }
+
+/// The earlier arm.
+pub fn earlier(a: Arm, b: Arm) -> Arm
+{
+    if a <= b { a } else { b }
+}
+
+/// The lower bound.
+pub fn lowest(a: Bound, b: Bound) -> Bound
+{
+    if b < a { b } else { a }
+}
+
+/// Whether `a` comes after `b`.
+pub fn after(a: Pair, b: Pair) -> Bool
+{
+    a > b
+}
+
+/// Whether `a` comes no earlier than `b`.
+pub fn not_before(a: Bool, b: Bool) -> Bool
+{
+    a >= b
+}
+
+example earlier(a: Arm.Review, b: Arm.Code) == Arm.Code
+example lowest(a: Bound.Flag(on: true), b: Bound.Below(limit: 9)) == Bound.Below(limit: 9)
+example lowest(a: Bound.Below(limit: 3), b: Bound.Below(limit: 2)) == Bound.Below(limit: 2)
+example after(a: Pair { reviewer: "a", task: "t", arm: Arm.Review, done: false }, b: Pair { reviewer: "a", task: "t", arm: Arm.Code, done: true }) == true
+example after(a: Pair { reviewer: "a", task: "t", arm: Arm.Code, done: true }, b: Pair { reviewer: "a", task: "t", arm: Arm.Code, done: false }) == true
+example not_before(a: false, b: true) == false

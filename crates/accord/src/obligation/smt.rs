@@ -93,15 +93,16 @@ pub(crate) fn term(expr: &Expr) -> String {
             let n = term(value);
             format!("(ite (< {n} 0) (str.++ \"-\" (str.from_int (- {n}))) (str.from_int {n}))")
         }
-        // `a > b` is `b < a`, and `a >= b` is `b <= a`.
-        Expr::TextOrder(op, left, right) => {
+        // The order is total, so `a <= b` is `b < a` not holding.
+        Expr::Order(op, left, right, ordered) => {
             let (l, r) = (term(left), term(right));
+            let less = |a: &str, b: &str| less(&ordered.ty, a, b);
             match op {
-                Op::Lt => format!("(str.< {l} {r})"),
-                Op::Le => format!("(str.<= {l} {r})"),
-                Op::Gt => format!("(str.< {r} {l})"),
-                Op::Ge => format!("(str.<= {r} {l})"),
-                _ => unreachable!("`check` writes only orderings as a `TextOrder`"),
+                Op::Lt => less(&l, &r),
+                Op::Le => format!("(not {})", less(&r, &l)),
+                Op::Gt => less(&r, &l),
+                Op::Ge => format!("(not {})", less(&l, &r)),
+                _ => unreachable!("`check` writes only orderings as an `Order`"),
             }
         }
         Expr::Index(list, index, _) => format!("(seq.nth {} {})", term(list), term(index)),
@@ -418,7 +419,159 @@ fn constructors(e: &Enum) -> String {
 /// What every script about `program` declares before its parameters: its
 /// enums and records, then its spec functions.
 pub(crate) fn definitions(program: &Program) -> String {
-    datatypes(program) + &spec_definitions(program)
+    datatypes(program) + &orders(program) + &spec_definitions(program)
+}
+
+/// That `a` comes before `b` in the built-in order, both values of `ty`.
+fn less(ty: &Type, a: &str, b: &str) -> String {
+    match ty {
+        Type::Bool => format!("(and (not {a}) {b})"),
+        Type::Int(_) => format!("(< {a} {b})"),
+        Type::Text => format!("(str.< {a} {b})"),
+        Type::Enum(name) | Type::Record(name) => format!("({name}.< {a} {b})"),
+        Type::List(_) | Type::Bytes | Type::Runtime(_) => {
+            unreachable!("`check` orders no list and no runtime value")
+        }
+    }
+}
+
+/// That `a`'s fields come before `b`'s: the first that differ decides.
+/// Each field is its selector and its type.
+fn fields_less(fields: &[(String, &Type)], a: &str, b: &str) -> String {
+    fields
+        .iter()
+        .rev()
+        .fold("false".to_string(), |rest, (selector, ty)| {
+            let (x, y) = (format!("({selector} {a})"), format!("({selector} {b})"));
+            let here = less(ty, &x, &y);
+            if rest == "false" {
+                here
+            } else {
+                format!("(or {here} (and (= {x} {y}) {rest}))")
+            }
+        })
+}
+
+/// Whether `ty`'s values have an order: they hold no list and no runtime
+/// value.
+fn orderable(ty: &Type, program: &Program) -> bool {
+    match ty {
+        Type::Bool | Type::Int(_) | Type::Text => true,
+        Type::List(_) | Type::Bytes | Type::Runtime(_) => false,
+        Type::Record(name) => program
+            .records
+            .iter()
+            .find(|r| r.name == *name)
+            .is_some_and(|r| r.fields.iter().all(|(_, t)| orderable(t, program))),
+        Type::Enum(name) => program
+            .enums
+            .iter()
+            .find(|e| e.name == *name)
+            .is_some_and(|e| {
+                e.fields
+                    .iter()
+                    .flatten()
+                    .all(|(_, t)| orderable(t, program))
+            }),
+    }
+}
+
+/// `<Type>.<`, the built-in order, for each enum and record whose values
+/// have one, each after the types it holds. An enum's variants come in the
+/// order declared, then by their fields.
+fn orders(program: &Program) -> String {
+    let mut done: Vec<String> = Vec::new();
+    let mut out = String::new();
+    let mut pending: Vec<Type> = program
+        .enums
+        .iter()
+        .map(|e| Type::Enum(e.name.clone()))
+        .chain(program.records.iter().map(|r| Type::Record(r.name.clone())))
+        .filter(|t| orderable(t, program))
+        .rev()
+        .collect();
+    while let Some(ty) = pending.pop() {
+        let (Type::Enum(name) | Type::Record(name)) = &ty else {
+            continue;
+        };
+        if done.contains(name) {
+            continue;
+        }
+        let parts: Vec<Type> = match &ty {
+            Type::Record(_) => program
+                .records
+                .iter()
+                .filter(|r| r.name == *name)
+                .flat_map(|r| r.fields.iter().map(|(_, t)| t.clone()))
+                .collect(),
+            _ => program
+                .enums
+                .iter()
+                .filter(|e| e.name == *name)
+                .flat_map(|e| e.fields.iter().flatten().map(|(_, t)| t.clone()))
+                .collect(),
+        };
+        let waiting: Vec<Type> = parts
+            .into_iter()
+            .filter(|t| matches!(t, Type::Enum(n) | Type::Record(n) if !done.contains(n)))
+            .collect();
+        if !waiting.is_empty() {
+            pending.push(ty);
+            pending.extend(waiting);
+            continue;
+        }
+        let body = match &ty {
+            Type::Record(_) => {
+                let record = program.records.iter().find(|r| r.name == *name);
+                let fields: Vec<(String, &Type)> = record
+                    .iter()
+                    .flat_map(|r| &r.fields)
+                    .map(|(field, t)| (format!("{name}.{field}"), t))
+                    .collect();
+                fields_less(&fields, "a", "b")
+            }
+            _ => {
+                let Some(e) = program.enums.iter().find(|e| e.name == *name) else {
+                    continue;
+                };
+                // The last variant is the one no test picks.
+                let rank = |v: &str| {
+                    let earlier = &e.variants[..e.variants.len().saturating_sub(1)];
+                    earlier.iter().enumerate().rev().fold(
+                        earlier.len().to_string(),
+                        |rest, (index, variant)| {
+                            format!("(ite ((_ is {name}.{variant}) {v}) {index} {rest})")
+                        },
+                    )
+                };
+                let (ra, rb) = (rank("a"), rank("b"));
+                let same = e.variants.iter().zip(&e.fields).rev().fold(
+                    "false".to_string(),
+                    |rest, (variant, declared)| {
+                        if declared.is_empty() {
+                            return rest;
+                        }
+                        let fields: Vec<(String, &Type)> = declared
+                            .iter()
+                            .map(|(field, t)| (format!("{name}.{variant}.{field}"), t))
+                            .collect();
+                        format!(
+                            "(ite ((_ is {name}.{variant}) a) {} {rest})",
+                            fields_less(&fields, "a", "b")
+                        )
+                    },
+                );
+                if same == "false" {
+                    format!("(< {ra} {rb})")
+                } else {
+                    format!("(or (< {ra} {rb}) (and (= {ra} {rb}) {same}))")
+                }
+            }
+        };
+        out += &format!("(define-fun {name}.< ((a {name}) (b {name})) Bool {body})\n");
+        done.push(name.clone());
+    }
+    out
 }
 
 /// The SMT-LIB declarations of a program's enums and records. Enums without

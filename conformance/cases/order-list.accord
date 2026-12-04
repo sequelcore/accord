@@ -1,0 +1,5 @@
+// expect: error
+// Lists have no order yet.
+fn before(a: List<i64>, b: List<i64>) -> Bool {
+    a < b
+}

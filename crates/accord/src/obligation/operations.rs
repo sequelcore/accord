@@ -84,7 +84,7 @@ fn operations<'a>(
         Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _)
         | Expr::Binary(_, left, right)
-        | Expr::TextOrder(_, left, right)
+        | Expr::Order(_, left, right, _)
         | Expr::Index(left, right, _) => {
             each(left, out);
             each(right, out);
@@ -192,7 +192,7 @@ pub(super) fn spec_indexes<'a>(
         Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _)
         | Expr::Binary(_, left, right)
-        | Expr::TextOrder(_, left, right)
+        | Expr::Order(_, left, right, _)
         | Expr::Index(left, right, _) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, guards, bound, out);

@@ -57,7 +57,9 @@ safe, since each operand is proved not to overflow whatever the other's value.
 `length` and its order count and compare code points, as the proofs do, not
 UTF-16 units as JavaScript's `.length` and `<` do: the module calls its own
 `textLength$` and `textLess$`, so `length("😀")` is `1n` and `"ｚ"` (U+FF5A)
-comes before `"😀"` (U+1F600). `text[k]` and `slice` take code points too,
+comes before `"😀"` (U+1F600). An enum or a record is ordered by its own
+`less<Type>$`, which ranks variants as declared and then compares fields in
+order. `text[k]` and `slice` take code points too,
 through `textSlice$`; `starts_with` is `.startsWith()`, which agrees, as a
 text holds no lone surrogate. The module keeps the code points of the two
 texts it read last, so a scan of a text by `k` up to its `length` reads it
