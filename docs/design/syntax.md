@@ -255,9 +255,12 @@ fn find(xs: List<Bool>, k: i64) -> i64
   holding a surrogate, which no program holds: that can leave an obligation
   undecided, never proved falsely, as a counterexample is replayed.
 - `List<T>`: a sequence of values of type `T`, written `["read", "grep"]`
-  or `[]`. `T` is `Bool`, `Text`, an enum or a record whose values hold no
-  integer and no list, however deep; lists of integers wait for a target
-  that needs them. A list literal takes its element type from its
+  or `[]`. `T` is any type but `u8`, whose list is `Bytes`, and a runtime
+  type: `List<i64>` and `List<List<Text>>` are lists. Each element is assumed
+  to be a value of its type wherever a proof reads one: an integer within its
+  width, an inner list within its length
+  (`conformance/cases/list-of-integers*.accord`, `list-nested.accord`).
+  A list literal takes its element type from its
   context where its elements don't give it, as `[]` always does. Lists are
   compared with `==` and `!=`, and `x in list` asks whether `x` is one of the
   elements; it binds like a comparison, so `not tool in readers` needs no

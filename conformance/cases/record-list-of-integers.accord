@@ -1,5 +1,5 @@
-// expect: error
-// A list can't hold values with integers yet, as it can't hold integers.
+// expect: passed
+// A list holds values with integers, as it holds integers.
 record Version {
     major: i64,
 }
@@ -8,3 +8,5 @@ fn how_many(versions: List<Version>) -> i64
 {
     length(versions)
 }
+
+example how_many(versions: [Version { major: 1 }, Version { major: 2 }]) == 2

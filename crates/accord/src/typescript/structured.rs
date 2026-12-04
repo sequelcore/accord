@@ -92,9 +92,19 @@ pub(super) fn outer(ty: &Type) -> String {
         Type::Bool => "boolean".to_string(),
         Type::Int(_) => "number".to_string(),
         Type::Text => "string".to_string(),
-        Type::List(element) => format!("readonly {}[]", outer(element)),
+        Type::List(element) => array(&outer(element), element),
         Type::Bytes => "Uint8Array".to_string(),
         Type::Runtime(name) | Type::Enum(name) | Type::Record(name) => name.clone(),
+    }
+}
+
+/// A `readonly` array of `written`, the element type `element` written; an
+/// array of arrays needs parentheses.
+fn array(written: &str, element: &Type) -> String {
+    if matches!(element, Type::List(_)) {
+        format!("readonly ({written})[]")
+    } else {
+        format!("readonly {written}[]")
     }
 }
 
@@ -103,7 +113,7 @@ pub(super) fn outer(ty: &Type) -> String {
 pub(super) fn inner(ty: &Type, program: &Program) -> String {
     match ty {
         Type::Int(Width::I64) => "bigint".to_string(),
-        Type::List(element) => format!("readonly {}[]", inner(element, program)),
+        Type::List(element) => array(&inner(element, program), element),
         Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => format!("{name}$"),
         other => outer(other),
     }
@@ -195,7 +205,7 @@ pub(super) fn reached<'a>(types: &[&Type], program: &'a Program) -> Vec<Structur
 }
 
 /// `text` with every line indented by two more spaces.
-fn indent(text: &str) -> String {
+pub(super) fn indent(text: &str) -> String {
     text.lines()
         .map(|line| {
             if line.is_empty() {
@@ -339,13 +349,7 @@ pub(super) fn checker(s: &Structured, program: &Program) -> (String, bool) {
 fn outer_field(program: &Program, field: &str, ty: &Type) -> String {
     let at = format!("`${{where$}}.{field}`");
     let read = format!("value$.{field}");
-    match ty {
-        Type::Int(Width::I64) => format!("safe$({at}, {read})"),
-        Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => {
-            format!("outer{name}$({at}, {read})")
-        }
-        _ => read,
-    }
+    super::boundary::outer_value(program, ty, &read, &at, 0).unwrap_or(read)
 }
 
 /// `outer<Type>$`, for a type that holds an `i64`: the body's value copied

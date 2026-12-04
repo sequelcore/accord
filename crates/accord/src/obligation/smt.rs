@@ -205,11 +205,32 @@ fn decide_term(rows: &[Row]) -> String {
 /// it within its width and each list within its length; `None` when every
 /// value of `ty` is.
 pub(crate) fn fits(term: &str, ty: &Type, program: &Program) -> Option<String> {
+    fits_at(term, ty, program, 0)
+}
+/// [`fits`], inside `depth` lists, so each list's index is a name of its own.
+fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<String> {
+    let fits = |term: &str, ty: &Type, program: &Program| fits_at(term, ty, program, depth);
     let conjunction = |parts: Vec<String>| (!parts.is_empty()).then(|| all("and", parts, "true"));
     match ty {
         Type::Runtime(_) => None,
         Type::Int(width) => Some(in_range(term, *width)),
-        Type::List(_) => Some(format!("(<= (seq.len {term}) {MAX_LENGTH})")),
+        Type::List(element) => {
+            let length = format!("(<= (seq.len {term}) {MAX_LENGTH})");
+            let index = format!("element{depth}!");
+            let each = fits_at(
+                &format!("(seq.nth {term} {index})"),
+                element,
+                program,
+                depth + 1,
+            );
+            Some(match each {
+                None => length,
+                Some(each) => format!(
+                    "(and {length} (forall (({index} Int)) (=> {} {each})))",
+                    in_bounds(term, &index)
+                ),
+            })
+        }
         Type::Bytes => Some(format!(
             "(and (<= (seq.len {term}) {MAX_LENGTH}) (forall ((byte! Int)) (=> {} {})))",
             in_bounds(term, "byte!"),

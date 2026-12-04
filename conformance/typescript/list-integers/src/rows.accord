@@ -1,0 +1,22 @@
+/// The first value, or `fallback` when there is none.
+pub fn first_or(xs: List<i64>, fallback: i64) -> i64
+{
+    if length(xs) == 0 { fallback } else { xs[0] }
+}
+
+/// The row at `r`.
+pub fn row(rows: List<List<i32>>, r: i64) -> List<i32>
+    requires 0 <= r and r < length(rows)
+{
+    rows[r]
+}
+
+/// The two values as a list.
+pub fn pair(a: i64, b: i64) -> List<i64>
+{
+    [a, b]
+}
+
+example first_or(xs: [4, 5], fallback: 0) == 4
+example row(rows: [[1], [2, 3]], r: 1) == [2, 3]
+example pair(a: 1, b: 2) == [1, 2]

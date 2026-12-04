@@ -217,16 +217,16 @@ fn check_enums(enums: &[Enum]) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// A list's elements hold no integer and no list, anywhere inside: a script
-/// can't yet assume each element's integers are in range and its lists
-/// within their length.
+/// A list of bytes is `Bytes`, and a list holds no value only the runtime
+/// makes.
 fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Diagnostic> {
     match ty {
         Type::List(element) => {
             check_type(types, element, line)?;
-            if types.holds(element, &|t| {
-                matches!(t, Type::Int(_) | Type::List(_) | Type::Runtime(_))
-            }) {
+            if matches!(**element, Type::Int(Width::U8)) {
+                return Err(Diagnostic::new(line, "a list of `u8` is written `Bytes`"));
+            }
+            if types.holds(element, &|t| matches!(t, Type::Runtime(_))) {
                 return Err(Diagnostic::new(
                     line,
                     format!("lists of `{}` aren't supported yet", type_name(element)),
