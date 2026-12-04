@@ -1,0 +1,6 @@
+// expect: proved
+fn hidden(n: i32) -> Bool
+    ensures result == (n == 0)
+{
+    n == 0
+}

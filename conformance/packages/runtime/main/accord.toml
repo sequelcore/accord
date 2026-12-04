@@ -1,0 +1,5 @@
+[package]
+name = "main"
+
+[dependencies]
+io = { path = "../io" }

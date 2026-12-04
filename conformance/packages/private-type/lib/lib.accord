@@ -1,0 +1,7 @@
+// expect: error
+enum Mode { On, Off }
+
+pub fn on(mode: Mode) -> Bool
+{
+    mode == On
+}

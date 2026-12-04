@@ -13,6 +13,7 @@ mod ledger;
 mod mutation;
 mod obligation;
 mod openness;
+mod package;
 pub mod receipt;
 mod run;
 mod solver;
@@ -24,6 +25,7 @@ use evidence::report;
 pub use diagnostic::DiagnosticCode;
 pub use mutation::{Strength, Survivor};
 pub use openness::{Determinacy, Openness};
+pub use package::{MANIFEST, Package, Sources, load};
 pub use run::{Execution, run};
 pub use solver::Solvers;
 pub use syntax::{Type, Width};
@@ -390,55 +392,21 @@ pub fn verify(source: &str, solvers: &Solvers) -> Result<Report, Diagnostic> {
     Ok(report(&program, None, &[], solvers))
 }
 
-/// Parses and checks a folder's files as one program, each a file's name and
-/// its source, and decides what `only` declares, or every file's when it's
-/// `None`. Every file's declarations are in view of every other's; a name
-/// declared twice is an error. Or the diagnostic that rejected a file, naming
-/// it.
-pub fn verify_folder(
-    files: &[(String, String)],
+/// Parses and checks a program, its root package and every package it
+/// imports, and decides what the file `only` declares, or every file's when
+/// it's `None`; a root file is named as it is, an imported package's file
+/// after its package, as `review/review.accord`. Every file of a package has
+/// its package's declarations in view, and a name declared twice is an
+/// error. Or the diagnostic that rejected a file, naming it.
+pub fn verify_program(
+    sources: &Sources,
     only: Option<&str>,
     solvers: &Solvers,
 ) -> Result<Report, Diagnostic> {
-    let (program, names) = program_of(files)?;
+    let (program, names) = package::program_of(sources)?;
     let target = only.and_then(|name| names.iter().position(|n| n == name));
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(report(&program, target, &names, solvers))
-}
-
-/// A folder's files parsed and checked as one program, with their names.
-fn program_of(files: &[(String, String)]) -> Result<(syntax::Program, Vec<String>), Diagnostic> {
-    let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
-    let mut program = syntax::Program {
-        runtime_types: Vec::new(),
-        enums: Vec::new(),
-        records: Vec::new(),
-        functions: Vec::new(),
-        machines: Vec::new(),
-        examples: Vec::new(),
-        machine_examples: Vec::new(),
-    };
-    for (index, (name, source)) in files.iter().enumerate() {
-        let mut part = syntax::parse(source).map_err(|d| d.in_file(name))?;
-        part.runtime_types.iter_mut().for_each(|t| t.file = index);
-        part.enums.iter_mut().for_each(|e| e.file = index);
-        part.records.iter_mut().for_each(|r| r.file = index);
-        part.functions.iter_mut().for_each(|f| f.file = index);
-        part.machines.iter_mut().for_each(|m| m.file = index);
-        part.examples.iter_mut().for_each(|e| e.file = index);
-        part.machine_examples
-            .iter_mut()
-            .for_each(|e| e.file = index);
-        program.runtime_types.extend(part.runtime_types);
-        program.enums.extend(part.enums);
-        program.records.extend(part.records);
-        program.functions.extend(part.functions);
-        program.machines.extend(part.machines);
-        program.examples.extend(part.examples);
-        program.machine_examples.extend(part.machine_examples);
-    }
-    check::check(&mut program, &names)?;
-    Ok((program, names))
 }

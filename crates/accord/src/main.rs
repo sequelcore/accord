@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use std::path::Path;
 
 use accord::{
-    Diagnostic, DiagnosticCode, Execution, Solvers, Standing, build, diff, receipt, verify,
-    verify_folder,
+    Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, receipt,
+    verify, verify_program,
 };
 
 const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
@@ -84,35 +84,26 @@ fn run() -> ExitCode {
     }
 }
 
-/// A folder's `.accord` files, not its subfolders', in name order, each with
-/// its source.
-fn folder(dir: &Path) -> std::io::Result<Vec<(String, String)>> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_file() && path.extension().is_some_and(|e| e == "accord") {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            files.push((name.unwrap_or_default(), std::fs::read_to_string(&path)?));
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-/// A folder's files, or one file with its name, or with no name when
-/// `named` is false.
-fn sources(target: &Path, named: bool) -> std::io::Result<Vec<(String, String)>> {
+/// A folder's package and every package it imports, or one file with its
+/// name, or with no name when `named` is false.
+fn sources(target: &Path, named: bool) -> Result<Sources, Diagnostic> {
     if target.is_dir() {
-        return folder(target);
+        return load(target);
     }
     let name = match target.file_name() {
         Some(name) if named => name.to_string_lossy().into_owned(),
         _ => String::new(),
     };
-    Ok(vec![(name, std::fs::read_to_string(target)?)])
+    let source = std::fs::read_to_string(target).map_err(|error| Diagnostic {
+        code: DiagnosticCode::InputUnavailable,
+        file: None,
+        line: 0,
+        message: error.to_string(),
+    })?;
+    Ok(Sources::files(vec![(name, source)]))
 }
 
-fn unreadable(path: &str, error: &std::io::Error) -> ExitCode {
+fn unwritable(path: &str, error: &std::io::Error) -> ExitCode {
     check_error(
         path,
         false,
@@ -130,7 +121,7 @@ fn unreadable(path: &str, error: &std::io::Error) -> ExitCode {
 fn build_modules(path: &str, out: &str) -> ExitCode {
     let sources = match sources(Path::new(path), true) {
         Ok(sources) => sources,
-        Err(error) => return unreadable(path, &error),
+        Err(diagnostic) => return check_error(path, false, diagnostic),
     };
     let solvers = match Solvers::from_env() {
         Ok(solvers) => solvers,
@@ -170,7 +161,7 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
     });
     match written {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => unreadable(out, &error),
+        Err(error) => unwritable(out, &error),
     }
 }
 
@@ -200,7 +191,7 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
     let target = Path::new(path);
     let sources = match sources(target, true) {
         Ok(sources) => sources,
-        Err(error) => return unreadable(path, &error),
+        Err(diagnostic) => return check_error(path, false, diagnostic),
     };
     let solvers = match Solvers::from_env() {
         Ok(solvers) => solvers.with_ledger(&ledger(target)),
@@ -260,18 +251,7 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
     let target = Path::new(path);
     let sources = match sources(target, false) {
         Ok(sources) => sources,
-        Err(error) => {
-            return check_error(
-                path,
-                as_json,
-                Diagnostic {
-                    code: DiagnosticCode::InputUnavailable,
-                    file: None,
-                    line: 0,
-                    message: error.to_string(),
-                },
-            );
-        }
+        Err(diagnostic) => return check_error(path, as_json, diagnostic),
     };
     let solvers = match Solvers::from_env() {
         Ok(solvers) => {
@@ -296,9 +276,9 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
         }
     };
     let checked = if target.is_dir() {
-        verify_folder(&sources, None, &solvers)
+        verify_program(&sources, None, &solvers)
     } else {
-        verify(&sources[0].1, &solvers)
+        verify(&sources.packages[0].files[0].1, &solvers)
     };
     let report = match checked {
         Ok(report) => report,

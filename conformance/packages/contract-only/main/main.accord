@@ -1,0 +1,9 @@
+// expect: weak_callee, proved
+import counter
+
+fn after(n: i32) -> i32
+    requires n < 10
+    ensures result == n + 1
+{
+    counter.next(n)
+}

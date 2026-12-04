@@ -1,6 +1,6 @@
 //! A caller's proofs assume its callees' contracts, so it is verified only
 //! when every function it calls is, and the receipt names those that aren't.
-use accord::{Solvers, Standing, receipt, verify, verify_folder};
+use accord::{Solvers, Sources, Standing, receipt, verify, verify_program};
 
 const CALLEE: &str = "fn successor(n: i32) -> i32
     requires n < 100
@@ -51,11 +51,11 @@ fn a_caller_of_an_unverified_function_is_not_verified() {
 #[test]
 fn a_file_is_judged_with_the_callees_another_file_declares() {
     let solvers = Solvers::from_env().expect("solvers");
-    let files = [
+    let sources = Sources::files(vec![
         ("callee.accord".to_string(), CALLEE.to_string()),
         ("caller.accord".to_string(), CALLER.to_string()),
-    ];
-    let report = verify_folder(&files, Some("caller.accord"), &solvers).expect("checked");
+    ]);
+    let report = verify_program(&sources, Some("caller.accord"), &solvers).expect("checked");
     let names: Vec<&str> = report.definitions.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(
         names,

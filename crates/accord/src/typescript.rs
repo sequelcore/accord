@@ -22,7 +22,7 @@ use crate::openness::{Determinacy, Openness};
 use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Traversal, Type, Width,
 };
-use crate::{Diagnostic, Outcome, Report, Run, Solvers};
+use crate::{Diagnostic, Outcome, Report, Run, Solvers, Sources};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
 use structured::{Structured, checker, declarations, holds_i64, inner, outer_copy, reached};
@@ -73,12 +73,17 @@ fn proved(report: &Report) -> bool {
         && report.examples.iter().all(|e| e.run == Run::Passed)
 }
 
-/// Checks a program of one or more files, each a file's name and its source,
-/// and writes it as TypeScript when every obligation is proved and every
-/// example passes. An open case doesn't block it: each module's header
-/// names the functions that have one.
-pub fn build(files: &[(String, String)], solvers: &Solvers) -> Result<Build, Diagnostic> {
-    let (program, names) = crate::program_of(files)?;
+/// Checks a program and writes it as TypeScript when every obligation is
+/// proved and every example passes. An open case doesn't block it: each
+/// module's header names the functions that have one.
+pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> {
+    if sources.imports() {
+        return Err(Diagnostic::new(
+            0,
+            "`accord build` doesn't write a program that imports a package as TypeScript yet",
+        ));
+    }
+    let (program, names) = crate::package::program_of(sources)?;
     check_writable(&program, &names)?;
     check_exports(&program, &names)?;
     let report = crate::report(&program, None, &names, solvers);
@@ -303,10 +308,11 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
     Ok(())
 }
 
-/// Whether a module exports `function`: it is `pub`, or it is the program's
-/// `main`, which the entry point calls.
+/// Whether a module exports `function`: it is `pub` and not a spec
+/// function, which is never written, or it is the program's `main`, which
+/// the entry point calls.
 fn exported(function: &Function) -> bool {
-    function.public || crate::run::is_main(function)
+    (function.public && !function.spec) || crate::run::is_main(function)
 }
 
 /// The modules for `program`'s files, named after `names`, in their order;

@@ -380,6 +380,44 @@ fn check_takes_a_folder_as_one_program() {
     );
 }
 
+#[test]
+fn check_takes_a_package_with_every_package_it_imports() {
+    let main = format!(
+        "{}/../../conformance/packages/import/main",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let whole = accord(&["check", &main]);
+    let stdout = String::from_utf8_lossy(&whole.stdout);
+    assert!(
+        stdout.contains("fn review.name(arm: review.Arm) -> Text (review/review.accord)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("fn label(arm: review.Arm) -> Text (main.accord)"),
+        "{stdout}"
+    );
+
+    // A file that imports is checked with its package, whose `accord.toml`
+    // lists what it imports.
+    let alone = accord(&["check", &format!("{main}/main.accord")]);
+    assert_eq!(alone.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&alone.stderr);
+    assert!(
+        stderr.contains("main.accord:2: a file that imports `review` is checked with its package"),
+        "{stderr}"
+    );
+
+    let out = std::env::temp_dir().join(format!("accord-package-{}", std::process::id()));
+    let built = accord(&["build", &main, "--out", &out.to_string_lossy()]);
+    assert_eq!(built.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        stderr.contains("doesn't write a program that imports a package"),
+        "{stderr}"
+    );
+    assert!(!out.exists(), "nothing is written");
+}
+
 fn typescript_case(name: &str) -> String {
     format!(
         "{}/../../conformance/typescript/{name}",

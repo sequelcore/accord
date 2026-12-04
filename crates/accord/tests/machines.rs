@@ -4,7 +4,7 @@
 
 use accord::{Outcome, Refutation, Report, Solvers, Stopped, build, receipt, verify};
 
-const DIAL: &str = "enum Mode { Idle, Busy }
+const DIAL: &str = "pub enum Mode { Idle, Busy }
 
 machine Dial {
     state {
@@ -117,8 +117,12 @@ fn the_receipt_names_the_outcome_and_the_exploration() {
 #[test]
 fn only_a_proved_pub_machine_is_written_as_typescript() {
     let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
-    let build_of =
-        |source: &str| build(&[("dial.accord".to_string(), source.to_string())], &solvers);
+    let build_of = |source: &str| {
+        build(
+            &accord::Sources::files(vec![("dial.accord".to_string(), source.to_string())]),
+            &solvers,
+        )
+    };
     // `bounded` is refuted, so nothing is written.
     let built = build_of(DIAL).expect("the program is accepted");
     assert!(built.modules.is_none());
@@ -146,7 +150,10 @@ pub machine M {
     init start() { next { x: 0 } }
 }
 ";
-    let Err(refusal) = build(&[("m.accord".to_string(), source.to_string())], &solvers) else {
+    let Err(refusal) = build(
+        &accord::Sources::files(vec![("m.accord".to_string(), source.to_string())]),
+        &solvers,
+    ) else {
         panic!("colliding names were built");
     };
     assert!(refusal.message.contains("start"), "{}", refusal.message);
@@ -161,7 +168,10 @@ pub machine M {
     init start() { next { x: 0 } }
 }
 ";
-    let Err(refusal) = build(&[("m.accord".to_string(), source.to_string())], &solvers) else {
+    let Err(refusal) = build(
+        &accord::Sources::files(vec![("m.accord".to_string(), source.to_string())]),
+        &solvers,
+    ) else {
         panic!("colliding type names were built");
     };
     assert!(refusal.message.contains("type M"), "{}", refusal.message);
@@ -171,8 +181,11 @@ pub machine M {
 /// `script`, a module that imports `./m.ts`, in Node; returns its output.
 fn node(source: &str, script: &str) -> String {
     let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
-    let built = build(&[("m.accord".to_string(), source.to_string())], &solvers)
-        .expect("the program is accepted");
+    let built = build(
+        &accord::Sources::files(vec![("m.accord".to_string(), source.to_string())]),
+        &solvers,
+    )
+    .expect("the program is accepted");
     let modules = built.modules.expect("every obligation is proved");
     let dir = std::env::temp_dir().join(format!(
         "accord-machines-{}-{}",

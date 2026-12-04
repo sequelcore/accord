@@ -1,0 +1,22 @@
+// expect: proved, proved, passed, passed
+import review
+
+fn code(arm: review.Arm) -> Bool
+    ensures result == review.shows_code(arm)
+{
+    arm == review.Arm.Code
+}
+
+fn label(arm: review.Arm) -> Text
+    ensures result != ""
+{
+    review.name(arm)
+}
+
+fn complete(reviewer: Text) -> Bool
+{
+    review.valid(review.Pair { reviewer: reviewer, task: "t1" })
+}
+
+example code(Code) == true
+example complete("ana") == true

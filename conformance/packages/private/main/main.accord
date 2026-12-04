@@ -1,0 +1,7 @@
+// expect: error
+import lib
+
+fn zero(n: i32) -> Bool
+{
+    lib.hidden(n)
+}

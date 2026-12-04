@@ -1,8 +1,8 @@
-enum Arm { Code, Specification, Review }
+pub enum Arm { Code, Specification, Review }
 
-enum Bound { Open, Below(limit: i64), Flag(on: Bool) }
+pub enum Bound { Open, Below(limit: i64), Flag(on: Bool) }
 
-record Pair { reviewer: Text, task: Text, arm: Arm, done: Bool }
+pub record Pair { reviewer: Text, task: Text, arm: Arm, done: Bool }
 
 /// The earlier arm.
 pub fn earlier(a: Arm, b: Arm) -> Arm

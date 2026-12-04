@@ -75,7 +75,8 @@ example larger(a: 2, b: 5) == 5
 | `fn name(params) -> Type clauses body` | A pure, total function |
 | `spec fn name(params) -> Type body` | A [spec function](#spec-functions): a definition that only specifications call, never run as code |
 | `example call == value` | A concrete case, checked by running it |
-| `pub` before a function | Exported from its file's [TypeScript module](../typescript.md); within a folder every file sees every declaration either way |
+| `pub` before a declaration | Reached from other [packages](#files-folders-and-packages), and a function or machine is exported from its file's [TypeScript module](../typescript.md); within a package every file sees every declaration either way |
+| `import name` | At the top of a file: reaches the `pub` declarations of a package its `accord.toml` lists, as `name.declaration` ([packages](#files-folders-and-packages)) |
 | `///` before a declaration | Documentation for people; never checked |
 
 A function's **clauses** come between its signature and its body, in this
@@ -708,14 +709,63 @@ fn names() -> i64 / { stdin, stdout }
   each function that holds such a `fold` as `fold_trusted`, as it lists a
   machine's.
 
-## Files and folders
+## Files, folders and packages
 
-A file is a program on its own. A folder is one program too: every `.accord`
-file directly in it sees every other's declarations, with no import syntax,
-and a name declared in two of them is an error. A subfolder is a program of
-its own. `accord check <file>` checks the file alone; `accord check
-<folder>` checks the folder, and reports each definition with its file. A
-file that uses a declaration from its folder is checked through its folder.
+A file is a program on its own. A folder is one package: every `.accord`
+file directly in it sees every other's declarations, and a name declared in
+two of them is an error. A subfolder is a package of its own. `accord check
+<file>` checks the file alone; `accord check <folder>` checks the folder's
+package, with every package it imports, and reports each definition with its
+file. A file that uses a declaration from its folder is checked through its
+folder.
+
+A package that imports another, or is imported, has an `accord.toml` that
+names it and lists the packages it imports, each with its folder relative to
+the `accord.toml`'s:
+
+```toml
+[package]
+name = "main"
+
+[dependencies]
+review = { path = "../review" }
+```
+
+A package's name is lowercase letters, digits and `_`, starting with a
+letter. A dependency is listed under the name its own `accord.toml` gives
+it. Anything else in an `accord.toml` is an error.
+
+```accord
+import review
+
+fn label(arm: review.Arm) -> Text
+{
+    review.name(arm)
+}
+```
+
+- `import name` lines begin a file, and reach a listed package's `pub`
+  declarations as `name.declaration`: a function `review.name(arm)`, a type
+  `review.Arm`, a variant `review.Arm.Code`, a record `review.Pair { … }`. A
+  variant is still written bare where its type is known.
+- Only a `pub` declaration is reached from another package. A `pub`
+  declaration names only types other packages can name too: a `pub`
+  function's parameters and result, a `pub` record's fields and a `pub`
+  enum's variants' fields name no type that isn't `pub`.
+- An importer knows a `pub fn` by its contract and a `pub spec fn` by its
+  body, as a caller in the same package does. Changing a `pub spec fn`'s body
+  can break an importer's proof.
+- A dependency's name is written only as `name.declaration`, and only in a
+  file that imports it. It names no value, field or declaration in its
+  package.
+- A package imports only what its own `accord.toml` lists. Packages that
+  import each other are an error, and so are two folders that hold packages
+  of one name.
+- A runtime declaration belongs to the program's root package: an imported
+  package declares none.
+- Checking a package checks every package it imports, in one receipt. An
+  imported declaration is named after its package, as `review.name`, and its
+  file is named after its package, as `review/review.accord`.
 
 ## Names and layout
 
@@ -862,8 +912,8 @@ Accepted on 2026-12-03, for stage 13
 [probe](probes/2026-12-03-generics-imports-maps/README.md) in which eight
 models read a reduced E2 scorer in three spellings. Every spelling was read
 as meant, and the rule written before the runs kept the first. Maps and
-sets are implemented, with the four statements below in the reference;
-packages and type parameters are not yet:
+sets are implemented, with the four statements below in the reference, and
+so are packages, as decision 20 states them; type parameters are not yet:
 
 19. **A package's declarations are reached as `package.name`,** the
     separator a field and a qualified variant already use. **A map or set
@@ -878,3 +928,17 @@ packages and type parameters are not yet:
     - `insert` leaves its argument unchanged;
     - a lookup's key, like `requires`, is proved when the program is
       checked, not tested when it runs.
+
+Proposed on 2026-12-04, for stage 13
+([#142](https://github.com/sequelcore/accord/issues/142)), from how Silk
+(`silk.toml`), Roc (a package header), Lean (Lake's `require`) and Gleam
+(`gleam.toml`) find a package: each lists a dependency by name, with its
+place relative to the package that lists it, and none finds one by where its
+folder sits.
+
+20. **A package's `accord.toml` names it and lists what it imports,** each
+    `name = { path = "folder" }`, and a file reaches a listed package with
+    `import name`. A dependency's name is reserved in its importer, so
+    `review.name` is never a field of a value. Other sources, such as a Git
+    revision, are additions to the listing; anything an `accord.toml` doesn't
+    define is an error until then.

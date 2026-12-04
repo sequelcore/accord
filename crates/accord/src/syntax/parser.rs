@@ -124,7 +124,7 @@ impl Parser<'_> {
     }
 }
 
-pub(super) fn is_keyword(word: &str) -> bool {
+pub(crate) fn is_keyword(word: &str) -> bool {
     matches!(
         word,
         "fn" | "enum"
@@ -159,14 +159,37 @@ pub(super) fn is_keyword(word: &str) -> bool {
             | "let"
             | "runtime"
             | "fold"
+            | "import"
     )
 }
 
-/// Parses every enum, record, function, machine and example in `source`.
+/// Parses every enum, record, function, machine and example in `source`, a
+/// file on its own, which imports nothing.
 pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
+    let (program, imports) = parse_file(source, &[])?;
+    match imports.first() {
+        Some((name, line)) => Err(Diagnostic::new(
+            *line,
+            format!(
+                "a file that imports `{name}` is checked with its package: check its folder, whose `accord.toml` lists `{name}`"
+            ),
+        )),
+        None => Ok(program),
+    }
+}
+
+/// Parses a file of a package that depends on `dependencies`: the packages
+/// its `import` lines name, each with its line, and its declarations, in
+/// which `name.declaration` reaches an imported package's declaration.
+pub(crate) fn parse_file(
+    source: &str,
+    dependencies: &[String],
+) -> Result<(Program, Vec<(String, usize)>), Diagnostic> {
+    let mut tokens = tokenize(source)?;
+    let imports = imports(&mut tokens, dependencies)?;
     let mut parser = Parser {
         source: source.lines().collect(),
-        tokens: tokenize(source)?,
+        tokens,
         pos: 0,
         nesting: 0,
     };
@@ -180,8 +203,12 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
         machine_examples: Vec::new(),
     };
     while parser.peek().is_some() {
-        // Within a folder every file sees every declaration; `pub` decides
-        // what a file's generated module exports.
+        if parser.at_word("import") {
+            return parser.error("a file's `import` lines come before its declarations");
+        }
+        // Within a package every file sees every declaration; `pub` decides
+        // what other packages reach and what a file's generated module
+        // exports.
         let public = parser.at_word("pub");
         if public {
             parser.pos += 1;
@@ -206,9 +233,13 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
                 program.functions.push(parser.runtime_function()?);
             }
         } else if parser.at_word("enum") {
-            program.enums.push(parser.enumeration()?);
+            let mut enumeration = parser.enumeration()?;
+            enumeration.public = public;
+            program.enums.push(enumeration);
         } else if parser.at_word("record") {
-            program.records.push(parser.record()?);
+            let mut record = parser.record()?;
+            record.public = public;
+            program.records.push(record);
         } else if parser.at_word("machine") {
             let mut machine = parser.machine()?;
             machine.public = public;
@@ -226,13 +257,10 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
         } else if parser.at_word("spec")
             && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Word(w), ..)) if w == "fn")
         {
-            if public {
-                return parser
-                    .error("a spec function can't be `pub`: it isn't in the generated TypeScript");
-            }
             parser.pos += 1;
             let mut function = parser.function()?;
             function.spec = true;
+            function.public = public;
             program.functions.push(function);
         } else {
             let mut function = parser.function()?;
@@ -240,5 +268,69 @@ pub(crate) fn parse(source: &str) -> Result<Program, Diagnostic> {
             program.functions.push(function);
         }
     }
-    Ok(program)
+    Ok((program, imports))
+}
+
+/// Takes the `import name` lines that begin a file from `tokens`, and joins
+/// each `name.declaration` after them into one word, which names the
+/// declaration in the package `name`. A dependency's name is written only
+/// so, and only in a file that imports it: it can't name a value, a field
+/// or a declaration of its package.
+fn imports(
+    tokens: &mut Vec<(Token, usize, usize)>,
+    dependencies: &[String],
+) -> Result<Vec<(String, usize)>, Diagnostic> {
+    let mut imports: Vec<(String, usize)> = Vec::new();
+    let mut pos = 0;
+    while matches!(tokens.get(pos), Some((Token::Word(w), ..)) if w == "import") {
+        let line = tokens[pos].1;
+        let name = match tokens.get(pos + 1) {
+            Some((Token::Word(name), on, _)) if *on == line && !is_keyword(name) => name.clone(),
+            _ => {
+                return Err(Diagnostic::new(
+                    line,
+                    "expected a package's name after `import`",
+                ));
+            }
+        };
+        if imports.iter().any(|(n, _)| *n == name) {
+            return Err(Diagnostic::new(line, format!("`{name}` is imported twice")));
+        }
+        imports.push((name, line));
+        pos += 2;
+    }
+    tokens.drain(..pos);
+    let mut joined = Vec::with_capacity(tokens.len());
+    let mut rest = std::mem::take(tokens).into_iter().peekable();
+    while let Some((token, line, at)) = rest.next() {
+        let Token::Word(package) = &token else {
+            joined.push((token, line, at));
+            continue;
+        };
+        let imported = imports.iter().any(|(n, _)| n == package);
+        if !imported && !dependencies.contains(package) {
+            joined.push((token, line, at));
+            continue;
+        }
+        let dot = rest
+            .next_if(|(t, l, a)| *t == Token::Sym(".") && *l == line && *a == at + package.len());
+        let member = dot.and_then(|(_, _, dot_at)| {
+            rest.next_if(|(t, l, a)| matches!(t, Token::Word(_)) && *l == line && *a == dot_at + 1)
+        });
+        let message = match member {
+            Some((Token::Word(member), ..)) if imported => {
+                joined.push((Token::Word(format!("{package}.{member}")), line, at));
+                continue;
+            }
+            Some((Token::Word(member), ..)) => {
+                format!("`{package}.{member}` needs `import {package}` at the top of this file")
+            }
+            _ => format!(
+                "`{package}` names a package this package depends on; its declarations are written `{package}.name`"
+            ),
+        };
+        return Err(Diagnostic::new(line, message));
+    }
+    *tokens = joined;
+    Ok(imports)
 }

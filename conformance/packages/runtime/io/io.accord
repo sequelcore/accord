@@ -1,0 +1,10 @@
+// expect: passed
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+pub fn one() -> i32
+{
+    1
+}
+
+example one() == 1

@@ -71,6 +71,7 @@ impl<'a> Renamer<'a> {
         let e = self.enums[index];
         Enum {
             name: format!("E{index}"),
+            public: false,
             variants: (0..e.variants.len()).map(|v| format!("v{v}")).collect(),
             values: vec![None; e.variants.len()],
             fields: e.fields.iter().map(|fields| self.fields(fields)).collect(),
@@ -84,6 +85,7 @@ impl<'a> Renamer<'a> {
         let r = self.records[index];
         Record {
             name: format!("R{index}"),
+            public: false,
             fields: self.fields(&r.fields),
             line: 0,
             file: 0,

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
-use crate::{Diagnostic, Outcome, Report, Run, Solvers};
+use crate::{Diagnostic, Outcome, Report, Run, Solvers, Sources};
 
 /// How a run ended.
 #[derive(Debug)]
@@ -558,16 +558,11 @@ pub(crate) fn check_provided(
     Ok(())
 }
 
-/// Checks a program of one or more files, each a file's name and its source,
-/// and runs its `main` on `args` when every obligation is proved and every
-/// example passes, as `accord build` writes one. The runtime's functions
-/// write to the real standard output and standard error.
-pub fn run(
-    files: &[(String, String)],
-    args: &[String],
-    solvers: &Solvers,
-) -> Result<Execution, Diagnostic> {
-    let (program, names) = crate::program_of(files)?;
+/// Checks a program and runs its `main` on `args` when every obligation is
+/// proved and every example passes, as `accord build` writes one. The
+/// runtime's functions write to the real standard output and standard error.
+pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Execution, Diagnostic> {
+    let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
     let report = crate::report(&program, None, &names, solvers);
     let proved = report
