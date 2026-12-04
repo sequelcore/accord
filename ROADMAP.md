@@ -13,6 +13,19 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-04:
+
+- **Stage 15 takes a guard for coding agents as its outside target:**
+  [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT),
+  a hook that reads a tool call as JSON before it runs and blocks
+  destructive Git and file system commands. A guard is a rule whose
+  guarantee matters, such as "a forced push is always blocked", and it runs
+  before every command an agent issues, so it needs native code to start
+  fast. It needs JSON read from standard input (stage 13a), text functions
+  in place of regular expressions (stage 13) and a native executable
+  (stage 14a). How much of its test suite can run against the port is
+  checked in stage 15's issue, before its code.
+
 Taken on 2026-12-02:
 
 - **Stage 14a starts in parallel with stage 13**, not after it
@@ -216,7 +229,7 @@ Taken on 2026-11-07:
 | 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | |
 | 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | In progress, in parallel with stage 13 ([#139](https://github.com/sequelcore/accord/issues/139)) |
 | 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | |
-| 15. Tools | A language server, a formatter, packages | Stages 11 to 14's programs maintained with them, without knowledge of the compiler | |
+| 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | |
 
 **Public phase**, after stage 14: what needs people outside the project.
 Stage 7's readability check runs first, then E2 and E4 run, a first public
