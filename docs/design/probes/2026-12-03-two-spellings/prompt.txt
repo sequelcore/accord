@@ -1,0 +1,9 @@
+Below are a reference page for Accord, a language whose checker proves code against its contract, and a task. Write the file the task asks for: the declarations it lists and the function, with a contract that states fully what the function guarantees. Keep the signature exactly as the task gives it. Don't search the web or look anything up. Reply with the whole file in one code block and nothing else.
+
+# reference.md
+
+{reference}
+
+# task.md
+
+{task}
