@@ -213,6 +213,11 @@ chosen:
   checked, not tested when it runs. The error for a lookup the checker can't
   prove should name the missing key.
 
+## Decision
+
+The maintainers accepted A on 2026-12-03, as the rule gives: `review.name(…)`
+and `insert(…)`, [syntax decision 19](../../syntax.md#decisions).
+
 ## Limits
 
 - Two runs per reader and version, all models, so their agreement may be

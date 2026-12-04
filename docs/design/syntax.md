@@ -824,3 +824,24 @@ programs rejected in Accord's spelling chained conditions as `else if`:
     `else` block that holds only an `if`, is an error that names
     `else if`, so a chain has one spelling. With no formatter, the parser
     keeps it.
+
+Accepted on 2026-12-03, for stage 13
+([#142](https://github.com/sequelcore/accord/issues/142)), after a
+[probe](probes/2026-12-03-generics-imports-maps/README.md) in which eight
+models read a reduced E2 scorer in three spellings. Every spelling was read
+as meant, and the rule written before the runs kept the first. Not
+implemented yet:
+
+19. **A package's declarations are reached as `package.name`,** the
+    separator a field and a qualified variant already use. **A map or set
+    gains an entry through `insert(map, key, value)` and
+    `insert(set, value)`,** which give a new value and leave their argument
+    unchanged. Type parameters follow the name, as `fn largest<T>(xs:
+    List<T>) -> T`. When this is implemented, the reference states four
+    things readers had to guess:
+    - `keys` and iteration give entries in the built-in order, not the
+      order they were inserted;
+    - the built-in order, with an enum and a record as examples;
+    - `insert` leaves its argument unchanged;
+    - a lookup's key, like `requires`, is proved when the program is
+      checked, not tested when it runs.
