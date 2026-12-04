@@ -1,5 +1,12 @@
-// expect: error
-fn has_zero(xs: List<i32>) -> Bool
+// expect: proved, proved, proved, proved, proved, proved, passed, passed
+// Each element of a list is within its width, so one less than a positive
+// element is still an `i32`.
+fn lowered(xs: List<i32>, k: i64) -> i32
+    requires 0 <= k and k < length(xs)
+    ensures result <= xs[k]
 {
-    0 in xs
+    if xs[k] > 0 { xs[k] - 1 } else { xs[k] }
 }
+
+example lowered(xs: [5, 9], k: 1) == 8
+example lowered(xs: [-3], k: 0) == -3
