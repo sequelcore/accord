@@ -70,8 +70,8 @@ Each definition has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `name`, `kind` | Name, and `function` or `machine` |
-| `file`, `line` | Source file within a folder, or null for a single file; 1-based declaration line |
+| `name`, `kind` | Name, and `function` or `machine`; an imported package's is named after its package, as `review.name` |
+| `file`, `line` | Source file within a folder, or null for a single file, and an imported package's after its package, as `review/review.accord`; 1-based declaration line |
 | `signature` | Function name, labeled parameters, and result type; no body |
 | `parameters[]` | Parameter name and structured type; a machine's are its state's fields |
 | `result_type` | Structured result type; null for a machine |

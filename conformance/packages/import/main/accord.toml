@@ -1,0 +1,5 @@
+[package]
+name = "main"
+
+[dependencies]
+review = { path = "../review" }

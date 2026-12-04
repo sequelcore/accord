@@ -9,7 +9,7 @@
 // Some(Deny), Some(Allow), and None become Deny, Allow, and Unknown.
 // Licensed under Apache-2.0; see LICENSE-APACHE at the repository root.
 
-enum PartialDecision { Deny, Allow, Unknown }
+pub enum PartialDecision { Deny, Allow, Unknown }
 
 fn partial_decision(
     satisfied_forbid: Bool,

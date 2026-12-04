@@ -309,7 +309,7 @@ fn generated_modules_agree_with_the_interpreter() {
     let mut seeded = Seeded(3);
     let (mut calls, mut wanted, mut built) = (Vec::new(), Vec::new(), 0);
     for (index, (name, files)) in programs().into_iter().enumerate() {
-        let Ok((program, names)) = crate::program_of(&files) else {
+        let Ok((program, names)) = crate::package::program_of(&crate::Sources::files(files)) else {
             continue;
         };
         // What `accord build` refuses, it never writes.
@@ -331,7 +331,7 @@ fn generated_modules_agree_with_the_interpreter() {
         for function in program
             .functions
             .iter()
-            .filter(|f| f.public && !super::expr::suspends(f))
+            .filter(|f| f.public && !f.spec && !super::expr::suspends(f))
         {
             let module = dir.join(format!(
                 "{}.ts",

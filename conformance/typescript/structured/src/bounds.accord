@@ -1,8 +1,8 @@
-enum Bound { Open, Below(limit: i64) }
+pub enum Bound { Open, Below(limit: i64) }
 
-enum Id { Numeric(digits: Text), Alpha(text: Text) }
+pub enum Id { Numeric(digits: Text), Alpha(text: Text) }
 
-record Window {
+pub record Window {
     low: i64,
     high: Bound,
 }

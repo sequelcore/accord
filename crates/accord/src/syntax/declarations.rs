@@ -90,6 +90,7 @@ impl Parser<'_> {
         }
         Ok(Enum {
             name,
+            public: false,
             variants,
             values,
             fields,
@@ -109,6 +110,7 @@ impl Parser<'_> {
         }
         Ok(Record {
             name,
+            public: false,
             fields,
             line,
             file: 0,

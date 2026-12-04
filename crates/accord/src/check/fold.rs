@@ -113,9 +113,10 @@ pub(super) fn declare(program: &mut Program) {
         let state = (String::from("state"), Type::Enum(name.clone()));
         let Some(machine) = program.machines.iter().find(|m| m.name == name) else {
             if let Some(record) = program.records.iter().find(|r| r.name == name) {
-                let (line, file) = (record.line, record.file);
+                let (line, file, public) = (record.line, record.file, record.public);
                 program.enums.push(Enum {
                     name: fed(&name),
+                    public,
                     variants: vec![ENDED.to_string(), INTERRUPTED.to_string()],
                     values: vec![None, None],
                     fields: vec![
@@ -131,12 +132,14 @@ pub(super) fn declare(program: &mut Program) {
         };
         program.records.push(Record {
             name: name.clone(),
+            public: machine.public,
             fields: machine.state.clone(),
             line: machine.line,
             file: machine.file,
         });
         program.enums.push(Enum {
             name: fed(&name),
+            public: machine.public,
             variants: vec![ENDED.to_string(), INTERRUPTED.to_string()],
             values: vec![None, None],
             fields: vec![

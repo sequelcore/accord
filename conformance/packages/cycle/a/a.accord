@@ -1,0 +1,7 @@
+// expect: error
+import main
+
+pub fn one() -> i32
+{
+    1
+}

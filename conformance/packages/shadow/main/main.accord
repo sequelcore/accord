@@ -1,0 +1,7 @@
+// expect: error
+import lib
+
+fn uses(lib: i32) -> i32
+{
+    lib
+}

@@ -1,0 +1,9 @@
+// expect: error
+import lib
+
+fn two() -> i32
+{
+    1 + 1
+}
+
+example two() == 2

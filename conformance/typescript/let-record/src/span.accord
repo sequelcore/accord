@@ -1,6 +1,6 @@
-enum Shape { Dot, Line(size: i32) }
+pub enum Shape { Dot, Line(size: i32) }
 
-record Span {
+pub record Span {
     low: i32,
     high: i32,
 }

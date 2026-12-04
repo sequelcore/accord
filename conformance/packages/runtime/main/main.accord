@@ -1,0 +1,7 @@
+// expect: error
+import io
+
+fn uses() -> i32
+{
+    io.one()
+}

@@ -11,7 +11,7 @@ mod parser;
 mod text;
 mod token;
 
-pub(crate) use parser::parse;
+pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
 
 /// A type supported by Accord's checked functions.
@@ -717,7 +717,8 @@ pub(crate) struct Member {
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
     pub name: String,
-    /// Declared `pub`: exported from its file's generated module.
+    /// Declared `pub`: reached from other packages, and exported from its
+    /// file's generated module.
     pub public: bool,
     /// Declared `spec fn`: called only from specifications and other spec
     /// functions, with mathematical integers, and never run as code.
@@ -861,6 +862,8 @@ pub(crate) struct MachineExample {
 #[derive(Clone, Debug)]
 pub(crate) struct Enum {
     pub name: String,
+    /// Declared `pub`: reached from other packages.
+    pub public: bool,
     pub variants: Vec<String>,
     /// Each variant's value outside Accord, where written: `Cancelled = "CANCELLED"`.
     pub values: Vec<Option<String>>,
@@ -897,6 +900,8 @@ pub(crate) struct RuntimeType {
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
     pub name: String,
+    /// Declared `pub`: reached from other packages.
+    pub public: bool,
     pub fields: Vec<(String, Type)>,
     pub line: usize,
     pub file: usize,

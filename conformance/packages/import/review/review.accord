@@ -1,0 +1,37 @@
+// expect: proved, passed
+/// The three ways a reviewer can be shown a task.
+pub enum Arm { Code, Specification, Review }
+
+/// A reviewer and a task: what must not repeat among the rows.
+pub record Pair {
+    reviewer: Text,
+    task: Text,
+}
+
+pub fn name(arm: Arm) -> Text
+    ensures result != ""
+{
+    match arm {
+        | Code          => "code"
+        | Specification => "specification"
+        | Review        => "review"
+    }
+}
+
+fn blank(text: Text) -> Bool
+{
+    text == ""
+}
+
+pub fn valid(pair: Pair) -> Bool
+{
+    not blank(pair.reviewer) and not blank(pair.task)
+}
+
+/// Whether the arm shows the code.
+pub spec fn shows_code(arm: Arm) -> Bool
+{
+    arm == Code
+}
+
+example name(Code) == "code"

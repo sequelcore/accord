@@ -12,6 +12,11 @@ Each folder in [`programs/`](programs) is one program of several files. Every
 file in it starts with its own `// expect:` line (empty when it declares
 nothing to check), and is checked with the other files' declarations in view.
 
+Each folder in [`packages/`](packages) holds packages, each a folder with an
+`accord.toml`. Each package is checked as a program's root, with every package
+it imports, and each of its files against its own `// expect:` line; when the
+program is rejected, every one of its files expects `error`.
+
 A case may add an `// open:` line as its second line: the openness of each
 function with an `ensures`, in source order, as `determined`, `open` or
 `undecided`. Without it, openness isn't compared.

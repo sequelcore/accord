@@ -174,9 +174,10 @@ fn every_program_gives_its_declared_outcomes() {
             })
             .collect();
         files.sort();
+        let sources = accord::Sources::files(files.clone());
         for (name, source) in &files {
             let want = expected(source);
-            let report = accord::verify_folder(&files, Some(name), &solvers);
+            let report = accord::verify_program(&sources, Some(name), &solvers);
             let got: Vec<String> = match &report {
                 Ok(report) => outcomes(report),
                 Err(_) => vec!["error".to_string()],
@@ -199,6 +200,58 @@ fn every_program_gives_its_declared_outcomes() {
                         folder.display()
                     ));
                 }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "conformance failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Each folder in `conformance/packages` holds packages. Each package is
+/// checked as a program's root, with every package it imports, and each of
+/// its files against its own lines; a program that is rejected gives each of
+/// its files `error`.
+#[test]
+fn every_package_gives_its_declared_outcomes() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/packages");
+    let mut packages: Vec<PathBuf> = fs::read_dir(&root)
+        .expect("conformance/packages exists")
+        .flat_map(|case| fs::read_dir(case.expect("readable entry").path()).expect("a case"))
+        .map(|entry| entry.expect("readable entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    packages.sort();
+    assert!(!packages.is_empty(), "no conformance packages found");
+    let mut failures = Vec::new();
+    for package in packages {
+        let program = accord::load(&package);
+        let mut files: Vec<PathBuf> = fs::read_dir(&package)
+            .expect("readable package")
+            .map(|entry| entry.expect("readable entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "accord"))
+            .collect();
+        files.sort();
+        for path in files {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            let want = expected(&fs::read_to_string(&path).expect("readable file"));
+            let report = program
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|program| accord::verify_program(program, Some(&name), &solvers));
+            let got: Vec<String> = match &report {
+                Ok(report) => outcomes(report),
+                Err(_) => vec!["error".to_string()],
+            };
+            if got != want {
+                failures.push(format!(
+                    "{}: expected {want:?}, got {got:?}",
+                    path.display()
+                ));
             }
         }
     }
