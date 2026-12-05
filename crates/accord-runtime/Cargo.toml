@@ -1,0 +1,15 @@
+[package]
+name = "accord-runtime"
+description = "The runtime linked into every native Accord executable"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# `accord`'s build script compiles `src/lib.rs` on its own as a static
+# library, with `panic = "abort"`, and embeds it; this package lets Cargo
+# format, lint and test the same source.
+[lib]
+path = "src/lib.rs"

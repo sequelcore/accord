@@ -7,7 +7,7 @@ mod json;
 mod review;
 mod text;
 
-pub use json::{json, rejection};
+pub use json::{NativeOutput, json, native_json, rejection};
 pub use text::text;
 
 use crate::Standing;
@@ -22,7 +22,7 @@ pub(crate) fn states(count: usize) -> String {
 }
 
 /// The receipt schema's version.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 impl Standing {
     /// The standing's name, as the receipt writes it.

@@ -1,0 +1,6 @@
+// Reading the arguments needs lists and texts, which native code
+// doesn't build yet: refused before anything is written.
+fn main(args: List<Text>) -> i32
+{
+    if length(args) == 0 { 3 } else { 0 }
+}

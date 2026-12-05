@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use std::path::Path;
 
 use accord::{
-    Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, receipt,
-    verify, verify_program,
+    Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, native,
+    receipt, verify, verify_program,
 };
 
 const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
@@ -70,9 +70,14 @@ fn run() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        [command, path, flag, out] if command == "build" && flag == "--out" => {
-            build_modules(path, out)
-        }
+        [command, path, flags @ ..] if command == "build" => match build_flags(flags) {
+            Ok((Target::TypeScript, out)) => build_modules(path, out),
+            Ok((Target::Native, out)) => build_native(path, out),
+            Err(problem) => {
+                eprintln!("{problem}{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         [command, old, new] if command == "diff" => compare(old, new, false),
         [command, old, new, flag] if command == "diff" && flag == "--json" => {
             compare(old, new, true)
@@ -114,6 +119,42 @@ fn unwritable(path: &str, error: &std::io::Error) -> ExitCode {
             message: error.to_string(),
         },
     )
+}
+
+/// What `accord build` writes.
+enum Target {
+    TypeScript,
+    Native,
+}
+
+/// `build`'s flags, each once and in any order: `--out <folder>`, required,
+/// and `--target typescript|native`, `typescript` when not given. Gives what
+/// is wrong, as a line to print before the usage, when they don't parse.
+fn build_flags(flags: &[String]) -> Result<(Target, &str), String> {
+    let (mut target, mut out) = (None, None);
+    let mut given = flags.iter();
+    while let Some(flag) = given.next() {
+        let slot = match flag.as_str() {
+            "--target" => &mut target,
+            "--out" => &mut out,
+            _ => return Err(String::new()),
+        };
+        match given.next() {
+            Some(value) if slot.is_none() => *slot = Some(value.as_str()),
+            _ => return Err(String::new()),
+        }
+    }
+    let target = match target {
+        None | Some("typescript") => Target::TypeScript,
+        Some("native") => Target::Native,
+        Some(other) => {
+            return Err(format!(
+                "`--target` takes typescript or native, not `{other}`
+"
+            ));
+        }
+    };
+    out.map(|out| (target, out)).ok_or_else(String::new)
 }
 
 /// Writes a file, or a folder as one program, as TypeScript modules in
@@ -163,6 +204,114 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => unwritable(out, &error),
     }
+}
+
+/// The name a native build gives the program: its file's or folder's.
+fn program_name(path: &str) -> String {
+    let given = Path::new(path);
+    given
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .or_else(|| {
+            std::fs::canonicalize(given)
+                .ok()
+                .and_then(|full| full.file_name().map(std::ffi::OsStr::to_os_string))
+        })
+        .map_or_else(
+            || "program".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+}
+
+/// Writes a file, or a folder as one program, as a native executable in
+/// `out`, with its LLVM IR and its receipt beside it, once every obligation
+/// is proved and every example passes. Nothing is written when clang can't
+/// be found or the program uses what native code doesn't build yet.
+fn build_native(path: &str, out: &str) -> ExitCode {
+    let target = Path::new(path);
+    let sources = match sources(target, true) {
+        Ok(sources) => sources,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
+    let solvers = match Solvers::from_env() {
+        Ok(solvers) => solvers,
+        Err(message) => {
+            return check_error(
+                path,
+                false,
+                Diagnostic {
+                    code: DiagnosticCode::SolverUnavailable,
+                    file: None,
+                    line: 0,
+                    message,
+                },
+            );
+        }
+    };
+    let program = match native::program(&sources) {
+        Ok(program) => program,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
+    let clang = match native::Clang::from_env() {
+        Ok(clang) => clang,
+        Err(message) => {
+            return check_error(
+                path,
+                false,
+                Diagnostic {
+                    code: DiagnosticCode::ToolchainUnavailable,
+                    file: None,
+                    line: 0,
+                    message,
+                },
+            );
+        }
+    };
+    let name = program_name(path);
+    let built = native::build(&program, &solvers, &name);
+    let Some(ir) = built.ir else {
+        eprintln!(
+            "{path}: nothing written: an obligation isn't proved or an example didn't pass; `accord check {path}` shows which"
+        );
+        return match built.report.standing {
+            Standing::Failed => ExitCode::from(1),
+            _ => ExitCode::from(3),
+        };
+    };
+    let stem = name.strip_suffix(".accord").unwrap_or(&name);
+    let executable = format!("{stem}{}", std::env::consts::EXE_SUFFIX);
+    let ll = format!("{stem}.ll");
+    let receipt_name = format!("{stem}.receipt.json");
+    let folder = Path::new(out);
+    if let Err(error) =
+        std::fs::create_dir_all(folder).and_then(|()| std::fs::write(folder.join(&ll), &ir))
+    {
+        return unwritable(out, &error);
+    }
+    if let Err(words) = native::link(&clang, &folder.join(&ll), &folder.join(&executable)) {
+        eprintln!(
+            "{path}: clang {} couldn't build {}, which is kept: {words}",
+            clang.version(),
+            folder.join(&ll).display()
+        );
+        return ExitCode::from(4);
+    }
+    let receipt = receipt::native_json(
+        &built.report,
+        path,
+        &receipt::NativeOutput {
+            executable: &executable,
+            ir: &ll,
+            clang: clang.version(),
+        },
+    );
+    if let Err(error) = std::fs::write(folder.join(&receipt_name), receipt) {
+        return unwritable(out, &error);
+    }
+    for file in [&executable, &ll, &receipt_name] {
+        println!("{}", folder.join(file).display());
+    }
+    ExitCode::SUCCESS
 }
 
 /// Where the ledger for `target` sits: beside it, as a cache nobody commits.

@@ -43,9 +43,20 @@ jobs:
         run: npm ci --prefix scripts/typecheck
       - name: Typecheck the expected TypeScript modules
         run: scripts/typecheck/node_modules/.bin/tsc -p scripts/typecheck
+      # Native code is tested with the lowest and highest LLVM major in its
+      # range that the runner has (`LLVM_MAJORS` in native.rs).
+      - name: Show the clang versions native code is tested with
+        run: |
+          clang-20 --version
+          clang-22 --version
       - run: cargo test --workspace --locked
         env:
           ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
+          ACCORD_CLANG: /usr/bin/clang-22
+      - name: Build native code with the lowest LLVM in range
+        run: cargo test --locked --test native
+        env:
+          ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer
         run: |
           python3 docs/design/e2-human-review/score.py --self-test
@@ -74,4 +85,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
+      # Apple's clang numbers its versions apart from LLVM's.
+      - name: Name the clang native code is built with
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            clang="$(brew --prefix llvm@20)/bin/clang"
+          else
+            clang="C:/Program Files/LLVM/bin/clang.exe"
+          fi
+          "$clang" --version
+          echo "ACCORD_CLANG=$clang" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked

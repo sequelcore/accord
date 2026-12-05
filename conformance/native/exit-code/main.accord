@@ -1,0 +1,5 @@
+// Any constant from 0 to 255 is the exit code.
+fn main(args: List<Text>) -> i32
+{
+    42
+}

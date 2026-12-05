@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/accord"]
+members = ["crates/accord", "crates/accord-runtime"]
 
 [workspace.package]
 version = "0.0.0"

@@ -240,12 +240,41 @@ fn strength_json(strength: &Strength, definition: &Definition) -> Value {
 
 /// The receipt as JSON, for the file at `file`.
 pub fn json(report: &Report, file: &str) -> String {
+    serde_json::to_string_pretty(&record(report, file)).unwrap_or_default()
+}
+
+/// What a native build wrote, beside the check that allowed it.
+pub struct NativeOutput<'a> {
+    /// The executable's file name.
+    pub executable: &'a str,
+    /// The LLVM IR's file name, kept beside it.
+    pub ir: &'a str,
+    /// The version of the clang that compiled and linked it.
+    pub clang: &'a str,
+}
+
+/// The receipt of a native build: the check's record, and what was built,
+/// with how it was checked (tested against the interpreter, not proved
+/// equivalent) and what it trusts.
+pub fn native_json(report: &Report, file: &str, output: &NativeOutput) -> String {
+    let mut receipt = record(report, file);
+    receipt["native"] = json!({
+        "executable": output.executable,
+        "ir": output.ir,
+        "clang": output.clang,
+        "equivalence": "tested",
+        "trusted": ["ir_generator", "clang", "native_runtime"],
+    });
+    serde_json::to_string_pretty(&receipt).unwrap_or_default()
+}
+
+fn record(report: &Report, file: &str) -> Value {
     let definitions: Vec<Value> = report
         .definitions
         .iter()
         .map(|definition| definition_json(report, definition))
         .collect();
-    let receipt = json!({
+    json!({
         "receipt": VERSION,
         "status": "checked",
         "diagnostics": super::diagnostics::findings(report),
@@ -253,8 +282,7 @@ pub fn json(report: &Report, file: &str) -> String {
         "file": file,
         "standing": report.standing.name(),
         "definitions": definitions,
-    });
-    serde_json::to_string_pretty(&receipt).unwrap_or_default()
+    })
 }
 
 pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value {

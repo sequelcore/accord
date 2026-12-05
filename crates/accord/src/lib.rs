@@ -11,6 +11,7 @@ mod identity;
 mod interpret;
 mod ledger;
 mod mutation;
+pub mod native;
 mod obligation;
 mod openness;
 mod package;

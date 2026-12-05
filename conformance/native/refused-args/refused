@@ -1,0 +1,1 @@
+main.accord:3: native code builds only a `main` that returns a constant yet; `--target typescript` builds this program [ACC0018]

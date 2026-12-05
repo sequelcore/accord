@@ -233,7 +233,7 @@ impl Solvers {
     }
 }
 
-fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
+pub(crate) fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os(variable) {
         let path = PathBuf::from(path);
         return if path.is_file() {
