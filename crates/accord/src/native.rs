@@ -7,12 +7,17 @@
 //! (condition 6 of the native code constraints). Native code is tested
 //! against the interpreter, not proved equivalent to it.
 //!
-//! So far it builds a `main` that returns a constant.
+//! So far it builds `Bool`, `u8`, `i32`, `i64`, enums without fields,
+//! `if`, `let`, decision tables and calls ([`ir`]).
+
+#[cfg(test)]
+mod differential;
+mod ir;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::syntax::{Body, ClauseKind, Expr, Program};
+use crate::syntax::{ClauseKind, Program};
 use crate::{Diagnostic, DiagnosticCode, Outcome, Report, Run, Solvers, Sources};
 
 /// The LLVM majors whose clang Accord is tested with, lowest and highest. A
@@ -99,8 +104,11 @@ fn version_of(line: &str) -> Option<String> {
 pub struct Native {
     program: Program,
     names: Vec<String>,
-    /// `main`'s result.
-    result: i128,
+    /// `main` and every function it calls, as LLVM IR, without the entry
+    /// point.
+    functions: String,
+    /// The symbol of `main`.
+    main: String,
 }
 
 /// What [`build`] established, and the IR when every obligation is proved
@@ -125,17 +133,18 @@ fn unsupported(line: usize, file: usize, names: &[String], message: &str) -> Dia
 }
 
 /// Reads a program and refuses one native code can't build: one without
-/// `fn main(args: List<Text>) -> i32`, or whose `main` checks a `requires`
-/// or does more than return a constant.
+/// `fn main(args: List<Text>) -> i32`, whose `main` checks a `requires`, or
+/// that reaches from `main` what native code doesn't build yet.
 pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     crate::run::check_provided(&program, &names, "accord build")?;
-    let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
+    let Some(index) = program.functions.iter().position(|f| f.name == "main") else {
         return Err(Diagnostic::new(
             0,
             "no `fn main(args: List<Text>) -> i32` to build",
         ));
     };
+    let main = &program.functions[index];
     if !crate::run::is_main(main) {
         return Err(Diagnostic::new(
             main.line,
@@ -151,26 +160,21 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
             "native code doesn't check `main`'s `requires` yet",
         ));
     }
-    let result = match &main.body {
-        Body::Expr(Expr::Int(value, _)) => Some(*value),
-        Body::Expr(Expr::Neg(inner, _)) => match inner.as_ref() {
-            Expr::Int(value, _) => Some(-*value),
-            _ => None,
-        },
-        _ => None,
-    };
-    let Some(result) = result else {
-        return Err(unsupported(
-            main.line,
-            main.file,
+    let mut module = ir::Module::new(&program);
+    let main = module.function(index).map_err(|refused| {
+        unsupported(
+            refused.line,
+            refused.file,
             &names,
-            "native code builds only a `main` that returns a constant yet",
-        ));
-    };
+            &format!("native code doesn't build {} yet", refused.what),
+        )
+    })?;
+    let functions = module.finish();
     Ok(Native {
         program,
         names,
-        result,
+        functions,
+        main,
     })
 }
 
@@ -184,44 +188,27 @@ pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
         .iter()
         .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
         && report.examples.iter().all(|e| e.run == Run::Passed);
-    let ir = proved.then(|| ir(name, native.result));
+    let ir = proved.then(|| ir(name, &native.functions, &native.main));
     NativeBuild { report, ir }
 }
 
-/// `text` as the body of an LLVM `c"…"` string: printable ASCII but `"` and
-/// `\` as it is, every other byte as `\XX`.
-fn c_string(text: &str) -> String {
-    text.bytes()
-        .map(|b| {
-            if (0x20..0x7F).contains(&b) && b != b'"' && b != b'\\' {
-                char::from(b).to_string()
-            } else {
-                format!("\\{b:02X}")
-            }
-        })
-        .collect()
-}
-
-/// The module: the program's `main`, and a C `main` that hands it to the
-/// runtime's `accord_start` with the program's name.
-fn ir(name: &str, result: i128) -> String {
+/// The module: the program's functions, and a C `main` that hands the
+/// program's `main`, whose symbol is `main`, to the runtime's
+/// `accord_start` with the program's name.
+fn ir(name: &str, functions: &str, main: &str) -> String {
     let length = name.len() + 1;
-    let name = c_string(name);
+    let name = ir::c_string(name);
     format!(
         "; Every obligation of this program is proved. This IR is not proved
 ; equivalent to it: Accord tests its native code against its interpreter.
 ; It relies on no proof: no flag or metadata in it assumes one.
 
 @accord.program = private unnamed_addr constant [{length} x i8] c\"{name}\\00\"
-
-define internal i32 @accord.main(ptr %args) {{
-  ret i32 {result}
-}}
-
+{functions}
 declare i32 @accord_start(ptr, ptr)
 
 define i32 @main(i32 %argc, ptr %argv) {{
-  %code = call i32 @accord_start(ptr @accord.main, ptr @accord.program)
+  %code = call i32 @accord_start(ptr {main}, ptr @accord.program)
   ret i32 %code
 }}
 "
@@ -288,7 +275,8 @@ pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{c_string, ir, version_of};
+    use super::ir::c_string;
+    use super::{ir, version_of};
 
     #[test]
     fn the_version_is_read_from_each_distribution_s_first_line() {
@@ -320,6 +308,6 @@ mod tests {
         assert_eq!(c_string("main.accord"), "main.accord");
         assert_eq!(c_string("a\"b\\c"), "a\\22b\\5Cc");
         assert_eq!(c_string("ñ"), "\\C3\\B1");
-        assert!(ir("ñ", 3).contains("[3 x i8] c\"\\C3\\B1\\00\""));
+        assert!(ir("ñ", "", "@accord.fn.0").contains("[3 x i8] c\"\\C3\\B1\\00\""));
     }
 }

@@ -8,7 +8,7 @@
 
 mod boundary;
 #[cfg(test)]
-mod differential;
+pub(crate) mod differential;
 mod expr;
 mod lists;
 mod names;
@@ -65,7 +65,7 @@ pub struct Build {
 }
 
 /// Whether every obligation is proved and every example passed.
-fn proved(report: &Report) -> bool {
+pub(crate) fn proved(report: &Report) -> bool {
     report
         .verdicts
         .iter()

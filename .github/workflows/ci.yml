@@ -60,7 +60,9 @@ jobs:
           ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
           ACCORD_CLANG: /usr/bin/clang-23
       - name: Build native code with the lowest LLVM in range
-        run: cargo test --locked --test native
+        run: |
+          cargo test --locked --test native
+          cargo test --locked --lib native::
         env:
           ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer

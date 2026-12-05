@@ -1,0 +1,78 @@
+// Every operator native code builds, in each width, exported so the
+// differential test calls each function on each width's boundaries.
+pub enum Light { Red, Amber, Green }
+
+pub fn compare_u8(a: u8, b: u8) -> i32
+{
+    (if a < b { 1 } else { 0 }) +
+        (if a <= b { 2 } else { 0 }) +
+        (if a > b { 4 } else { 0 }) +
+        (if a >= b { 8 } else { 0 }) +
+        (if a == b { 16 } else { 0 }) +
+        (if a != b { 32 } else { 0 })
+}
+
+pub fn compare_i32(a: i32, b: i32) -> i32
+{
+    (if a < b { 1 } else { 0 }) +
+        (if a <= b { 2 } else { 0 }) +
+        (if a > b { 4 } else { 0 }) +
+        (if a >= b { 8 } else { 0 }) +
+        (if a == b { 16 } else { 0 }) +
+        (if a != b { 32 } else { 0 })
+}
+
+pub fn compare_i64(a: i64, b: i64) -> i32
+{
+    (if a < b { 1 } else { 0 }) +
+        (if a <= b { 2 } else { 0 }) +
+        (if a > b { 4 } else { 0 }) +
+        (if a >= b { 8 } else { 0 }) +
+        (if a == b { 16 } else { 0 }) +
+        (if a != b { 32 } else { 0 })
+}
+
+pub fn compare_light(a: Light, b: Light) -> i32
+{
+    (if a < b { 1 } else { 0 }) +
+        (if a <= b { 2 } else { 0 }) +
+        (if a > b { 4 } else { 0 }) +
+        (if a >= b { 8 } else { 0 }) +
+        (if a == b { 16 } else { 0 }) +
+        (if a != b { 32 } else { 0 })
+}
+
+pub fn connect(a: Bool, b: Bool) -> i32
+{
+    (if a and b { 1 } else { 0 }) +
+        (if a or b { 2 } else { 0 }) +
+        (if a implies b { 4 } else { 0 }) +
+        (if not a { 8 } else { 0 }) +
+        (if a < b { 16 } else { 0 })
+}
+
+pub fn arithmetic_u8(a: u8, b: u8) -> u8
+    requires a <= 15 and b <= 15
+{
+    a * b + a - (b - b)
+}
+
+pub fn arithmetic_i32(a: i32, b: i32) -> i32
+    requires a > -40000 and a < 40000 and b > -40000 and b < 40000
+{
+    a * b + a - b + -a
+}
+
+pub fn arithmetic_i64(a: i64, b: i64) -> i64
+    requires a > -3000000000 and a < 3000000000 and b > -3000000000 and b < 3000000000
+{
+    a * b + a - b + -a
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let below = compare_u8(a: 1, b: 2) == 35
+    let equal = compare_i32(a: -1, b: -1) == 26
+    let above = compare_i64(a: 2, b: 1) == 44
+    if below and equal and above { 0 } else { 1 }
+}

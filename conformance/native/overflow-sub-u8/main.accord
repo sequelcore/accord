@@ -1,0 +1,10 @@
+// Unproved: a `u8` below 0 overflows it.
+fn less(n: u8) -> u8
+{
+    n - 1
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if less(0) == 0 { 0 } else { 1 }
+}

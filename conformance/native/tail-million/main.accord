@@ -1,0 +1,14 @@
+// A call a function makes to itself in tail position is a jump: a million
+// of them run in one frame.
+fn tally(n: i64, acc: i64) -> i64
+    requires n >= 0 and acc >= 0 and n + acc <= 1000000
+    decreases n
+    ensures result == n + acc
+{
+    if n == 0 { acc } else { tally(n: n - 1, acc: acc + 1) }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if tally(n: 1000000, acc: 0) == 1000000 { 0 } else { 1 }
+}

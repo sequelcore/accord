@@ -1,0 +1,36 @@
+// Booleans, each integer width, an enum without fields, `if`, `let`, a
+// decision table and calls between functions, all run natively.
+enum Light { Red, Amber, Green }
+
+fn next(light: Light) -> Light
+decide {
+    | light == Red   => Green
+    | light == Green => Amber
+    | otherwise      => Red
+}
+
+fn wait(light: Light) -> u8
+{
+    if light == Red { 30 } else if light == Amber { 4 } else { 25 }
+}
+
+fn cycle(start: Light) -> i64
+{
+    let first = wait(start)
+    let second = wait(next(start))
+    let third = wait(next(next(start)))
+    if first < second and second < third { 0 } else { 100 }
+}
+
+fn spread(a: i32, b: i32) -> i32
+    requires a > -1000 and a < 1000 and b > -1000 and b < 1000
+{
+    if a >= b { a - b } else { b - a }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let ordered = Light.Red < Light.Amber and Light.Amber < Light.Green and false < true
+    let implied = (spread(a: 3, b: -4) == 7) implies not (cycle(start: Light.Amber) == 0)
+    if ordered and implied { spread(a: -20, b: 22) } else { 1 }
+}

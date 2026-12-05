@@ -3,13 +3,18 @@
 //! [`accord_start`] with the program's compiled `main` and its name; this
 //! runs it and turns its result into the process's exit code, as `accord run`
 //! does. Whatever stops the runtime writes why to standard error and exits 4,
-//! the code `accord run` gives a run it can't finish.
+//! the code `accord run` gives a run it can't finish, as does a check the
+//! compiled code makes that fails, through [`accord_stop`].
 
 use std::ffi::{CStr, c_char, c_void};
 use std::io::Write;
+use std::sync::OnceLock;
 
 /// The exit code of a run that couldn't finish.
 const STOPPED: i32 = 4;
+
+/// The program's name, which every message about the run starts with.
+static PROGRAM: OnceLock<String> = OnceLock::new();
 
 /// The compiled `main`: it takes the arguments, which no program reads yet,
 /// and gives its result.
@@ -44,6 +49,7 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
     let program = unsafe { CStr::from_ptr(program) }
         .to_string_lossy()
         .into_owned();
+    let _ = PROGRAM.set(program.clone());
     let named = program.clone();
     std::panic::set_hook(Box::new(move |info| {
         report(&named, &format!("the native runtime stopped: {info}"));
@@ -56,6 +62,22 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
             STOPPED
         }
     }
+}
+
+/// Stops the run: writes `program: message` to standard error and exits 4.
+/// The compiled code calls it when a check fails, such as an operation
+/// that overflows, with the interpreter's words for it.
+///
+/// # Safety
+///
+/// `message` must point to `length` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) {
+    // SAFETY: the caller passes `length` bytes of UTF-8 at `message`.
+    let bytes = unsafe { std::slice::from_raw_parts(message, length) };
+    let program = PROGRAM.get().map_or("", String::as_str);
+    report(program, &String::from_utf8_lossy(bytes));
+    std::process::exit(STOPPED);
 }
 
 #[cfg(test)]

@@ -1,0 +1,21 @@
+// Each function's own calls nest fewer than 1000 deep, but `main` reaches
+// `steps` through `twice`, one call more: the run needs 1000 calls inside
+// one another, and stops.
+fn steps(n: i32) -> i32
+    requires n >= 0 and n < 999
+    decreases n
+    ensures result == n
+{
+    if n == 0 { 0 } else { steps(n - 1) + 1 }
+}
+
+fn deeper(n: i32) -> i32
+    requires n >= 0 and n < 999
+{
+    steps(n)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if deeper(n: 998) == 998 { 0 } else { 1 }
+}
