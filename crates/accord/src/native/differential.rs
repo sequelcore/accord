@@ -422,24 +422,49 @@ start:
     }
 }
 
+#[cfg(target_os = "linux")]
+/// `ir` with every function it defines marked `sanitize_address`: the
+/// sanitizer instruments only a function so marked, which a C front end
+/// does and Accord's IR doesn't.
+fn sanitized(ir: &str) -> String {
+    ir.lines()
+        .map(|line| match line.strip_suffix(") {") {
+            Some(head) if line.starts_with("define ") => format!("{head}) sanitize_address {{"),
+            _ => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        )
+}
+
 /// Every case that builds runs under AddressSanitizer as it runs without:
-/// no value is read after it is freed or freed twice. On Linux only: on
-/// Windows the sanitizer doesn't see the runtime's `malloc` and `free`, so a
-/// read after a free goes unreported.
+/// no value is read after it is freed or freed twice. On Linux, where the
+/// sanitizer's runtime links statically; on Windows its DLL must be on the
+/// `PATH`.
 #[test]
 #[cfg(target_os = "linux")]
 fn cases_run_clean_under_address_sanitizer() {
     let Some(clang) = clang() else { return };
+    let flags = ["-fsanitize=address", "-g"];
     // A planted read after a free, which the sanitizer must report: a
     // build it didn't instrument would pass every case unseen.
-    let planted = "declare ptr @accord_alloc(i64, i64)\ndeclare void @accord_free(ptr)\n\ndefine internal i32 @accord.fault(ptr %args) {\nstart:\n  %v = call ptr @accord_alloc(i64 1, i64 4)\n  call void @accord_free(ptr %v)\n  %count = load i64, ptr %v\n  %code = trunc i64 %count to i32\n  ret i32 %code\n}\n";
+    let planted = "declare ptr @accord_alloc(i64, i64)
+declare void @accord_free(ptr)
+
+define internal i32 @accord.fault(ptr %args) {
+start:
+  %v = call ptr @accord_alloc(i64 1, i64 4)
+  call void @accord_free(ptr %v)
+  %count = load i64, ptr %v
+  %code = trunc i64 %count to i32
+  ret i32 %code
+}
+";
     let dir = scratch("sanitized-fault");
-    let (code, _, stderr) = compile_and_run_with(
-        &clang,
-        &dir,
-        &ir("main.accord", planted, "@accord.fault"),
-        &["-fsanitize=address", "-g"],
-    );
+    let planted = sanitized(&ir("main.accord", planted, "@accord.fault"));
+    let (code, _, stderr) = compile_and_run_with(&clang, &dir, &planted, &flags);
     assert!(
         code != Some(0) && stderr.contains("heap-use-after-free"),
         "AddressSanitizer didn't report the planted read after a free: {code:?} {stderr}"
@@ -447,8 +472,7 @@ fn cases_run_clean_under_address_sanitizer() {
     let _ = std::fs::remove_dir_all(&dir);
     for (name, ir, exit) in built_cases() {
         let dir = scratch("sanitized");
-        let (got, _, stderr) =
-            compile_and_run_with(&clang, &dir, &ir, &["-fsanitize=address", "-g"]);
+        let (got, _, stderr) = compile_and_run_with(&clang, &dir, &sanitized(&ir), &flags);
         assert_eq!(got, exit, "{name} under AddressSanitizer: {stderr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
