@@ -1,0 +1,12 @@
+// Unproved: the slice's bounds obligation is refuted, so `accord build`
+// refuses it. Built without the proof, native code checks the bounds and
+// stops as the interpreter does.
+fn tail(t: Text, from: i64) -> Text
+{
+    slice(t, from, length(t))
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if tail(t: "\u{1F600}", from: 2) == "" { 0 } else { 1 }
+}

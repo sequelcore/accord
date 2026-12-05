@@ -7,8 +7,9 @@
 //! (condition 6 of the native code constraints). Native code is tested
 //! against the interpreter, not proved equivalent to it.
 //!
-//! So far it builds `Bool`, `u8`, `i32`, `i64`, enums without fields,
-//! `if`, `let`, decision tables and calls ([`ir`]).
+//! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
+//! `Bytes`, lists, `if`, `let`, `match`, decision tables and calls
+//! ([`ir`]).
 
 #[cfg(test)]
 mod differential;
@@ -246,6 +247,11 @@ fn link_arguments() -> Vec<String> {
 /// Compiles the IR at `ir` with `clang` and links it with the native
 /// runtime into `executable`; otherwise gives clang's own words.
 pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
+    compile(clang, ir, executable, &[])
+}
+
+/// [`link`], passing clang `flags` as well.
+fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Result<(), String> {
     let scratch = Scratch(std::env::temp_dir().join(format!(
         "accord-runtime-{}-{}",
         std::process::id(),
@@ -259,6 +265,7 @@ pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
     let compiled = Command::new(&clang.path)
         .arg("-O2")
         .arg("-Wno-override-module")
+        .args(flags)
         .arg(ir)
         .arg(&runtime)
         .args(link_arguments())

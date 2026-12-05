@@ -1,0 +1,57 @@
+// `Bytes` is an array of `u8` on the heap: built from a literal, measured,
+// indexed, compared and quantified over, as `wc` counts a chunk's lines.
+pub fn lines(chunk: Bytes) -> i64
+{
+    count k in indices(chunk): chunk[k] == 10
+}
+
+pub fn ascii(chunk: Bytes) -> Bool
+{
+    all b in chunk: b < 128
+}
+
+pub fn has_nul(chunk: Bytes) -> Bool
+{
+    any b in chunk: b == 0
+}
+
+pub fn last(chunk: Bytes) -> u8
+    requires length(chunk) > 0
+{
+    chunk[length(chunk) - 1]
+}
+
+pub fn same(a: Bytes, b: Bytes) -> Bool
+{
+    a == b
+}
+
+fn empty() -> Bytes
+{
+    []
+}
+
+fn sample() -> Bytes
+    ensures length(result) == 6
+{
+    [104, 105, 10, 255, 10, 0]
+}
+
+fn short() -> Bytes
+{
+    [104]
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let chunk = sample()
+    let none = empty()
+    if lines(chunk: chunk) == 2 and not ascii(chunk: chunk) and has_nul(chunk: chunk)
+        and last(chunk: chunk) == 0 and length(chunk) == 6 and chunk[3] == 255
+        and lines(chunk: none) == 0 and ascii(chunk: none) and not has_nul(chunk: none)
+        and same(a: chunk, b: sample()) and not same(a: chunk, b: short()) {
+        0
+    } else {
+        1
+    }
+}

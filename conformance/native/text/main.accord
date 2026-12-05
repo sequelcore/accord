@@ -1,0 +1,67 @@
+// `Text` is an array of code points on the heap: built from literals,
+// joined, sliced, indexed, compared, ordered and measured, across U+FFFF
+// and at U+2FFFF, the last code point a `Text` holds.
+pub fn joined(a: Text, b: Text) -> Text
+    requires length(a) < 1000 and length(b) < 1000
+{
+    a + b
+}
+
+pub fn measured(t: Text) -> i64
+{
+    length(t)
+}
+
+pub fn first(t: Text) -> Text
+    requires length(t) > 0
+{
+    t[0]
+}
+
+pub fn inner(t: Text) -> Text
+    requires length(t) >= 2
+{
+    slice(t, 1, length(t) - 1)
+}
+
+pub fn same(a: Text, b: Text) -> Bool
+{
+    a == b
+}
+
+pub fn before(a: Text, b: Text) -> Bool
+{
+    a < b
+}
+
+pub fn prefixed(t: Text, p: Text) -> Bool
+{
+    starts_with(t, p)
+}
+
+pub fn shown(n: i64) -> Text
+{
+    decimal(n)
+}
+
+pub fn shown_byte(n: u8) -> Text
+{
+    decimal(n)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let face = "a\u{1F600}b"
+    let last = "\u{2FFFF}"
+    let both = joined(a: face, b: last)
+    if length(face) == 3 and face[1] == "\u{1F600}" and inner(t: face) == "\u{1F600}"
+        and both == "a\u{1F600}b\u{2FFFF}" and measured(t: both) == 4 and slice(face, 1, 3) == "\u{1F600}b"
+        and "\u{FFFF}" < "\u{10000}" and "ab" < "b" and "a" < "ab" and not ("" < "")
+        and prefixed(t: both, p: face) and not prefixed(t: face, p: both) and prefixed(t: face, p: "")
+        and shown(n: -9223372036854775808) == "-9223372036854775808" and shown_byte(n: 255) == "255"
+        and first(t: last) == last and "" + "" == "" and same(a: face, b: "a\u{1F600}b") {
+        0
+    } else {
+        1
+    }
+}

@@ -1,0 +1,14 @@
+// A million texts made and let go in a loop: each is freed when the next
+// replaces it, so the run ends with nothing allocated, which the runtime
+// checks at exit.
+fn spin(n: i64, last: Text) -> Text
+    requires n >= 0 and n <= 1000000 and length(last) <= 20
+    decreases n
+{
+    if n == 0 { last } else { spin(n: n - 1, last: decimal(n) + "") }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if spin(n: 1000000, last: "") == "1" { 0 } else { 1 }
+}

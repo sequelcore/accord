@@ -10,7 +10,10 @@ accord build <file or folder> --target native --out <folder>
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
 far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
-records, `if`, `let`, `match`, decision tables and calls between functions:
+records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables and
+calls between functions. Of `Text` it builds `==`, `<`, `+`, `length`,
+indexing, `slice`, `starts_with` and `decimal`; of `Bytes` and lists,
+`length`, indexing, `==`, `all`, `any` and `count`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -26,9 +29,9 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, reads its arguments or has a
-`requires` is refused, naming what native code doesn't build yet
-(ACC0018). Functions `main` doesn't reach aren't written, so they may use
+A program whose `main` reaches anything else, such as maps, sets, `in` or
+machines, reads its arguments or has a `requires` is refused, naming what
+native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
@@ -63,10 +66,22 @@ with the same words on standard error and exit code 4:
   position runs in the frame of the call it ends, as a jump, and doesn't
   count.
 - A decision table no row of which holds stops the run.
+- An index or a `slice` outside its list or text stops the run
+  (`` `xs[k]` is out of range ``).
 
 A record or a variant with fields is a plain value, copied where it is
 passed or returned, with no allocation: no type contains itself, so each
 has a size the compiler knows.
+
+A `Text`, `Bytes` or a list lives on the heap: a count of the references
+to it, its length, then its elements, a `Text`'s as code points of 32 bits.
+The compiled code counts each reference as it is made and let go, and the
+last to go frees the value; a literal is a constant, never counted or
+freed. The runtime counts the values allocated and not yet freed: a run
+that ends with any, or frees one more often than it was allocated, stops
+with exit code 4 (`values never freed: 2`), since that is a fault in the
+compiler, not in the program. This layout is native code's own: no value
+crosses to code outside Accord yet.
 
 `requires` and `ensures` aren't checked inside the program: its proof
 covers every call `main` makes.
@@ -104,7 +119,8 @@ proved equivalent to the program: Accord's tests build each program in
 `conformance/native` and compare the executable with `accord run`, and
 call every exported function native code builds on the inputs the
 TypeScript output is tested with, comparing each result with the
-interpreter's. The
+interpreter's. On Linux they also run each program under AddressSanitizer,
+which reports a value read after it is freed. The
 executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
 it and links into each executable. When the runtime stops, it writes why to

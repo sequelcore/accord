@@ -1,0 +1,76 @@
+// Lists live on the heap and hold any value: integers, texts, records that
+// hold texts, and other lists. Each is built, measured, indexed, compared
+// and quantified over, and freed when its last holder lets it go.
+pub record Named { name: Text, size: i32 }
+
+pub enum Entry { Missing(name: Text), Found(file: Named) }
+
+pub fn total(xs: List<i32>) -> i64
+{
+    count k in indices(xs): xs[k] > 0
+}
+
+pub fn longest(names: List<Text>, at: i64) -> Text
+    requires at >= 0 and at < length(names)
+{
+    names[at]
+}
+
+pub fn sized(files: List<Named>) -> Bool
+{
+    all f in files: f.size >= 0
+}
+
+pub fn named(file: Named) -> Text
+{
+    file.name
+}
+
+pub fn missing(entry: Entry) -> Text
+{
+    match entry {
+        | Missing(name) => name
+        | Found(file) => file.name
+    }
+}
+
+pub fn same(a: List<List<Text>>, b: List<List<Text>>) -> Bool
+{
+    a == b
+}
+
+pub fn same_entry(a: Entry, b: Entry) -> Bool
+{
+    a == b
+}
+
+pub fn same_named(a: Named, b: Named) -> Bool
+{
+    a == b
+}
+
+pub fn earlier(a: Named, b: Named) -> Bool
+{
+    a < b
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let files = [Named { name: "a", size: 1 }, Named { name: "\u{1F600}", size: 0 }]
+    let names = ["wc", "-l", "a\u{1F600}"]
+    let nested = [names, [], ["x"]]
+    if total(xs: [1, -2, 3]) == 2 and longest(names: names, at: 2) == "a\u{1F600}"
+        and sized(files: files) and not sized(files: [Named { name: "", size: -1 }])
+        and named(file: files[1]) == "\u{1F600}" and length(nested) == 3 and length(nested[1]) == 0
+        and same(a: nested, b: [["wc", "-l", "a\u{1F600}"], [], ["x"]]) and not same(a: nested, b: [names])
+        and missing(entry: Entry.Missing(name: "gone")) == "gone"
+        and missing(entry: Entry.Found(file: files[0])) == "a"
+        and same_entry(a: Entry.Missing(name: "x"), b: Entry.Missing(name: "x"))
+        and not same_entry(a: Entry.Missing(name: "x"), b: Entry.Found(file: files[0]))
+        and same_named(a: files[0], b: Named { name: "a", size: 1 })
+        and earlier(a: files[0], b: files[1]) and any n in names: n == "-l" {
+        0
+    } else {
+        1
+    }
+}
