@@ -1,0 +1,325 @@
+//! A checked program as a native executable: LLVM IR written as text,
+//! compiled and linked by clang with the native runtime, which `accord`
+//! embeds (`crates/accord-runtime`, built by `build.rs`).
+//!
+//! The IR relies on no proof: it holds no `nsw`, `nuw`, `!range` or
+//! unreachable default, so a wrong proof can't become undefined behavior
+//! (condition 6 of the native code constraints). Native code is tested
+//! against the interpreter, not proved equivalent to it.
+//!
+//! So far it builds a `main` that returns a constant.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::syntax::{Body, ClauseKind, Expr, Program};
+use crate::{Diagnostic, DiagnosticCode, Outcome, Report, Run, Solvers, Sources};
+
+/// The LLVM majors whose clang Accord is tested with, lowest and highest. A
+/// clang outside them is refused: textual IR has no compatibility promise.
+pub const LLVM_MAJORS: (u32, u32) = (20, 23);
+
+/// The native runtime, as a static library, and the system libraries it
+/// needs, as rustc lists them.
+const RUNTIME: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_LIBRARY"));
+const RUNTIME_LINK: &str = env!("ACCORD_RUNTIME_LINK");
+
+/// The library's file name, as the linker expects it.
+const RUNTIME_NAME: &str = if cfg!(target_env = "msvc") {
+    "accord_runtime.lib"
+} else {
+    "libaccord_runtime.a"
+};
+
+/// A clang within [`LLVM_MAJORS`].
+#[derive(Clone, Debug)]
+pub struct Clang {
+    path: PathBuf,
+    version: String,
+}
+
+impl Clang {
+    /// The clang `ACCORD_CLANG` names, or the one on the `PATH`, once its
+    /// version is read and found within [`LLVM_MAJORS`]; otherwise why not.
+    pub fn from_env() -> Result<Clang, String> {
+        let (low, high) = LLVM_MAJORS;
+        let needs = format!("native code needs clang for LLVM {low} to {high}");
+        let path = crate::solver::locate("ACCORD_CLANG", "clang")
+            .map_err(|message| format!("{message}; {needs}"))?;
+        let shown = path.display();
+        let answer = Command::new(&path)
+            .arg("--version")
+            .output()
+            .map_err(|error| format!("`{shown}` doesn't run: {error}; {needs}"))?;
+        let answer = String::from_utf8_lossy(&answer.stdout);
+        let first = answer.lines().next().unwrap_or("");
+        let Some(version) = version_of(first) else {
+            return Err(format!(
+                "`{shown}` doesn't answer `--version` as clang does; {needs}: set ACCORD_CLANG to one"
+            ));
+        };
+        if first.starts_with("Apple clang") {
+            return Err(format!(
+                "`{shown}` is Apple clang {version}, whose version names no LLVM release; {needs}: set ACCORD_CLANG to one, such as Homebrew's llvm@{low}"
+            ));
+        }
+        let major: u32 = version
+            .split('.')
+            .next()
+            .and_then(|major| major.parse().ok())
+            .unwrap_or(0);
+        if !(low..=high).contains(&major) {
+            return Err(format!(
+                "`{shown}` is clang {version}, outside LLVM {low} to {high}, the versions Accord is tested with: set ACCORD_CLANG to one in range"
+            ));
+        }
+        Ok(Clang { path, version })
+    }
+
+    /// Its version, as `clang --version` gives it: `20.1.8`.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+}
+
+/// The version in the first line `clang --version` writes, such as `20.1.8`
+/// in `Ubuntu clang version 20.1.8 (…)`.
+fn version_of(line: &str) -> Option<String> {
+    let (_, after) = line.split_once("clang version ")?;
+    let version = after.split_whitespace().next()?;
+    let well_formed = version.split('.').count() >= 2
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    well_formed.then(|| version.to_string())
+}
+
+/// A program that native code can build, checked for what native code
+/// supports but not yet proved.
+pub struct Native {
+    program: Program,
+    names: Vec<String>,
+    /// `main`'s result.
+    result: i128,
+}
+
+/// What [`build`] established, and the IR when every obligation is proved
+/// and every example passed.
+pub struct NativeBuild {
+    /// The check of the whole program.
+    pub report: Report,
+    /// The program as LLVM IR, `None` when nothing may be written.
+    pub ir: Option<String>,
+}
+
+/// A refusal of what native code doesn't build yet.
+fn unsupported(line: usize, file: usize, names: &[String], message: &str) -> Diagnostic {
+    Diagnostic {
+        code: DiagnosticCode::TargetUnsupported,
+        ..Diagnostic::new(
+            line,
+            format!("{message}; `--target typescript` builds this program"),
+        )
+        .in_file(names.get(file).map_or("", String::as_str))
+    }
+}
+
+/// Reads a program and refuses one native code can't build: one without
+/// `fn main(args: List<Text>) -> i32`, or whose `main` checks a `requires`
+/// or does more than return a constant.
+pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
+    let (program, names) = crate::package::program_of(sources)?;
+    crate::run::check_provided(&program, &names, "accord build")?;
+    let Some(main) = program.functions.iter().find(|f| f.name == "main") else {
+        return Err(Diagnostic::new(
+            0,
+            "no `fn main(args: List<Text>) -> i32` to build",
+        ));
+    };
+    if !crate::run::is_main(main) {
+        return Err(Diagnostic::new(
+            main.line,
+            "native code builds `fn main(args: List<Text>) -> i32`, with any effects",
+        )
+        .in_file(names.get(main.file).map_or("", String::as_str)));
+    }
+    if main.clauses.iter().any(|c| c.kind == ClauseKind::Requires) {
+        return Err(unsupported(
+            main.line,
+            main.file,
+            &names,
+            "native code doesn't check `main`'s `requires` yet",
+        ));
+    }
+    let result = match &main.body {
+        Body::Expr(Expr::Int(value, _)) => Some(*value),
+        Body::Expr(Expr::Neg(inner, _)) => match inner.as_ref() {
+            Expr::Int(value, _) => Some(-*value),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(result) = result else {
+        return Err(unsupported(
+            main.line,
+            main.file,
+            &names,
+            "native code builds only a `main` that returns a constant yet",
+        ));
+    };
+    Ok(Native {
+        program,
+        names,
+        result,
+    })
+}
+
+/// Checks `native` and writes it as LLVM IR when every obligation is proved
+/// and every example passes. `name` is what the executable calls the
+/// program when it stops: the Accord file's or folder's name.
+pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
+    let report = crate::report(&native.program, None, &native.names, solvers);
+    let proved = report
+        .verdicts
+        .iter()
+        .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        && report.examples.iter().all(|e| e.run == Run::Passed);
+    let ir = proved.then(|| ir(name, native.result));
+    NativeBuild { report, ir }
+}
+
+/// `text` as the body of an LLVM `c"…"` string: printable ASCII but `"` and
+/// `\` as it is, every other byte as `\XX`.
+fn c_string(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if (0x20..0x7F).contains(&b) && b != b'"' && b != b'\\' {
+                char::from(b).to_string()
+            } else {
+                format!("\\{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The module: the program's `main`, and a C `main` that hands it to the
+/// runtime's `accord_start` with the program's name.
+fn ir(name: &str, result: i128) -> String {
+    let length = name.len() + 1;
+    let name = c_string(name);
+    format!(
+        "; Every obligation of this program is proved. This IR is not proved
+; equivalent to it: Accord tests its native code against its interpreter.
+; It relies on no proof: no flag or metadata in it assumes one.
+
+@accord.program = private unnamed_addr constant [{length} x i8] c\"{name}\\00\"
+
+define internal i32 @accord.main(ptr %args) {{
+  ret i32 {result}
+}}
+
+declare i32 @accord_start(ptr, ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {{
+  %code = call i32 @accord_start(ptr @accord.main, ptr @accord.program)
+  ret i32 %code
+}}
+"
+    )
+}
+
+/// A temporary folder, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// clang's arguments for each system library rustc lists. On Windows rustc
+/// names each as `kernel32.lib`, which clang would take for a file in the
+/// current folder, so it becomes `-lkernel32`; and it asks for the C runtime
+/// as a DLL (`/defaultlib:msvcrt`), which clang chooses with a flag of its
+/// own.
+fn link_arguments() -> Vec<String> {
+    RUNTIME_LINK
+        .split_whitespace()
+        .map(|library| match library {
+            "/defaultlib:msvcrt" => "-fms-runtime-lib=dll".to_string(),
+            other if other.starts_with('/') => format!("-Wl,{other}"),
+            other => match other.strip_suffix(".lib") {
+                Some(name) => format!("-l{name}"),
+                None => other.to_string(),
+            },
+        })
+        .collect()
+}
+
+/// Compiles the IR at `ir` with `clang` and links it with the native
+/// runtime into `executable`; otherwise gives clang's own words.
+pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
+    let scratch = Scratch(std::env::temp_dir().join(format!(
+        "accord-runtime-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    )));
+    std::fs::create_dir_all(&scratch.0).map_err(|error| error.to_string())?;
+    let runtime = scratch.0.join(RUNTIME_NAME);
+    std::fs::write(&runtime, RUNTIME).map_err(|error| error.to_string())?;
+    let compiled = Command::new(&clang.path)
+        .arg("-O2")
+        .arg("-Wno-override-module")
+        .arg(ir)
+        .arg(&runtime)
+        .args(link_arguments())
+        .arg("-o")
+        .arg(executable)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if compiled.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&compiled.stderr).trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{c_string, ir, version_of};
+
+    #[test]
+    fn the_version_is_read_from_each_distribution_s_first_line() {
+        for (line, version) in [
+            ("clang version 20.1.8", Some("20.1.8")),
+            (
+                "Ubuntu clang version 22.1.2 (++20260301-1~exp1)",
+                Some("22.1.2"),
+            ),
+            ("Homebrew clang version 20.1.8", Some("20.1.8")),
+            (
+                "clang version 23.1.3 (https://github.com/llvm/llvm-project 0d261d1)",
+                Some("23.1.3"),
+            ),
+            (
+                "Apple clang version 17.0.0 (clang-1700.0.13.5)",
+                Some("17.0.0"),
+            ),
+            ("accord 0.0.0", None),
+            ("clang version x.y", None),
+            ("", None),
+        ] {
+            assert_eq!(version_of(line).as_deref(), version, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_program_s_name_is_escaped_in_the_ir() {
+        assert_eq!(c_string("main.accord"), "main.accord");
+        assert_eq!(c_string("a\"b\\c"), "a\\22b\\5Cc");
+        assert_eq!(c_string("ñ"), "\\C3\\B1");
+        assert!(ir("ñ", 3).contains("[3 x i8] c\"\\C3\\B1\\00\""));
+    }
+}

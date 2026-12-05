@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 14, unstable until the first release.** `accord check <file or
+**Status: version 15, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes, and
 `--cross-check` to also run each machine against what the solvers proved. Both report
@@ -49,22 +49,33 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 14
+## JSON version 15
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 13, whose `exploration` had no `stopped`, `calls` or `sampled`; there
+version 14, which had no `native` record and no ACC0017 or ACC0018; there
 is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 14 |
+| `receipt` | Schema version, now 15 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
 | `standing` | verified, failed, incomplete, unverified; null before a check exists |
 | `definitions[]` | Each checked function or machine: functions in source order, then machines |
 | `diagnostics[]` | Conditions requiring attention, pointing to canonical evidence |
+| `native` | Only in the receipt `accord build --target native` writes beside an executable: below |
+
+`native` records what a [native build](native.md) wrote and what it rests on:
+
+| Field | Meaning |
+| --- | --- |
+| `executable` | The executable's file name |
+| `ir` | The LLVM IR's file name, kept beside it |
+| `clang` | The version of the clang that compiled and linked it, such as `20.1.8` |
+| `equivalence` | `tested`: native code is tested against the interpreter, not proved equivalent to the program |
+| `trusted` | `ir_generator`, `clang` and `native_runtime`: what the executable's behavior rests on beyond the proofs |
 
 Each definition has these fields:
 
@@ -277,6 +288,8 @@ there is no source location. Lines are 1-based; columns are not invented.
 | ACC0014 | A function calls one that isn't verified | verify_callee |
 | ACC0015 | A machine's obligation fails from a state no run from an init was found to reach | add_helper_invariant |
 | ACC0016 | A machine's obligation isn't proved, and no run tried its step, because the step has a parameter the explorer can't enumerate | bound_parameter |
+| ACC0017 | No clang found, or one outside the LLVM versions native code is tested with | repair_environment |
+| ACC0018 | The build target doesn't build a construct the program uses yet | report_unsupported |
 
 Numbers identify conditions, never source lines, hashes, or particular solvers.
 They are never reassigned. Prose may change. ACC0004 supports the public Outcome

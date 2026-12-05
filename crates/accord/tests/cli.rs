@@ -86,7 +86,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 14);
+    assert_eq!(receipt["receipt"], 15);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -514,4 +514,125 @@ fn a_caller_of_the_runtime_is_verified_and_lists_it_as_trusted() {
         limits.iter().any(|l| l["kind"] == "runtime_trusted"),
         "{limits:?}"
     );
+}
+
+fn native_case(name: &str) -> String {
+    format!(
+        "{}/../../conformance/native/{name}/main.accord",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+/// Runs `accord` with `ACCORD_CLANG` set to `clang`.
+fn accord_with_clang(args: &[&str], clang: &std::ffi::OsStr) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_accord"))
+        .args(args)
+        .env("ACCORD_CLANG", clang)
+        .output()
+        .expect("the accord binary runs")
+}
+
+#[test]
+fn build_s_flags_each_come_once_with_a_value_and_a_known_target() {
+    let source = native_case("zero");
+    let out = std::env::temp_dir().join(format!("accord-flags-{}", std::process::id()));
+    let out = out.to_string_lossy();
+    for (args, says) in [
+        (vec!["--out", &out, "--target"], "usage"),
+        (
+            vec!["--out", &out, "--target", "wasm"],
+            "typescript or native",
+        ),
+        (
+            vec!["--target", "native", "--target", "native", "--out", &out],
+            "usage",
+        ),
+        (vec!["--out", &out, "--out", &out], "usage"),
+        (vec!["--out", &out, "--bogus"], "usage"),
+        (vec!["--target", "native"], "usage"),
+    ] {
+        let mut line = vec!["build", source.as_str()];
+        line.extend(args.iter().copied());
+        let output = accord(&line);
+        assert_eq!(output.status.code(), Some(2), "{line:?}");
+        assert!(output.stdout.is_empty(), "{line:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(says), "{line:?}: {stderr}");
+    }
+    assert!(!std::path::Path::new(out.as_ref()).exists());
+}
+
+#[test]
+fn build_s_target_typescript_writes_what_build_writes_without_it() {
+    let base = std::env::temp_dir().join(format!("accord-target-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let source = format!("{}/src", typescript_case("imports"));
+    let plain = base.join("plain");
+    let named = base.join("named");
+    let first = accord(&["build", &source, "--out", &plain.to_string_lossy()]);
+    let second = accord(&[
+        "build",
+        &source,
+        "--target",
+        "typescript",
+        "--out",
+        &named.to_string_lossy(),
+    ]);
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(second.status.code(), Some(0));
+    for name in ["light.ts", "stop.ts"] {
+        assert_eq!(
+            std::fs::read(plain.join(name)).expect("written"),
+            std::fs::read(named.join(name)).expect("written")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_native_build_without_clang_says_how_to_name_one_and_writes_nothing() {
+    let out = std::env::temp_dir().join(format!("accord-noclang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let missing = std::env::temp_dir().join("accord-no-such-clang");
+    let output = accord_with_clang(
+        &[
+            "build",
+            &native_case("zero"),
+            "--out",
+            &out.to_string_lossy(),
+            "--target",
+            "native",
+        ],
+        missing.as_os_str(),
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("ACCORD_CLANG"), "{stderr}");
+    assert!(stderr.contains("[ACC0017]"), "{stderr}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_native_build_refuses_a_program_that_isn_t_clang_in_range() {
+    let out = std::env::temp_dir().join(format!("accord-notclang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    // `accord --version` answers, but not as clang does.
+    let output = accord_with_clang(
+        &[
+            "build",
+            &native_case("zero"),
+            "--target",
+            "native",
+            "--out",
+            &out.to_string_lossy(),
+        ],
+        std::ffi::OsStr::new(env!("CARGO_BIN_EXE_accord")),
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("LLVM 20 to 23"), "{stderr}");
+    assert!(stderr.contains("[ACC0017]"), "{stderr}");
+    assert!(!out.exists());
 }

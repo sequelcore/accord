@@ -1,0 +1,13 @@
+// Other functions are fine while `main` calls none: only `main` is written.
+fn twice(n: i32) -> i32
+    requires n < 1000 and n > -1000
+{
+    n * 2
+}
+
+example twice(n: 2) == 4
+
+fn main(args: List<Text>) -> i32
+{
+    7
+}

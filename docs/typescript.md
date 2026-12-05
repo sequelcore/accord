@@ -1,7 +1,8 @@
 # TypeScript output
 
 **Status: unstable until the first release.** `accord build <file or folder>
---out <folder>` writes a checked program as TypeScript modules that a project
+--out <folder>`, or with `--target typescript`, writes a checked program as
+TypeScript modules that a project
 imports with no dependency: what a program reads and writes goes through a
 runtime written beside its modules.
 

@@ -43,9 +43,26 @@ jobs:
         run: npm ci --prefix scripts/typecheck
       - name: Typecheck the expected TypeScript modules
         run: scripts/typecheck/node_modules/.bin/tsc -p scripts/typecheck
+      # Native code is tested with the lowest and highest LLVM major in its
+      # range (`LLVM_MAJORS` in native.rs): the runner's clang 20, and clang
+      # 23, the latest release, from LLVM's own apt repository.
+      - name: Install clang 23
+        run: |
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/$codename/ llvm-toolchain-$codename-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-23
+          clang-20 --version
+          clang-23 --version
       - run: cargo test --workspace --locked
         env:
           ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
+          ACCORD_CLANG: /usr/bin/clang-23
+      - name: Build native code with the lowest LLVM in range
+        run: cargo test --locked --test native
+        env:
+          ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer
         run: |
           python3 docs/design/e2-human-review/score.py --self-test
@@ -74,4 +91,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
+      # Apple's clang numbers its versions apart from LLVM's.
+      - name: Name the clang native code is built with
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            clang="$(brew --prefix llvm@20)/bin/clang"
+          else
+            clang="C:/Program Files/LLVM/bin/clang.exe"
+          fi
+          "$clang" --version
+          echo "ACCORD_CLANG=$clang" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked

@@ -67,6 +67,17 @@ rejects or doesn't run.
 `cargo test --test run` runs each in a temporary folder
 ([run reference](../docs/run.md)).
 
+## Native code
+
+Each folder in [`native/`](native) is a program, `main.accord`, built with
+`accord build --target native` and run with no arguments. A folder with a
+`refused` file must be refused before anything is written: the build exits 4
+and its standard error is that file. Any other must build, and the executable
+must give the exit code in `exit` and the output in `stdout` and `stderr`, as
+`accord run` must. `cargo test --test native` runs them with the clang
+`ACCORD_CLANG` names or the one on the `PATH`; without one in range they are
+skipped outside CI ([native reference](../docs/native.md)).
+
 ## TypeScript output
 
 Each folder in [`typescript/`](typescript) is one program in `src/`, and the

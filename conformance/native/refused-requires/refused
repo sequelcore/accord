@@ -1,0 +1,1 @@
+main.accord:3: native code doesn't check `main`'s `requires` yet; `--target typescript` builds this program [ACC0018]

@@ -1,0 +1,5 @@
+// A negative result is no exit code either.
+fn main(args: List<Text>) -> i32
+{
+    -1
+}

@@ -39,11 +39,16 @@ pub enum DiagnosticCode {
     /// A machine's obligation isn't proved, and no run tried its step,
     /// because the step has a parameter the explorer can't enumerate.
     UnenumeratedParameter,
+    /// No clang was found, or the one found is outside the LLVM versions
+    /// native code is tested with.
+    ToolchainUnavailable,
+    /// The target doesn't build a construct the program uses yet.
+    TargetUnsupported,
 }
 
 impl DiagnosticCode {
     /// The entire allocated catalog, including conditions with no current source producer.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::SourceRejected,
         Self::ObligationRefuted,
         Self::ObligationUndecided,
@@ -60,6 +65,8 @@ impl DiagnosticCode {
         Self::UnverifiedCallee,
         Self::NotInductive,
         Self::UnenumeratedParameter,
+        Self::ToolchainUnavailable,
+        Self::TargetUnsupported,
     ];
 
     /// The permanent machine identifier, independent of severity and wording.
@@ -81,6 +88,8 @@ impl DiagnosticCode {
             Self::UnverifiedCallee => "ACC0014",
             Self::NotInductive => "ACC0015",
             Self::UnenumeratedParameter => "ACC0016",
+            Self::ToolchainUnavailable => "ACC0017",
+            Self::TargetUnsupported => "ACC0018",
         }
     }
 
@@ -90,11 +99,13 @@ impl DiagnosticCode {
             Self::SourceRejected => "repair_source",
             Self::ObligationRefuted => "inspect_counterexample",
             Self::ObligationUndecided | Self::OpennessUndecided => "inspect_solver",
-            Self::ObligationUnsupported => "report_unsupported",
+            Self::ObligationUnsupported | Self::TargetUnsupported => "report_unsupported",
             Self::ExampleFailed => "inspect_example",
             Self::OpenCase | Self::SurvivingMutant => "review_specification",
             Self::MutationIncomplete => "inspect_strength_limits",
-            Self::SolverUnavailable | Self::InputUnavailable => "repair_environment",
+            Self::SolverUnavailable | Self::InputUnavailable | Self::ToolchainUnavailable => {
+                "repair_environment"
+            }
             Self::NoEvidence => "add_checks",
             Self::WeakCalleeContract => "strengthen_callee_contract",
             Self::UnverifiedCallee => "verify_callee",
