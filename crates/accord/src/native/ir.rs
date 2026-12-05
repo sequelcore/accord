@@ -1,33 +1,49 @@
 //! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
-//! records, `if`, `let`, `match`, decision tables and calls.
+//! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables
+//! and calls.
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
 //! LLVM struct passed and returned by value, with no allocation: no type
 //! contains itself, so each has a size the compiler knows. A record holds
 //! its fields in their declared order. An enum with fields holds its
 //! variant's place, then every variant's fields in turn, the fields of
-//! the variants it isn't zero, so equality and the built-in order read
-//! every field without asking which variant holds. This layout is native
-//! code's own: no value crosses to code outside Accord yet.
+//! the variants it isn't zero (a null pointer for a value on the heap), so
+//! equality and the built-in order read every field without asking which
+//! variant holds. This layout is native code's own: no value crosses to
+//! code outside Accord yet.
+//!
+//! A `Text`, `Bytes` or a list is a pointer to the heap: a header of two
+//! `i64`, the count of references and the number of elements, then the
+//! elements, a `Text`'s code points as `i32`, `Bytes` as `i8`, a list's as
+//! their own type. A count of 0 marks a literal, a constant never counted
+//! or freed. Every value an expression gives is owned: reading a name
+//! counts one more reference, an operation lets its operands go once it
+//! has read them, a call hands its arguments to the callee, and a function
+//! lets its parameters and names go when it returns or jumps back to its
+//! start. The last reference to go frees the value, and its elements'
+//! references with it. The runtime allocates and frees, and stops a run
+//! that ends with a value still allocated.
 //!
 //! Every value is evaluated as the interpreter evaluates it, left to right,
 //! both operands of `and` and `or` included. Each arithmetic operation is
-//! checked with an `llvm.*.with.overflow` intrinsic, each call counts the
-//! calls running inside one another, and a check that fails stops the run
-//! through the runtime's `accord_stop` with the interpreter's words. A call
-//! a function makes to itself in tail position is a jump back to its start.
-//! `requires`, `ensures` and spec functions are erased: a function is
-//! entered only from `main`, whose callers' `requires` are proved.
+//! checked with an `llvm.*.with.overflow` intrinsic, each index against
+//! its list's length, each call counts the calls running inside one
+//! another, and a check that fails stops the run through the runtime's
+//! `accord_stop` with the interpreter's words. A call a function makes to
+//! itself in tail position is a jump back to its start. `requires`,
+//! `ensures` and spec functions are erased: a function is entered only from
+//! `main`, whose callers' `requires` are proved.
 //!
 //! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
 //! unreachable default.
 
 use crate::syntax::{
-    Arith, Arm, Body, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program, Site, Type, Width,
+    Arith, Arm, Body, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program, Quantifier, Range,
+    Site, Type, Width,
 };
 
 /// A value native code holds, as LLVM holds it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Ty {
     Bool,
     Int(Width),
@@ -37,10 +53,16 @@ pub(crate) enum Ty {
     Record(usize),
     /// The enum with fields at this place in `program.enums`.
     Variant(usize),
+    /// Code points on the heap.
+    Text,
+    /// Bytes on the heap.
+    Bytes,
+    /// Elements of the type on the heap.
+    List(Box<Ty>),
 }
 
 impl Ty {
-    pub(crate) fn llvm(self) -> String {
+    pub(crate) fn llvm(&self) -> String {
         match self {
             Ty::Bool => "i1".to_string(),
             Ty::Int(Width::U8) => "i8".to_string(),
@@ -48,28 +70,71 @@ impl Ty {
             Ty::Int(Width::I64) => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
+            Ty::Text | Ty::Bytes | Ty::List(_) => "ptr".to_string(),
         }
     }
 
     /// A value of the type, written where a stop leaves nothing to return,
     /// and the value of a variant's fields before they are set.
-    pub(crate) fn zero(self) -> &'static str {
+    pub(crate) fn zero(&self) -> &'static str {
         match self {
             Ty::Bool => "false",
             Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
+            Ty::Text | Ty::Bytes | Ty::List(_) => "null",
             _ => "0",
         }
     }
 
     /// Whether `<` compares it as unsigned: a `u8`, a `Bool` or a place.
-    fn unsigned(self) -> bool {
+    fn unsigned(&self) -> bool {
         matches!(self, Ty::Bool | Ty::Enum | Ty::Int(Width::U8))
     }
+
+    /// What a value on the heap holds after its header, as LLVM holds each:
+    /// a `Text`'s code points, `Bytes`' bytes or a list's elements.
+    pub(crate) fn items(&self) -> Option<Ty> {
+        match self {
+            Ty::Text => Some(Ty::Int(Width::I32)),
+            Ty::Bytes => Some(Ty::Int(Width::U8)),
+            Ty::List(element) => Some((**element).clone()),
+            _ => None,
+        }
+    }
+
+    /// The type's part of a helper's symbol, unique to it.
+    fn key(&self) -> String {
+        match self {
+            Ty::Bool => "bool".to_string(),
+            Ty::Int(width) => width.name().to_string(),
+            Ty::Enum => "enum".to_string(),
+            Ty::Record(index) => format!("record.{index}"),
+            Ty::Variant(index) => format!("variant.{index}"),
+            Ty::Text => "text".to_string(),
+            Ty::Bytes => "bytes".to_string(),
+            Ty::List(element) => format!("list.{}", element.key()),
+        }
+    }
+
+    /// Whether it is a value with a header, rather than one held inline.
+    fn heap(&self) -> bool {
+        self.items().is_some()
+    }
+
+    /// Whether `<` and `==` read it through a helper rather than inline.
+    pub(crate) fn compound(&self) -> bool {
+        self.heap() || matches!(self, Ty::Record(_) | Ty::Variant(_))
+    }
+}
+
+/// Whether a value of type `ty` holds a reference to count: it is on the
+/// heap, or holds such a value among its fields.
+pub(crate) fn counted(ty: &Ty, program: &Program) -> bool {
+    ty.heap() || elements(ty, program).iter().any(|e| counted(e, program))
 }
 
 /// The elements of a record or an enum with fields, in the order its
 /// struct holds them; none for any other type.
-pub(crate) fn elements(ty: Ty, program: &Program) -> Vec<Ty> {
+pub(crate) fn elements(ty: &Ty, program: &Program) -> Vec<Ty> {
     let lowered = |fields: &[(String, Type)]| {
         fields
             .iter()
@@ -77,9 +142,9 @@ pub(crate) fn elements(ty: Ty, program: &Program) -> Vec<Ty> {
             .collect::<Vec<_>>()
     };
     match ty {
-        Ty::Record(index) => lowered(&program.records[index].fields),
+        Ty::Record(index) => lowered(&program.records[*index].fields),
         Ty::Variant(index) => std::iter::once(Ty::Int(Width::I32))
-            .chain(program.enums[index].fields.iter().flat_map(|f| lowered(f)))
+            .chain(program.enums[*index].fields.iter().flat_map(|f| lowered(f)))
             .collect(),
         _ => Vec::new(),
     }
@@ -122,9 +187,9 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Variant(index))
         }
-        Type::Text => Err("`Text`".to_string()),
-        Type::List(_) => Err("lists".to_string()),
-        Type::Bytes => Err("`Bytes`".to_string()),
+        Type::Text => Ok(Ty::Text),
+        Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
+        Type::Bytes => Ok(Ty::Bytes),
         Type::Map(..) | Type::Set(_) => Err("maps and sets".to_string()),
         Type::Record(name) => {
             let Some(index) = program.records.iter().position(|r| r.name == *name) else {
@@ -153,6 +218,37 @@ pub(crate) fn c_string(text: &str) -> String {
         .collect()
 }
 
+/// The struct LLVM reads a value on the heap through, its elements of
+/// type `items`: `{ i64, i64, [0 x i32] }`.
+fn heap_type(items: &Ty) -> String {
+    format!("{{ i64, i64, [0 x {}] }}", items.llvm())
+}
+
+/// What a helper does for a type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Helper {
+    /// Counts one more reference to every value on the heap it holds.
+    Retain,
+    /// Lets go of one reference to every value on the heap it holds,
+    /// freeing each whose last reference it was.
+    Release,
+    /// Where one value comes against another in the built-in order: -1,
+    /// 0 or 1. A `Text`, `Bytes` or a list compares element by element,
+    /// then shorter first; the language orders only `Text` among them, and
+    /// reads the others' only to tell whether they are equal.
+    Compare,
+}
+
+impl Helper {
+    fn name(self) -> &'static str {
+        match self {
+            Helper::Retain => "retain",
+            Helper::Release => "release",
+            Helper::Compare => "compare",
+        }
+    }
+}
+
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
@@ -163,6 +259,10 @@ pub(crate) struct Module<'a> {
     written: usize,
     messages: Vec<String>,
     definitions: Vec<String>,
+    /// Constants: each one's type and value.
+    globals: Vec<(String, String)>,
+    /// The helpers asked for, each once.
+    helpers: Vec<(Helper, Ty)>,
 }
 
 impl<'a> Module<'a> {
@@ -173,6 +273,8 @@ impl<'a> Module<'a> {
             written: 0,
             messages: Vec::new(),
             definitions: Vec::new(),
+            globals: Vec::new(),
+            helpers: Vec::new(),
         }
     }
 
@@ -204,19 +306,65 @@ impl<'a> Module<'a> {
         (format!("@accord.message.{index}"), text.len())
     }
 
+    /// A constant of LLVM type `ty` with value `value`, as a pointer to it.
+    pub(crate) fn global(&mut self, ty: String, value: String) -> String {
+        self.globals.push((ty, value));
+        format!("@accord.constant.{}", self.globals.len() - 1)
+    }
+
+    /// A literal on the heap, its count 0, holding `items` of type `of`,
+    /// each an LLVM constant.
+    pub(crate) fn literal(&mut self, of: &Ty, items: &[String]) -> String {
+        let t = of.llvm();
+        let array = if items.is_empty() {
+            "zeroinitializer".to_string()
+        } else {
+            let typed: Vec<String> = items.iter().map(|item| format!("{t} {item}")).collect();
+            format!("[{}]", typed.join(", "))
+        };
+        let n = items.len();
+        self.global(
+            format!("{{ i64, i64, [{n} x {t}] }}"),
+            format!("{{ i64 0, i64 {n}, [{n} x {t}] {array} }}"),
+        )
+    }
+
+    /// `text` as a literal `Text`.
+    pub(crate) fn text(&mut self, text: &str) -> String {
+        let code_points: Vec<String> = text.chars().map(|c| u32::from(c).to_string()).collect();
+        self.literal(&Ty::Int(Width::I32), &code_points)
+    }
+
+    /// The symbol of the helper that does `helper` for `ty`, written with
+    /// the module.
+    pub(crate) fn helper(&mut self, helper: Helper, ty: &Ty) -> String {
+        let entry = (helper, ty.clone());
+        if !self.helpers.contains(&entry) {
+            self.helpers.push(entry);
+        }
+        format!("@accord.{}.{}", helper.name(), ty.key())
+    }
+
     /// The module's globals, its definitions and its declarations, before
     /// the entry point the caller adds.
-    pub(crate) fn finish(self) -> String {
+    pub(crate) fn finish(mut self) -> String {
+        let mut helpers = Vec::new();
+        let mut done = 0;
+        while done < self.helpers.len() {
+            let (helper, ty) = self.helpers[done].clone();
+            done += 1;
+            helpers.push(define_helper(&mut self, helper, &ty));
+        }
         let mut out = String::new();
         let program = self.program;
         for record in &program.records {
             if let Ok(ty) = lower(&Type::Record(record.name.clone()), program) {
-                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(ty, program)));
+                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(&ty, program)));
             }
         }
         for e in &program.enums {
             if let Ok(ty @ Ty::Variant(_)) = lower(&Type::Enum(e.name.clone()), program) {
-                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(ty, program)));
+                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(&ty, program)));
             }
         }
         out.push_str("@accord.depth = internal global i64 0\n");
@@ -227,11 +375,26 @@ impl<'a> Module<'a> {
                 c_string(text)
             ));
         }
-        for definition in &self.definitions {
+        for (index, (ty, value)) in self.globals.iter().enumerate() {
+            out.push_str(&format!(
+                "@accord.constant.{index} = private unnamed_addr constant {ty} {value}\n"
+            ));
+        }
+        for definition in self.definitions.iter().chain(&helpers) {
             out.push('\n');
             out.push_str(definition);
         }
-        out.push_str("\ndeclare void @accord_stop(ptr, i64)\n");
+        out.push_str(COUNTS);
+        out.push_str(
+            "\ndeclare void @accord_stop(ptr, i64)
+declare ptr @accord_alloc(i64, i64)
+declare void @accord_free(ptr)
+declare ptr @accord_text_concat(ptr, ptr, ptr, i64)
+declare ptr @accord_text_slice(ptr, i64, i64, i64, ptr, i64)
+declare i8 @accord_text_starts_with(ptr, ptr)
+declare ptr @accord_decimal(i64)
+",
+        );
         for width in ["i8", "i32", "i64"] {
             for op in ["sadd", "ssub", "smul", "uadd", "usub", "umul"] {
                 out.push_str(&format!(
@@ -243,9 +406,47 @@ impl<'a> Module<'a> {
     }
 }
 
+/// Counting one more reference to a value on the heap, and one fewer,
+/// which gives whether it was the last. A null pointer, an unset field of
+/// a variant, and a literal, whose count is 0, are left as they are.
+const COUNTS: &str = "
+define internal void @accord.retain(ptr %value) {
+start:
+  %null = icmp eq ptr %value, null
+  br i1 %null, label %done, label %held
+held:
+  %count = load i64, ptr %value
+  %literal = icmp eq i64 %count, 0
+  br i1 %literal, label %done, label %counted
+counted:
+  %more = add i64 %count, 1
+  store i64 %more, ptr %value
+  br label %done
+done:
+  ret void
+}
+
+define internal i1 @accord.drop(ptr %value) {
+start:
+  %null = icmp eq ptr %value, null
+  br i1 %null, label %kept, label %held
+held:
+  %count = load i64, ptr %value
+  %literal = icmp eq i64 %count, 0
+  br i1 %literal, label %kept, label %counted
+counted:
+  %less = sub i64 %count, 1
+  store i64 %less, ptr %value
+  %last = icmp eq i64 %less, 0
+  ret i1 %last
+kept:
+  ret i1 false
+}
+";
+
 /// The struct a record or an enum with fields is: `{ i32, i64 }`.
-fn body(ty: Ty, program: &Program) -> String {
-    let elements: Vec<String> = elements(ty, program).into_iter().map(Ty::llvm).collect();
+fn body(ty: &Ty, program: &Program) -> String {
+    let elements: Vec<String> = elements(ty, program).iter().map(Ty::llvm).collect();
     format!("{{ {} }}", elements.join(", "))
 }
 
@@ -253,7 +454,215 @@ fn symbol(index: usize) -> String {
     format!("@accord.fn.{index}")
 }
 
-/// A name in scope: its value, or the type native code can't hold yet.
+/// Lines of IR in one function, numbering its temporaries.
+struct Lines {
+    lines: Vec<String>,
+    temps: usize,
+}
+
+impl Lines {
+    fn temp(&mut self) -> String {
+        self.temps += 1;
+        format!("%t.{}", self.temps)
+    }
+
+    fn label(&mut self, what: &str) -> String {
+        self.temps += 1;
+        format!("{what}.{}", self.temps)
+    }
+
+    fn emit(&mut self, line: String) {
+        self.lines.push(format!("  {line}"));
+    }
+
+    fn start(&mut self, label: &str) {
+        self.lines.push(format!("{label}:"));
+    }
+
+    /// Whether `l` comes before `r` and whether they are equal, both of
+    /// type `ty`, in the built-in order. Neither is let go.
+    fn compare(&mut self, module: &mut Module, l: &str, r: &str, ty: &Ty) -> (String, String) {
+        let t = ty.llvm();
+        if ty.compound() {
+            let helper = module.helper(Helper::Compare, ty);
+            let order = self.temp();
+            self.emit(format!("{order} = call i32 {helper}({t} {l}, {t} {r})"));
+            let (before, equal) = (self.temp(), self.temp());
+            self.emit(format!("{before} = icmp slt i32 {order}, 0"));
+            self.emit(format!("{equal} = icmp eq i32 {order}, 0"));
+            return (before, equal);
+        }
+        let before = self.temp();
+        let predicate = if ty.unsigned() { "ult" } else { "slt" };
+        self.emit(format!("{before} = icmp {predicate} {t} {l}, {r}"));
+        let equal = self.temp();
+        self.emit(format!("{equal} = icmp eq {t} {l}, {r}"));
+        (before, equal)
+    }
+
+    /// Counts one more reference, or one fewer when `helper` is
+    /// [`Helper::Release`], to every value on the heap `value` holds.
+    fn count(&mut self, module: &mut Module, helper: Helper, value: &str, ty: &Ty) {
+        if !counted(ty, module.program) {
+            return;
+        }
+        let symbol = if ty.heap() && helper == Helper::Retain {
+            "@accord.retain".to_string()
+        } else {
+            module.helper(helper, ty)
+        };
+        self.emit(format!("call void {symbol}({} {value})", ty.llvm()));
+    }
+
+    /// A pointer to element `k` of `value`, of type `items`.
+    fn element(&mut self, value: &str, k: &str, items: &Ty) -> String {
+        let at = self.temp();
+        self.emit(format!(
+            "{at} = getelementptr {}, ptr {value}, i64 0, i32 2, i64 {k}",
+            heap_type(items)
+        ));
+        at
+    }
+
+    /// How many elements `value` holds.
+    fn length(&mut self, value: &str) -> String {
+        let at = self.temp();
+        self.emit(format!(
+            "{at} = getelementptr {{ i64, i64 }}, ptr {value}, i64 0, i32 1"
+        ));
+        let length = self.temp();
+        self.emit(format!("{length} = load i64, ptr {at}"));
+        length
+    }
+}
+
+/// The definition of `helper` for `ty`.
+fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
+    let t = ty.llvm();
+    let symbol = format!("@accord.{}.{}", helper.name(), ty.key());
+    let mut f = Lines {
+        lines: Vec::new(),
+        temps: 0,
+    };
+    let parts = elements(ty, module.program);
+    let (ret, params) = match helper {
+        Helper::Compare => ("i32", format!("{t} %a, {t} %b")),
+        Helper::Retain | Helper::Release => ("void", format!("{t} %a")),
+    };
+    match (helper, ty.items()) {
+        (Helper::Retain | Helper::Release, None) => {
+            for (at, part) in parts.iter().enumerate() {
+                if counted(part, module.program) {
+                    let x = f.temp();
+                    f.emit(format!("{x} = extractvalue {t} %a, {at}"));
+                    f.count(module, helper, &x, part);
+                }
+            }
+            f.emit("ret void".to_string());
+        }
+        (Helper::Retain, Some(_)) => {
+            f.emit("call void @accord.retain(ptr %a)".to_string());
+            f.emit("ret void".to_string());
+        }
+        (Helper::Release, Some(items)) => {
+            let last = f.temp();
+            f.emit(format!("{last} = call i1 @accord.drop(ptr %a)"));
+            f.emit(format!("br i1 {last}, label %free, label %done"));
+            f.start("free");
+            if counted(&items, module.program) {
+                let length = f.length("%a");
+                f.emit("br label %head".to_string());
+                f.start("head");
+                f.emit("%k = phi i64 [ 0, %free ], [ %next, %body ]".to_string());
+                let more = f.temp();
+                f.emit(format!("{more} = icmp slt i64 %k, {length}"));
+                f.emit(format!("br i1 {more}, label %body, label %freed"));
+                f.start("body");
+                let at = f.element("%a", "%k", &items);
+                let x = f.temp();
+                f.emit(format!("{x} = load {}, ptr {at}", items.llvm()));
+                f.count(module, Helper::Release, &x, &items);
+                f.emit("%next = add i64 %k, 1".to_string());
+                f.emit("br label %head".to_string());
+                f.start("freed");
+            }
+            f.emit("call void @accord_free(ptr %a)".to_string());
+            f.emit("br label %done".to_string());
+            f.start("done");
+            f.emit("ret void".to_string());
+        }
+        (Helper::Compare, None) => {
+            for (at, part) in parts.iter().enumerate() {
+                let (x, y) = (f.temp(), f.temp());
+                f.emit(format!("{x} = extractvalue {t} %a, {at}"));
+                f.emit(format!("{y} = extractvalue {t} %b, {at}"));
+                let (before, equal) = f.compare(module, &x, &y, part);
+                let order = f.temp();
+                f.emit(format!("{order} = select i1 {before}, i32 -1, i32 1"));
+                let (differ, same) = (f.label("differ"), f.label("same"));
+                f.emit(format!("br i1 {equal}, label %{same}, label %{differ}"));
+                f.start(&differ);
+                f.emit(format!("ret i32 {order}"));
+                f.start(&same);
+            }
+            f.emit("ret i32 0".to_string());
+        }
+        (Helper::Compare, Some(items)) => {
+            // The same value is equal to itself: this also answers for two
+            // unset fields of a variant, both null, which hold no header.
+            let identical = f.temp();
+            f.emit(format!("{identical} = icmp eq ptr %a, %b"));
+            f.emit(format!("br i1 {identical}, label %identical, label %read"));
+            f.start("identical");
+            f.emit("ret i32 0".to_string());
+            f.start("read");
+            let (la, lb) = (f.length("%a"), f.length("%b"));
+            let shorter = f.temp();
+            f.emit(format!("{shorter} = icmp slt i64 {la}, {lb}"));
+            let common = f.temp();
+            f.emit(format!(
+                "{common} = select i1 {shorter}, i64 {la}, i64 {lb}"
+            ));
+            f.emit("br label %head".to_string());
+            f.start("head");
+            f.emit("%k = phi i64 [ 0, %read ], [ %next, %same ]".to_string());
+            let more = f.temp();
+            f.emit(format!("{more} = icmp slt i64 %k, {common}"));
+            f.emit(format!("br i1 {more}, label %body, label %end"));
+            f.start("body");
+            let (pa, pb) = (f.element("%a", "%k", &items), f.element("%b", "%k", &items));
+            let (x, y) = (f.temp(), f.temp());
+            f.emit(format!("{x} = load {}, ptr {pa}", items.llvm()));
+            f.emit(format!("{y} = load {}, ptr {pb}", items.llvm()));
+            let (before, equal) = f.compare(module, &x, &y, &items);
+            let order = f.temp();
+            f.emit(format!("{order} = select i1 {before}, i32 -1, i32 1"));
+            f.emit(format!("br i1 {equal}, label %same, label %differ"));
+            f.start("differ");
+            f.emit(format!("ret i32 {order}"));
+            f.start("same");
+            f.emit("%next = add i64 %k, 1".to_string());
+            f.emit("br label %head".to_string());
+            f.start("end");
+            let longer = f.temp();
+            f.emit(format!("{longer} = icmp sgt i64 {la}, {lb}"));
+            let first = f.temp();
+            f.emit(format!("{first} = select i1 {shorter}, i32 -1, i32 0"));
+            let order = f.temp();
+            f.emit(format!("{order} = select i1 {longer}, i32 1, i32 {first}"));
+            f.emit(format!("ret i32 {order}"));
+        }
+    }
+    let mut out = format!("define internal {ret} {symbol}({params}) {{\nstart:\n");
+    for line in f.lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// A name in scope: its value, or what native code can't read of it yet.
 type Bound = (String, Result<(String, Ty), String>);
 
 /// Writes one function's definition.
@@ -262,11 +671,10 @@ struct Emitter<'m, 'a> {
     program: &'a Program,
     function: &'a Function,
     ret: Ty,
-    lines: Vec<String>,
+    out: Lines,
     names: Vec<Bound>,
     /// Each parameter's slot and type, which a tail call stores into.
     slots: Vec<Option<(String, Ty)>>,
-    temps: usize,
     /// The block the next instruction lands in.
     block: String,
 }
@@ -289,18 +697,21 @@ impl<'m, 'a> Emitter<'m, 'a> {
             program,
             function,
             ret,
-            lines: Vec::new(),
+            out: Lines {
+                lines: Vec::new(),
+                temps: 0,
+            },
             names: Vec::new(),
             slots: Vec::new(),
-            temps: 0,
             block: "start".to_string(),
         };
+        let main = crate::run::is_main(function);
         let mut params = Vec::new();
         let mut entry = Vec::new();
         let mut loads = Vec::new();
         for (position, (name, ty)) in function.params.iter().enumerate() {
             match lower(ty, program) {
-                Ok(ty) => {
+                Ok(ty) if !main => {
                     let t = ty.llvm();
                     params.push(format!("{t} %arg.{position}"));
                     entry.push(format!("  %slot.{position} = alloca {t}"));
@@ -308,20 +719,25 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     loads.push(format!(
                         "  %param.{position} = load {t}, ptr %slot.{position}"
                     ));
-                    emitter.slots.push(Some((format!("%slot.{position}"), ty)));
+                    emitter
+                        .slots
+                        .push(Some((format!("%slot.{position}"), ty.clone())));
                     emitter
                         .names
                         .push((name.clone(), Ok((format!("%param.{position}"), ty))));
                 }
-                // `main`'s arguments: what reads them is refused.
-                Err(what) => {
+                // `main`'s arguments, which the runtime doesn't pass yet:
+                // what reads them is refused.
+                _ => {
                     params.push(format!("ptr %arg.{position}"));
                     emitter.slots.push(None);
-                    emitter.names.push((name.clone(), Err(what)));
+                    emitter
+                        .names
+                        .push((name.clone(), Err("reading `main`'s arguments".to_string())));
                 }
             }
         }
-        emitter.lines.extend(loads);
+        emitter.out.lines.extend(loads);
         match &function.body {
             Body::Expr(body) => emitter.tail(body)?,
             Body::Decide(rows, _) => {
@@ -350,7 +766,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut out = format!(
             "; {}\ndefine internal {} {}({}) {{\nentry:\n",
             function.name.replace('\n', " "),
-            ret.llvm(),
+            emitter.ret.llvm(),
             symbol(index),
             params.join(", ")
         );
@@ -359,7 +775,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             out.push('\n');
         }
         out.push_str("  br label %start\nstart:\n");
-        for line in emitter.lines {
+        for line in emitter.out.lines {
             out.push_str(&line);
             out.push('\n');
         }
@@ -376,21 +792,19 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     fn temp(&mut self) -> String {
-        self.temps += 1;
-        format!("%t.{}", self.temps)
+        self.out.temp()
     }
 
     fn label(&mut self, what: &str) -> String {
-        self.temps += 1;
-        format!("{what}.{}", self.temps)
+        self.out.label(what)
     }
 
     fn emit(&mut self, line: String) {
-        self.lines.push(format!("  {line}"));
+        self.out.emit(line);
     }
 
     fn start(&mut self, label: &str) {
-        self.lines.push(format!("{label}:"));
+        self.out.start(label);
         self.block = label.to_string();
     }
 
@@ -400,6 +814,33 @@ impl<'m, 'a> Emitter<'m, 'a> {
         ));
     }
 
+    /// Counts one more reference to every value on the heap `value` holds.
+    fn retain(&mut self, value: &str, ty: &Ty) {
+        self.out.count(self.module, Helper::Retain, value, ty);
+    }
+
+    /// Lets go of one reference to every value on the heap `value` holds.
+    fn release(&mut self, value: &str, ty: &Ty) {
+        self.out.count(self.module, Helper::Release, value, ty);
+    }
+
+    /// Lets go of every name in scope, parameters included: done before
+    /// the function returns or jumps back to its start.
+    fn release_names(&mut self) {
+        let held: Vec<(String, Ty)> = self
+            .names
+            .iter()
+            .filter_map(|(_, bound)| bound.as_ref().ok().cloned())
+            .collect();
+        for (value, ty) in held {
+            self.release(&value, &ty);
+        }
+    }
+
+    fn compare(&mut self, l: &str, r: &str, ty: &Ty) -> (String, String) {
+        self.out.compare(self.module, l, r, ty)
+    }
+
     /// Stops the run with `message`, then returns a placeholder the stop
     /// never lets anyone read.
     fn stop(&mut self, message: &str) {
@@ -407,7 +848,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         self.emit(format!(
             "call void @accord_stop(ptr {constant}, i64 {length})"
         ));
-        let ret = self.ret;
+        let ret = self.ret.clone();
         self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
     }
 
@@ -451,9 +892,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
             Expr::Call(_, args, _) if self.function.is_tail_call(expr) => {
                 let mut values = Vec::new();
                 for (position, (_, arg)) in args.iter().enumerate() {
-                    let want = self.slots[position].as_ref().map(|(_, ty)| *ty);
+                    let want = self.slots[position].as_ref().map(|(_, ty)| ty.clone());
                     values.push(self.value(arg, want)?);
                 }
+                self.release_names();
                 for (position, (value, ty)) in values.into_iter().enumerate() {
                     if let Some((slot, _)) = &self.slots[position] {
                         let slot = slot.clone();
@@ -464,8 +906,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok(())
             }
             _ => {
-                let ret = self.ret;
-                let (value, _) = self.value(expr, Some(ret))?;
+                let ret = self.ret.clone();
+                let (value, _) = self.value(expr, Some(ret.clone()))?;
+                self.release_names();
                 self.emit(format!("ret {} {value}", ret.llvm()));
                 Ok(())
             }
@@ -522,7 +965,16 @@ impl<'m, 'a> Emitter<'m, 'a> {
             | Expr::Binary(..)
             | Expr::Order(..)
             | Expr::Is(..)
-            | Expr::StartsWith(..) => Some(Ty::Bool),
+            | Expr::StartsWith(..)
+            | Expr::Quantified(Quantifier::All | Quantifier::Any, ..) => Some(Ty::Bool),
+            Expr::Quantified(Quantifier::Count, ..) | Expr::Length(..) | Expr::TextLength(..) => {
+                Some(Ty::Int(Width::I64))
+            }
+            Expr::Text(..) | Expr::Concat(..) | Expr::Decimal(..) | Expr::Slice(..) => {
+                Some(Ty::Text)
+            }
+            Expr::List(_, Some(element), _) => self.list_type(element).ok(),
+            Expr::Index(list, ..) => self.hint(list, names).and_then(|list| list.items()),
             Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
                 lower(&Type::Enum(owner.clone()), self.program).ok()
             }
@@ -534,7 +986,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 .iter()
                 .rev()
                 .find(|(n, _)| n == name)
-                .and_then(|(_, ty)| *ty)
+                .and_then(|(_, ty)| ty.clone())
                 .or_else(|| self.named(name)),
             Expr::Call(name, ..) => self
                 .callee(name)
@@ -559,17 +1011,42 @@ impl<'m, 'a> Emitter<'m, 'a> {
             .iter()
             .rev()
             .find(|(n, _)| n == name)
-            .and_then(|(_, bound)| bound.as_ref().ok().map(|(_, ty)| *ty))
+            .and_then(|(_, bound)| bound.as_ref().ok().map(|(_, ty)| ty.clone()))
+    }
+
+    /// The type of a list of `element`: `Bytes` for `u8`.
+    fn list_type(&self, element: &Type) -> Result<Ty, String> {
+        match lower(element, self.program)? {
+            Ty::Int(Width::U8) => Ok(Ty::Bytes),
+            element => Ok(Ty::List(Box::new(element))),
+        }
+    }
+
+    /// `value`, an integer of type `ty`, as an `i64`.
+    fn widened(&mut self, value: &str, ty: &Ty) -> String {
+        let how = match ty {
+            Ty::Int(Width::I64) => return value.to_string(),
+            Ty::Int(Width::U8) => "zext",
+            _ => "sext",
+        };
+        let out = self.temp();
+        self.emit(format!("{out} = {how} {} {value} to i64", ty.llvm()));
+        out
     }
 
     /// Writes `expr` and gives its value, as an operand, with its type;
-    /// `want` is the type an integer literal takes.
+    /// `want` is the type an integer literal takes. The value is owned:
+    /// whoever takes it lets it go.
     fn value(&mut self, expr: &Expr, want: Option<Ty>) -> Result<(String, Ty), Unsupported> {
         match expr {
             Expr::Bool(b) => Ok((b.to_string(), Ty::Bool)),
             Expr::Int(n, line) => self.literal(*n, *line, want),
             Expr::Name(name, line) => match self.names.iter().rev().find(|(n, _)| n == name) {
-                Some((_, Ok(bound))) => Ok(bound.clone()),
+                Some((_, Ok((value, ty)))) => {
+                    let (value, ty) = (value.clone(), ty.clone());
+                    self.retain(&value, &ty);
+                    Ok((value, ty))
+                }
                 Some((_, Err(what))) => Err(self.unsupported(*line, what.clone())),
                 None => Err(self.unsupported(*line, format!("`{name}` here"))),
             },
@@ -580,10 +1057,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
             Expr::Record(name, fields, line) => {
                 let ty = lower(&Type::Record(name.clone()), self.program)
                     .map_err(|what| self.unsupported(*line, what))?;
-                let types = elements(ty, self.program);
+                let types = elements(&ty, self.program);
                 let mut out = ty.zero().to_string();
                 for (at, ((_, field), want)) in fields.iter().zip(types).enumerate() {
-                    let (value, _) = self.value(field, Some(want))?;
+                    let (value, _) = self.value(field, Some(want.clone()))?;
                     let next = self.temp();
                     self.emit(format!(
                         "{next} = insertvalue {} {out}, {} {value}, {at}",
@@ -604,6 +1081,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     "{out} = extractvalue {} {whole}, {at}",
                     whole_ty.llvm()
                 ));
+                self.retain(&out, &ty);
+                self.release(&whole, &whole_ty);
                 Ok((out, ty))
             }
             Expr::Is(value, owner, variant) => {
@@ -614,8 +1093,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                         self.emit(format!("{tag} = extractvalue {} {whole}, 0", ty.llvm()));
                         tag
                     }
-                    _ => whole,
+                    _ => whole.clone(),
                 };
+                self.release(&whole, &ty);
                 let e = self.program.enums.iter().find(|e| e.name == *owner);
                 let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
                 let Some(place) = place else {
@@ -703,7 +1183,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let from_a = self.block.clone();
                 self.emit(format!("br label %{end}"));
                 self.start(&b);
-                let (y, _) = self.value(otherwise, Some(tx))?;
+                let (y, _) = self.value(otherwise, Some(tx.clone()))?;
                 let from_b = self.block.clone();
                 self.emit(format!("br label %{end}"));
                 self.start(&end);
@@ -717,24 +1197,199 @@ impl<'m, 'a> Emitter<'m, 'a> {
             Expr::Let(name, ty, value, rest, line) => {
                 self.bind(name, ty.as_ref(), value, *line)?;
                 let out = self.value(rest, want);
-                self.names.pop();
+                if let Some((_, Ok((value, ty)))) = self.names.pop() {
+                    self.release(&value, &ty);
+                }
                 out
             }
             Expr::Call(name, args, site) => self.call(name, args, site),
-            Expr::Text(_, line) | Expr::TextLength(_, line) | Expr::StartsWith(.., line) => {
-                Err(self.unsupported(*line, "`Text`"))
+            Expr::Text(text, _) => Ok((self.module.text(text), Ty::Text)),
+            Expr::List(items, element, line) => {
+                let Some(element) = element else {
+                    return Err(self.unsupported(*line, "a list whose type isn't known"));
+                };
+                let ty = self
+                    .list_type(element)
+                    .map_err(|what| self.unsupported(*line, what))?;
+                let of = ty.items().expect("a list holds items");
+                let mut values = Vec::new();
+                for item in items {
+                    values.push(self.value(item, Some(of.clone()))?.0);
+                }
+                let size = self.temp();
+                self.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.temp();
+                self.emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                let list = self.temp();
+                self.emit(format!(
+                    "{list} = call ptr @accord_alloc(i64 {}, i64 {bytes})",
+                    values.len()
+                ));
+                for (k, value) in values.iter().enumerate() {
+                    let at = self.out.element(&list, &k.to_string(), &of);
+                    self.emit(format!("store {} {value}, ptr {at}", of.llvm()));
+                }
+                Ok((list, ty))
             }
-            Expr::Concat(.., site) | Expr::Decimal(_, site) | Expr::Slice(.., site) => {
-                Err(self.unsupported(site.line, "`Text`"))
+            Expr::Length(list, _) | Expr::TextLength(list, _) => {
+                let (value, ty) = self.value(list, None)?;
+                let length = self.out.length(&value);
+                self.release(&value, &ty);
+                Ok((length, Ty::Int(Width::I64)))
             }
-            Expr::List(_, _, line) | Expr::Length(_, line) | Expr::Quantified(.., line) => {
-                Err(self.unsupported(*line, "lists"))
+            Expr::Index(list, index, site) => {
+                let (value, ty) = self.value(list, None)?;
+                let Some(of) = ty.items() else {
+                    return Err(self.unsupported(site.line, "maps and sets"));
+                };
+                let (k, kt) = self.value(index, Some(Ty::Int(Width::I64)))?;
+                let k = self.widened(&k, &kt);
+                let length = self.out.length(&value);
+                let outside = self.temp();
+                self.emit(format!("{outside} = icmp uge i64 {k}, {length}"));
+                self.check(&outside, &format!("`{}` is out of range", site.text));
+                let at = self.out.element(&value, &k, &of);
+                let out = self.temp();
+                self.emit(format!("{out} = load {}, ptr {at}", of.llvm()));
+                self.retain(&out, &of);
+                self.release(&value, &ty);
+                Ok((out, of))
             }
-            Expr::Index(.., site) => Err(self.unsupported(site.line, "lists")),
+            Expr::Quantified(quantifier, name, range, condition, _) => {
+                self.quantified(*quantifier, name, range, condition)
+            }
+            Expr::Concat(left, right, site) => {
+                let (l, _) = self.value(left, Some(Ty::Text))?;
+                let (r, _) = self.value(right, Some(Ty::Text))?;
+                let (constant, length) = self
+                    .module
+                    .message(&format!("`{}` is longer than a `Text` holds", site.text));
+                let out = self.temp();
+                self.emit(format!(
+                    "{out} = call ptr @accord_text_concat(ptr {l}, ptr {r}, ptr {constant}, i64 {length})"
+                ));
+                self.release(&l, &Ty::Text);
+                self.release(&r, &Ty::Text);
+                Ok((out, Ty::Text))
+            }
+            Expr::Decimal(value, site) => {
+                let width = self.width(site)?;
+                let (n, ty) = self.value(value, Some(Ty::Int(width)))?;
+                let n = self.widened(&n, &ty);
+                let out = self.temp();
+                self.emit(format!("{out} = call ptr @accord_decimal(i64 {n})"));
+                Ok((out, Ty::Text))
+            }
+            Expr::Slice(text, from, to, site) => {
+                let (t, _) = self.value(text, Some(Ty::Text))?;
+                let (f, ft) = self.value(from, Some(Ty::Int(Width::I64)))?;
+                let f = self.widened(&f, &ft);
+                let (to, one) = match to {
+                    Some(to) => {
+                        let (to, tt) = self.value(to, Some(Ty::Int(Width::I64)))?;
+                        (self.widened(&to, &tt), 0)
+                    }
+                    None => ("0".to_string(), 1),
+                };
+                let (constant, length) = self
+                    .module
+                    .message(&format!("`{}` is out of range", site.text));
+                let out = self.temp();
+                self.emit(format!(
+                    "{out} = call ptr @accord_text_slice(ptr {t}, i64 {f}, i64 {to}, i64 {one}, ptr {constant}, i64 {length})"
+                ));
+                self.release(&t, &Ty::Text);
+                Ok((out, Ty::Text))
+            }
+            Expr::StartsWith(text, prefix, _) => {
+                let (t, _) = self.value(text, Some(Ty::Text))?;
+                let (p, _) = self.value(prefix, Some(Ty::Text))?;
+                let answer = self.temp();
+                self.emit(format!(
+                    "{answer} = call i8 @accord_text_starts_with(ptr {t}, ptr {p})"
+                ));
+                self.release(&t, &Ty::Text);
+                self.release(&p, &Ty::Text);
+                let out = self.temp();
+                self.emit(format!("{out} = icmp ne i8 {answer}, 0"));
+                Ok((out, Ty::Bool))
+            }
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
             Expr::Next(_, line) => Err(self.unsupported(*line, "machines")),
             Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
         }
+    }
+
+    /// `all`, `any` or `count` over a list's elements or its indices: the
+    /// condition is evaluated for every element, as the interpreter does,
+    /// and the holds are counted.
+    fn quantified(
+        &mut self,
+        quantifier: Quantifier,
+        name: &str,
+        range: &Range,
+        condition: &Expr,
+    ) -> Result<(String, Ty), Unsupported> {
+        let (list, ty) = self.value(range.list(), None)?;
+        let Some(of) = ty.items() else {
+            return Err(self.unsupported(range.list().line(), "maps and sets"));
+        };
+        let length = self.out.length(&list);
+        let before = self.block.clone();
+        let (head, body, done) = (self.label("head"), self.label("body"), self.label("done"));
+        let (k, holds, next, more) = (self.temp(), self.temp(), self.temp(), self.temp());
+        let counted = self.temp();
+        self.emit(format!("br label %{head}"));
+        self.start(&head);
+        // The block the loop comes back from is known only once its body is
+        // written: the phis name it through a placeholder.
+        let back = format!("%back.{}", self.out.temps + 1);
+        let phis = self.out.lines.len();
+        self.emit(format!(
+            "{k} = phi i64 [ 0, %{before} ], [ {next}, {back} ]"
+        ));
+        self.emit(format!(
+            "{holds} = phi i64 [ 0, %{before} ], [ {counted}, {back} ]"
+        ));
+        self.emit(format!("{more} = icmp slt i64 {k}, {length}"));
+        self.branch(&more, &body, &done);
+        self.start(&body);
+        let bound = match range {
+            Range::Elements(_) => {
+                let at = self.out.element(&list, &k, &of);
+                let element = self.temp();
+                self.emit(format!("{element} = load {}, ptr {at}", of.llvm()));
+                self.retain(&element, &of);
+                (element, of)
+            }
+            Range::Indices(_) => (k.clone(), Ty::Int(Width::I64)),
+        };
+        self.names.push((name.to_string(), Ok(bound)));
+        let (holds_here, _) = self.value(condition, Some(Ty::Bool))?;
+        if let Some((_, Ok((value, ty)))) = self.names.pop() {
+            self.release(&value, &ty);
+        }
+        let one = self.temp();
+        self.emit(format!("{one} = zext i1 {holds_here} to i64"));
+        self.emit(format!("{counted} = add i64 {holds}, {one}"));
+        self.emit(format!("{next} = add i64 {k}, 1"));
+        self.emit(format!("br label %{head}"));
+        let latch = format!("%{}", self.block);
+        for line in &mut self.out.lines[phis..phis + 2] {
+            *line = line.replace(&back, &latch);
+        }
+        self.start(&done);
+        self.release(&list, &ty);
+        let out = self.temp();
+        match quantifier {
+            Quantifier::All => self.emit(format!("{out} = icmp eq i64 {holds}, {length}")),
+            Quantifier::Any => self.emit(format!("{out} = icmp ne i64 {holds}, 0")),
+            Quantifier::Count => return Ok((holds, Ty::Int(Width::I64))),
+        }
+        Ok((out, Ty::Bool))
     }
 
     /// An integer literal, in the type it meets, or `i64` where it meets
@@ -783,7 +1438,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let want =
                 lower(field_ty, self.program).map_err(|what| self.unsupported(line, what))?;
             let at = offset(self.program, e, variant, field).expect("a declared field");
-            let (value, _) = self.value(arg, Some(want))?;
+            let (value, _) = self.value(arg, Some(want.clone()))?;
             let next = self.temp();
             self.emit(format!(
                 "{next} = insertvalue {} {out}, {} {value}, {at}",
@@ -817,37 +1472,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
     }
 
-    /// Whether `l` comes before `r` and whether they are equal, both of
-    /// type `ty`, in the built-in order: a struct's elements are compared
-    /// in turn, the first that differ deciding.
-    fn compare(&mut self, l: &str, r: &str, ty: Ty) -> (String, String) {
-        let parts = elements(ty, self.program);
-        if parts.is_empty() {
-            let t = ty.llvm();
-            let before = self.temp();
-            let predicate = if ty.unsigned() { "ult" } else { "slt" };
-            self.emit(format!("{before} = icmp {predicate} {t} {l}, {r}"));
-            let equal = self.temp();
-            self.emit(format!("{equal} = icmp eq {t} {l}, {r}"));
-            return (before, equal);
-        }
-        let (mut before, mut equal) = ("false".to_string(), "true".to_string());
-        for (at, part) in parts.into_iter().enumerate() {
-            let (x, y) = (self.temp(), self.temp());
-            self.emit(format!("{x} = extractvalue {} {l}, {at}", ty.llvm()));
-            self.emit(format!("{y} = extractvalue {} {r}, {at}", ty.llvm()));
-            let (b, e) = self.compare(&x, &y, part);
-            let decided = self.temp();
-            self.emit(format!("{decided} = and i1 {equal}, {b}"));
-            let earlier = self.temp();
-            self.emit(format!("{earlier} = or i1 {before}, {decided}"));
-            let still = self.temp();
-            self.emit(format!("{still} = and i1 {equal}, {e}"));
-            (before, equal) = (earlier, still);
-        }
-        (before, equal)
-    }
-
     fn width(&self, site: &Site) -> Result<Width, Unsupported> {
         site.width
             .ok_or_else(|| self.unsupported(site.line, format!("`{}` without a width", site.text)))
@@ -874,18 +1498,20 @@ impl<'m, 'a> Emitter<'m, 'a> {
 
     fn binary(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<(String, Ty), Unsupported> {
         if op == Op::In {
-            return Err(self.unsupported(left.line(), "lists"));
+            return Err(self.unsupported(left.line(), "`in`"));
         }
         let ty = self
             .hint(left, &[])
             .or_else(|| self.hint(right, &[]))
             .unwrap_or(Ty::Int(Width::I64));
-        let (l, _) = self.value(left, Some(ty))?;
-        let (r, _) = self.value(right, Some(ty))?;
+        let (l, _) = self.value(left, Some(ty.clone()))?;
+        let (r, _) = self.value(right, Some(ty.clone()))?;
         let out = self.temp();
         let t = ty.llvm();
-        if matches!(ty, Ty::Record(_) | Ty::Variant(_)) && matches!(op, Op::Eq | Op::Ne) {
-            let (_, equal) = self.compare(&l, &r, ty);
+        if ty.compound() && matches!(op, Op::Eq | Op::Ne) {
+            let (_, equal) = self.compare(&l, &r, &ty);
+            self.release(&l, &ty);
+            self.release(&r, &ty);
             if op == Op::Eq {
                 return Ok((equal, Ty::Bool));
             }
@@ -921,7 +1547,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     /// An ordering in the built-in order: `false` first, an enum's variants
-    /// as declared and then by their fields, a record by its fields in turn.
+    /// as declared and then by their fields, a record by its fields in turn,
+    /// a `Text` by its code points in turn, a shorter one first.
     fn order(
         &mut self,
         op: Op,
@@ -931,9 +1558,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
     ) -> Result<(String, Ty), Unsupported> {
         let ty =
             lower(&ordered.ty, self.program).map_err(|what| self.unsupported(left.line(), what))?;
-        let (l, _) = self.value(left, Some(ty))?;
-        let (r, _) = self.value(right, Some(ty))?;
-        let (before, equal) = self.compare(&l, &r, ty);
+        let (l, _) = self.value(left, Some(ty.clone()))?;
+        let (r, _) = self.value(right, Some(ty.clone()))?;
+        let (before, equal) = self.compare(&l, &r, &ty);
+        self.release(&l, &ty);
+        self.release(&r, &ty);
         let out = self.temp();
         match op {
             Op::Lt => return Ok((before, Ty::Bool)),
@@ -950,7 +1579,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     /// A call that isn't a jump: it runs inside this one, so it counts
-    /// toward the calls a run may hold inside one another.
+    /// toward the calls a run may hold inside one another. The callee takes
+    /// the arguments and lets them go.
     fn call(
         &mut self,
         name: &str,
@@ -963,7 +1593,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut values = Vec::new();
         for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
             let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
-            let (value, _) = self.value(arg, Some(want))?;
+            let (value, _) = self.value(arg, Some(want.clone()))?;
             values.push(format!("{} {value}", want.llvm()));
         }
         let ret =

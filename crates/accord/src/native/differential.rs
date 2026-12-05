@@ -8,6 +8,9 @@
 //! function's `requires` isn't compared: native code checks `requires` only
 //! at `main`'s boundary. An input that needs more calls inside one another
 //! than a run holds isn't compared either, as in the TypeScript test.
+//! Arguments on the heap are literals, and each result is let go once
+//! compared, so the runtime's count of values alive at exit checks every
+//! count the compiled functions made.
 //!
 //! The cases in `conformance/native` marked `unproved` are built without
 //! their proof, which `accord build` would refuse, and run: each check the
@@ -19,8 +22,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::ir::{Module, Ty, elements, lower};
-use super::{Clang, Native, ir, link};
+use super::ir::{Helper, Module, Ty, counted, elements, lower};
+use super::{Clang, Native, compile, ir};
 use crate::interpret::{self, Value};
 use crate::syntax::{Function, Program};
 use crate::typescript::differential::inputs::{Seeded, inputs};
@@ -52,10 +55,20 @@ fn scratch(what: &str) -> PathBuf {
 /// Writes `ir` in `dir`, links it and runs it: its exit code, standard
 /// output and standard error.
 fn compile_and_run(clang: &Clang, dir: &Path, ir: &str) -> (Option<i32>, String, String) {
+    compile_and_run_with(clang, dir, ir, &[])
+}
+
+/// [`compile_and_run`], passing clang `flags` as well.
+fn compile_and_run_with(
+    clang: &Clang,
+    dir: &Path,
+    ir: &str,
+    flags: &[&str],
+) -> (Option<i32>, String, String) {
     let source = dir.join("main.ll");
     let executable = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&source, ir).expect("written");
-    if let Err(words) = link(clang, &source, &executable) {
+    if let Err(words) = compile(clang, &source, &executable, flags) {
         panic!("{} doesn't build: {words}", source.display());
     }
     let ran = Command::new(&executable)
@@ -122,110 +135,67 @@ fn unproved_cases_stop_as_the_interpreter_does() {
     }
 }
 
-/// Each scalar inside `value`, of type `ty`, with the indices that reach
-/// it in its struct and its type, in the struct's order: a variant's
-/// place, then every variant's fields, those of the variants it isn't zero.
-fn leaves(
-    value: Option<&Value>,
-    ty: Ty,
-    program: &Program,
-    path: &[usize],
-) -> Vec<(Vec<usize>, Ty, String)> {
-    let scalar = |text: String| vec![(path.to_vec(), ty, text)];
-    let inner = |at: usize, value: Option<&Value>, ty: Ty| {
-        let mut deeper = path.to_vec();
-        deeper.push(at);
-        leaves(value, ty, program, &deeper)
-    };
+/// `value`, of type `ty`, as an LLVM constant: a value on the heap is a
+/// literal, whose count of 0 the code it is passed to never changes.
+fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> String {
     match (ty, value) {
-        (Ty::Record(index), _) => {
-            let fields = match value {
-                Some(Value::Record(_, fields)) => Some(fields),
-                _ => None,
-            };
-            elements(ty, program)
-                .into_iter()
-                .enumerate()
-                .flat_map(|(at, part)| {
-                    let name = &program.records[index].fields[at].0;
-                    let field =
-                        fields.and_then(|f| f.iter().find(|(n, _)| n == name).map(|(_, v)| v));
-                    inner(at, field, part)
-                })
-                .collect()
+        (Ty::Bool, Value::Bool(b)) => b.to_string(),
+        (Ty::Int(_), Value::Int(n)) => n.to_string(),
+        (Ty::Enum, Value::Variant(owner, variant, _)) => {
+            let e = program.enums.iter().find(|e| e.name == *owner);
+            let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
+            place.expect("a declared variant").to_string()
         }
-        (Ty::Variant(index), _) => {
-            let e = &program.enums[index];
-            let (variant, fields) = match value {
-                Some(Value::Variant(_, variant, fields)) => (Some(variant), Some(fields)),
-                _ => (None, None),
-            };
-            let place = variant.and_then(|v| e.variants.iter().position(|n| n == v));
-            let mut out = inner(
-                0,
-                place.map(|p| Value::Int(p as i128)).as_ref(),
-                Ty::Int(crate::syntax::Width::I32),
-            );
-            let mut at = 1;
+        (Ty::Text, Value::Text(text)) => module.text(text),
+        (Ty::Bytes | Ty::List(_), Value::List(items)) => {
+            let of = ty.items().expect("a list holds items");
+            let parts: Vec<String> = items
+                .iter()
+                .map(|item| constant(module, item, &of, program))
+                .collect();
+            module.literal(&of, &parts)
+        }
+        (Ty::Record(_), Value::Record(_, fields)) => {
+            let parts: Vec<String> = fields
+                .iter()
+                .zip(elements(ty, program))
+                .map(|((_, field), part)| {
+                    format!(
+                        "{} {}",
+                        part.llvm(),
+                        constant(module, field, &part, program)
+                    )
+                })
+                .collect();
+            format!("{{ {} }}", parts.join(", "))
+        }
+        (Ty::Variant(index), Value::Variant(_, variant, fields)) => {
+            let e = &program.enums[*index];
+            let place = e.variants.iter().position(|v| v == variant);
+            let place = place.expect("a declared variant");
+            let mut parts = vec![format!("i32 {place}")];
+            let mut types = elements(ty, program).into_iter().skip(1);
             for (slot, declared) in e.fields.iter().enumerate() {
-                for (name, field_ty) in declared {
-                    let part = super::ir::lower(field_ty, program).expect("lowered with its enum");
-                    let field = (place == Some(slot))
-                        .then(|| {
-                            fields.and_then(|f| f.iter().find(|(n, _)| n == name).map(|(_, v)| v))
-                        })
-                        .flatten();
-                    out.extend(inner(at, field, part));
-                    at += 1;
+                for (name, _) in declared {
+                    let part = types.next().expect("an element per field");
+                    let field = fields.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+                    let written = match field {
+                        Some(field) if slot == place => constant(module, field, &part, program),
+                        _ => part.zero().to_string(),
+                    };
+                    parts.push(format!("{} {written}", part.llvm()));
                 }
             }
-            out
+            format!("{{ {} }}", parts.join(", "))
         }
-        (_, None) => scalar(ty.zero().to_string()),
-        (_, Some(Value::Bool(b))) => scalar(b.to_string()),
-        (_, Some(Value::Int(n))) => scalar(n.to_string()),
-        (_, Some(Value::Variant(owner, variant, _))) => {
-            let e = program.enums.iter().find(|e| e.name == *owner);
-            let tag = e.and_then(|e| e.variants.iter().position(|v| v == variant));
-            scalar(tag.expect("a declared variant").to_string())
-        }
-        (_, Some(other)) => unreachable!("native code holds no `{}` yet", other.source()),
+        (_, other) => unreachable!("`{}` isn't a value of {ty:?}", other.source()),
     }
-}
-
-/// `value`, of type `ty`, as an LLVM constant.
-fn constant(value: &Value, ty: Ty, program: &Program) -> String {
-    let parts = elements(ty, program);
-    if parts.is_empty() {
-        return leaves(Some(value), ty, program, &[]).remove(0).2;
-    }
-    // A struct constant: each element typed, built from the same leaves.
-    fn build(
-        ty: Ty,
-        program: &Program,
-        leaves: &mut std::vec::IntoIter<(Vec<usize>, Ty, String)>,
-    ) -> String {
-        let parts = elements(ty, program);
-        if parts.is_empty() {
-            return leaves.next().expect("a leaf per scalar").2;
-        }
-        let inner: Vec<String> = parts
-            .into_iter()
-            .map(|part| format!("{} {}", part.llvm(), build(part, program, leaves)))
-            .collect();
-        format!("{{ {} }}", inner.join(", "))
-    }
-    build(
-        ty,
-        program,
-        &mut leaves(Some(value), ty, program, &[]).into_iter(),
-    )
 }
 
 /// The functions of `program` the differential test calls: exported, run
 /// as code with no effects, and built by native code.
 fn callable(program: &Program) -> Vec<usize> {
-    let scalar = |f: &Function| {
+    let lowered = |f: &Function| {
         f.params.iter().all(|(_, ty)| lower(ty, program).is_ok()) && lower(&f.ret, program).is_ok()
     };
     (0..program.functions.len())
@@ -236,7 +206,7 @@ fn callable(program: &Program) -> Vec<usize> {
                 && f.effects.is_empty()
                 && f.machine.is_none()
                 && !f.is_runtime()
-                && scalar(f)
+                && lowered(f)
                 && Module::new(program).function(index).is_ok()
         })
         .collect()
@@ -320,13 +290,21 @@ fn exported_functions_agree_with_the_interpreter() {
                 let operands: Vec<String> = args
                     .iter()
                     .zip(&types)
-                    .map(|(a, ty)| format!("{} {}", ty.llvm(), constant(a, *ty, &program)))
+                    .map(|(a, ty)| {
+                        let value = constant(&mut module, a, ty, &program);
+                        format!("{} {value}", ty.llvm())
+                    })
                     .collect();
+                let expected = constant(&mut module, &want, &ret, &program);
+                let compare = ret.compound().then(|| module.helper(Helper::Compare, &ret));
+                let release = counted(&ret, &program).then(|| module.helper(Helper::Release, &ret));
                 let message = module.message(&words);
                 calls.push((
-                    format!("{ret} {symbol}({})", operands.join(", "), ret = ret.llvm()),
-                    ret,
-                    leaves(Some(&want), ret, &program, &[]),
+                    format!("{} {symbol}({})", ret.llvm(), operands.join(", ")),
+                    ret.llvm(),
+                    expected,
+                    compare,
+                    release,
                     message,
                 ));
             }
@@ -338,29 +316,23 @@ fn exported_functions_agree_with_the_interpreter() {
         compared += calls.len();
         let mut entry =
             String::from("define internal i32 @accord.differential(ptr %args) {\nstart:\n");
-        for (k, (call, ret, want, (constant, length))) in calls.iter().enumerate() {
+        for (k, (call, t, expected, compare, release, (constant, length))) in
+            calls.iter().enumerate()
+        {
             entry.push_str(&format!("  %r.{k} = call {call}\n"));
-            let mut all = "true".to_string();
-            for (j, (path, ty, value)) in want.iter().enumerate() {
-                let read = if path.is_empty() {
-                    format!("%r.{k}")
-                } else {
-                    let indices: Vec<String> = path.iter().map(usize::to_string).collect();
-                    entry.push_str(&format!(
-                        "  %v.{k}.{j} = extractvalue {} %r.{k}, {}\n",
-                        ret.llvm(),
-                        indices.join(", ")
-                    ));
-                    format!("%v.{k}.{j}")
-                };
-                entry.push_str(&format!(
-                    "  %e.{k}.{j} = icmp eq {} {read}, {value}\n  %a.{k}.{j} = and i1 {all}, %e.{k}.{j}\n",
-                    ty.llvm()
-                ));
-                all = format!("%a.{k}.{j}");
+            entry.push_str(&match compare {
+                Some(compare) => format!(
+                    "  %o.{k} = call i32 {compare}({t} %r.{k}, {t} {expected})\n  %e.{k} = icmp eq i32 %o.{k}, 0\n"
+                ),
+                None => format!("  %e.{k} = icmp eq {t} %r.{k}, {expected}\n"),
+            });
+            // Let the result go, so the runtime's count of values alive at
+            // exit checks the counts the compiled code made.
+            if let Some(release) = release {
+                entry.push_str(&format!("  call void {release}({t} %r.{k})\n"));
             }
             entry.push_str(&format!(
-                "  br i1 {all}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
+                "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
             ));
         }
         entry.push_str("  ret i32 0\n}\n");
@@ -377,4 +349,131 @@ fn exported_functions_agree_with_the_interpreter() {
     }
     assert!(built > 0, "no program compared");
     eprintln!("{built} programs, {compared} calls compared natively");
+}
+
+#[cfg(target_os = "linux")]
+/// The cases in `conformance/native` that build, each with its program's
+/// `main` as IR and the exit code it must give.
+fn built_cases() -> Vec<(String, String, Option<i32>)> {
+    native_cases()
+        .into_iter()
+        .map(|(name, files)| {
+            let sources = Sources::files(files);
+            let Native {
+                functions, main, ..
+            } = super::program(&sources).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+            let exit = read(&Path::new(&name).join("exit")).trim().parse().ok();
+            (name, ir("main.accord", &functions, &main), exit)
+        })
+        .collect()
+}
+
+/// A run that ends with a value still allocated, or frees one more often
+/// than it was allocated, stops: the runtime's count of values alive
+/// catches a fault in the counts the compiler inserts.
+#[test]
+fn a_leak_or_a_double_free_stops_the_run() {
+    let Some(clang) = clang() else { return };
+    for (what, body, words) in [
+        (
+            "leak",
+            "  %v = call ptr @accord_alloc(i64 1, i64 4)
+",
+            "values never freed: 1",
+        ),
+        (
+            "double-free",
+            "  %v = call ptr @accord_alloc(i64 1, i64 4)
+  call void @accord_free(ptr %v)
+  call void @accord_free(ptr %v)
+",
+            "a value was freed more often than allocated",
+        ),
+    ] {
+        let functions = format!(
+            "declare ptr @accord_alloc(i64, i64)
+declare void @accord_free(ptr)
+
+define internal i32 @accord.fault(ptr %args) {{
+start:
+{body}  ret i32 0
+}}
+"
+        );
+        let dir = scratch(what);
+        let got = compile_and_run(
+            &clang,
+            &dir,
+            &ir("main.accord", &functions, "@accord.fault"),
+        );
+        assert_eq!(
+            got,
+            (
+                Some(4),
+                String::new(),
+                format!(
+                    "main.accord: the native runtime stopped: {words}
+"
+                )
+            ),
+            "{what}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(target_os = "linux")]
+/// `ir` with every function it defines marked `sanitize_address`: the
+/// sanitizer instruments only a function so marked, which a C front end
+/// does and Accord's IR doesn't.
+fn sanitized(ir: &str) -> String {
+    ir.lines()
+        .map(|line| match line.strip_suffix(") {") {
+            Some(head) if line.starts_with("define ") => format!("{head}) sanitize_address {{"),
+            _ => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        )
+}
+
+/// Every case that builds runs under AddressSanitizer as it runs without:
+/// no value is read after it is freed or freed twice. On Linux, where the
+/// sanitizer's runtime links statically; on Windows its DLL must be on the
+/// `PATH`.
+#[test]
+#[cfg(target_os = "linux")]
+fn cases_run_clean_under_address_sanitizer() {
+    let Some(clang) = clang() else { return };
+    let flags = ["-fsanitize=address", "-g"];
+    // A planted read after a free, which the sanitizer must report: a
+    // build it didn't instrument would pass every case unseen.
+    let planted = "declare ptr @accord_alloc(i64, i64)
+declare void @accord_free(ptr)
+
+define internal i32 @accord.fault(ptr %args) {
+start:
+  %v = call ptr @accord_alloc(i64 1, i64 4)
+  call void @accord_free(ptr %v)
+  %count = load i64, ptr %v
+  %code = trunc i64 %count to i32
+  ret i32 %code
+}
+";
+    let dir = scratch("sanitized-fault");
+    let planted = sanitized(&ir("main.accord", planted, "@accord.fault"));
+    let (code, _, stderr) = compile_and_run_with(&clang, &dir, &planted, &flags);
+    assert!(
+        code != Some(0) && stderr.contains("heap-use-after-free"),
+        "AddressSanitizer didn't report the planted read after a free: {code:?} {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    for (name, ir, exit) in built_cases() {
+        let dir = scratch("sanitized");
+        let (got, _, stderr) = compile_and_run_with(&clang, &dir, &sanitized(&ir), &flags);
+        assert_eq!(got, exit, "{name} under AddressSanitizer: {stderr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
