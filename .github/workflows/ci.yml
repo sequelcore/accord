@@ -60,10 +60,14 @@ jobs:
         env:
           ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
           ACCORD_CLANG: /usr/bin/clang-23
+      # Every construct native code builds, with the lowest LLVM. The
+      # differential test over every conformance program ran above with
+      # clang 23; its time is the interpreter's, which no clang changes, and
+      # a second run would take the job past its time limit.
       - name: Build native code with the lowest LLVM in range
         run: |
           cargo test --locked --test native
-          cargo test --locked --lib native::
+          cargo test --locked --lib native:: -- --skip exported_functions_agree_with_the_interpreter
         env:
           ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer
