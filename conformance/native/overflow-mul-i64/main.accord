@@ -1,0 +1,10 @@
+// Unproved: a product past the largest `i64` overflows it.
+fn square(n: i64) -> i64
+{
+    n * n
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if square(3037000500) > 0 { 0 } else { 1 }
+}

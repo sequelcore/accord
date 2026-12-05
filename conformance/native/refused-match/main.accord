@@ -1,0 +1,17 @@
+// `match` arrives with variants that carry fields: refused before anything
+// is written, at the function `main` reaches it through.
+enum Light { Red, Amber, Green }
+
+fn wait(light: Light) -> i32
+{
+    match light {
+        | Red => 30
+        | Amber => 4
+        | Green => 25
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    wait(light: Light.Red)
+}

@@ -30,7 +30,8 @@ obligations are all proved as TypeScript modules, with a check of every
 `requires` where a caller enters them. The
 [TypeScript reference](docs/typescript.md) says what a module holds and what
 it trusts. With `--target native` it writes an executable instead, through
-clang; so far only for a `main` that returns a constant. The
+clang; so far only for programs of booleans, integers and enums without
+fields. The
 [native reference](docs/native.md) says what it needs and trusts.
 
 `accord run <file or folder> [argument...]` checks a program the same way

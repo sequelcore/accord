@@ -8,7 +8,7 @@ pub(super) const LIMIT: usize = 4096;
 pub(super) const SAFE: i128 = 9_007_199_254_740_991;
 
 /// A deterministic sequence, so a failure reproduces.
-pub(super) struct Seeded(pub(super) u64);
+pub(crate) struct Seeded(pub(crate) u64);
 
 impl Seeded {
     pub(super) fn next(&mut self) -> u64 {
@@ -319,7 +319,7 @@ fn literal(expr: &Expr) -> Option<Value> {
 /// Every input `function` is called with: the combinations of its
 /// parameters' values, each input a solver gave for it, and each of its
 /// `example`s' calls.
-pub(super) fn inputs(
+pub(crate) fn inputs(
     program: &Program,
     report: &Report,
     function: &Function,

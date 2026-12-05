@@ -1,0 +1,15 @@
+// Calls that aren't in tail position nest: `main` calls `steps(n: 998)`,
+// which nests 998 more, 999 calls inside one another, one fewer than the
+// 1000 a run may hold.
+fn steps(n: i32) -> i32
+    requires n >= 0 and n < 999
+    decreases n
+    ensures result == n
+{
+    if n == 0 { 0 } else { steps(n - 1) + 1 }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if steps(n: 998) == 998 { 0 } else { 1 }
+}

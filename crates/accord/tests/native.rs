@@ -1,6 +1,9 @@
 //! `accord build --target native`: each case in `conformance/native` is a
 //! program, `main.accord`, built as a native executable in a temporary
-//! folder. A case with a `refused` file must be refused: `accord build`
+//! folder. A case with an `unproved` file has an obligation that isn't
+//! proved, so `accord build` refuses it; the unit tests in `native.rs`
+//! build it without the proof. A case with a `refused` file must be
+//! refused: `accord build`
 //! exits 4, its standard error is that file's text, and nothing is written.
 //! Any other case is built and run with no arguments, and must give the exit
 //! code in `exit` and the standard output and standard error in `stdout` and
@@ -33,7 +36,7 @@ fn cases() -> Vec<PathBuf> {
     let mut cases: Vec<PathBuf> = fs::read_dir(&root)
         .expect("conformance/native exists")
         .map(|entry| entry.expect("readable entry").path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && !path.join("unproved").is_file())
         .collect();
     cases.sort();
     assert!(!cases.is_empty(), "no cases in conformance/native");
@@ -80,6 +83,41 @@ fn without_clang(output: &Output) -> bool {
     true
 }
 
+/// The first flag or metadata in `ir` that assumes a proof, outside its
+/// comments and string constants, where the source's own words appear.
+fn proof_flag(ir: &str) -> Option<&'static str> {
+    ir.lines().find_map(|line| {
+        let code = line.split(';').next().unwrap_or("");
+        let code = match code.find("c\"") {
+            Some(at) => &code[..at],
+            None => code,
+        };
+        let words: Vec<&str> = code
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .collect();
+        ["nsw", "nuw", "unreachable"]
+            .into_iter()
+            .find(|flag| words.contains(flag))
+            .or_else(|| code.contains("!range").then_some("!range"))
+    })
+}
+
+#[test]
+fn a_flag_that_assumes_a_proof_is_found_outside_comments_and_strings() {
+    assert_eq!(proof_flag("  %x = add nsw i32 %a, %b"), Some("nsw"));
+    assert_eq!(proof_flag("  unreachable"), Some("unreachable"));
+    assert_eq!(
+        proof_flag("  %v = load i8, ptr %p, !range !0"),
+        Some("!range")
+    );
+    assert_eq!(proof_flag("; answer"), None);
+    assert_eq!(
+        proof_flag("@m = private constant [12 x i8] c\"nsw unreachable\""),
+        None
+    );
+    assert_eq!(proof_flag("  %x = add i32 %a, %b"), None);
+}
+
 const EXE: &str = std::env::consts::EXE_SUFFIX;
 
 #[test]
@@ -119,11 +157,8 @@ fn every_case_builds_and_runs_as_the_interpreter_runs_it() {
             "{name}: the paths written"
         );
         let ir = read(&dir.join("bin/main.ll"));
-        for flag in ["nsw", "nuw", "!range", "unreachable"] {
-            assert!(
-                !ir.contains(flag),
-                "{name}: the IR relies on a proof through `{flag}`"
-            );
+        if let Some(flag) = proof_flag(&ir) {
+            panic!("{name}: the IR relies on a proof through `{flag}`");
         }
         let native = Command::new(dir.join("bin").join(format!("main{EXE}")))
             .current_dir(&dir)

@@ -1,0 +1,10 @@
+// Unproved: the smallest `i64` has no negation in `i64`.
+fn flip(n: i64) -> i64
+{
+    -n
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if flip(-9223372036854775808) > 0 { 0 } else { 1 }
+}

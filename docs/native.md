@@ -9,14 +9,27 @@ accord build <file or folder> --target native --out <folder>
 
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
-far it builds a `main` that returns a constant:
+far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums
+without fields, `if`, `let`, decision tables and calls between functions:
 
 ```accord
+enum Light { Red, Amber, Green }
+
+fn wait(light: Light) -> i32
+{
+    if light == Light.Red { 30 } else { 4 }
+}
+
 fn main(args: List<Text>) -> i32
 {
-    0
+    wait(light: Light.Amber)
 }
 ```
+
+A program whose `main` reaches anything else, reads its arguments or has a
+`requires` is refused, naming what native code doesn't build yet
+(ACC0018). Functions `main` doesn't reach aren't written, so they may use
+anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
 or `native`. `--target` and `--out` come once each, in either order.
@@ -35,6 +48,24 @@ folder, it writes and lists on standard output, one path per line:
 The executable exits with `main`'s result. A result outside 0 to 255 isn't
 an exit code: it says so on standard error, after the program's name, in
 `accord run`'s words, and exits 4.
+
+## How it runs
+
+The executable evaluates as `accord run` does, and stops where it stops,
+with the same words on standard error and exit code 4:
+
+- Every operand is evaluated, left to right, both of `and` and `or`
+  included.
+- Every `+`, `-`, `*` and negation is checked: one whose value its width
+  doesn't hold stops the run (`` `n + 1` overflows `i32` ``).
+- A run holds at most 1000 calls inside one another; the call that would
+  make one more stops it. A call a function makes to itself in tail
+  position runs in the frame of the call it ends, as a jump, and doesn't
+  count.
+- A decision table no row of which holds stops the run.
+
+`requires` and `ensures` aren't checked inside the program: its proof
+covers every call `main` makes.
 
 ## When it writes
 
@@ -66,7 +97,10 @@ The IR relies on no proof: it holds no flag or metadata that assumes one
 become undefined behavior ([native code
 constraints](design/native-code-constraints.md), condition 6). It is not
 proved equivalent to the program: Accord's tests build each program in
-`conformance/native` and compare the executable with `accord run`. The
+`conformance/native` and compare the executable with `accord run`, and
+call every exported function native code builds on the inputs the
+TypeScript output is tested with, comparing each result with the
+interpreter's. The
 executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
 it and links into each executable. When the runtime stops, it writes why to

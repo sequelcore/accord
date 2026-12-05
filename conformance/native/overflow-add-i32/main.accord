@@ -1,0 +1,12 @@
+// Unproved: the overflow obligation is refuted, so `accord build` refuses
+// it. Built without the proof, native code checks the sum and stops as the
+// interpreter does.
+fn grow(n: i32) -> i32
+{
+    n + 1
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if grow(2147483647) > 0 { 0 } else { 1 }
+}

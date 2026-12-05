@@ -25,7 +25,7 @@ use std::process::Command;
 
 use serde_json::{Value as Json, json};
 
-mod inputs;
+pub(crate) mod inputs;
 
 use super::expr::camel;
 use crate::Solvers;
@@ -221,7 +221,7 @@ fn conformance() -> PathBuf {
 
 /// Every program in `conformance`: each case file alone, each folder of
 /// `programs` and each `src` folder of `typescript`.
-fn programs() -> Vec<(String, Vec<(String, String)>)> {
+pub(crate) fn programs() -> Vec<(String, Vec<(String, String)>)> {
     let read = |path: &Path| std::fs::read_to_string(path).expect("readable");
     // A checked folder holds a ledger in `.accord`, which is no source.
     let entries = |dir: PathBuf, folders: bool| -> Vec<PathBuf> {

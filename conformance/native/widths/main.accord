@@ -1,0 +1,41 @@
+// Each width's boundaries: the largest and smallest values, and arithmetic
+// that reaches them without passing them.
+fn top_u8(n: u8) -> u8
+    requires n < 255
+{
+    n + 1
+}
+
+fn bottom_i32(n: i32) -> i32
+    requires n > -2147483648
+{
+    n - 1
+}
+
+fn top_i64(n: i64) -> i64
+    requires n < 9223372036854775807
+{
+    n + 1
+}
+
+fn least_i64(n: i64) -> i64
+    requires n > -9223372036854775808
+{
+    -n
+}
+
+fn product(a: i64, b: i64) -> i64
+    requires a == 3037000499 and b == 3037000499
+{
+    a * b
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let u8_top = top_u8(n: 254) == 255
+    let i32_bottom = bottom_i32(n: -2147483647) == -2147483648
+    let i64_top = top_i64(n: 9223372036854775806) == 9223372036854775807
+    let i64_least = least_i64(n: 9223372036854775807) == -9223372036854775807
+    let i64_product = product(a: 3037000499, b: 3037000499) == 9223372030926249001
+    if u8_top and i32_bottom and i64_top and i64_least and i64_product { 0 } else { 1 }
+}
