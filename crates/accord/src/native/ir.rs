@@ -1,5 +1,14 @@
-//! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64` and enums
-//! without fields, `if`, `let`, decision tables and calls.
+//! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
+//! records, `if`, `let`, `match`, decision tables and calls.
+//!
+//! A record or an enum whose variants carry fields is a plain value, an
+//! LLVM struct passed and returned by value, with no allocation: no type
+//! contains itself, so each has a size the compiler knows. A record holds
+//! its fields in their declared order. An enum with fields holds its
+//! variant's place, then every variant's fields in turn, the fields of
+//! the variants it isn't zero, so equality and the built-in order read
+//! every field without asking which variant holds. This layout is native
+//! code's own: no value crosses to code outside Accord yet.
 //!
 //! Every value is evaluated as the interpreter evaluates it, left to right,
 //! both operands of `and` and `or` included. Each arithmetic operation is
@@ -14,7 +23,7 @@
 //! unreachable default.
 
 use crate::syntax::{
-    Arith, Body, Expr, Function, MAX_DEPTH, Op, Ordered, Program, Site, Type, Width,
+    Arith, Arm, Body, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program, Site, Type, Width,
 };
 
 /// A value native code holds, as LLVM holds it.
@@ -24,25 +33,65 @@ pub(crate) enum Ty {
     Int(Width),
     /// An enum without fields, as its variant's place among the variants.
     Enum,
+    /// The record at this place in `program.records`.
+    Record(usize),
+    /// The enum with fields at this place in `program.enums`.
+    Variant(usize),
 }
 
 impl Ty {
-    pub(crate) fn llvm(self) -> &'static str {
+    pub(crate) fn llvm(self) -> String {
         match self {
-            Ty::Bool => "i1",
-            Ty::Int(Width::U8) => "i8",
-            Ty::Int(Width::I32) | Ty::Enum => "i32",
-            Ty::Int(Width::I64) => "i64",
+            Ty::Bool => "i1".to_string(),
+            Ty::Int(Width::U8) => "i8".to_string(),
+            Ty::Int(Width::I32) | Ty::Enum => "i32".to_string(),
+            Ty::Int(Width::I64) => "i64".to_string(),
+            Ty::Record(index) => format!("%accord.record.{index}"),
+            Ty::Variant(index) => format!("%accord.enum.{index}"),
         }
     }
 
-    /// A value of the type, written where a stop leaves nothing to return.
-    fn zero(self) -> &'static str {
+    /// A value of the type, written where a stop leaves nothing to return,
+    /// and the value of a variant's fields before they are set.
+    pub(crate) fn zero(self) -> &'static str {
         match self {
             Ty::Bool => "false",
+            Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
             _ => "0",
         }
     }
+
+    /// Whether `<` compares it as unsigned: a `u8`, a `Bool` or a place.
+    fn unsigned(self) -> bool {
+        matches!(self, Ty::Bool | Ty::Enum | Ty::Int(Width::U8))
+    }
+}
+
+/// The elements of a record or an enum with fields, in the order its
+/// struct holds them; none for any other type.
+pub(crate) fn elements(ty: Ty, program: &Program) -> Vec<Ty> {
+    let lowered = |fields: &[(String, Type)]| {
+        fields
+            .iter()
+            .map(|(_, ty)| lower(ty, program).expect("lowered with its type"))
+            .collect::<Vec<_>>()
+    };
+    match ty {
+        Ty::Record(index) => lowered(&program.records[index].fields),
+        Ty::Variant(index) => std::iter::once(Ty::Int(Width::I32))
+            .chain(program.enums[index].fields.iter().flat_map(|f| lowered(f)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where the named field of `variant` sits in its enum's struct.
+fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usize> {
+    let declared = &program.enums[e];
+    let at = declared.variants.iter().position(|v| v == variant)?;
+    let before: usize = declared.fields[..at].iter().map(Vec::len).sum();
+    let within = declared.fields[at].iter().position(|(f, _)| f == field)?;
+    Some(1 + before + within)
 }
 
 /// What native code doesn't build yet, and where.
@@ -60,15 +109,32 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
     match ty {
         Type::Bool => Ok(Ty::Bool),
         Type::Int(width) => Ok(Ty::Int(*width)),
-        Type::Enum(name) => match program.enums.iter().find(|e| e.name == *name) {
-            Some(e) if !e.has_fields() => Ok(Ty::Enum),
-            _ => Err(format!("`{name}`, a variant with fields")),
-        },
+        Type::Enum(name) => {
+            let Some(index) = program.enums.iter().position(|e| e.name == *name) else {
+                return Err(format!("`{name}` here"));
+            };
+            let e = &program.enums[index];
+            if !e.has_fields() {
+                return Ok(Ty::Enum);
+            }
+            for (_, ty) in e.fields.iter().flatten() {
+                lower(ty, program)?;
+            }
+            Ok(Ty::Variant(index))
+        }
         Type::Text => Err("`Text`".to_string()),
         Type::List(_) => Err("lists".to_string()),
         Type::Bytes => Err("`Bytes`".to_string()),
         Type::Map(..) | Type::Set(_) => Err("maps and sets".to_string()),
-        Type::Record(name) => Err(format!("`{name}`, a record")),
+        Type::Record(name) => {
+            let Some(index) = program.records.iter().position(|r| r.name == *name) else {
+                return Err(format!("`{name}` here"));
+            };
+            for (_, ty) in &program.records[index].fields {
+                lower(ty, program)?;
+            }
+            Ok(Ty::Record(index))
+        }
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
     }
 }
@@ -142,6 +208,17 @@ impl<'a> Module<'a> {
     /// the entry point the caller adds.
     pub(crate) fn finish(self) -> String {
         let mut out = String::new();
+        let program = self.program;
+        for record in &program.records {
+            if let Ok(ty) = lower(&Type::Record(record.name.clone()), program) {
+                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(ty, program)));
+            }
+        }
+        for e in &program.enums {
+            if let Ok(ty @ Ty::Variant(_)) = lower(&Type::Enum(e.name.clone()), program) {
+                out.push_str(&format!("{} = type {}\n", ty.llvm(), body(ty, program)));
+            }
+        }
         out.push_str("@accord.depth = internal global i64 0\n");
         for (index, text) in self.messages.iter().enumerate() {
             out.push_str(&format!(
@@ -164,6 +241,12 @@ impl<'a> Module<'a> {
         }
         out
     }
+}
+
+/// The struct a record or an enum with fields is: `{ i32, i64 }`.
+fn body(ty: Ty, program: &Program) -> String {
+    let elements: Vec<String> = elements(ty, program).into_iter().map(Ty::llvm).collect();
+    format!("{{ {} }}", elements.join(", "))
 }
 
 fn symbol(index: usize) -> String {
@@ -356,6 +439,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 self.names.pop();
                 done
             }
+            Expr::Match(_, arms, _) => {
+                for arm in arms {
+                    let next = self.arm(arm)?;
+                    self.tail(&arm.result)?;
+                    self.start(&next);
+                }
+                self.stop("no arm matches");
+                Ok(())
+            }
             Expr::Call(_, args, _) if self.function.is_tail_call(expr) => {
                 let mut values = Vec::new();
                 for (position, (_, arg)) in args.iter().enumerate() {
@@ -378,6 +470,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Branches to the code for `arm` when it holds, and gives the block
+    /// that tries the next arm. Every arm's test is the checker's, and a
+    /// `match` covers every variant, so one arm always holds; the stop after
+    /// the last is there so no path through the code ends without one.
+    fn arm(&mut self, arm: &Arm) -> Result<String, Unsupported> {
+        let (this, next) = (self.label("arm"), self.label("next"));
+        match &arm.test {
+            Some(test) => {
+                let (holds, _) = self.value(test, Some(Ty::Bool))?;
+                self.branch(&holds, &this, &next);
+            }
+            None => self.emit(format!("br label %{this}")),
+        }
+        self.start(&this);
+        Ok(next)
     }
 
     fn bind(
@@ -414,7 +523,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
             | Expr::Order(..)
             | Expr::Is(..)
             | Expr::StartsWith(..) => Some(Ty::Bool),
-            Expr::Variant(..) => Some(Ty::Enum),
+            Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
+                lower(&Type::Enum(owner.clone()), self.program).ok()
+            }
+            Expr::Record(name, ..) => lower(&Type::Record(name.clone()), self.program).ok(),
+            Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
+            Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
             Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
             Expr::Name(name, _) => names
                 .iter()
@@ -459,17 +573,83 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Some((_, Err(what))) => Err(self.unsupported(*line, what.clone())),
                 None => Err(self.unsupported(*line, format!("`{name}` here"))),
             },
-            Expr::Variant(owner, variant, line) => {
-                let e = self.program.enums.iter().find(|e| e.name == *owner);
-                let Some(e) = e.filter(|e| !e.has_fields()) else {
-                    return Err(
-                        self.unsupported(*line, format!("`{owner}`, a variant with fields"))
-                    );
+            Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
+            Expr::Construct(owner, variant, args, line) => {
+                self.construct(owner, variant, args, *line)
+            }
+            Expr::Record(name, fields, line) => {
+                let ty = lower(&Type::Record(name.clone()), self.program)
+                    .map_err(|what| self.unsupported(*line, what))?;
+                let types = elements(ty, self.program);
+                let mut out = ty.zero().to_string();
+                for (at, ((_, field), want)) in fields.iter().zip(types).enumerate() {
+                    let (value, _) = self.value(field, Some(want))?;
+                    let next = self.temp();
+                    self.emit(format!(
+                        "{next} = insertvalue {} {out}, {} {value}, {at}",
+                        ty.llvm(),
+                        want.llvm()
+                    ));
+                    out = next;
+                }
+                Ok((out, ty))
+            }
+            Expr::Field(value, owner, field, line) => {
+                let Some((at, ty)) = self.field(owner.as_ref(), field) else {
+                    return Err(self.unsupported(*line, format!("the field `{field}` here")));
                 };
-                let tag = e.variants.iter().position(|v| v == variant);
-                let tag =
-                    tag.ok_or_else(|| self.unsupported(*line, format!("`{owner}.{variant}`")))?;
-                Ok((tag.to_string(), Ty::Enum))
+                let (whole, whole_ty) = self.value(value, None)?;
+                let out = self.temp();
+                self.emit(format!(
+                    "{out} = extractvalue {} {whole}, {at}",
+                    whole_ty.llvm()
+                ));
+                Ok((out, ty))
+            }
+            Expr::Is(value, owner, variant) => {
+                let (whole, ty) = self.value(value, None)?;
+                let tag = match ty {
+                    Ty::Variant(_) => {
+                        let tag = self.temp();
+                        self.emit(format!("{tag} = extractvalue {} {whole}, 0", ty.llvm()));
+                        tag
+                    }
+                    _ => whole,
+                };
+                let e = self.program.enums.iter().find(|e| e.name == *owner);
+                let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
+                let Some(place) = place else {
+                    return Err(self.unsupported(value.line(), format!("`{owner}.{variant}`")));
+                };
+                let out = self.temp();
+                self.emit(format!("{out} = icmp eq i32 {tag}, {place}"));
+                Ok((out, Ty::Bool))
+            }
+            Expr::Match(_, arms, _) => {
+                let ty = self.hint(expr, &[]).or(want);
+                let end = self.label("end");
+                let mut incoming = Vec::new();
+                let mut result = ty;
+                for arm in arms {
+                    let next = self.arm(arm)?;
+                    let (value, got) = self.value(&arm.result, result)?;
+                    result = Some(got);
+                    incoming.push((value, self.block.clone()));
+                    self.emit(format!("br label %{end}"));
+                    self.start(&next);
+                }
+                let Some(ty) = result else {
+                    return Err(self.unsupported(expr.line(), "a `match` without arms"));
+                };
+                self.stop("no arm matches");
+                self.start(&end);
+                let out = self.temp();
+                let incoming: Vec<String> = incoming
+                    .iter()
+                    .map(|(value, block)| format!("[ {value}, %{block} ]"))
+                    .collect();
+                self.emit(format!("{out} = phi {} {}", ty.llvm(), incoming.join(", ")));
+                Ok((out, ty))
             }
             Expr::Not(inner) => {
                 let (value, _) = self.value(inner, Some(Ty::Bool))?;
@@ -541,7 +721,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 out
             }
             Expr::Call(name, args, site) => self.call(name, args, site),
-            Expr::Match(_, _, line) => Err(self.unsupported(*line, "`match`")),
             Expr::Text(_, line) | Expr::TextLength(_, line) | Expr::StartsWith(.., line) => {
                 Err(self.unsupported(*line, "`Text`"))
             }
@@ -553,13 +732,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
             }
             Expr::Index(.., site) => Err(self.unsupported(site.line, "lists")),
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
-            Expr::Record(name, _, line) | Expr::Field(_, _, name, line) => {
-                Err(self.unsupported(*line, format!("records and fields, such as `{name}`")))
-            }
-            Expr::Construct(owner, variant, _, line) => {
-                Err(self.unsupported(*line, format!("`{owner}.{variant}`, a variant with fields")))
-            }
-            Expr::Is(inner, ..) => Err(self.unsupported(inner.line(), "`match`")),
             Expr::Next(_, line) => Err(self.unsupported(*line, "machines")),
             Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
         }
@@ -576,6 +748,104 @@ impl<'m, 'a> Emitter<'m, 'a> {
             return Err(self.unsupported(line, format!("`{n}` as a `{}`", width.name())));
         }
         Ok((n.to_string(), Ty::Int(width)))
+    }
+
+    /// A variant, with its fields where it has any: an enum without fields
+    /// is its place; one with fields, a struct of its place and its fields,
+    /// every other variant's fields zero.
+    fn construct(
+        &mut self,
+        owner: &str,
+        variant: &str,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<(String, Ty), Unsupported> {
+        let ty = lower(&Type::Enum(owner.to_string()), self.program)
+            .map_err(|what| self.unsupported(line, what))?;
+        let e = self.program.enums.iter().position(|e| e.name == owner);
+        let place = e.and_then(|e| {
+            let declared = &self.program.enums[e];
+            declared.variants.iter().position(|v| v == variant)
+        });
+        let (Some(e), Some(place)) = (e, place) else {
+            return Err(self.unsupported(line, format!("`{owner}.{variant}`")));
+        };
+        if ty == Ty::Enum {
+            return Ok((place.to_string(), ty));
+        }
+        let mut out = self.temp();
+        self.emit(format!(
+            "{out} = insertvalue {} zeroinitializer, i32 {place}, 0",
+            ty.llvm()
+        ));
+        let fields = &self.program.enums[e].fields[place];
+        for ((_, arg), (field, field_ty)) in args.iter().zip(fields) {
+            let want =
+                lower(field_ty, self.program).map_err(|what| self.unsupported(line, what))?;
+            let at = offset(self.program, e, variant, field).expect("a declared field");
+            let (value, _) = self.value(arg, Some(want))?;
+            let next = self.temp();
+            self.emit(format!(
+                "{next} = insertvalue {} {out}, {} {value}, {at}",
+                ty.llvm(),
+                want.llvm()
+            ));
+            out = next;
+        }
+        Ok((out, ty))
+    }
+
+    /// Where the field a [`Expr::Field`] reads sits in its struct, and its
+    /// type.
+    fn field(&self, owner: Option<&Owner>, field: &str) -> Option<(usize, Ty)> {
+        let program = self.program;
+        match owner? {
+            Owner::Record(name) => {
+                let record = program.records.iter().find(|r| r.name == *name)?;
+                let at = record.fields.iter().position(|(f, _)| f == field)?;
+                Some((at, lower(&record.fields[at].1, program).ok()?))
+            }
+            Owner::Variant(owner, variant) => {
+                let e = program.enums.iter().position(|e| e.name == *owner)?;
+                let at = offset(program, e, variant, field)?;
+                let ty = program.enums[e]
+                    .fields_of(variant)
+                    .iter()
+                    .find(|(f, _)| f == field)?;
+                Some((at, lower(&ty.1, program).ok()?))
+            }
+        }
+    }
+
+    /// Whether `l` comes before `r` and whether they are equal, both of
+    /// type `ty`, in the built-in order: a struct's elements are compared
+    /// in turn, the first that differ deciding.
+    fn compare(&mut self, l: &str, r: &str, ty: Ty) -> (String, String) {
+        let parts = elements(ty, self.program);
+        if parts.is_empty() {
+            let t = ty.llvm();
+            let before = self.temp();
+            let predicate = if ty.unsigned() { "ult" } else { "slt" };
+            self.emit(format!("{before} = icmp {predicate} {t} {l}, {r}"));
+            let equal = self.temp();
+            self.emit(format!("{equal} = icmp eq {t} {l}, {r}"));
+            return (before, equal);
+        }
+        let (mut before, mut equal) = ("false".to_string(), "true".to_string());
+        for (at, part) in parts.into_iter().enumerate() {
+            let (x, y) = (self.temp(), self.temp());
+            self.emit(format!("{x} = extractvalue {} {l}, {at}", ty.llvm()));
+            self.emit(format!("{y} = extractvalue {} {r}, {at}", ty.llvm()));
+            let (b, e) = self.compare(&x, &y, part);
+            let decided = self.temp();
+            self.emit(format!("{decided} = and i1 {equal}, {b}"));
+            let earlier = self.temp();
+            self.emit(format!("{earlier} = or i1 {before}, {decided}"));
+            let still = self.temp();
+            self.emit(format!("{still} = and i1 {equal}, {e}"));
+            (before, equal) = (earlier, still);
+        }
+        (before, equal)
     }
 
     fn width(&self, site: &Site) -> Result<Width, Unsupported> {
@@ -614,6 +884,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let (r, _) = self.value(right, Some(ty))?;
         let out = self.temp();
         let t = ty.llvm();
+        if matches!(ty, Ty::Record(_) | Ty::Variant(_)) && matches!(op, Op::Eq | Op::Ne) {
+            let (_, equal) = self.compare(&l, &r, ty);
+            if op == Op::Eq {
+                return Ok((equal, Ty::Bool));
+            }
+            self.emit(format!("{out} = xor i1 {equal}, true"));
+            return Ok((out, Ty::Bool));
+        }
         let unsigned = matches!(ty, Ty::Int(Width::U8));
         let compare = |signed: &str, unsigned_form: &str| {
             if unsigned {
@@ -642,8 +920,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok((out, Ty::Bool))
     }
 
-    /// An ordering of `Bool`s, `false` first, or of an enum's variants, in
-    /// the order declared: both are their places, compared unsigned.
+    /// An ordering in the built-in order: `false` first, an enum's variants
+    /// as declared and then by their fields, a record by its fields in turn.
     fn order(
         &mut self,
         op: Op,
@@ -655,15 +933,19 @@ impl<'m, 'a> Emitter<'m, 'a> {
             lower(&ordered.ty, self.program).map_err(|what| self.unsupported(left.line(), what))?;
         let (l, _) = self.value(left, Some(ty))?;
         let (r, _) = self.value(right, Some(ty))?;
-        let predicate = match op {
-            Op::Lt => "ult",
-            Op::Le => "ule",
-            Op::Gt => "ugt",
-            Op::Ge => "uge",
-            _ => unreachable!("`check` writes only orderings as an `Order`"),
-        };
+        let (before, equal) = self.compare(&l, &r, ty);
         let out = self.temp();
-        self.emit(format!("{out} = icmp {predicate} {} {l}, {r}", ty.llvm()));
+        match op {
+            Op::Lt => return Ok((before, Ty::Bool)),
+            Op::Le => self.emit(format!("{out} = or i1 {before}, {equal}")),
+            Op::Gt => {
+                let not_after = self.temp();
+                self.emit(format!("{not_after} = or i1 {before}, {equal}"));
+                self.emit(format!("{out} = xor i1 {not_after}, true"));
+            }
+            Op::Ge => self.emit(format!("{out} = xor i1 {before}, true")),
+            _ => unreachable!("`check` writes only orderings as an `Order`"),
+        }
         Ok((out, Ty::Bool))
     }
 

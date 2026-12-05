@@ -1,0 +1,51 @@
+// Variants with fields are plain values: built, matched, compared and
+// ordered by their variant first, then their fields.
+pub enum Shape {
+    Dot,
+    Square(side: i32),
+    Rect(width: i32, height: i32),
+}
+
+pub enum Step { Done, More(left: i64) }
+
+pub fn area(shape: Shape) -> i32
+{
+    match shape {
+        | Dot => 0
+        | Square(side) => if side > -1000 and side < 1000 { side * side } else { -1 }
+        | Rect(width: width, height: height) => if width > -1000 and width < 1000 and height > -1000 and height < 1000 { width * height } else { -1 }
+    }
+}
+
+pub fn same(a: Shape, b: Shape) -> Bool
+{
+    a == b
+}
+
+pub fn before(a: Shape, b: Shape) -> Bool
+{
+    a < b
+}
+
+pub fn widest(a: Shape, b: Shape) -> Shape
+{
+    if b > a { b } else { a }
+}
+
+// A `match` in tail position, whose arm calls the function again: a jump.
+fn run(step: Step, acc: i64) -> i64
+    requires acc >= 0 and acc <= 1000000
+    decreases 1000000 - acc
+{
+    match step {
+        | Done => acc
+        | More(left) => if left <= 0 or acc >= 1000000 { acc } else { run(step: More(left: left - 1), acc: acc + 1) }
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let big = widest(a: Square(side: 2), b: Rect(width: 1, height: 1))
+    let ok = same(a: big, b: Rect(width: 1, height: 1)) and before(a: Dot, b: big)
+    if ok and area(shape: big) == 1 and run(step: More(left: 100000), acc: 0) == 100000 { 0 } else { 1 }
+}

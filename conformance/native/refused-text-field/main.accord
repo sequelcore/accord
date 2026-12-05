@@ -1,0 +1,13 @@
+// A record holding a `Text` waits for `Text`: refused before anything is
+// written.
+record Named { name: Text, size: i32 }
+
+fn size(n: Named) -> i32
+{
+    n.size
+}
+
+fn main(args: List<Text>) -> i32
+{
+    size(n: Named { name: "a", size: 0 })
+}
