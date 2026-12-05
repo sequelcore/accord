@@ -1,0 +1,43 @@
+// Records are plain values: built, read, compared field by field and in the
+// built-in order, passed and returned by value, one inside another.
+pub record Point { x: i32, y: i32 }
+
+pub record Box { low: Point, high: Point, solid: Bool }
+
+pub fn shifted(p: Point, by: i32) -> Point
+    requires by > -1000 and by < 1000 and p.x > -1000000 and p.x < 1000000
+    ensures result.x == p.x + by and result.y == p.y
+{
+    Point { x: p.x + by, y: p.y }
+}
+
+pub fn area(b: Box) -> i32
+    requires b.low.x >= 0 and b.low.x <= 1000 and b.high.x >= 0 and b.high.x <= 1000
+    requires b.low.y >= 0 and b.low.y <= 1000 and b.high.y >= 0 and b.high.y <= 1000
+{
+    let width = if b.high.x >= b.low.x { b.high.x - b.low.x } else { b.low.x - b.high.x }
+    let height = if b.high.y >= b.low.y { b.high.y - b.low.y } else { b.low.y - b.high.y }
+    if b.solid { width * height } else { 0 }
+}
+
+pub fn same(a: Box, b: Box) -> Bool
+{
+    a == b
+}
+
+pub fn earlier(a: Point, b: Point) -> Bool
+{
+    a < b
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let origin = Point { x: 0, y: 0 }
+    let moved = shifted(p: origin, by: 3)
+    let b = Box { low: origin, high: moved, solid: true }
+    if moved.x == 3 and area(b: b) == 0 and same(a: b, b: b) and earlier(a: origin, b: moved) and not (moved <= origin) {
+        moved.x + 10
+    } else {
+        1
+    }
+}

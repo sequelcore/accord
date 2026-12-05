@@ -9,8 +9,8 @@ accord build <file or folder> --target native --out <folder>
 
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
-far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums
-without fields, `if`, `let`, decision tables and calls between functions:
+far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
+records, `if`, `let`, `match`, decision tables and calls between functions:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -63,6 +63,10 @@ with the same words on standard error and exit code 4:
   position runs in the frame of the call it ends, as a jump, and doesn't
   count.
 - A decision table no row of which holds stops the run.
+
+A record or a variant with fields is a plain value, copied where it is
+passed or returned, with no allocation: no type contains itself, so each
+has a size the compiler knows.
 
 `requires` and `ensures` aren't checked inside the program: its proof
 covers every call `main` makes.

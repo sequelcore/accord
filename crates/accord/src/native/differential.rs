@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::ir::{Module, Ty, lower};
+use super::ir::{Module, Ty, elements, lower};
 use super::{Clang, Native, ir, link};
 use crate::interpret::{self, Value};
 use crate::syntax::{Function, Program};
@@ -122,19 +122,104 @@ fn unproved_cases_stop_as_the_interpreter_does() {
     }
 }
 
+/// Each scalar inside `value`, of type `ty`, with the indices that reach
+/// it in its struct and its type, in the struct's order: a variant's
+/// place, then every variant's fields, those of the variants it isn't zero.
+fn leaves(
+    value: Option<&Value>,
+    ty: Ty,
+    program: &Program,
+    path: &[usize],
+) -> Vec<(Vec<usize>, Ty, String)> {
+    let scalar = |text: String| vec![(path.to_vec(), ty, text)];
+    let inner = |at: usize, value: Option<&Value>, ty: Ty| {
+        let mut deeper = path.to_vec();
+        deeper.push(at);
+        leaves(value, ty, program, &deeper)
+    };
+    match (ty, value) {
+        (Ty::Record(index), _) => {
+            let fields = match value {
+                Some(Value::Record(_, fields)) => Some(fields),
+                _ => None,
+            };
+            elements(ty, program)
+                .into_iter()
+                .enumerate()
+                .flat_map(|(at, part)| {
+                    let name = &program.records[index].fields[at].0;
+                    let field =
+                        fields.and_then(|f| f.iter().find(|(n, _)| n == name).map(|(_, v)| v));
+                    inner(at, field, part)
+                })
+                .collect()
+        }
+        (Ty::Variant(index), _) => {
+            let e = &program.enums[index];
+            let (variant, fields) = match value {
+                Some(Value::Variant(_, variant, fields)) => (Some(variant), Some(fields)),
+                _ => (None, None),
+            };
+            let place = variant.and_then(|v| e.variants.iter().position(|n| n == v));
+            let mut out = inner(
+                0,
+                place.map(|p| Value::Int(p as i128)).as_ref(),
+                Ty::Int(crate::syntax::Width::I32),
+            );
+            let mut at = 1;
+            for (slot, declared) in e.fields.iter().enumerate() {
+                for (name, field_ty) in declared {
+                    let part = super::ir::lower(field_ty, program).expect("lowered with its enum");
+                    let field = (place == Some(slot))
+                        .then(|| {
+                            fields.and_then(|f| f.iter().find(|(n, _)| n == name).map(|(_, v)| v))
+                        })
+                        .flatten();
+                    out.extend(inner(at, field, part));
+                    at += 1;
+                }
+            }
+            out
+        }
+        (_, None) => scalar(ty.zero().to_string()),
+        (_, Some(Value::Bool(b))) => scalar(b.to_string()),
+        (_, Some(Value::Int(n))) => scalar(n.to_string()),
+        (_, Some(Value::Variant(owner, variant, _))) => {
+            let e = program.enums.iter().find(|e| e.name == *owner);
+            let tag = e.and_then(|e| e.variants.iter().position(|v| v == variant));
+            scalar(tag.expect("a declared variant").to_string())
+        }
+        (_, Some(other)) => unreachable!("native code holds no `{}` yet", other.source()),
+    }
+}
+
 /// `value`, of type `ty`, as an LLVM constant.
 fn constant(value: &Value, ty: Ty, program: &Program) -> String {
-    match (value, ty) {
-        (Value::Bool(b), _) => b.to_string(),
-        (Value::Int(n), _) => n.to_string(),
-        (Value::Variant(owner, variant, _), _) => {
-            let e = program.enums.iter().find(|e| e.name == *owner);
-            let e = e.expect("a declared enum");
-            let tag = e.variants.iter().position(|v| v == variant);
-            tag.expect("a declared variant").to_string()
-        }
-        (other, _) => unreachable!("native code holds no `{}` yet", other.source()),
+    let parts = elements(ty, program);
+    if parts.is_empty() {
+        return leaves(Some(value), ty, program, &[]).remove(0).2;
     }
+    // A struct constant: each element typed, built from the same leaves.
+    fn build(
+        ty: Ty,
+        program: &Program,
+        leaves: &mut std::vec::IntoIter<(Vec<usize>, Ty, String)>,
+    ) -> String {
+        let parts = elements(ty, program);
+        if parts.is_empty() {
+            return leaves.next().expect("a leaf per scalar").2;
+        }
+        let inner: Vec<String> = parts
+            .into_iter()
+            .map(|part| format!("{} {}", part.llvm(), build(part, program, leaves)))
+            .collect();
+        format!("{{ {} }}", inner.join(", "))
+    }
+    build(
+        ty,
+        program,
+        &mut leaves(Some(value), ty, program, &[]).into_iter(),
+    )
 }
 
 /// The functions of `program` the differential test calls: exported, run
@@ -241,7 +326,7 @@ fn exported_functions_agree_with_the_interpreter() {
                 calls.push((
                     format!("{ret} {symbol}({})", operands.join(", "), ret = ret.llvm()),
                     ret,
-                    constant(&want, ret, &program),
+                    leaves(Some(&want), ret, &program, &[]),
                     message,
                 ));
             }
@@ -254,9 +339,28 @@ fn exported_functions_agree_with_the_interpreter() {
         let mut entry =
             String::from("define internal i32 @accord.differential(ptr %args) {\nstart:\n");
         for (k, (call, ret, want, (constant, length))) in calls.iter().enumerate() {
+            entry.push_str(&format!("  %r.{k} = call {call}\n"));
+            let mut all = "true".to_string();
+            for (j, (path, ty, value)) in want.iter().enumerate() {
+                let read = if path.is_empty() {
+                    format!("%r.{k}")
+                } else {
+                    let indices: Vec<String> = path.iter().map(usize::to_string).collect();
+                    entry.push_str(&format!(
+                        "  %v.{k}.{j} = extractvalue {} %r.{k}, {}\n",
+                        ret.llvm(),
+                        indices.join(", ")
+                    ));
+                    format!("%v.{k}.{j}")
+                };
+                entry.push_str(&format!(
+                    "  %e.{k}.{j} = icmp eq {} {read}, {value}\n  %a.{k}.{j} = and i1 {all}, %e.{k}.{j}\n",
+                    ty.llvm()
+                ));
+                all = format!("%a.{k}.{j}");
+            }
             entry.push_str(&format!(
-                "  %r.{k} = call {call}\n  %ok.{k} = icmp eq {} %r.{k}, {want}\n  br i1 %ok.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n",
-                ret.llvm()
+                "  br i1 {all}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
             ));
         }
         entry.push_str("  ret i32 0\n}\n");
