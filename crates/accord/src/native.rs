@@ -17,7 +17,7 @@ use crate::{Diagnostic, DiagnosticCode, Outcome, Report, Run, Solvers, Sources};
 
 /// The LLVM majors whose clang Accord is tested with, lowest and highest. A
 /// clang outside them is refused: textual IR has no compatibility promise.
-pub const LLVM_MAJORS: (u32, u32) = (20, 22);
+pub const LLVM_MAJORS: (u32, u32) = (20, 23);
 
 /// The native runtime, as a static library, and the system libraries it
 /// needs, as rustc lists them.

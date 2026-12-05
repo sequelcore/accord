@@ -183,7 +183,7 @@ fn the_receipt_records_the_clang_that_built_the_executable() {
         .next()
         .and_then(|major| major.parse().ok())
         .unwrap_or_else(|| panic!("a version: {version}"));
-    assert!((20..=22).contains(&major), "{version}");
+    assert!((20..=23).contains(&major), "{version}");
     assert_eq!(
         native["trusted"],
         serde_json::json!(["ir_generator", "clang", "native_runtime"])

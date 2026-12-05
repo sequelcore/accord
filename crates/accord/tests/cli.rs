@@ -632,7 +632,7 @@ fn a_native_build_refuses_a_program_that_isn_t_clang_in_range() {
     assert_eq!(output.status.code(), Some(4));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("LLVM 20 to 22"), "{stderr}");
+    assert!(stderr.contains("LLVM 20 to 23"), "{stderr}");
     assert!(stderr.contains("[ACC0017]"), "{stderr}");
     assert!(!out.exists());
 }

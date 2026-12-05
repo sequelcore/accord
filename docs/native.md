@@ -52,7 +52,7 @@ and only a program native code can build; otherwise it writes nothing.
 ## clang
 
 Native code is compiled and linked by clang, named by `ACCORD_CLANG` or
-found on the `PATH` as `clang`, for LLVM 20 to 22: the versions Accord is
+found on the `PATH` as `clang`, for LLVM 20 to 23: the versions Accord is
 tested with. LLVM's textual IR has no compatibility promise between
 versions, so a clang outside them is refused, as is Apple's clang, whose
 version doesn't name an LLVM release; on macOS, use Homebrew's
