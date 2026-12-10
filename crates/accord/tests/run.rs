@@ -15,6 +15,12 @@
 //! too. When `ACCORD_TSC` names a TypeScript compiler, every module written
 //! is typechecked under `scripts/typecheck`'s settings.
 //!
+//! Each case is also built as a native executable, which must give the same
+//! exit code, standard output and standard error, stops included. Native
+//! code may refuse only a program `accord run` rejects too, or one that uses
+//! `fold` or the runtime functions that feed one, which it doesn't build
+//! yet.
+//!
 //! Each case in `conformance/wc` is laid out the same way, without a
 //! program: it runs the `wc` port in `conformance/programs/wc`, under
 //! `accord run` and in Node, with `LC_ALL=C.UTF-8` unless its `env` names
@@ -229,9 +235,63 @@ fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
     typecheck(name, &out);
 }
 
+/// What native code doesn't build until machines and `fold` do (slice
+/// 14a-f): a case that uses one of these may be refused natively.
+const AFTER_FOLD: [&str; 5] = ["fold", "stdin_chunks", "open_file", "file_size", "items"];
+
+/// Builds the case in `dir` as a native executable and, when it is built,
+/// runs it on the same input and compares what it gives with `want`, stops
+/// included: the runtime stops with the interpreter's words. Gives whether
+/// it ran. A program `accord build` refuses must be one `accord run` rejects
+/// too, or one that uses what native code builds only from 14a-f. Without a
+/// clang in range it says so and gives `false`, except in CI, where it
+/// fails.
+fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool {
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(dir)
+        .args(["build", "main.accord", "--target", "native", "--out", "bin"])
+        .output()
+        .expect("accord build runs");
+    let stderr = text(built.stderr, "build errors");
+    if stderr.contains("[ACC0017]") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must have a clang in range: {stderr}"
+        );
+        eprintln!("{name}: not built natively: {stderr}");
+        return false;
+    }
+    let executable = dir
+        .join("bin")
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    if !executable.is_file() {
+        let source = read(&dir.join("main.accord"));
+        let after_fold = AFTER_FOLD.iter().any(|word| source.contains(word));
+        assert!(
+            want.stderr.contains("[ACC")
+                || want.stderr.contains(": not run:")
+                || (after_fold && stderr.contains("[ACC0018]")),
+            "{name}: `accord build --target native` wrote no program, though `accord run` ran it: {stderr}"
+        );
+        return false;
+    }
+    let mut command = Command::new(&executable);
+    command.args(&input.args);
+    let output = run_with(command, dir, input);
+    let got = (
+        output.status.code(),
+        text(output.stdout, "output"),
+        text(output.stderr, "errors"),
+    );
+    let wanted = (Some(want.exit), want.stdout.clone(), want.stderr.clone());
+    assert_eq!(got, wanted, "{name} (native): exit, stdout, stderr");
+    true
+}
+
 #[test]
 fn every_case_runs_as_expected() {
     let mut in_node = 0;
+    let mut native = 0;
     for case in cases("run") {
         let name = case.file_name().expect("a name").to_string_lossy();
         // A copy, so the ledger a run keeps lands outside the repository.
@@ -255,9 +315,13 @@ fn every_case_runs_as_expected() {
         if dir.join("ts").join("accord-main.ts").is_file() {
             in_node += 1;
         }
+        if check_native(&name, &dir, &input, &want) {
+            native += 1;
+        }
         let _ = fs::remove_dir_all(&dir);
     }
     assert!(in_node > 0, "no case ran in Node");
+    eprintln!("{native} cases ran natively");
 }
 
 /// What `output` gave that `want` doesn't, if anything.

@@ -329,10 +329,10 @@ fn ledger(target: &Path) -> std::path::PathBuf {
 fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let mut texts = Vec::new();
     for (index, arg) in args.enumerate() {
-        match arg.into_string() {
+        match accord_runtime::decoded(index, arg) {
             Ok(text) => texts.push(text),
-            Err(_) => {
-                eprintln!("{path}: argument {} isn't valid Unicode", index + 1);
+            Err(reason) => {
+                eprintln!("{path}: {reason}");
                 return ExitCode::from(4);
             }
         }

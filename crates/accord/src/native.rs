@@ -8,8 +8,8 @@
 //! against the interpreter, not proved equivalent to it.
 //!
 //! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
-//! `Bytes`, lists, `if`, `let`, `match`, decision tables and calls
-//! ([`ir`]).
+//! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, and the
+//! runtime's `write_stdout`, `write_stderr` and `environment` ([`ir`]).
 
 #[cfg(test)]
 mod differential;
@@ -18,7 +18,7 @@ mod ir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::syntax::{ClauseKind, Program};
+use crate::syntax::Program;
 use crate::{Diagnostic, DiagnosticCode, Outcome, Report, Run, Solvers, Sources};
 
 /// The LLVM majors whose clang Accord is tested with, lowest and highest. A
@@ -134,8 +134,8 @@ fn unsupported(line: usize, file: usize, names: &[String], message: &str) -> Dia
 }
 
 /// Reads a program and refuses one native code can't build: one without
-/// `fn main(args: List<Text>) -> i32`, whose `main` checks a `requires`, or
-/// that reaches from `main` what native code doesn't build yet.
+/// `fn main(args: List<Text>) -> i32`, or that reaches from `main` what
+/// native code doesn't build yet.
 pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     crate::run::check_provided(&program, &names, "accord build")?;
@@ -152,14 +152,6 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
             "native code builds `fn main(args: List<Text>) -> i32`, with any effects",
         )
         .in_file(names.get(main.file).map_or("", String::as_str)));
-    }
-    if main.clauses.iter().any(|c| c.kind == ClauseKind::Requires) {
-        return Err(unsupported(
-            main.line,
-            main.file,
-            &names,
-            "native code doesn't check `main`'s `requires` yet",
-        ));
     }
     let mut module = ir::Module::new(&program);
     let main = module.function(index).map_err(|refused| {

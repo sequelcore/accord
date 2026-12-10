@@ -314,8 +314,11 @@ fn exported_functions_agree_with_the_interpreter() {
         }
         built += 1;
         compared += calls.len();
-        let mut entry =
-            String::from("define internal i32 @accord.differential(ptr %args) {\nstart:\n");
+        // It stands in for `main`, which owns the arguments: here an empty
+        // list, with no elements to let go.
+        let mut entry = String::from(
+            "define internal i32 @accord.differential(ptr %args) {\nstart:\n  call void @accord_free(ptr %args)\n",
+        );
         for (k, (call, t, expected, compare, release, (constant, length))) in
             calls.iter().enumerate()
         {
@@ -396,6 +399,7 @@ declare void @accord_free(ptr)
 
 define internal i32 @accord.fault(ptr %args) {{
 start:
+  call void @accord_free(ptr %args)
 {body}  ret i32 0
 }}
 "

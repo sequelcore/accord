@@ -13,7 +13,9 @@ far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
 records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables and
 calls between functions. Of `Text` it builds `==`, `<`, `+`, `length`,
 indexing, `slice`, `starts_with` and `decimal`; of `Bytes` and lists,
-`length`, indexing, `==`, `all`, `any` and `count`:
+`length`, indexing, `==`, `all`, `any` and `count`. Of the runtime's
+functions ([`accord run`](run.md)) it builds `write_stdout`, `write_stderr`
+and `environment`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -29,8 +31,8 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as maps, sets, `in` or
-machines, reads its arguments or has a `requires` is refused, naming what
+A program whose `main` reaches anything else, such as maps, sets, `in`,
+machines, `fold` or the runtime's other functions, is refused, naming what
 native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
 anything.
 
@@ -48,9 +50,12 @@ folder, it writes and lists on standard output, one path per line:
 | `main.ll` | The LLVM IR it was compiled from, kept so it can be read and compiled by hand |
 | `main.receipt.json` | The check's [receipt](receipt.md), with a `native` record: clang's version, and that the executable is tested, not proved |
 
-The executable exits with `main`'s result. A result outside 0 to 255 isn't
-an exit code: it says so on standard error, after the program's name, in
-`accord run`'s words, and exits 4.
+The executable takes its arguments as `accord run` does: each must be
+valid Unicode and hold no character beyond U+2FFFF, and together they must
+meet `main`'s `requires`; otherwise it says why on standard error, after
+the program's name, in `accord run`'s words, and exits 4 before `main`
+runs. It exits with `main`'s result. A result outside 0 to 255 isn't an
+exit code: it says so the same way, and exits 4.
 
 ## How it runs
 
@@ -83,8 +88,11 @@ with exit code 4 (`values never freed: 2`), since that is a fault in the
 compiler, not in the program. This layout is native code's own: no value
 crosses to code outside Accord yet.
 
-`requires` and `ensures` aren't checked inside the program: its proof
-covers every call `main` makes.
+Apart from `main`'s, `requires` and `ensures` aren't checked inside the
+program: its proof covers every call `main` makes. `main`'s `requires` is
+evaluated as the program's code is, so an operation in it that overflows
+stops the run, where `accord run` evaluates a contract on unbounded
+integers.
 
 ## When it writes
 
@@ -123,5 +131,8 @@ interpreter's. On Linux they also run each program under AddressSanitizer,
 which reports a value read after it is freed. The
 executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
-it and links into each executable. When the runtime stops, it writes why to
+it and links into each executable. `accord run` gives the interpreter the
+same library's functions, so both decode arguments, write and read the
+environment with one implementation; `conformance/run`'s programs run
+through both and must give the same exit code, output and errors. When the runtime stops, it writes why to
 standard error and exits 4.
