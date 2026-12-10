@@ -65,7 +65,7 @@ pub(crate) fn mutant_scripts<'a>(
     ];
     apart.extend(our_cover);
     apart.extend(their_cover);
-    let mut named = params.clone();
+    let mut named = params;
     named.extend(["r0".to_string(), "r1".to_string()]);
     let differs = format!(
         "{prelude}(declare-const r0 {ret})\n(declare-const r1 {ret})\n(assert {})\n{}",

@@ -199,15 +199,15 @@ struct Settle<'a> {
 }
 
 impl Settle<'_> {
-    fn note(&self, trace: Option<Vec<TraceStep>>) -> Option<Exploration> {
-        Some(Exploration {
+    fn note(&self, trace: Option<Vec<TraceStep>>) -> Exploration {
+        Exploration {
             states: self.explored.states,
             complete: self.explored.complete,
             stopped: self.explored.stopped,
             calls: self.explored.calls,
             sampled: self.explored.sampled.clone(),
             trace,
-        })
+        }
     }
 
     /// The outcome of the obligation `ob`, the `o`th of member `m`, from
@@ -234,7 +234,11 @@ impl Settle<'_> {
             let proved = Outcome::Proved {
                 witness: Some(arguments(unit, &trace.last)),
             };
-            return (proved, false, self.note(Some(steps(units, trace, true))));
+            return (
+                proved,
+                false,
+                Some(self.note(Some(steps(units, trace, true)))),
+            );
         }
         let Solved {
             outcome,
@@ -270,7 +274,7 @@ impl Settle<'_> {
                     evidence: Refutation::Trace(steps(units, trace, true)),
                 },
             };
-            return (outcome, false, self.note(None));
+            return (outcome, false, Some(self.note(None)));
         }
         let outcome = match (role, outcome) {
             (Role::Event, Outcome::Proved { .. }) if allowed => Outcome::Undecided {
@@ -306,11 +310,7 @@ impl Settle<'_> {
                 outcome,
                 Outcome::NotInductive { .. } | Outcome::Undecided { .. }
             );
-        (
-            outcome,
-            reused,
-            consulted.then(|| self.note(None)).flatten(),
-        )
+        (outcome, reused, consulted.then(|| self.note(None)))
     }
 }
 
@@ -454,10 +454,10 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         runtime_callees: Vec::new(),
         measures_text: units
             .iter()
-            .any(|unit| crate::obligation::takes_text_length(&unit.program)),
+            .any(|unit| obligation::takes_text_length(&unit.program)),
         assumes_decimal_length: units
             .iter()
-            .any(|unit| crate::obligation::takes_decimal(&unit.program)),
+            .any(|unit| obligation::takes_decimal(&unit.program)),
     };
     Checked {
         verdicts,

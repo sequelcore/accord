@@ -460,9 +460,9 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
         };
         let mut in_clauses = Vec::new();
         for clause in &function.clauses {
-            calls::callees(&clause.expr, &mut in_clauses);
+            callees(&clause.expr, &mut in_clauses);
         }
-        let body = calls::body_callees(function);
+        let body = body_callees(function);
         if let Some(callee) = in_clauses
             .iter()
             .chain(body.iter().filter(|_| function.spec))

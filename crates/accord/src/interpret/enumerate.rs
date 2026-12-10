@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn integers_include_both_ends_of_their_width() {
         let program = checked("");
-        let tried = values(&Type::Int(crate::syntax::Width::I32), &program);
+        let tried = values(&Type::Int(syntax::Width::I32), &program);
         assert!(tried.contains(&Value::Int(i128::from(i32::MAX))));
         assert!(tried.contains(&Value::Int(i128::from(i32::MIN))));
     }

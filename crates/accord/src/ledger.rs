@@ -169,7 +169,7 @@ mod tests {
                 evidence: Refutation::NoSuchInput,
             },
             Outcome::WeakCallee {
-                inputs: inputs.clone(),
+                inputs,
                 calls: Vec::new(),
             },
         ] {
