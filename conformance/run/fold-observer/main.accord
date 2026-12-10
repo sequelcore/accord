@@ -1,0 +1,68 @@
+// A machine whose init takes an argument and whose event asks an observer:
+// the event keeps the input's first byte, on the first chunk, and counts
+// the bytes and newlines of each, from the init's starting count.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+enum Kind { Empty, Letter, Other }
+
+machine Seen {
+    state {
+        bytes: i64,
+        newlines: i64,
+        first: u8,
+        kind: Kind,
+    }
+
+    init start(from: i64)
+        requires 0 <= from and from <= 10
+    {
+        next { bytes: from, newlines: 0, first: 0, kind: Kind.Empty }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000000
+    {
+        if untouched() and length(chunk) > 0 {
+            next {
+                bytes: bytes + length(chunk),
+                newlines: newlines + (count k in indices(chunk): chunk[k] == 10),
+                first: chunk[0],
+                kind: if 97 <= chunk[0] and chunk[0] <= 122 { Kind.Letter } else { Kind.Other },
+            }
+        } else {
+            next {
+                bytes: bytes + length(chunk),
+                newlines: newlines + (count k in indices(chunk): chunk[k] == 10),
+            }
+        }
+    }
+
+    /// Whether no byte has been kept yet.
+    fn untouched() -> Bool
+    {
+        kind == Kind.Empty
+    }
+
+    invariant counted: 0 <= newlines and newlines <= bytes and bytes <= 1000000
+}
+
+fn named(kind: Kind) -> Text
+    ensures length(result) <= 6
+{
+    match kind {
+        | Empty => "empty"
+        | Letter => "letter"
+        | Other => "other"
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout }
+{
+    match fold chunk in stdin_chunks() from Seen.start(from: 3): take(chunk: chunk) {
+        | Ended(s) => if write_stdout(text: named(kind: s.kind) + " " + decimal(s.first) + " " + decimal(s.bytes) + " " + decimal(s.newlines) + "\n") { 0 } else { 1 }
+        | Interrupted(state: s, message: m) => 1
+    }
+}

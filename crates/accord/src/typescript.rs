@@ -446,8 +446,8 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     // A called function's body is written into every module that calls it,
     // unexported, so no module exports an unchecked entry point. A runtime
     // function's is the runtime's, which the module imports. A `fold`'s
-    // traversal needs its machine's init and event, written here unless the
-    // module already exports them.
+    // traversal needs its machine's init and event, and the observers they
+    // may call, written here unless the module already exports them.
     let mut members_written: Vec<(String, String)> = machines
         .iter()
         .flat_map(|m| m.members().map(|f| (m.name.clone(), f.name.clone())))
@@ -461,19 +461,21 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
                     continue;
                 };
                 let machine = &traversal.machine;
-                for name in [&traversal.init, &traversal.event] {
-                    let key = (machine.name.clone(), name.clone());
-                    if members_written.contains(&key) {
+                let callable = machine.functions(&program.functions);
+                for member in machine.members() {
+                    let role = member.machine.map(|m| m.role);
+                    let fed = member.name == traversal.init || member.name == traversal.event;
+                    let key = (machine.name.clone(), member.name.clone());
+                    if !(fed || role == Some(Role::Observer)) || members_written.contains(&key) {
                         continue;
                     }
-                    let member = machine
-                        .members()
-                        .find(|m| m.name == *name)
-                        .expect("`check` resolves a fold's init and event");
-                    let callable = machine.functions(&program.functions);
-                    items.push(transition_core(member, machine, program, &callable));
+                    items.push(match role {
+                        Some(Role::Observer) => core(member, program, &callable),
+                        _ => transition_core(member, machine, program, &callable),
+                    });
                     members_written.push(key);
                 }
+
                 items.push(runtime::traversal(function, written, program));
             }
             _ => items.push(core(function, program, &program.functions)),
@@ -603,7 +605,9 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
                 match &**traversal {
                     Traversal::Machine(traversal) => {
                         let fed = traversal.machine.members().filter(|member| {
-                            member.name == traversal.init || member.name == traversal.event
+                            member.name == traversal.init
+                                || member.name == traversal.event
+                                || member.machine.is_some_and(|m| m.role == Role::Observer)
                         });
                         pending.extend(fed.flat_map(crate::check::body_callees));
                     }

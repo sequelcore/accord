@@ -162,7 +162,7 @@ impl Env<'_> {
             Value::Variant(fed(&stepped.record), variant.to_string(), fields)
         };
         let mut state = first.clone();
-        let mut read = 0usize;
+        let mut read = 0i64;
         loop {
             let bytes = match host.item(items) {
                 Ok(Some(bytes)) => bytes,
@@ -176,14 +176,8 @@ impl Env<'_> {
                 }
             };
             read += 1;
-            let item =
-                String::from_utf8(bytes).map_err(|_| at(format!("item {read} isn't UTF-8")))?;
-            if let Some(c) = item.chars().find(|c| u32::from(*c) > 0x2FFFF) {
-                return Err(at(format!(
-                    "item {read} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
-                    u32::from(c)
-                )));
-            }
+            let item = accord_runtime::item_text(read, bytes).map_err(at)?;
+
             let mut bound = vec![
                 (STATE.to_string(), state),
                 (ITEM.to_string(), Value::Text(item)),

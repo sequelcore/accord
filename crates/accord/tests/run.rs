@@ -235,15 +235,11 @@ fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
     typecheck(name, &out);
 }
 
-/// What native code doesn't build until machines and `fold` do (slice
-/// 14a-f): a case that uses one of these may be refused natively.
-const AFTER_FOLD: [&str; 5] = ["fold", "stdin_chunks", "open_file", "file_size", "items"];
-
 /// Builds the case in `dir` as a native executable and, when it is built,
 /// runs it on the same input and compares what it gives with `want`, stops
 /// included: the runtime stops with the interpreter's words. Gives whether
 /// it ran. A program `accord build` refuses must be one `accord run` rejects
-/// too, or one that uses what native code builds only from 14a-f. Without a
+/// too. Without a
 /// clang in range it says so and gives `false`, except in CI, where it
 /// fails.
 fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool {
@@ -265,12 +261,8 @@ fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool 
         .join("bin")
         .join(format!("main{}", std::env::consts::EXE_SUFFIX));
     if !executable.is_file() {
-        let source = read(&dir.join("main.accord"));
-        let after_fold = AFTER_FOLD.iter().any(|word| source.contains(word));
         assert!(
-            want.stderr.contains("[ACC")
-                || want.stderr.contains(": not run:")
-                || (after_fold && stderr.contains("[ACC0018]")),
+            want.stderr.contains("[ACC") || want.stderr.contains(": not run:"),
             "{name}: `accord build --target native` wrote no program, though `accord run` ran it: {stderr}"
         );
         return false;

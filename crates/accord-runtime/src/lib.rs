@@ -9,6 +9,15 @@
 //! the code `accord run` gives a run it can't finish, as does a check the
 //! compiled code makes that fails, through [`accord_stop`].
 //!
+//! A `fold`'s input is a `Chunks`, which compiled code holds as a number:
+//! 0 for standard input, then each file [`accord_open_file`] opened. Its
+//! loop is compiled code that asks [`accord_chunk`] for each chunk, of at
+//! most [`CHUNK`] bytes, as `accord run` reads them with [`next_chunk`].
+//! An `Items` is a number too, of the input [`accord_items`] split; both
+//! executors split it with [`Splitting`] and check each item with
+//! [`item_text`].
+
+//!
 //! A `Text`, `Bytes` or a list lives on the heap as a [`Header`] followed by
 //! its elements: a `Text`'s code points as `u32`, `Bytes` as `u8`, a list's
 //! elements as the compiled code lays them out. The compiled code counts
@@ -19,9 +28,10 @@
 //! in the counts the compiler inserts can't pass unseen.
 
 use std::ffi::{CStr, OsString, c_char, c_void};
-use std::io::Write;
-use std::sync::OnceLock;
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The exit code of a run that couldn't finish.
 const STOPPED: i32 = 4;
@@ -80,6 +90,69 @@ pub fn environment(name: &str) -> Option<String> {
         return None;
     }
     std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// How many bytes a chunk holds at most.
+pub const CHUNK: usize = 64 * 1024;
+
+/// Why a file can't be opened or read: for the usual reasons, the words
+/// C's `strerror` gives them on every system, as `wc` and the other Unix
+/// tools print them; else the operating system's, each character beyond
+/// U+2FFFF, which a `Text` doesn't hold, replaced with U+FFFD.
+pub fn failure(error: &std::io::Error) -> String {
+    match error.kind() {
+        ErrorKind::NotFound => "No such file or directory".to_string(),
+        ErrorKind::PermissionDenied => "Permission denied".to_string(),
+        ErrorKind::IsADirectory => "Is a directory".to_string(),
+        _ => error
+            .to_string()
+            .chars()
+            .map(|c| {
+                if u32::from(c) > 0x2FFFF {
+                    '\u{FFFD}'
+                } else {
+                    c
+                }
+            })
+            .collect(),
+    }
+}
+
+/// The next chunk `input` gives, of at most [`CHUNK`] bytes, `None` at its
+/// end, or why it can't be read.
+pub fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(None),
+            Ok(read) => {
+                buffer.truncate(read);
+                return Ok(Some(buffer));
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(failure(&error)),
+        }
+    }
+}
+
+/// What `file_size` says of a path.
+#[derive(Debug, PartialEq)]
+pub enum FileSize {
+    /// A regular file, of this many bytes.
+    Regular(u64),
+    /// A folder or a device.
+    Other,
+    /// Nothing that can be looked at.
+    Unknown,
+}
+
+/// Looks at `path` without reading it.
+pub fn file_size(path: &str) -> FileSize {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => FileSize::Regular(meta.len()),
+        Ok(_) => FileSize::Other,
+        Err(_) => FileSize::Unknown,
+    }
 }
 
 /// The exit code `main`'s result gives, or why it gives none: an exit code
@@ -155,10 +228,300 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) {
     // SAFETY: the caller passes `length` bytes of UTF-8 at `message`.
-    let bytes = unsafe { std::slice::from_raw_parts(message, length) };
+    let message = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(message, length) });
+    stop_within(&message);
+}
+
+/// Stops the run with `message`, after the `fold` running, if one is, as
+/// the interpreter names it.
+fn stop_within(message: &str) -> ! {
     let program = PROGRAM.get().map_or("", String::as_str);
-    report(program, &String::from_utf8_lossy(bytes));
+    let within = WITHIN.lock().unwrap_or_else(PoisonError::into_inner);
+    match within.as_deref() {
+        Some(fold) => report(program, &format!("`{fold}`: {message}")),
+        None => report(program, message),
+    }
     std::process::exit(STOPPED);
+}
+
+/// The `fold` whose machine is running, as written, if one is: a stop
+/// inside its init or its events names it, as the interpreter's does.
+static WITHIN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Records that the `fold` written as the `length` bytes at `fold` runs its
+/// machine from here on, or, for a null `fold`, that none does.
+///
+/// # Safety
+///
+/// `fold` must be null or point to `length` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_within(fold: *const u8, length: usize) {
+    let fold = (!fold.is_null()).then(|| {
+        // SAFETY: the caller passes `length` bytes of UTF-8 at `fold`.
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(fold, length) }).into_owned()
+    });
+    *WITHIN.lock().unwrap_or_else(PoisonError::into_inner) = fold;
+}
+
+/// The `length` bytes of UTF-8 at `text`.
+///
+/// # Safety
+///
+/// `text` must point to `length` bytes of UTF-8.
+unsafe fn utf8<'a>(text: *const u8, length: usize) -> std::borrow::Cow<'a, str> {
+    // SAFETY: the caller passes `length` bytes at `text`.
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, length) })
+}
+
+/// Stops the run because what a `fold` read, its `noun` number `read`,
+/// breaks the `requires` of what takes it, as `rest` says: `` `fold`: chunk
+/// 2 breaks `requires …` of `take` ``.
+///
+/// # Safety
+///
+/// Each of `fold`, `noun` and `rest` must point to as many bytes of UTF-8
+/// as the length after it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_refused(
+    fold: *const u8,
+    fold_length: usize,
+    noun: *const u8,
+    noun_length: usize,
+    read: i64,
+    rest: *const u8,
+    rest_length: usize,
+) {
+    // SAFETY: the caller passes the three texts.
+    let (fold, noun, rest) = unsafe {
+        (
+            utf8(fold, fold_length),
+            utf8(noun, noun_length),
+            utf8(rest, rest_length),
+        )
+    };
+    let program = PROGRAM.get().map_or("", String::as_str);
+    report(program, &format!("`{fold}`: {noun} {read}{rest}"));
+    std::process::exit(STOPPED);
+}
+
+/// The files `open_file` opened, whose chunks a `fold` reads: `Chunks` `k`
+/// is the file at `k - 1` here, and `Chunks` 0 standard input.
+static FILES: Mutex<Vec<File>> = Mutex::new(Vec::new());
+
+/// The chunks of standard input.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_stdin_chunks() -> i64 {
+    0
+}
+
+/// [`File::open`] for compiled code: the opened file's `Chunks`, or -1
+/// with why it can't be opened, a new `Text`, written to `message`. `path`
+/// stays the caller's.
+///
+/// # Safety
+///
+/// `path` must be a `Text`, and `message` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_open_file(path: *const Header, message: *mut *mut Header) -> i64 {
+    // SAFETY: the caller passes a `Text`.
+    match File::open(unsafe { borrowed(path) }) {
+        Ok(file) => {
+            let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+            files.push(file);
+            files.len() as i64
+        }
+        Err(error) => {
+            // SAFETY: the caller passes somewhere to write.
+            unsafe { message.write(owned(&failure(&error))) };
+            -1
+        }
+    }
+}
+
+/// [`file_size`] for compiled code: a regular file's size, -1 for
+/// [`FileSize::Other`] and -2 for [`FileSize::Unknown`]. A size an `i64`
+/// doesn't hold stops the run. `path` stays the caller's.
+///
+/// # Safety
+///
+/// `path` must be a `Text`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_file_size(path: *const Header) -> i64 {
+    // SAFETY: the caller passes a `Text`.
+    let path = unsafe { borrowed(path) };
+    match file_size(&path) {
+        FileSize::Regular(bytes) => i64::try_from(bytes).unwrap_or_else(|_| {
+            halt(&format!(
+                "`{path}` holds {bytes} bytes, more than an `i64` holds"
+            ))
+        }),
+        FileSize::Other => -1,
+        FileSize::Unknown => -2,
+    }
+}
+
+/// The next chunk of `chunks`, the number compiled code holds it as.
+fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
+    if chunks == 0 {
+        return next_chunk(&mut std::io::stdin().lock());
+    }
+    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    let file = usize::try_from(chunks - 1)
+        .ok()
+        .and_then(|k| files.get_mut(k));
+    match file {
+        Some(file) => next_chunk(file),
+        None => halt(&format!("no chunks {chunks}")),
+    }
+}
+
+/// The next chunk of `chunks`, as new `Bytes`; null at the input's end, or
+/// null with why it can't be read, a new `Text`, written to `message`.
+///
+/// # Safety
+///
+/// `message` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_chunk(chunks: i64, message: *mut *mut Header) -> *mut Header {
+    match read_chunk(chunks) {
+        Ok(Some(bytes)) => {
+            let value = accord_alloc(bytes.len() as i64, 1);
+            // SAFETY: `accord_alloc` gave room for every byte after the
+            // header.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), value.add(1).cast(), bytes.len());
+            }
+            value
+        }
+        Ok(None) => std::ptr::null_mut(),
+        Err(reason) => {
+            // SAFETY: the caller passes somewhere to write.
+            unsafe { message.write(owned(&reason)) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// An input split into items at each `separator` byte, which is dropped: a
+/// separator at the end starts no empty item. It holds the bytes read past
+/// the last item given.
+pub struct Splitting {
+    separator: u8,
+    pending: Vec<u8>,
+    /// Where the bytes not yet given start in `pending`.
+    start: usize,
+    ended: bool,
+}
+
+impl Splitting {
+    pub fn new(separator: u8) -> Self {
+        Splitting {
+            separator,
+            pending: Vec::new(),
+            start: 0,
+            ended: false,
+        }
+    }
+
+    /// The next item, reading chunks from `chunk` as it needs them; `None`
+    /// once the input has ended, or why a chunk can't be read.
+    pub fn next(
+        &mut self,
+        mut chunk: impl FnMut() -> Result<Option<Vec<u8>>, String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        loop {
+            let rest = &self.pending[self.start..];
+            if let Some(end) = rest.iter().position(|b| *b == self.separator) {
+                let item = rest[..end].to_vec();
+                self.start += end + 1;
+                return Ok(Some(item));
+            }
+            if self.ended {
+                let item = rest.to_vec();
+                self.pending.clear();
+                self.start = 0;
+                return Ok((!item.is_empty()).then_some(item));
+            }
+            match chunk()? {
+                Some(bytes) => {
+                    self.pending.drain(..self.start);
+                    self.start = 0;
+                    self.pending.extend(bytes);
+                }
+                None => self.ended = true,
+            }
+        }
+    }
+}
+
+/// `bytes`, item number `read` of a `fold`, as text, or why it can't be a
+/// `Text`: it must be UTF-8, with no character beyond U+2FFFF.
+pub fn item_text(read: i64, bytes: Vec<u8>) -> Result<String, String> {
+    let item = String::from_utf8(bytes).map_err(|_| format!("item {read} isn't UTF-8"))?;
+    match item.chars().find(|c| u32::from(*c) > 0x2FFFF) {
+        None => Ok(item),
+        Some(c) => Err(format!(
+            "item {read} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
+            u32::from(c)
+        )),
+    }
+}
+
+/// The inputs `items` split: `Items` `k` is the one at `k` here, with the
+/// `Chunks` it reads.
+static ITEMS: Mutex<Vec<(i64, Splitting)>> = Mutex::new(Vec::new());
+
+/// The items of `chunks`, split at each `separator` byte.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_items(chunks: i64, separator: u8) -> i64 {
+    let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
+    items.push((chunks, Splitting::new(separator)));
+    items.len() as i64 - 1
+}
+
+/// The next item of `items`, as a new `Text`: item number `read` of the
+/// `fold` written as the `fold_length` bytes at `fold`, which an item that
+/// can't be a `Text` stops, naming it. Null at the input's end, or null
+/// with why a chunk can't be read, a new `Text`, written to `message`.
+///
+/// # Safety
+///
+/// `fold` must point to `fold_length` bytes of UTF-8, and `message` be
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_item(
+    items: i64,
+    read: i64,
+    fold: *const u8,
+    fold_length: usize,
+    message: *mut *mut Header,
+) -> *mut Header {
+    let next = {
+        let mut all = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((chunks, split)) = usize::try_from(items).ok().and_then(|k| all.get_mut(k)) else {
+            halt(&format!("no items {items}"));
+        };
+        let chunks = *chunks;
+        split.next(|| read_chunk(chunks))
+    };
+    match next {
+        Ok(Some(bytes)) => match item_text(read, bytes) {
+            Ok(item) => owned(&item),
+            Err(reason) => {
+                // SAFETY: the caller passes the `fold`.
+                let fold = unsafe { utf8(fold, fold_length) };
+                let program = PROGRAM.get().map_or("", String::as_str);
+                report(program, &format!("`{fold}`: {reason}"));
+                std::process::exit(STOPPED);
+            }
+        },
+        Ok(None) => std::ptr::null_mut(),
+        Err(reason) => {
+            // SAFETY: the caller passes somewhere to write.
+            unsafe { message.write(owned(&reason)) };
+            std::ptr::null_mut()
+        }
+    }
 }
 
 /// Stops the run because the runtime itself can't go on.
@@ -409,8 +772,9 @@ pub extern "C" fn accord_decimal(n: i64) -> *mut Header {
 #[cfg(test)]
 mod tests {
     use super::{
-        Header, accord_alloc, accord_decimal, accord_free, accord_text_concat, accord_text_slice,
-        accord_text_starts_with, decoded, elements, exit_code, holdable, text,
+        CHUNK, Header, Splitting, accord_alloc, accord_decimal, accord_free, accord_text_concat,
+        accord_text_slice, accord_text_starts_with, decoded, elements, exit_code, failure,
+        holdable, item_text, next_chunk, text,
     };
 
     fn read(value: *const Header) -> String {
@@ -492,6 +856,57 @@ mod tests {
             holdable(2, "a\u{30000}"),
             Err(
                 "argument 3 holds U+30000, beyond U+2FFFF, the last character a `Text` holds"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn the_usual_failures_are_given_as_strerror_words_them_on_every_system() {
+        use std::io::{Error, ErrorKind};
+        for (kind, words) in [
+            (ErrorKind::NotFound, "No such file or directory"),
+            (ErrorKind::PermissionDenied, "Permission denied"),
+            (ErrorKind::IsADirectory, "Is a directory"),
+        ] {
+            assert_eq!(failure(&Error::from(kind)), words);
+        }
+    }
+
+    #[test]
+    fn an_input_is_read_in_chunks_of_at_most_64_kib() {
+        let input = vec![7u8; CHUNK + 1];
+        let mut reader = input.as_slice();
+        assert_eq!(
+            next_chunk(&mut reader).map(|c| c.map(|c| c.len())),
+            Ok(Some(CHUNK))
+        );
+        assert_eq!(next_chunk(&mut reader), Ok(Some(vec![7])));
+        assert_eq!(next_chunk(&mut reader), Ok(None));
+    }
+
+    #[test]
+    fn items_end_at_each_separator_and_no_empty_one_starts_at_the_end() {
+        let mut chunks = vec![b"\0ab".to_vec(), b"\0c\0d".to_vec(), b"\0".to_vec()].into_iter();
+        let mut split = Splitting::new(0);
+        let mut items = Vec::new();
+        while let Some(item) = split.next(|| Ok(chunks.next())).expect("readable") {
+            items.push(item);
+        }
+        assert_eq!(items, [&b""[..], b"ab", b"c", b"d"]);
+    }
+
+    #[test]
+    fn an_item_is_a_text_only_when_it_is_utf_8_up_to_u_2ffff() {
+        assert_eq!(item_text(1, "ü".into()), Ok("ü".to_string()));
+        assert_eq!(
+            item_text(2, vec![0xFF]),
+            Err("item 2 isn't UTF-8".to_string())
+        );
+        assert_eq!(
+            item_text(3, "\u{30000}".into()),
+            Err(
+                "item 3 holds U+30000, beyond U+2FFFF, the last character a `Text` holds"
                     .to_string()
             )
         );

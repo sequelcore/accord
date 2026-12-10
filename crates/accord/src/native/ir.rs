@@ -1,7 +1,18 @@
 //! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
 //! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
-//! calls, and calls to the runtime's `write_stdout`, `write_stderr` and
-//! `environment`.
+//! calls, calls to the runtime's `write_stdout`, `write_stderr`,
+//! `environment`, `stdin_chunks`, `items`, `open_file` and `file_size`, and
+//! both kinds of `fold`.
+//!
+//! A machine's init and events are functions that give its state, the
+//! record `check` declares for it; its observers are functions its members
+//! call. A `fold` becomes a call of its traversal, a loop that runs the init,
+//! then reads each chunk through the runtime, checks it against the event's
+//! `requires`, and applies the event to it, until the input ends or a read
+//! fails. A `fold` that threads a state is a loop of the same shape over
+//! the runtime's items, calling its step, and stopping early when `until`
+//! holds.
+
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
 //! LLVM struct passed and returned by value, with no allocation: no type
@@ -41,8 +52,8 @@
 //! unreachable default.
 
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program,
-    Quantifier, Range, Site, Type, Width,
+    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
+    Ordered, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type, Width,
 };
 
 /// A value native code holds, as LLVM holds it.
@@ -62,6 +73,11 @@ pub(crate) enum Ty {
     Bytes,
     /// Elements of the type on the heap.
     List(Box<Ty>),
+    /// An input a `fold` reads, as the runtime numbers it: 0 for standard
+    /// input, then each file `open_file` opened.
+    Chunks,
+    /// An input split into items, as the runtime numbers it.
+    Items,
 }
 
 impl Ty {
@@ -70,7 +86,7 @@ impl Ty {
             Ty::Bool => "i1".to_string(),
             Ty::Int(Width::U8) => "i8".to_string(),
             Ty::Int(Width::I32) | Ty::Enum => "i32".to_string(),
-            Ty::Int(Width::I64) => "i64".to_string(),
+            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
             Ty::Text | Ty::Bytes | Ty::List(_) => "ptr".to_string(),
@@ -115,6 +131,8 @@ impl Ty {
             Ty::Text => "text".to_string(),
             Ty::Bytes => "bytes".to_string(),
             Ty::List(element) => format!("list.{}", element.key()),
+            Ty::Chunks => "chunks".to_string(),
+            Ty::Items => "items".to_string(),
         }
     }
 
@@ -162,6 +180,14 @@ fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usi
     Some(1 + before + within)
 }
 
+/// The record a machine's state is, which `check` declares for it.
+fn state_type(program: &Program, machine: usize) -> Result<Ty, String> {
+    lower(
+        &Type::Record(program.machines[machine].name.clone()),
+        program,
+    )
+}
+
 /// What native code doesn't build yet, and where.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Unsupported {
@@ -203,6 +229,8 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Record(index))
         }
+        Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
+        Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
     }
 }
@@ -252,13 +280,47 @@ impl Helper {
     }
 }
 
+/// A function native code writes: one of `program.functions`, by its
+/// index, or a member of the machine at `program.machines[machine]`, by
+/// its place among the machine's inits, events and observers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Code {
+    Function(usize),
+    Member { machine: usize, member: usize },
+}
+
+impl Code {
+    /// The function's symbol. Symbols are numbered, so no name in the
+    /// source can spell an LLVM keyword.
+    fn symbol(self) -> String {
+        match self {
+            Code::Function(index) => format!("@accord.fn.{index}"),
+            Code::Member { machine, member } => format!("@accord.machine.{machine}.{member}"),
+        }
+    }
+
+    /// The function it is, and the machine it belongs to, if any.
+    fn of(self, program: &Program) -> (&Function, Option<usize>) {
+        match self {
+            Code::Function(index) => (&program.functions[index], None),
+            Code::Member { machine, member } => (
+                program.machines[machine]
+                    .members()
+                    .nth(member)
+                    .expect("a member of its machine"),
+                Some(machine),
+            ),
+        }
+    }
+}
+
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
     program: &'a Program,
-    /// Each function's index in `program.functions`, in the order its
-    /// definition is written; those after `written` are still to write.
-    order: Vec<usize>,
+    /// Each function, in the order its definition is written; those after
+    /// `written` are still to write.
+    order: Vec<Code>,
     written: usize,
     messages: Vec<String>,
     definitions: Vec<String>,
@@ -282,11 +344,16 @@ impl<'a> Module<'a> {
     }
 
     /// The symbol of `program.functions[index]`, which is written along
-    /// with every function it calls. Symbols are numbered, so no name in
-    /// the source can spell an LLVM keyword.
+    /// with every function it calls.
     pub(crate) fn function(&mut self, index: usize) -> Result<String, Unsupported> {
-        if !self.order.contains(&index) {
-            self.order.push(index);
+        self.code(Code::Function(index))
+    }
+
+    /// The symbol of `code`, which is written along with every function it
+    /// calls.
+    fn code(&mut self, code: Code) -> Result<String, Unsupported> {
+        if !self.order.contains(&code) {
+            self.order.push(code);
         }
         while self.written < self.order.len() {
             let next = self.order[self.written];
@@ -294,7 +361,7 @@ impl<'a> Module<'a> {
             let definition = Emitter::define(self, next)?;
             self.definitions.push(definition);
         }
-        Ok(symbol(index))
+        Ok(code.symbol())
     }
 
     /// A message `accord_stop` writes, as its constant and its length.
@@ -399,6 +466,14 @@ declare ptr @accord_decimal(i64)
 declare i8 @accord_write_stdout(ptr)
 declare i8 @accord_write_stderr(ptr)
 declare ptr @accord_environment(ptr)
+declare i64 @accord_stdin_chunks()
+declare i64 @accord_open_file(ptr, ptr)
+declare i64 @accord_file_size(ptr)
+declare ptr @accord_chunk(i64, ptr)
+declare void @accord_within(ptr, i64)
+declare void @accord_refused(ptr, i64, ptr, i64, i64, ptr, i64)
+declare i64 @accord_items(i64, i8)
+declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
         );
         for width in ["i8", "i32", "i64"] {
@@ -454,10 +529,6 @@ kept:
 fn body(ty: &Ty, program: &Program) -> String {
     let elements: Vec<String> = elements(ty, program).iter().map(Ty::llvm).collect();
     format!("{{ {} }}", elements.join(", "))
-}
-
-fn symbol(index: usize) -> String {
-    format!("@accord.fn.{index}")
 }
 
 /// Lines of IR in one function, numbering its temporaries.
@@ -683,21 +754,36 @@ struct Emitter<'m, 'a> {
     slots: Vec<Option<(String, Ty)>>,
     /// The block the next instruction lands in.
     block: String,
+    /// The machine the function belongs to, if it does: its observers are
+    /// among the functions it calls, and its `next` is its state.
+    machine: Option<usize>,
+    /// Stack slots, made once on entry so a loop doesn't grow the stack.
+    allocas: Vec<String>,
 }
 
 impl<'m, 'a> Emitter<'m, 'a> {
-    fn define(module: &'m mut Module<'a>, index: usize) -> Result<String, Unsupported> {
+    fn define(module: &'m mut Module<'a>, code: Code) -> Result<String, Unsupported> {
         let program = module.program;
-        let function = &program.functions[index];
+        let (function, machine) = code.of(program);
         let here = |line: usize, what: String| Unsupported {
             line,
             file: function.file,
             what,
         };
-        if function.is_runtime() {
-            return Err(here(function.line, "the runtime's functions".to_string()));
-        }
-        let ret = lower(&function.ret, program).map_err(|what| here(function.line, what))?;
+        let traversal = match &function.body {
+            Body::Fold(traversal) => Some(&**traversal),
+            Body::Runtime => {
+                return Err(here(function.line, "the runtime's functions".to_string()));
+            }
+            Body::Expr(_) | Body::Decide(..) => None,
+        };
+        // An init's or an event's value is its `next`: the machine's state.
+        let ret = match (machine, function.machine) {
+            (Some(machine), Some(member)) if member.role != Role::Observer => {
+                state_type(program, machine).map_err(|what| here(function.line, what))?
+            }
+            _ => lower(&function.ret, program).map_err(|what| here(function.line, what))?,
+        };
         let mut emitter = Emitter {
             module,
             program,
@@ -710,6 +796,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
             names: Vec::new(),
             slots: Vec::new(),
             block: "start".to_string(),
+            machine,
+            allocas: Vec::new(),
         };
         let mut params = Vec::new();
         let mut entry = Vec::new();
@@ -761,7 +849,16 @@ impl<'m, 'a> Emitter<'m, 'a> {
             "start"
         };
         emitter.out.lines.extend(loads);
+        if let Some(traversal) = traversal {
+            params.push("ptr %arg.fold".to_string());
+            params.push("i64 %arg.fold.length".to_string());
+            match traversal {
+                Traversal::Machine(feed) => emitter.traverse(feed)?,
+                Traversal::State(stepped) => emitter.thread(stepped)?,
+            }
+        }
         match &function.body {
+            Body::Fold(_) => {}
             Body::Expr(body) => emitter.tail(body)?,
             Body::Decide(rows, _) => {
                 for row in rows {
@@ -784,17 +881,17 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     emitter.stop("no row matches");
                 }
             }
-            Body::Runtime | Body::Fold(_) => unreachable!("refused above"),
+            Body::Runtime => unreachable!("refused above"),
         }
         let mut out = format!(
             "; {}\ndefine internal {} {}({}) {{\nentry:\n",
             function.name.replace('\n', " "),
             emitter.ret.llvm(),
-            symbol(index),
+            code.symbol(),
             params.join(", ")
         );
-        for line in entry {
-            out.push_str(&line);
+        for line in entry.iter().chain(&emitter.allocas) {
+            out.push_str(line);
             out.push('\n');
         }
         out.push_str(&format!("  br label %{first}\n{first}:\n"));
@@ -971,12 +1068,19 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok(())
     }
 
-    fn callee(&self, name: &str) -> Option<(usize, &'a Function)> {
-        let functions = &self.program.functions;
-        functions
-            .iter()
-            .position(|f| f.name == name)
-            .map(|i| (i, &functions[i]))
+    /// The function a call names: one of the program's, or an observer of
+    /// the machine this function belongs to.
+    fn callee(&self, name: &str) -> Option<(Code, &'a Function)> {
+        let program = self.program;
+        if let Some(index) = program.functions.iter().position(|f| f.name == name) {
+            return Some((Code::Function(index), &program.functions[index]));
+        }
+        let machine = self.machine?;
+        program.machines[machine]
+            .members()
+            .enumerate()
+            .find(|(_, f)| f.name == name && f.machine.is_some_and(|m| m.role == Role::Observer))
+            .map(|(member, f)| (Code::Member { machine, member }, f))
     }
 
     /// The type of `expr` where it has one of its own; an integer literal
@@ -1002,6 +1106,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 lower(&Type::Enum(owner.clone()), self.program).ok()
             }
             Expr::Record(name, ..) => lower(&Type::Record(name.clone()), self.program).ok(),
+            Expr::Next(..) => self
+                .machine
+                .and_then(|machine| state_type(self.program, machine).ok()),
+
             Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
             Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
@@ -1080,19 +1188,16 @@ impl<'m, 'a> Emitter<'m, 'a> {
             Expr::Record(name, fields, line) => {
                 let ty = lower(&Type::Record(name.clone()), self.program)
                     .map_err(|what| self.unsupported(*line, what))?;
-                let types = elements(&ty, self.program);
-                let mut out = ty.zero().to_string();
-                for (at, ((_, field), want)) in fields.iter().zip(types).enumerate() {
-                    let (value, _) = self.value(field, Some(want.clone()))?;
-                    let next = self.temp();
-                    self.emit(format!(
-                        "{next} = insertvalue {} {out}, {} {value}, {at}",
-                        ty.llvm(),
-                        want.llvm()
-                    ));
-                    out = next;
-                }
-                Ok((out, ty))
+                self.record(ty, fields)
+            }
+            // A machine's next state, its fields in their declared order.
+            Expr::Next(fields, line) => {
+                let Some(machine) = self.machine else {
+                    return Err(self.unsupported(*line, "`next` here"));
+                };
+                let ty = state_type(self.program, machine)
+                    .map_err(|what| self.unsupported(*line, what))?;
+                self.record(ty, fields)
             }
             Expr::Field(value, owner, field, line) => {
                 let Some((at, ty)) = self.field(owner.as_ref(), field) else {
@@ -1341,9 +1446,25 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok((out, Ty::Bool))
             }
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
-            Expr::Next(_, line) => Err(self.unsupported(*line, "machines")),
             Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
         }
+    }
+
+    /// A record of type `ty`, its fields in the order its struct holds them.
+    fn record(&mut self, ty: Ty, fields: &[(String, Expr)]) -> Result<(String, Ty), Unsupported> {
+        let types = elements(&ty, self.program);
+        let mut out = ty.zero().to_string();
+        for (at, ((_, field), want)) in fields.iter().zip(types).enumerate() {
+            let (value, _) = self.value(field, Some(want.clone()))?;
+            let next = self.temp();
+            self.emit(format!(
+                "{next} = insertvalue {} {out}, {} {value}, {at}",
+                ty.llvm(),
+                want.llvm()
+            ));
+            out = next;
+        }
+        Ok((out, ty))
     }
 
     /// `all`, `any` or `count` over a list's elements or its indices: the
@@ -1521,7 +1642,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
 
     fn binary(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<(String, Ty), Unsupported> {
         if op == Op::In {
-            return Err(self.unsupported(left.line(), "`in`"));
+            return self.member(left, right);
         }
         let ty = self
             .hint(left, &[])
@@ -1569,6 +1690,58 @@ impl<'m, 'a> Emitter<'m, 'a> {
         Ok((out, Ty::Bool))
     }
 
+    /// Whether `right`, a list or `Bytes`, holds `left`, each evaluated in
+    /// turn: every element is compared, as the interpreter compares them,
+    /// and both are let go.
+    fn member(&mut self, left: &Expr, right: &Expr) -> Result<(String, Ty), Unsupported> {
+        let of = match self.hint(right, &[]) {
+            Some(Ty::List(element)) => *element,
+            Some(Ty::Bytes) => Ty::Int(Width::U8),
+            _ => return Err(self.unsupported(right.line(), "`in` here")),
+        };
+        let (item, _) = self.value(left, Some(of.clone()))?;
+        let (list, ty) = self.value(right, None)?;
+
+        let length = self.out.length(&list);
+        let before = self.block.clone();
+        let (head, body, done) = (self.label("head"), self.label("body"), self.label("done"));
+        let (k, found, next, more, seen) = (
+            self.temp(),
+            self.temp(),
+            self.temp(),
+            self.temp(),
+            self.temp(),
+        );
+        self.emit(format!("br label %{head}"));
+        self.start(&head);
+        let back = format!("%back.{}", self.out.temps + 1);
+        let phis = self.out.lines.len();
+        self.emit(format!(
+            "{k} = phi i64 [ 0, %{before} ], [ {next}, {back} ]"
+        ));
+        self.emit(format!(
+            "{found} = phi i1 [ false, %{before} ], [ {seen}, {back} ]"
+        ));
+        self.emit(format!("{more} = icmp slt i64 {k}, {length}"));
+        self.branch(&more, &body, &done);
+        self.start(&body);
+        let at = self.out.element(&list, &k, &of);
+        let element = self.temp();
+        self.emit(format!("{element} = load {}, ptr {at}", of.llvm()));
+        let (_, equal) = self.compare(&element, &item, &of);
+        self.emit(format!("{seen} = or i1 {found}, {equal}"));
+        self.emit(format!("{next} = add i64 {k}, 1"));
+        self.emit(format!("br label %{head}"));
+        let latch = format!("%{}", self.block);
+        for line in &mut self.out.lines[phis..phis + 2] {
+            *line = line.replace(&back, &latch);
+        }
+        self.start(&done);
+        self.release(&item, &of);
+        self.release(&list, &ty);
+        Ok((found, Ty::Bool))
+    }
+
     /// An ordering in the built-in order: `false` first, an enum's variants
     /// as declared and then by their fields, a record by its fields in turn,
     /// a `Text` by its code points in turn, a shorter one first.
@@ -1610,11 +1783,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
         args: &[(Option<String>, Expr)],
         site: &Site,
     ) -> Result<(String, Ty), Unsupported> {
-        let Some((index, callee)) = self.callee(name) else {
+        let Some((code, callee)) = self.callee(name) else {
             return Err(self.unsupported(site.line, format!("`{name}` here")));
         };
-        if callee.is_runtime() {
-            return self.runtime(callee, args, site);
+        match callee.body {
+            Body::Runtime => return self.runtime(callee, args, site),
+            Body::Fold(_) => return self.fold(code, callee, args, site),
+            Body::Expr(_) | Body::Decide(..) => {}
         }
         let mut values = Vec::new();
         for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
@@ -1624,8 +1799,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
         let ret =
             lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
-        let symbol = self.module.function(index)?;
+        let symbol = self.module.code(code)?;
         let depth = self.temp();
+
         self.emit(format!("{depth} = load i64, ptr @accord.depth"));
         let deeper = self.temp();
         self.emit(format!("{deeper} = add i64 {depth}, 1"));
@@ -1660,55 +1836,493 @@ impl<'m, 'a> Emitter<'m, 'a> {
         site: &Site,
     ) -> Result<(String, Ty), Unsupported> {
         let name = callee.name.as_str();
-        if !matches!(name, "write_stdout" | "write_stderr" | "environment") {
+        if name == "items" {
+            let [(_, chunks), (_, separator)] = args else {
+                return Err(self.unsupported(site.line, format!("`{name}` here")));
+            };
+            let (chunks, _) = self.value(chunks, Some(Ty::Chunks))?;
+            let (separator, _) = self.value(separator, Some(Ty::Int(Width::U8)))?;
+            let out = self.temp();
+            self.emit(format!(
+                "{out} = call i64 @accord_items(i64 {chunks}, i8 {separator})"
+            ));
+            return Ok((out, Ty::Items));
+        }
+        if name == "stdin_chunks" {
+            let out = self.temp();
+            self.emit(format!("{out} = call i64 @accord_stdin_chunks()"));
+            return Ok((out, Ty::Chunks));
+        }
+        let known = [
+            "write_stdout",
+            "write_stderr",
+            "environment",
+            "open_file",
+            "file_size",
+        ];
+        if !known.contains(&name) {
             return Err(self.unsupported(site.line, format!("the runtime's `{name}`")));
         }
         let [(_, arg)] = args else {
             return Err(self.unsupported(site.line, format!("`{name}` here")));
         };
         let (text, _) = self.value(arg, Some(Ty::Text))?;
-        let out = self.temp();
-        if name == "environment" {
-            self.emit(format!("{out} = call ptr @accord_environment(ptr {text})"));
-        } else {
+        if matches!(name, "write_stdout" | "write_stderr") {
+            let out = self.temp();
             self.emit(format!("{out} = call i8 @accord_{name}(ptr {text})"));
-        }
-        self.release(&text, &Ty::Text);
-        if name != "environment" {
+            self.release(&text, &Ty::Text);
             let written = self.temp();
             self.emit(format!("{written} = icmp ne i8 {out}, 0"));
             return Ok((written, Ty::Bool));
         }
-        // `Set(value)` with the value the runtime gave, or `Unset` for null.
         let ty =
             lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
         let Ty::Variant(e) = ty else {
             return Err(self.unsupported(site.line, format!("`{name}` here")));
         };
-        let variants = &self.program.enums[e].variants;
-        let place = |variant: &str| variants.iter().position(|v| v == variant);
-        let (Some(set), Some(unset), Some(at)) = (
-            place("Set"),
-            place("Unset"),
-            offset(self.program, e, "Set", "value"),
-        ) else {
-            return Err(self.unsupported(site.line, format!("`{name}` here")));
+        let at = |variant: &str, field: &str| offset(self.program, e, variant, field);
+        let place = |variant: &str| {
+            self.program.enums[e]
+                .variants
+                .iter()
+                .position(|v| v == variant)
         };
+        let refused = || self.unsupported(site.line, format!("`{name}` here"));
+        match name {
+            // `Set(value)` with the value the runtime gave, or `Unset` for
+            // null.
+            "environment" => {
+                let (Some(set), Some(unset), Some(value_at)) =
+                    (place("Set"), place("Unset"), at("Set", "value"))
+                else {
+                    return Err(refused());
+                };
+                let out = self.temp();
+                self.emit(format!("{out} = call ptr @accord_environment(ptr {text})"));
+                self.release(&text, &Ty::Text);
+                let missing = self.temp();
+                self.emit(format!("{missing} = icmp eq ptr {out}, null"));
+                let tag = self.temp();
+                self.emit(format!(
+                    "{tag} = select i1 {missing}, i32 {unset}, i32 {set}"
+                ));
+                Ok((self.variant(&ty, &tag, &[(value_at, "ptr", &out)]), ty))
+            }
+            // `File(chunks)`, or `Missing(message)` with the reason the
+            // runtime gave, which it writes to a slot it is given.
+            "open_file" => {
+                let (Some(file), Some(missing), Some(chunks_at), Some(message_at)) = (
+                    place("File"),
+                    place("Missing"),
+                    at("File", "chunks"),
+                    at("Missing", "message"),
+                ) else {
+                    return Err(refused());
+                };
+                let slot = self.slot("ptr");
+                self.emit(format!("store ptr null, ptr {slot}"));
+                let handle = self.temp();
+                self.emit(format!(
+                    "{handle} = call i64 @accord_open_file(ptr {text}, ptr {slot})"
+                ));
+                self.release(&text, &Ty::Text);
+                let message = self.temp();
+                self.emit(format!("{message} = load ptr, ptr {slot}"));
+                let opened = self.temp();
+                self.emit(format!("{opened} = icmp sge i64 {handle}, 0"));
+                let tag = self.temp();
+                self.emit(format!(
+                    "{tag} = select i1 {opened}, i32 {file}, i32 {missing}"
+                ));
+                let chunks = self.temp();
+                self.emit(format!(
+                    "{chunks} = select i1 {opened}, i64 {handle}, i64 0"
+                ));
+                let fields = [(chunks_at, "i64", &chunks), (message_at, "ptr", &message)];
+                Ok((self.variant(&ty, &tag, &fields), ty))
+            }
+            // `Regular(bytes)` for a size, `Other` for -1, `Unknown` for -2.
+            _ => {
+                let (Some(regular), Some(other), Some(unknown), Some(bytes_at)) = (
+                    place("Regular"),
+                    place("Other"),
+                    place("Unknown"),
+                    at("Regular", "bytes"),
+                ) else {
+                    return Err(refused());
+                };
+                let size = self.temp();
+                self.emit(format!("{size} = call i64 @accord_file_size(ptr {text})"));
+                self.release(&text, &Ty::Text);
+                let (sized, is_other) = (self.temp(), self.temp());
+                self.emit(format!("{sized} = icmp sge i64 {size}, 0"));
+                self.emit(format!("{is_other} = icmp eq i64 {size}, -1"));
+                let (unsized_tag, tag) = (self.temp(), self.temp());
+                self.emit(format!(
+                    "{unsized_tag} = select i1 {is_other}, i32 {other}, i32 {unknown}"
+                ));
+                self.emit(format!(
+                    "{tag} = select i1 {sized}, i32 {regular}, i32 {unsized_tag}"
+                ));
+                let bytes = self.temp();
+                self.emit(format!("{bytes} = select i1 {sized}, i64 {size}, i64 0"));
+                Ok((self.variant(&ty, &tag, &[(bytes_at, "i64", &bytes)]), ty))
+            }
+        }
+    }
+
+    /// A value of `ty`, an enum with fields, of the variant at place `tag`,
+    /// with each field given at its offset: the fields of every variant
+    /// it isn't must be given as zero.
+    fn variant(&mut self, ty: &Ty, tag: &str, fields: &[(usize, &str, &String)]) -> String {
         let t = ty.llvm();
-        let missing = self.temp();
-        self.emit(format!("{missing} = icmp eq ptr {out}, null"));
-        let tag = self.temp();
+        let mut out = self.temp();
         self.emit(format!(
-            "{tag} = select i1 {missing}, i32 {unset}, i32 {set}"
+            "{out} = insertvalue {t} zeroinitializer, i32 {tag}, 0"
         ));
-        let tagged = self.temp();
+        for (at, field_ty, value) in fields {
+            let next = self.temp();
+            self.emit(format!(
+                "{next} = insertvalue {t} {out}, {field_ty} {value}, {at}"
+            ));
+            out = next;
+        }
+        out
+    }
+
+    /// A stack slot of LLVM type `ty`, made on entry.
+    fn slot(&mut self, ty: &str) -> String {
+        let slot = format!("%local.{}", self.temp().trim_start_matches("%t."));
+        self.allocas.push(format!("  {slot} = alloca {ty}"));
+        slot
+    }
+
+    /// A `fold`: a call of its traversal, the runtime's loop, which runs no
+    /// code of the function's own, so it doesn't count toward the calls
+    /// inside one another, as in the interpreter. It takes the init's
+    /// arguments, then the chunks, then the `fold` as written, which a stop
+    /// inside the traversal names.
+    fn fold(
+        &mut self,
+        code: Code,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        site: &Site,
+    ) -> Result<(String, Ty), Unsupported> {
+        let mut values = Vec::new();
+        for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
+            let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
+            let (value, _) = self.value(arg, Some(want.clone()))?;
+            values.push(format!("{} {value}", want.llvm()));
+        }
+        let ret =
+            lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
+        let symbol = self.module.code(code)?;
+        let (written, length) = self.module.message(&site.text);
+        values.push(format!("ptr {written}"));
+        values.push(format!("i64 {length}"));
+        let out = self.temp();
         self.emit(format!(
-            "{tagged} = insertvalue {t} zeroinitializer, i32 {tag}, 0"
+            "{out} = call {} {symbol}({})",
+            ret.llvm(),
+            values.join(", ")
         ));
-        let value = self.temp();
+        Ok((out, ret))
+    }
+
+    /// Checks each `requires` of `taker` of the names bound to its
+    /// parameters, and stops the run when one breaks, as the interpreter
+    /// does: what the `fold` read, its `noun` number `count`, breaks it.
+    fn admitted(&mut self, taker: &Function, noun: &str, count: &str) -> Result<(), Unsupported> {
+        for clause in taker
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Requires)
+        {
+            let (holds, _) = self.value(&clause.expr, Some(Ty::Bool))?;
+            let (stop, go) = (self.label("refused"), self.label("admitted"));
+            self.branch(&holds, &go, &stop);
+            self.start(&stop);
+            let (noun, noun_length) = self.module.message(noun);
+            let (rest, length) = self
+                .module
+                .message(&format!(" breaks `{}` of `{}`", clause.text, taker.name));
+            self.emit(format!(
+                "call void @accord_refused(ptr %arg.fold, i64 %arg.fold.length, ptr {noun}, i64 {noun_length}, i64 {count}, ptr {rest}, i64 {length})"
+            ));
+            let ret = self.ret.clone();
+            self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
+            self.start(&go);
+        }
+        Ok(())
+    }
+
+    /// A traversal that threads a state through a step: for each item the
+    /// runtime gives, which it stops on when the item isn't UTF-8 up to
+    /// U+2FFFF, the step's `requires` checked of its arguments and the step
+    /// called on them, until the input ends, a read fails, or `until` holds
+    /// of the state the step gave. The step is called from here as from the
+    /// function holding the `fold`, as in the interpreter.
+    fn thread(&mut self, stepped: &'a Stepped) -> Result<(), Unsupported> {
+        let program = self.program;
+        let line = self.function.line;
+        let refused =
+            |emitter: &Self| emitter.unsupported(line, format!("`{}` here", stepped.step));
+        let (Some((_, step)), Expr::Call(_, step_args, _)) =
+            (self.callee(&stepped.step), &stepped.call)
+        else {
+            return Err(refused(self));
+        };
+        let Ty::Variant(e) = self.ret else {
+            return Err(refused(self));
+        };
+        let tag = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (Some(ended), Some(stopped), Some(ended_at), Some(stopped_at), Some(message_at)) = (
+            tag(ENDED),
+            tag(INTERRUPTED),
+            offset(program, e, ENDED, "state"),
+            offset(program, e, INTERRUPTED, "state"),
+            offset(program, e, INTERRUPTED, "message"),
+        ) else {
+            return Err(refused(self));
+        };
+        // The traversal's parameters: the first state, the items, then the
+        // step's other arguments, each named as the step's parameter.
+        let given = std::mem::take(&mut self.names);
+        let [(_, Ok((first, state))), (_, Ok((items, _))), others @ ..] = given.as_slice() else {
+            return Err(refused(self));
+        };
+        let others: Vec<Bound> = others.to_vec();
+        let s = state.llvm();
+        let state_slot = self.slot(&s);
+        let read_slot = self.slot("i64");
+        let message_slot = self.slot("ptr");
+        self.emit(format!("store {s} {first}, ptr {state_slot}"));
+        self.emit(format!("store i64 0, ptr {read_slot}"));
+        let (read, take, over) = (self.label("read"), self.label("take"), self.label("over"));
+        self.emit(format!("br label %{read}"));
+        self.start(&read);
+        self.emit(format!("store ptr null, ptr {message_slot}"));
+        let (before, count) = (self.temp(), self.temp());
+        self.emit(format!("{before} = load i64, ptr {read_slot}"));
+        self.emit(format!("{count} = add i64 {before}, 1"));
+        let item = self.temp();
         self.emit(format!(
-            "{value} = insertvalue {t} {tagged}, ptr {out}, {at}"
+            "{item} = call ptr @accord_item(i64 {items}, i64 {count}, ptr %arg.fold, i64 %arg.fold.length, ptr {message_slot})"
         ));
-        Ok((value, ty))
+        let end = self.temp();
+        self.emit(format!("{end} = icmp eq ptr {item}, null"));
+        self.branch(&end, &over, &take);
+        self.start(&take);
+        self.emit(format!("store i64 {count}, ptr {read_slot}"));
+        let now = self.temp();
+        self.emit(format!("{now} = load {s}, ptr {state_slot}"));
+        let mut bound = vec![
+            (STATE.to_string(), Ok((now.clone(), state.clone()))),
+            (ITEM.to_string(), Ok((item.clone(), Ty::Text))),
+        ];
+        bound.extend(others.iter().cloned());
+        // The step's `requires`, of its parameters bound to its arguments.
+        self.names = step
+            .params
+            .iter()
+            .zip(step_args)
+            .map(|((param, _), (_, arg))| {
+                let value = match arg {
+                    Expr::Name(name, _) => bound
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .map(|(_, b)| b.clone()),
+                    _ => None,
+                };
+                (
+                    param.clone(),
+                    value.unwrap_or_else(|| Err("an argument here".to_string())),
+                )
+            })
+            .collect();
+        self.admitted(step, "item", &count)?;
+        self.names = bound;
+        let (next, _) = self.value(&stepped.call, Some(state.clone()))?;
+        self.release(&now, state);
+        self.release(&item, &Ty::Text);
+        self.emit(format!("store {s} {next}, ptr {state_slot}"));
+        match &stepped.until {
+            Some(until) => {
+                self.names = vec![(STATE.to_string(), Ok((next, state.clone())))];
+                let (stops, _) = self.value(until, Some(Ty::Bool))?;
+                self.branch(&stops, &over, &read);
+            }
+            None => self.emit(format!("br label %{read}")),
+        }
+        self.names = others;
+        self.start(&over);
+        self.release_names();
+        let (message, last) = (self.temp(), self.temp());
+        self.emit(format!("{message} = load ptr, ptr {message_slot}"));
+        self.emit(format!("{last} = load {s}, ptr {state_slot}"));
+        let failed = self.temp();
+        self.emit(format!("{failed} = icmp ne ptr {message}, null"));
+        let (ended_block, stopped_block) = (self.label("ended"), self.label("interrupted"));
+        self.branch(&failed, &stopped_block, &ended_block);
+        let ret = self.ret.clone();
+        self.start(&ended_block);
+        let value = self.variant(&ret, &ended.to_string(), &[(ended_at, &s, &last)]);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        self.start(&stopped_block);
+        let fields = [
+            (stopped_at, s.as_str(), &last),
+            (message_at, "ptr", &message),
+        ];
+        let value = self.variant(&ret, &stopped.to_string(), &fields);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        Ok(())
+    }
+
+    /// A traversal's body: the init on its arguments, then, for each chunk
+    /// the runtime reads, the event's `requires` checked of it and the
+    /// event applied to it, until the input ends, giving `Ended`, or a read
+    /// fails, giving `Interrupted` with the reason. The init and the events
+    /// run as the interpreter runs them: none of the calls around the
+    /// `fold` counts toward the calls inside one another, and a stop inside
+    /// them names the `fold`.
+    fn traverse(&mut self, feed: &'a Feed) -> Result<(), Unsupported> {
+        let program = self.program;
+        let line = self.function.line;
+        let refused =
+            |emitter: &Self| emitter.unsupported(line, format!("`{}` here", feed.machine.name));
+        let Some(machine) = program
+            .machines
+            .iter()
+            .position(|m| m.name == feed.machine.name)
+        else {
+            return Err(refused(self));
+        };
+        let declared = &program.machines[machine];
+        let place = |name: &str| declared.members().position(|f| f.name == name);
+        let (Some(init), Some(event)) = (place(&feed.init), place(&feed.event)) else {
+            return Err(refused(self));
+        };
+        let event_fn = declared.members().nth(event).expect("placed above");
+        let state = state_type(program, machine).map_err(|what| self.unsupported(line, what))?;
+        let Ty::Variant(e) = self.ret else {
+            return Err(refused(self));
+        };
+        let tag = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (Some(ended), Some(stopped), Some(ended_at), Some(stopped_at), Some(message_at)) = (
+            tag(ENDED),
+            tag(INTERRUPTED),
+            offset(program, e, ENDED, "state"),
+            offset(program, e, INTERRUPTED, "state"),
+            offset(program, e, INTERRUPTED, "message"),
+        ) else {
+            return Err(refused(self));
+        };
+        let init_symbol = self.module.code(Code::Member {
+            machine,
+            member: init,
+        })?;
+        let event_symbol = self.module.code(Code::Member {
+            machine,
+            member: event,
+        })?;
+        let s = state.llvm();
+        let fields = elements(&state, program);
+        let state_slot = self.slot(&s);
+        let read_slot = self.slot("i64");
+        let message_slot = self.slot("ptr");
+        // The traversal's parameters: the init's own, then the chunks.
+        let given: Vec<(String, Ty)> = std::mem::take(&mut self.names)
+            .into_iter()
+            .filter_map(|(_, bound)| bound.ok())
+            .collect();
+        let Some(((chunks, _), init_args)) = given.split_last() else {
+            return Err(refused(self));
+        };
+        self.emit("call void @accord_within(ptr %arg.fold, i64 %arg.fold.length)".to_string());
+        let saved = self.temp();
+        self.emit(format!("{saved} = load i64, ptr @accord.depth"));
+        self.emit("store i64 0, ptr @accord.depth".to_string());
+        let mut args: Vec<String> = fields
+            .iter()
+            .map(|ty| format!("{} {}", ty.llvm(), ty.zero()))
+            .collect();
+        args.extend(
+            init_args
+                .iter()
+                .map(|(value, ty)| format!("{} {value}", ty.llvm())),
+        );
+        let first = self.temp();
+        self.emit(format!(
+            "{first} = call {s} {init_symbol}({})",
+            args.join(", ")
+        ));
+        self.emit(format!("store {s} {first}, ptr {state_slot}"));
+        self.emit(format!("store i64 0, ptr {read_slot}"));
+        let (read, take, over) = (self.label("read"), self.label("take"), self.label("over"));
+        self.emit(format!("br label %{read}"));
+        self.start(&read);
+        self.emit(format!("store ptr null, ptr {message_slot}"));
+        let chunk = self.temp();
+        self.emit(format!(
+            "{chunk} = call ptr @accord_chunk(i64 {chunks}, ptr {message_slot})"
+        ));
+        let end = self.temp();
+        self.emit(format!("{end} = icmp eq ptr {chunk}, null"));
+        self.branch(&end, &over, &take);
+        self.start(&take);
+        let (before, count) = (self.temp(), self.temp());
+        self.emit(format!("{before} = load i64, ptr {read_slot}"));
+        self.emit(format!("{count} = add i64 {before}, 1"));
+        self.emit(format!("store i64 {count}, ptr {read_slot}"));
+        let now = self.temp();
+        self.emit(format!("{now} = load {s}, ptr {state_slot}"));
+        for (at, ((name, _), ty)) in declared.state.iter().zip(&fields).enumerate() {
+            let field = self.temp();
+            self.emit(format!("{field} = extractvalue {s} {now}, {at}"));
+            self.retain(&field, ty);
+            self.names.push((name.clone(), Ok((field, ty.clone()))));
+        }
+        let Some((chunk_name, _)) = event_fn.params.get(declared.state.len()) else {
+            return Err(refused(self));
+        };
+        self.names
+            .push((chunk_name.clone(), Ok((chunk.clone(), Ty::Bytes))));
+        self.admitted(event_fn, "chunk", &count)?;
+        // The event takes the fields and the chunk, and lets them go.
+        let args: Vec<String> = std::mem::take(&mut self.names)
+            .into_iter()
+            .filter_map(|(_, bound)| bound.ok())
+            .map(|(value, ty)| format!("{} {value}", ty.llvm()))
+            .collect();
+        let next = self.temp();
+        self.emit(format!(
+            "{next} = call {s} {event_symbol}({})",
+            args.join(", ")
+        ));
+        self.emit(format!("store {s} {next}, ptr {state_slot}"));
+        self.emit(format!("br label %{read}"));
+        self.start(&over);
+        self.emit(format!("store i64 {saved}, ptr @accord.depth"));
+        self.emit("call void @accord_within(ptr null, i64 0)".to_string());
+        let (message, last) = (self.temp(), self.temp());
+        self.emit(format!("{message} = load ptr, ptr {message_slot}"));
+        self.emit(format!("{last} = load {s}, ptr {state_slot}"));
+        let failed = self.temp();
+        self.emit(format!("{failed} = icmp ne ptr {message}, null"));
+        let (ended_block, stopped_block) = (self.label("ended"), self.label("interrupted"));
+        self.branch(&failed, &stopped_block, &ended_block);
+        let ret = self.ret.clone();
+        self.start(&ended_block);
+        let value = self.variant(&ret, &ended.to_string(), &[(ended_at, &s, &last)]);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        self.start(&stopped_block);
+        let fields = [
+            (stopped_at, s.as_str(), &last),
+            (message_at, "ptr", &message),
+        ];
+        let value = self.variant(&ret, &stopped.to_string(), &fields);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        Ok(())
     }
 }

@@ -1,1 +1,0 @@
-main.accord:9: native code doesn't build the runtime's `file_size` yet; `--target typescript` builds this program [ACC0018]
