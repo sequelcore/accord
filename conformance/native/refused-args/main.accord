@@ -1,6 +1,0 @@
-// Reading the arguments waits for the runtime to decode them: refused
-// before anything is written.
-fn main(args: List<Text>) -> i32
-{
-    if length(args) == 0 { 3 } else { 0 }
-}

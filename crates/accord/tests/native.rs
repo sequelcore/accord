@@ -225,3 +225,35 @@ fn the_receipt_records_the_clang_that_built_the_executable() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_receipt_says_main_trusts_the_runtime_functions_it_calls() {
+    let case = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/run/stderr");
+    let dir = folder_for(&case, "runtime-trusted");
+    let built = build(&dir);
+    if without_clang(&built) {
+        return;
+    }
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_str(&read(&dir.join("bin/main.receipt.json"))).expect("JSON");
+    let main = receipt["definitions"]
+        .as_array()
+        .expect("definitions")
+        .iter()
+        .find(|d| d["name"] == "main")
+        .expect("main's record");
+    let kinds: Vec<&str> = main["not_proved"]
+        .as_array()
+        .expect("what isn't proved")
+        .iter()
+        .filter_map(|limit| limit["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"runtime_trusted"), "{kinds:?}");
+    let _ = fs::remove_dir_all(&dir);
+}

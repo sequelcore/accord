@@ -1,8 +1,11 @@
 //! The runtime linked into every native Accord executable, as one static
-//! library built with `panic = "abort"`. The executable's C `main` calls
-//! [`accord_start`] with the program's compiled `main` and its name; this
-//! runs it and turns its result into the process's exit code, as `accord run`
-//! does. Whatever stops the runtime writes why to standard error and exits 4,
+//! library built with `panic = "abort"`, and the runtime `accord run` gives
+//! the interpreter: both call the same functions here, such as
+//! [`write_stdout`] and [`environment`], so the two executors can't drift
+//! apart. The executable's C `main` calls [`accord_start`] with the
+//! program's compiled `main` and its name; this decodes and checks the
+//! arguments as `accord run` does, runs `main` on them and turns its result
+//! into the process's exit code. Whatever stops the runtime writes why to standard error and exits 4,
 //! the code `accord run` gives a run it can't finish, as does a check the
 //! compiled code makes that fails, through [`accord_stop`].
 //!
@@ -15,7 +18,7 @@
 //! any still allocated, or frees more than it allocated, stops, so a fault
 //! in the counts the compiler inserts can't pass unseen.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, OsString, c_char, c_void};
 use std::io::Write;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -26,9 +29,58 @@ const STOPPED: i32 = 4;
 /// The program's name, which every message about the run starts with.
 static PROGRAM: OnceLock<String> = OnceLock::new();
 
-/// The compiled `main`: it takes the arguments, which no program reads yet,
-/// and gives its result.
-pub type Main = extern "C" fn(args: *const c_void) -> i32;
+/// The compiled `main`: it takes the arguments, a `List<Text>` it lets go
+/// of, and gives its result.
+pub type Main = extern "C" fn(args: *mut Header) -> i32;
+
+/// The argument at `index`, counted from 0, as text, or why it isn't valid
+/// Unicode.
+pub fn decoded(index: usize, given: OsString) -> Result<String, String> {
+    given
+        .into_string()
+        .map_err(|_| format!("argument {} isn't valid Unicode", index + 1))
+}
+
+/// Why the argument at `index`, counted from 0, can't be a `Text`, if it
+/// can't: a `Text` holds characters up to U+2FFFF, as SMT-LIB's strings do.
+pub fn holdable(index: usize, arg: &str) -> Result<(), String> {
+    match arg.chars().find(|c| u32::from(*c) > 0x2FFFF) {
+        None => Ok(()),
+        Some(c) => Err(format!(
+            "argument {} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
+            index + 1,
+            u32::from(c)
+        )),
+    }
+}
+
+/// Writes `text` to standard output and flushes it, so the streams
+/// interleave in the order the program wrote them: whether it was written.
+pub fn write_stdout(text: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .is_ok()
+}
+
+/// Writes `text` to standard error and flushes it: whether it was written.
+pub fn write_stderr(text: &str) -> bool {
+    let mut err = std::io::stderr().lock();
+    err.write_all(text.as_bytes())
+        .and_then(|()| err.flush())
+        .is_ok()
+}
+
+/// The value of the environment variable `name`, `None` when it isn't set
+/// or no variable can have that name. A value that isn't Unicode has each
+/// malformed part replaced with U+FFFD.
+pub fn environment(name: &str) -> Option<String> {
+    // No variable can have such a name, and `var_os` may panic on one.
+    if name.is_empty() || name.contains(['=', '\0']) {
+        return None;
+    }
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
 
 /// The exit code `main`'s result gives, or why it gives none: an exit code
 /// runs from 0 to 255.
@@ -65,7 +117,17 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
         report(&named, &format!("the native runtime stopped: {info}"));
         std::process::exit(STOPPED);
     }));
-    let result = main(std::ptr::null());
+    let mut texts = Vec::new();
+    for (index, given) in std::env::args_os().skip(1).enumerate() {
+        match decoded(index, given).and_then(|arg| holdable(index, &arg).map(|()| arg)) {
+            Ok(arg) => texts.push(arg),
+            Err(reason) => {
+                report(&program, &reason);
+                return STOPPED;
+            }
+        }
+    }
+    let result = main(list(texts.iter().map(|arg| owned(arg))));
     let alive = ALIVE.load(Ordering::Relaxed);
     if alive != 0 {
         report(
@@ -193,6 +255,76 @@ fn text(code_points: impl ExactSizeIterator<Item = u32>) -> *mut Header {
     value
 }
 
+/// `s` as a new `Text`.
+fn owned(s: &str) -> *mut Header {
+    text(s.chars().map(u32::from).collect::<Vec<_>>().into_iter())
+}
+
+/// A new list holding `items`, values on the heap whose references it takes.
+fn list(items: impl ExactSizeIterator<Item = *mut Header>) -> *mut Header {
+    let value = accord_alloc(items.len() as i64, size_of::<*mut Header>() as i64);
+    // SAFETY: `accord_alloc` gave room for every item after the header.
+    let start = unsafe { value.add(1).cast::<*mut Header>() };
+    for (at, item) in items.enumerate() {
+        // SAFETY: `at` is below the list's length.
+        unsafe { start.add(at).write(item) };
+    }
+    value
+}
+
+/// `t`'s code points as Rust text. A `Text` holds only characters, so the
+/// replacement is never needed.
+///
+/// # Safety
+///
+/// `t` must be a `Text`.
+unsafe fn borrowed(t: *const Header) -> String {
+    // SAFETY: the caller passes a `Text`.
+    unsafe { elements::<u32>(t) }
+        .iter()
+        .map(|&c| char::from_u32(c).unwrap_or('\u{FFFD}'))
+        .collect()
+}
+
+/// [`write_stdout`] for compiled code: 1 when `text` was written, 0
+/// otherwise. `text` stays the caller's.
+///
+/// # Safety
+///
+/// `text` must be a `Text`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_write_stdout(text: *const Header) -> u8 {
+    // SAFETY: the caller passes a `Text`.
+    u8::from(write_stdout(&unsafe { borrowed(text) }))
+}
+
+/// [`write_stderr`] for compiled code: 1 when `text` was written, 0
+/// otherwise. `text` stays the caller's.
+///
+/// # Safety
+///
+/// `text` must be a `Text`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_write_stderr(text: *const Header) -> u8 {
+    // SAFETY: the caller passes a `Text`.
+    u8::from(write_stderr(&unsafe { borrowed(text) }))
+}
+
+/// [`environment`] for compiled code: the value as a new `Text`, or null
+/// when the variable isn't set. `name` stays the caller's.
+///
+/// # Safety
+///
+/// `name` must be a `Text`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_environment(name: *const Header) -> *mut Header {
+    // SAFETY: the caller passes a `Text`.
+    match environment(&unsafe { borrowed(name) }) {
+        Some(value) => owned(&value),
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// `a` followed by `b`, a new `Text`; one longer than a `Text` holds stops
 /// the run with `message`.
 ///
@@ -278,7 +410,7 @@ pub extern "C" fn accord_decimal(n: i64) -> *mut Header {
 mod tests {
     use super::{
         Header, accord_alloc, accord_decimal, accord_free, accord_text_concat, accord_text_slice,
-        accord_text_starts_with, elements, exit_code, text,
+        accord_text_starts_with, decoded, elements, exit_code, holdable, text,
     };
 
     fn read(value: *const Header) -> String {
@@ -331,6 +463,38 @@ mod tests {
             assert_eq!(((*value).count, (*value).length), (1, 3));
             accord_free(value);
         }
+    }
+
+    /// An argument that isn't valid Unicode: a lone surrogate on Windows,
+    /// a byte that starts no UTF-8 sequence elsewhere.
+    fn not_unicode() -> std::ffi::OsString {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x61, 0xD800])
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0x61, 0xFF])
+        }
+    }
+
+    #[test]
+    fn an_argument_is_decoded_and_checked_as_accord_run_does() {
+        assert_eq!(decoded(0, "ü😀".into()), Ok("ü😀".to_string()));
+        assert_eq!(
+            decoded(1, not_unicode()),
+            Err("argument 2 isn't valid Unicode".to_string())
+        );
+        assert_eq!(holdable(0, "\u{2FFFF}"), Ok(()));
+        assert_eq!(
+            holdable(2, "a\u{30000}"),
+            Err(
+                "argument 3 holds U+30000, beyond U+2FFFF, the last character a `Text` holds"
+                    .to_string()
+            )
+        );
     }
 
     #[test]

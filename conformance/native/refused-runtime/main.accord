@@ -1,0 +1,14 @@
+// The runtime's file functions come with `fold`, in slice 14a-f: refused
+// before anything is written.
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+
+runtime fn file_size(path: Text) -> FileSize / { files }
+
+fn main(args: List<Text>) -> i32 / { files }
+{
+    match file_size(path: "main.accord") {
+        | Regular(bytes) => 0
+        | Other => 1
+        | Unknown => 2
+    }
+}

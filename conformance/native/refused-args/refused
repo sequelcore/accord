@@ -1,1 +1,0 @@
-main.accord:5: native code doesn't build reading `main`'s arguments yet; `--target typescript` builds this program [ACC0018]

@@ -1,6 +1,7 @@
 //! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
-//! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables
-//! and calls.
+//! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
+//! calls, and calls to the runtime's `write_stdout`, `write_stderr` and
+//! `environment`.
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
 //! LLVM struct passed and returned by value, with no allocation: no type
@@ -31,15 +32,17 @@
 //! another, and a check that fails stops the run through the runtime's
 //! `accord_stop` with the interpreter's words. A call a function makes to
 //! itself in tail position is a jump back to its start. `requires`,
-//! `ensures` and spec functions are erased: a function is entered only from
-//! `main`, whose callers' `requires` are proved.
+//! `ensures` and spec functions are erased, except `main`'s `requires`:
+//! `main` is entered from the runtime with the arguments, which no proof
+//! covers, so it checks them first; every other function is entered only
+//! from `main`, and its callers' `requires` are proved.
 //!
 //! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
 //! unreachable default.
 
 use crate::syntax::{
-    Arith, Arm, Body, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program, Quantifier, Range,
-    Site, Type, Width,
+    Arith, Arm, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Ordered, Owner, Program,
+    Quantifier, Range, Site, Type, Width,
 };
 
 /// A value native code holds, as LLVM holds it.
@@ -393,6 +396,9 @@ declare ptr @accord_text_concat(ptr, ptr, ptr, i64)
 declare ptr @accord_text_slice(ptr, i64, i64, i64, ptr, i64)
 declare i8 @accord_text_starts_with(ptr, ptr)
 declare ptr @accord_decimal(i64)
+declare i8 @accord_write_stdout(ptr)
+declare i8 @accord_write_stderr(ptr)
+declare ptr @accord_environment(ptr)
 ",
         );
         for width in ["i8", "i32", "i64"] {
@@ -705,38 +711,55 @@ impl<'m, 'a> Emitter<'m, 'a> {
             slots: Vec::new(),
             block: "start".to_string(),
         };
-        let main = crate::run::is_main(function);
         let mut params = Vec::new();
         let mut entry = Vec::new();
         let mut loads = Vec::new();
+        let mut given = Vec::new();
         for (position, (name, ty)) in function.params.iter().enumerate() {
-            match lower(ty, program) {
-                Ok(ty) if !main => {
-                    let t = ty.llvm();
-                    params.push(format!("{t} %arg.{position}"));
-                    entry.push(format!("  %slot.{position} = alloca {t}"));
-                    entry.push(format!("  store {t} %arg.{position}, ptr %slot.{position}"));
-                    loads.push(format!(
-                        "  %param.{position} = load {t}, ptr %slot.{position}"
-                    ));
-                    emitter
-                        .slots
-                        .push(Some((format!("%slot.{position}"), ty.clone())));
-                    emitter
-                        .names
-                        .push((name.clone(), Ok((format!("%param.{position}"), ty))));
-                }
-                // `main`'s arguments, which the runtime doesn't pass yet:
-                // what reads them is refused.
-                _ => {
-                    params.push(format!("ptr %arg.{position}"));
-                    emitter.slots.push(None);
-                    emitter
-                        .names
-                        .push((name.clone(), Err("reading `main`'s arguments".to_string())));
-                }
-            }
+            let ty = lower(ty, program).map_err(|what| here(function.line, what))?;
+            let t = ty.llvm();
+            params.push(format!("{t} %arg.{position}"));
+            entry.push(format!("  %slot.{position} = alloca {t}"));
+            entry.push(format!("  store {t} %arg.{position}, ptr %slot.{position}"));
+            loads.push(format!(
+                "  %param.{position} = load {t}, ptr %slot.{position}"
+            ));
+            emitter
+                .slots
+                .push(Some((format!("%slot.{position}"), ty.clone())));
+            given.push((name.clone(), Ok((format!("%arg.{position}"), ty.clone()))));
+            emitter
+                .names
+                .push((name.clone(), Ok((format!("%param.{position}"), ty))));
         }
+        // `main` is entered from the runtime, whose arguments no proof
+        // covers: its `requires` is checked on them first, as `accord run`
+        // checks it, in a block a tail call doesn't jump back to.
+        let first = if crate::run::is_main(function)
+            && function
+                .clauses
+                .iter()
+                .any(|c| c.kind == ClauseKind::Requires)
+        {
+            let body = std::mem::replace(&mut emitter.names, given);
+            emitter.block = "boundary".to_string();
+            for clause in function
+                .clauses
+                .iter()
+                .filter(|c| c.kind == ClauseKind::Requires)
+            {
+                let (holds, _) = emitter.value(&clause.expr, Some(Ty::Bool))?;
+                let broken = emitter.temp();
+                emitter.emit(format!("{broken} = xor i1 {holds}, true"));
+                emitter.check(&broken, &format!("the arguments break `{}`", clause.text));
+            }
+            emitter.names = body;
+            emitter.emit("br label %start".to_string());
+            emitter.start("start");
+            "boundary"
+        } else {
+            "start"
+        };
         emitter.out.lines.extend(loads);
         match &function.body {
             Body::Expr(body) => emitter.tail(body)?,
@@ -774,7 +797,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             out.push_str(&line);
             out.push('\n');
         }
-        out.push_str("  br label %start\nstart:\n");
+        out.push_str(&format!("  br label %{first}\n{first}:\n"));
         for line in emitter.out.lines {
             out.push_str(&line);
             out.push('\n');
@@ -1590,6 +1613,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let Some((index, callee)) = self.callee(name) else {
             return Err(self.unsupported(site.line, format!("`{name}` here")));
         };
+        if callee.is_runtime() {
+            return self.runtime(callee, args, site);
+        }
         let mut values = Vec::new();
         for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
             let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
@@ -1621,5 +1647,68 @@ impl<'m, 'a> Emitter<'m, 'a> {
         ));
         self.emit(format!("store i64 {depth}, ptr @accord.depth"));
         Ok((out, ret))
+    }
+
+    /// A call to a function the runtime provides, which borrows its
+    /// arguments: they are let go once it returns. It runs no Accord code,
+    /// so it doesn't count toward the calls inside one another, as in the
+    /// interpreter.
+    fn runtime(
+        &mut self,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        site: &Site,
+    ) -> Result<(String, Ty), Unsupported> {
+        let name = callee.name.as_str();
+        if !matches!(name, "write_stdout" | "write_stderr" | "environment") {
+            return Err(self.unsupported(site.line, format!("the runtime's `{name}`")));
+        }
+        let [(_, arg)] = args else {
+            return Err(self.unsupported(site.line, format!("`{name}` here")));
+        };
+        let (text, _) = self.value(arg, Some(Ty::Text))?;
+        let out = self.temp();
+        if name == "environment" {
+            self.emit(format!("{out} = call ptr @accord_environment(ptr {text})"));
+        } else {
+            self.emit(format!("{out} = call i8 @accord_{name}(ptr {text})"));
+        }
+        self.release(&text, &Ty::Text);
+        if name != "environment" {
+            let written = self.temp();
+            self.emit(format!("{written} = icmp ne i8 {out}, 0"));
+            return Ok((written, Ty::Bool));
+        }
+        // `Set(value)` with the value the runtime gave, or `Unset` for null.
+        let ty =
+            lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
+        let Ty::Variant(e) = ty else {
+            return Err(self.unsupported(site.line, format!("`{name}` here")));
+        };
+        let variants = &self.program.enums[e].variants;
+        let place = |variant: &str| variants.iter().position(|v| v == variant);
+        let (Some(set), Some(unset), Some(at)) = (
+            place("Set"),
+            place("Unset"),
+            offset(self.program, e, "Set", "value"),
+        ) else {
+            return Err(self.unsupported(site.line, format!("`{name}` here")));
+        };
+        let t = ty.llvm();
+        let missing = self.temp();
+        self.emit(format!("{missing} = icmp eq ptr {out}, null"));
+        let tag = self.temp();
+        self.emit(format!(
+            "{tag} = select i1 {missing}, i32 {unset}, i32 {set}"
+        ));
+        let tagged = self.temp();
+        self.emit(format!(
+            "{tagged} = insertvalue {t} zeroinitializer, i32 {tag}, 0"
+        ));
+        let value = self.temp();
+        self.emit(format!(
+            "{value} = insertvalue {t} {tagged}, ptr {out}, {at}"
+        ));
+        Ok((value, ty))
     }
 }

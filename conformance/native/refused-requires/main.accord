@@ -1,7 +1,0 @@
-// A `requires` on `main` is a check on the arguments, which native code
-// doesn't make yet.
-fn main(args: List<Text>) -> i32
-    requires length(args) < 3
-{
-    0
-}

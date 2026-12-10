@@ -6,6 +6,7 @@ version = 4
 name = "accord"
 version = "0.0.0"
 dependencies = [
+ "accord-runtime",
  "serde_json",
  "sha2",
  "toml",

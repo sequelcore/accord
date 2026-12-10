@@ -2,7 +2,7 @@
 //! runtime's functions implemented in Rust.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::sync::Mutex;
 
 use crate::interpret::{Host, Value, broken_requires, launch};
@@ -405,43 +405,28 @@ impl Host for Std {
             let [(_, Value::Text(variable))] = args else {
                 return Err("`environment` was given the wrong arguments".to_string());
             };
-            let unset = Value::Variant(VARIABLE.to_string(), "Unset".to_string(), Vec::new());
-            // No variable can have such a name, and `var_os` may panic on one.
-            if variable.is_empty() || variable.contains(['=', '\0']) {
-                return Ok(unset);
-            }
-            return Ok(match std::env::var_os(variable) {
+            return Ok(match accord_runtime::environment(variable) {
                 Some(value) => Value::Variant(
                     VARIABLE.to_string(),
                     "Set".to_string(),
-                    vec![(
-                        "value".to_string(),
-                        Value::Text(value.to_string_lossy().into_owned()),
-                    )],
+                    vec![("value".to_string(), Value::Text(value))],
                 ),
-                None => unset,
+                None => Value::Variant(VARIABLE.to_string(), "Unset".to_string(), Vec::new()),
             });
         }
-        let text = match args {
-            [(_, Value::Text(text))] => text.as_bytes(),
-            _ => return Err(format!("`{name}` was given the wrong arguments")),
+        let [(_, Value::Text(text))] = args else {
+            return Err(format!("`{name}` was given the wrong arguments"));
         };
         let written = match name {
-            "write_stdout" => {
-                let mut out = std::io::stdout().lock();
-                out.write_all(text).and_then(|()| out.flush())
-            }
-            "write_stderr" => {
-                let mut err = std::io::stderr().lock();
-                err.write_all(text).and_then(|()| err.flush())
-            }
+            "write_stdout" => accord_runtime::write_stdout(text),
+            "write_stderr" => accord_runtime::write_stderr(text),
             _ => {
                 return Err(format!(
                     "`accord run` provides no runtime function `{name}`"
                 ));
             }
         };
-        Ok(Value::Bool(written.is_ok()))
+        Ok(Value::Bool(written))
     }
 }
 
@@ -573,14 +558,9 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     if !proved {
         return Ok(Execution::NotRun(report));
     }
-    // SMT-LIB's strings, and so a `Text`, hold characters up to U+2FFFF.
     for (index, arg) in args.iter().enumerate() {
-        if let Some(c) = arg.chars().find(|c| u32::from(*c) > 0x2FFFF) {
-            return Ok(Execution::Stopped(format!(
-                "argument {} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
-                index + 1,
-                u32::from(c)
-            )));
+        if let Err(reason) = accord_runtime::holdable(index, arg) {
+            return Ok(Execution::Stopped(reason));
         }
     }
     let main = program
@@ -601,11 +581,14 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     }
     Ok(
         match launch(main, &given, &program.functions, &Std::default()) {
-            Ok(Value::Int(code)) => match u8::try_from(code) {
+            Ok(Value::Int(code)) => match i32::try_from(code)
+                .map_err(|_| {
+                    format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")
+                })
+                .and_then(accord_runtime::exit_code)
+            {
                 Ok(code) => Execution::Exited(code),
-                Err(_) => Execution::Stopped(format!(
-                    "`main` gave {code}, which isn't an exit code: those run from 0 to 255"
-                )),
+                Err(reason) => Execution::Stopped(reason),
             },
             Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
             Err(reason) => Execution::Stopped(reason),
