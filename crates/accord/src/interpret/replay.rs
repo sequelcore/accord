@@ -172,7 +172,7 @@ fn arguments<'a>(
     obligation: &'a Obligation,
     env: &Env,
     call: &Expr,
-) -> Result<Option<(&'a crate::syntax::Function, Names)>, String> {
+) -> Result<Option<(&'a Function, Names)>, String> {
     let Expr::Call(name, args, _) = call else {
         return Ok(None);
     };

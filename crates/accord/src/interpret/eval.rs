@@ -603,7 +603,7 @@ impl Env<'_> {
         })
     }
 
-    fn fits(&self, value: i128, site: &crate::syntax::Site) -> Result<Value, String> {
+    fn fits(&self, value: i128, site: &Site) -> Result<Value, String> {
         match site.width {
             Some(width)
                 if self.mode == Mode::Code && !(width.min()..=width.max()).contains(&value) =>

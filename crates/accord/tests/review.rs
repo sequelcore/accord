@@ -92,7 +92,7 @@ fn review_identity_changes_with_intent_but_not_cache_reuse() {
         serde_json::from_str(&receipt::json(report, "rule")).unwrap()
     };
     let a = read(&first);
-    let mut reused = first.clone();
+    let mut reused = first;
     for v in &mut reused.verdicts {
         v.reused = true;
     }

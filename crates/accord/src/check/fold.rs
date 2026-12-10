@@ -270,7 +270,10 @@ impl Scope<'_> {
 
     /// Checks a `fold` over a machine: its init's arguments as a call's,
     /// and its event takes the chunk, a `Bytes`, as its one parameter.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one parameter per part of the `fold` it checks"
+    )]
     fn feed(
         &self,
         machine: &str,
@@ -323,7 +326,10 @@ impl Scope<'_> {
     /// each as itself, and its other arguments are of the scope around the
     /// `fold`; it gives the state again, a record. `until` reads the state
     /// alone. It gives `Fed<R>`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one parameter per part of the `fold` it checks"
+    )]
     fn stepped(
         &self,
         name: &str,

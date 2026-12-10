@@ -85,7 +85,7 @@ pub(super) fn at_least_as_strong(
     if let Some(fact) = obligation::fits("result", &s.ret, &unit.program) {
         result += &format!("(assert {fact})\n");
     }
-    let mut named = params.clone();
+    let mut named = params;
     named.push("result".to_string());
     let promises = format!(
         "{prelude}{result}(assert (and {w_requires} {} (not {})))\n{}",
