@@ -227,8 +227,9 @@ fn the_receipt_records_the_clang_that_built_the_executable() {
 }
 
 #[test]
-fn the_receipt_says_main_trusts_the_runtime_functions_it_calls() {
-    let case = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/run/stderr");
+fn the_receipt_says_main_trusts_the_runtime_functions_and_the_fold_it_runs() {
+    let case =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/run/fold-observer");
     let dir = folder_for(&case, "runtime-trusted");
     let built = build(&dir);
     if without_clang(&built) {
@@ -255,5 +256,60 @@ fn the_receipt_says_main_trusts_the_runtime_functions_it_calls() {
         .filter_map(|limit| limit["kind"].as_str())
         .collect();
     assert!(kinds.contains(&"runtime_trusted"), "{kinds:?}");
+    assert!(kinds.contains(&"fold_trusted"), "{kinds:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A `fold` holds one chunk at a time, so its memory stays flat however
+/// long its input: `wc -c`, built natively, counts 512 MiB of standard
+/// input with its address space limited to 64 MiB. The limit is Linux's
+/// `ulimit -v`, which macOS doesn't enforce and Windows doesn't have.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fold_reads_more_input_than_its_memory_holds() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    const MIB: usize = 1 << 20;
+    let case = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/run/wc-bytes");
+    let dir = folder_for(&case, "flat");
+    let built = build(&dir);
+    if without_clang(&built) {
+        return;
+    }
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 65536 && exec \"$0\" -c")
+        .arg(dir.join("bin/main"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let mut stdin = child.stdin.take().expect("a pipe");
+    let writer = std::thread::spawn(move || {
+        let block = vec![b'x'; MIB];
+        for _ in 0..512 {
+            if stdin.write_all(&block).is_err() {
+                break;
+            }
+        }
+    });
+    let output = child.wait_with_output().expect("the executable runs");
+    writer.join().expect("the input is written");
+    assert_eq!(
+        (
+            output.status.code(),
+            text(output.stdout, "output"),
+            text(output.stderr, "errors")
+        ),
+        (Some(0), format!("{}\n", 512 * MIB), String::new())
+    );
     let _ = fs::remove_dir_all(&dir);
 }

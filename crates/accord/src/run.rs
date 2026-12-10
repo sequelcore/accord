@@ -2,7 +2,6 @@
 //! runtime's functions implemented in Rust.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read};
 use std::sync::Mutex;
 
 use crate::interpret::{Host, Value, broken_requires, launch};
@@ -172,9 +171,6 @@ impl Given {
     }
 }
 
-/// How many bytes a chunk holds at most.
-const CHUNK: usize = 64 * 1024;
-
 impl Provided {
     fn matches(&self, function: &Function) -> bool {
         function.ret == self.ret
@@ -237,57 +233,13 @@ fn file_chunks(index: usize) -> String {
     format!("{FILE}{index}")
 }
 
-/// Why a file can't be opened or read: for the usual reasons, the words
-/// C's `strerror` gives them on every system, as `wc` and the other Unix
-/// tools print them; else the operating system's.
-fn failure(error: &std::io::Error) -> String {
-    match error.kind() {
-        ErrorKind::NotFound => "No such file or directory".to_string(),
-        ErrorKind::PermissionDenied => "Permission denied".to_string(),
-        ErrorKind::IsADirectory => "Is a directory".to_string(),
-        _ => as_text(error),
-    }
-}
-
-/// The next chunk `input` gives, `None` at its end.
-fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
-    let mut buffer = vec![0; CHUNK];
-    loop {
-        match input.read(&mut buffer) {
-            Ok(0) => return Ok(None),
-            Ok(read) => {
-                buffer.truncate(read);
-                return Ok(Some(buffer));
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error) => return Err(failure(&error)),
-        }
-    }
-}
-
-/// A reason from the operating system as a `Text`, which holds characters
-/// up to U+2FFFF.
-fn as_text(error: &std::io::Error) -> String {
-    error
-        .to_string()
-        .chars()
-        .map(|c| {
-            if u32::from(c) > 0x2FFFF {
-                '\u{FFFD}'
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
 impl Host for Std {
     fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String> {
         let Value::Runtime(_, which) = chunks else {
             return Err("a `fold` was given something other than `Chunks`".to_string());
         };
         if which == "stdin" {
-            return next_chunk(&mut std::io::stdin().lock());
+            return accord_runtime::next_chunk(&mut std::io::stdin().lock());
         }
         let mut files = self
             .files
@@ -297,7 +249,7 @@ impl Host for Std {
             .strip_prefix(FILE)
             .and_then(|n| n.parse::<usize>().ok());
         match index.and_then(|index| files.get_mut(index)) {
-            Some(file) => next_chunk(file),
+            Some(file) => accord_runtime::next_chunk(file),
             None => Err(format!("`accord run` gave no chunks `{which}`")),
         }
     }
@@ -382,7 +334,11 @@ impl Host for Std {
                         Value::Runtime(TYPES[0].to_string(), which),
                     )
                 }
-                Err(error) => variant("Missing", "message", Value::Text(failure(&error))),
+                Err(error) => variant(
+                    "Missing",
+                    "message",
+                    Value::Text(accord_runtime::failure(&error)),
+                ),
             });
         }
         if name == "file_size" {
@@ -392,13 +348,13 @@ impl Host for Std {
             let size = |variant: &str, fields| {
                 Value::Variant(FILE_SIZE.to_string(), variant.to_string(), fields)
             };
-            return Ok(match std::fs::metadata(path) {
-                Ok(meta) if meta.is_file() => size(
+            return Ok(match accord_runtime::file_size(path) {
+                accord_runtime::FileSize::Regular(bytes) => size(
                     "Regular",
-                    vec![("bytes".to_string(), Value::Int(i128::from(meta.len())))],
+                    vec![("bytes".to_string(), Value::Int(i128::from(bytes)))],
                 ),
-                Ok(_) => size("Other", Vec::new()),
-                Err(_) => size("Unknown", Vec::new()),
+                accord_runtime::FileSize::Other => size("Other", Vec::new()),
+                accord_runtime::FileSize::Unknown => size("Unknown", Vec::new()),
             });
         }
         if name == "environment" {
@@ -594,22 +550,4 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
             Err(reason) => Execution::Stopped(reason),
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::{Error, ErrorKind};
-
-    use super::failure;
-
-    #[test]
-    fn the_usual_failures_are_given_as_strerror_words_them_on_every_system() {
-        for (kind, words) in [
-            (ErrorKind::NotFound, "No such file or directory"),
-            (ErrorKind::PermissionDenied, "Permission denied"),
-            (ErrorKind::IsADirectory, "Is a directory"),
-        ] {
-            assert_eq!(failure(&Error::from(kind)), words);
-        }
-    }
 }

@@ -1,14 +1,26 @@
-// The runtime's file functions come with `fold`, in slice 14a-f: refused
-// before anything is written.
-enum FileSize { Regular(bytes: i64), Other, Unknown }
+// A `fold` that threads a state through an input's items isn't built
+// natively yet: refused before anything is written.
+runtime type Chunks
+runtime type Items
 
-runtime fn file_size(path: Text) -> FileSize / { files }
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
 
-fn main(args: List<Text>) -> i32 / { files }
+record Seen {
+    names: i64,
+}
+
+fn seen(r: Seen, name: Text) -> Seen
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names
 {
-    match file_size(path: "main.accord") {
-        | Regular(bytes) => 0
-        | Other => 1
-        | Unknown => 2
+    Seen { names: if r.names < 999 { r.names + 1 } else { r.names } }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin }
+{
+    match fold name in items(chunks: stdin_chunks(), separator: 10) from r = Seen { names: 0 }: seen(r: r, name: name) {
+        | Ended(last) => 0
+        | Interrupted(state: last, message: _) => 1
     }
 }
