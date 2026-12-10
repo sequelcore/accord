@@ -11,13 +11,14 @@ accord build <file or folder> --target native --out <folder>
 writes it as an executable that runs its `main`, as `accord run` does. So
 far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
 records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
-calls between functions, and machines fed by a `fold` over the runtime's
-`Chunks`, with their inits, events and observers. Of `Text` it builds `==`,
+calls between functions, machines fed by a `fold` over the runtime's
+`Chunks`, with their inits, events and observers, and a `fold` that threads
+a state through an input's `Items`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
 `Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any` and
 `count`. Of the runtime's functions ([`accord run`](run.md)) it builds
-`write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `open_file`
-and `file_size`:
+`write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
+`open_file` and `file_size`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -33,9 +34,8 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as maps, sets, or a
-`fold` that threads a state through `items`, is refused, naming what
-native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
+A program whose `main` reaches anything else, such as maps and sets, is
+refused, naming what native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
@@ -82,6 +82,10 @@ with the same words on standard error and exit code 4:
   an event names the `fold` too. The init and the events run as `accord
   run` runs them, with none of the calls around the `fold` counted toward
   the 1000.
+- A `fold` that threads a state checks each item before the step takes
+  it: an item that isn't UTF-8, holds a character beyond U+2FFFF, or
+  breaks the step's `requires` stops the run, naming the `fold` and the
+  item's number.
 
 A `fold` holds one chunk at a time and lets it go once the event has taken
 it, so its memory stays the same however long its input: `wc -c` built
@@ -101,10 +105,10 @@ with exit code 4 (`values never freed: 2`), since that is a fault in the
 compiler, not in the program. This layout is native code's own: no value
 crosses to code outside Accord yet.
 
-Apart from `main`'s and the events a `fold` applies, `requires` and
-`ensures` aren't checked inside the program: its proof covers every call
-`main` makes. Those two are evaluated as the program's code is, so an
-operation in one that overflows stops the run, where `accord run`
+Apart from `main`'s, and those of the events and steps a `fold` applies,
+`requires` and `ensures` aren't checked inside the program: its proof
+covers every call `main` makes. Those are evaluated as the program's code
+is, so an operation in one that overflows stops the run, where `accord run`
 evaluates a contract on unbounded integers.
 
 ## When it writes

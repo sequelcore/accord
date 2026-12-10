@@ -4,6 +4,8 @@
 use std::fs::File;
 use std::sync::Mutex;
 
+use accord_runtime::Splitting;
+
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Outcome, Report, Run, Solvers, Sources};
@@ -211,16 +213,7 @@ impl Provided {
 #[derive(Default)]
 struct Std {
     files: Mutex<Vec<File>>,
-    items: Mutex<Vec<Splitting>>,
-}
-
-/// An input `items` splits: its chunks, the byte that ends each item, the
-/// bytes read past the last item given, and whether the input has ended.
-struct Splitting {
-    chunks: Value,
-    separator: u8,
-    pending: Vec<u8>,
-    ended: bool,
+    items: Mutex<Vec<(Value, Splitting)>>,
 }
 
 /// What an `Items` holds before its index in `Std`.
@@ -265,23 +258,10 @@ impl Host for Std {
         let index = which
             .strip_prefix(ITEMS)
             .and_then(|n| n.parse::<usize>().ok());
-        let Some(split) = index.and_then(|index| all.get_mut(index)) else {
+        let Some((chunks, split)) = index.and_then(|index| all.get_mut(index)) else {
             return Err(format!("`accord run` gave no items `{which}`"));
         };
-        loop {
-            if let Some(end) = split.pending.iter().position(|b| *b == split.separator) {
-                let mut item: Vec<u8> = split.pending.drain(..=end).collect();
-                item.pop();
-                return Ok(Some(item));
-            }
-            if split.ended {
-                return Ok((!split.pending.is_empty()).then(|| std::mem::take(&mut split.pending)));
-            }
-            match self.chunk(&split.chunks)? {
-                Some(bytes) => split.pending.extend(bytes),
-                None => split.ended = true,
-            }
-        }
+        split.next(|| self.chunk(chunks))
     }
 
     fn call(&self, name: &str, args: &[(String, Value)]) -> Result<Value, String> {
@@ -298,12 +278,8 @@ impl Host for Std {
                 .items
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            all.push(Splitting {
-                chunks: chunks.clone(),
-                separator,
-                pending: Vec::new(),
-                ended: false,
-            });
+            all.push((chunks.clone(), Splitting::new(separator)));
+
             return Ok(Value::Runtime(
                 TYPES[1].to_string(),
                 format!("{ITEMS}{}", all.len() - 1),

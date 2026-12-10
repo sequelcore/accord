@@ -1,15 +1,17 @@
 //! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
 //! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
 //! calls, calls to the runtime's `write_stdout`, `write_stderr`,
-//! `environment`, `stdin_chunks`, `open_file` and `file_size`, and machines
-//! fed by a `fold`.
+//! `environment`, `stdin_chunks`, `items`, `open_file` and `file_size`, and
+//! both kinds of `fold`.
 //!
 //! A machine's init and events are functions that give its state, the
 //! record `check` declares for it; its observers are functions its members
 //! call. A `fold` becomes a call of its traversal, a loop that runs the init,
 //! then reads each chunk through the runtime, checks it against the event's
 //! `requires`, and applies the event to it, until the input ends or a read
-//! fails.
+//! fails. A `fold` that threads a state is a loop of the same shape over
+//! the runtime's items, calling its step, and stopping early when `until`
+//! holds.
 
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
@@ -50,8 +52,8 @@
 //! unreachable default.
 
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, MAX_DEPTH, Op, Ordered,
-    Owner, Program, Quantifier, Range, Role, Site, Traversal, Type, Width,
+    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
+    Ordered, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type, Width,
 };
 
 /// A value native code holds, as LLVM holds it.
@@ -74,6 +76,8 @@ pub(crate) enum Ty {
     /// An input a `fold` reads, as the runtime numbers it: 0 for standard
     /// input, then each file `open_file` opened.
     Chunks,
+    /// An input split into items, as the runtime numbers it.
+    Items,
 }
 
 impl Ty {
@@ -82,7 +86,7 @@ impl Ty {
             Ty::Bool => "i1".to_string(),
             Ty::Int(Width::U8) => "i8".to_string(),
             Ty::Int(Width::I32) | Ty::Enum => "i32".to_string(),
-            Ty::Int(Width::I64) | Ty::Chunks => "i64".to_string(),
+            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
             Ty::Text | Ty::Bytes | Ty::List(_) => "ptr".to_string(),
@@ -128,6 +132,7 @@ impl Ty {
             Ty::Bytes => "bytes".to_string(),
             Ty::List(element) => format!("list.{}", element.key()),
             Ty::Chunks => "chunks".to_string(),
+            Ty::Items => "items".to_string(),
         }
     }
 
@@ -174,9 +179,6 @@ fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usi
     let within = declared.fields[at].iter().position(|(f, _)| f == field)?;
     Some(1 + before + within)
 }
-
-/// What native code doesn't build yet of `fold`.
-const THREADED: &str = "a `fold` that threads a state";
 
 /// The record a machine's state is, which `check` declares for it.
 fn state_type(program: &Program, machine: usize) -> Result<Ty, String> {
@@ -228,6 +230,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             Ok(Ty::Record(index))
         }
         Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
+        Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
     }
 }
@@ -468,7 +471,9 @@ declare i64 @accord_open_file(ptr, ptr)
 declare i64 @accord_file_size(ptr)
 declare ptr @accord_chunk(i64, ptr)
 declare void @accord_within(ptr, i64)
-declare void @accord_refused(i64, ptr, i64)
+declare void @accord_refused(ptr, i64, ptr, i64, i64, ptr, i64)
+declare i64 @accord_items(i64, i8)
+declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
         );
         for width in ["i8", "i32", "i64"] {
@@ -765,11 +770,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
             file: function.file,
             what,
         };
-        let feed = match &function.body {
-            Body::Fold(traversal) => match &**traversal {
-                Traversal::Machine(feed) => Some(feed),
-                Traversal::State(_) => return Err(here(function.line, THREADED.to_string())),
-            },
+        let traversal = match &function.body {
+            Body::Fold(traversal) => Some(&**traversal),
             Body::Runtime => {
                 return Err(here(function.line, "the runtime's functions".to_string()));
             }
@@ -847,10 +849,13 @@ impl<'m, 'a> Emitter<'m, 'a> {
             "start"
         };
         emitter.out.lines.extend(loads);
-        if let Some(feed) = feed {
+        if let Some(traversal) = traversal {
             params.push("ptr %arg.fold".to_string());
             params.push("i64 %arg.fold.length".to_string());
-            emitter.traverse(feed)?;
+            match traversal {
+                Traversal::Machine(feed) => emitter.traverse(feed)?,
+                Traversal::State(stepped) => emitter.thread(stepped)?,
+            }
         }
         match &function.body {
             Body::Fold(_) => {}
@@ -1831,6 +1836,18 @@ impl<'m, 'a> Emitter<'m, 'a> {
         site: &Site,
     ) -> Result<(String, Ty), Unsupported> {
         let name = callee.name.as_str();
+        if name == "items" {
+            let [(_, chunks), (_, separator)] = args else {
+                return Err(self.unsupported(site.line, format!("`{name}` here")));
+            };
+            let (chunks, _) = self.value(chunks, Some(Ty::Chunks))?;
+            let (separator, _) = self.value(separator, Some(Ty::Int(Width::U8)))?;
+            let out = self.temp();
+            self.emit(format!(
+                "{out} = call i64 @accord_items(i64 {chunks}, i8 {separator})"
+            ));
+            return Ok((out, Ty::Items));
+        }
         if name == "stdin_chunks" {
             let out = self.temp();
             self.emit(format!("{out} = call i64 @accord_stdin_chunks()"));
@@ -1992,9 +2009,6 @@ impl<'m, 'a> Emitter<'m, 'a> {
         args: &[(Option<String>, Expr)],
         site: &Site,
     ) -> Result<(String, Ty), Unsupported> {
-        if matches!(&callee.body, Body::Fold(t) if matches!(**t, Traversal::State(_))) {
-            return Err(self.unsupported(site.line, THREADED));
-        }
         let mut values = Vec::new();
         for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
             let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
@@ -2014,6 +2028,155 @@ impl<'m, 'a> Emitter<'m, 'a> {
             values.join(", ")
         ));
         Ok((out, ret))
+    }
+
+    /// Checks each `requires` of `taker` of the names bound to its
+    /// parameters, and stops the run when one breaks, as the interpreter
+    /// does: what the `fold` read, its `noun` number `count`, breaks it.
+    fn admitted(&mut self, taker: &Function, noun: &str, count: &str) -> Result<(), Unsupported> {
+        for clause in taker
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Requires)
+        {
+            let (holds, _) = self.value(&clause.expr, Some(Ty::Bool))?;
+            let (stop, go) = (self.label("refused"), self.label("admitted"));
+            self.branch(&holds, &go, &stop);
+            self.start(&stop);
+            let (noun, noun_length) = self.module.message(noun);
+            let (rest, length) = self
+                .module
+                .message(&format!(" breaks `{}` of `{}`", clause.text, taker.name));
+            self.emit(format!(
+                "call void @accord_refused(ptr %arg.fold, i64 %arg.fold.length, ptr {noun}, i64 {noun_length}, i64 {count}, ptr {rest}, i64 {length})"
+            ));
+            let ret = self.ret.clone();
+            self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
+            self.start(&go);
+        }
+        Ok(())
+    }
+
+    /// A traversal that threads a state through a step: for each item the
+    /// runtime gives, which it stops on when the item isn't UTF-8 up to
+    /// U+2FFFF, the step's `requires` checked of its arguments and the step
+    /// called on them, until the input ends, a read fails, or `until` holds
+    /// of the state the step gave. The step is called from here as from the
+    /// function holding the `fold`, as in the interpreter.
+    fn thread(&mut self, stepped: &'a Stepped) -> Result<(), Unsupported> {
+        let program = self.program;
+        let line = self.function.line;
+        let refused =
+            |emitter: &Self| emitter.unsupported(line, format!("`{}` here", stepped.step));
+        let (Some((_, step)), Expr::Call(_, step_args, _)) =
+            (self.callee(&stepped.step), &stepped.call)
+        else {
+            return Err(refused(self));
+        };
+        let Ty::Variant(e) = self.ret else {
+            return Err(refused(self));
+        };
+        let tag = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (Some(ended), Some(stopped), Some(ended_at), Some(stopped_at), Some(message_at)) = (
+            tag(ENDED),
+            tag(INTERRUPTED),
+            offset(program, e, ENDED, "state"),
+            offset(program, e, INTERRUPTED, "state"),
+            offset(program, e, INTERRUPTED, "message"),
+        ) else {
+            return Err(refused(self));
+        };
+        // The traversal's parameters: the first state, the items, then the
+        // step's other arguments, each named as the step's parameter.
+        let given = std::mem::take(&mut self.names);
+        let [(_, Ok((first, state))), (_, Ok((items, _))), others @ ..] = given.as_slice() else {
+            return Err(refused(self));
+        };
+        let others: Vec<Bound> = others.to_vec();
+        let s = state.llvm();
+        let state_slot = self.slot(&s);
+        let read_slot = self.slot("i64");
+        let message_slot = self.slot("ptr");
+        self.emit(format!("store {s} {first}, ptr {state_slot}"));
+        self.emit(format!("store i64 0, ptr {read_slot}"));
+        let (read, take, over) = (self.label("read"), self.label("take"), self.label("over"));
+        self.emit(format!("br label %{read}"));
+        self.start(&read);
+        self.emit(format!("store ptr null, ptr {message_slot}"));
+        let (before, count) = (self.temp(), self.temp());
+        self.emit(format!("{before} = load i64, ptr {read_slot}"));
+        self.emit(format!("{count} = add i64 {before}, 1"));
+        let item = self.temp();
+        self.emit(format!(
+            "{item} = call ptr @accord_item(i64 {items}, i64 {count}, ptr %arg.fold, i64 %arg.fold.length, ptr {message_slot})"
+        ));
+        let end = self.temp();
+        self.emit(format!("{end} = icmp eq ptr {item}, null"));
+        self.branch(&end, &over, &take);
+        self.start(&take);
+        self.emit(format!("store i64 {count}, ptr {read_slot}"));
+        let now = self.temp();
+        self.emit(format!("{now} = load {s}, ptr {state_slot}"));
+        let mut bound = vec![
+            (STATE.to_string(), Ok((now.clone(), state.clone()))),
+            (ITEM.to_string(), Ok((item.clone(), Ty::Text))),
+        ];
+        bound.extend(others.iter().cloned());
+        // The step's `requires`, of its parameters bound to its arguments.
+        self.names = step
+            .params
+            .iter()
+            .zip(step_args)
+            .map(|((param, _), (_, arg))| {
+                let value = match arg {
+                    Expr::Name(name, _) => bound
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .map(|(_, b)| b.clone()),
+                    _ => None,
+                };
+                (
+                    param.clone(),
+                    value.unwrap_or_else(|| Err("an argument here".to_string())),
+                )
+            })
+            .collect();
+        self.admitted(step, "item", &count)?;
+        self.names = bound;
+        let (next, _) = self.value(&stepped.call, Some(state.clone()))?;
+        self.release(&now, state);
+        self.release(&item, &Ty::Text);
+        self.emit(format!("store {s} {next}, ptr {state_slot}"));
+        match &stepped.until {
+            Some(until) => {
+                self.names = vec![(STATE.to_string(), Ok((next, state.clone())))];
+                let (stops, _) = self.value(until, Some(Ty::Bool))?;
+                self.branch(&stops, &over, &read);
+            }
+            None => self.emit(format!("br label %{read}")),
+        }
+        self.names = others;
+        self.start(&over);
+        self.release_names();
+        let (message, last) = (self.temp(), self.temp());
+        self.emit(format!("{message} = load ptr, ptr {message_slot}"));
+        self.emit(format!("{last} = load {s}, ptr {state_slot}"));
+        let failed = self.temp();
+        self.emit(format!("{failed} = icmp ne ptr {message}, null"));
+        let (ended_block, stopped_block) = (self.label("ended"), self.label("interrupted"));
+        self.branch(&failed, &stopped_block, &ended_block);
+        let ret = self.ret.clone();
+        self.start(&ended_block);
+        let value = self.variant(&ret, &ended.to_string(), &[(ended_at, &s, &last)]);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        self.start(&stopped_block);
+        let fields = [
+            (stopped_at, s.as_str(), &last),
+            (message_at, "ptr", &message),
+        ];
+        let value = self.variant(&ret, &stopped.to_string(), &fields);
+        self.emit(format!("ret {} {value}", ret.llvm()));
+        Ok(())
     }
 
     /// A traversal's body: the init on its arguments, then, for each chunk
@@ -2125,25 +2288,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
         };
         self.names
             .push((chunk_name.clone(), Ok((chunk.clone(), Ty::Bytes))));
-        for clause in event_fn
-            .clauses
-            .iter()
-            .filter(|c| c.kind == ClauseKind::Requires)
-        {
-            let (holds, _) = self.value(&clause.expr, Some(Ty::Bool))?;
-            let (stop, go) = (self.label("refused"), self.label("admitted"));
-            self.branch(&holds, &go, &stop);
-            self.start(&stop);
-            let (rest, length) = self
-                .module
-                .message(&format!(" breaks `{}` of `{}`", clause.text, event_fn.name));
-            self.emit(format!(
-                "call void @accord_refused(i64 {count}, ptr {rest}, i64 {length})"
-            ));
-            let ret = self.ret.clone();
-            self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
-            self.start(&go);
-        }
+        self.admitted(event_fn, "chunk", &count)?;
         // The event takes the fields and the chunk, and lets them go.
         let args: Vec<String> = std::mem::take(&mut self.names)
             .into_iter()

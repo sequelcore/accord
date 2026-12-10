@@ -1,1 +1,0 @@
-main.accord:22: native code doesn't build a `fold` that threads a state yet; `--target typescript` builds this program [ACC0018]

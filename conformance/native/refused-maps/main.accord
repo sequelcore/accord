@@ -1,0 +1,11 @@
+// Maps and sets aren't built natively yet: refused before anything is
+// written.
+fn seen() -> Set<i64>
+{
+    Set.empty
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if 1 in seen() { 1 } else { 0 }
+}
