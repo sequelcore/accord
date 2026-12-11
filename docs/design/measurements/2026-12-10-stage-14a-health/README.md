@@ -100,8 +100,8 @@ exported functions, reached 29 of the 127; 88 export no function, 8 hold
 only machines, and 2 only functions with effects. It now calls every
 function native code builds and every init, event and observer of each
 machine, with the record its state is declared for even where no `fold`
-feeds it: 62,006 calls in 146 programs, all agreeing with the interpreter
-(366 s on Windows). It compares 125 of the 126 without a `main`; the other,
+feeds it: 61,926 calls in 146 programs, all agreeing with the interpreter
+(285 s on Windows). It compares 125 of the 126 without a `main`; the other,
 `cases/fold-step`, has only functions with effects. `run/main-signature` is
 in none of the folders the test reads.
 
