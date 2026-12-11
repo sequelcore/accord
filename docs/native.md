@@ -139,7 +139,10 @@ Visual Studio linker and C runtime.
 The IR relies on no proof: it holds no flag or metadata that assumes one
 (`nsw`, `nuw`, `!range`, an unreachable default), so a wrong proof can't
 become undefined behavior ([native code
-constraints](design/native-code-constraints.md), condition 6). It is not
+constraints](design/native-code-constraints.md), condition 6). It
+declares the runtime's stop `noreturn`, a fact about the runtime rather
+than a proof: the runtime's Rust type for it never returns, and a runtime
+that broke this would be a fault in the runtime, as any other is. It is not
 proved equivalent to the program: Accord's tests build each program in
 `conformance/native` and compare the executable with `accord run`, and
 call every exported function native code builds on the inputs the

@@ -49,7 +49,10 @@
 //! from `main`, and its callers' `requires` are proved.
 //!
 //! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
-//! unreachable default.
+//! unreachable default. `accord_stop` is declared `cold noreturn
+//! nounwind`, a fact about the runtime that its Rust type (`-> !`) and
+//! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
+//! the code that runs.
 
 use crate::syntax::{
     Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
@@ -456,7 +459,7 @@ impl<'a> Module<'a> {
         }
         out.push_str(COUNTS);
         out.push_str(
-            "\ndeclare void @accord_stop(ptr, i64)
+            "\ndeclare void @accord_stop(ptr, i64) cold noreturn nounwind
 declare ptr @accord_alloc(i64, i64)
 declare void @accord_free(ptr)
 declare ptr @accord_text_concat(ptr, ptr, ptr, i64)
