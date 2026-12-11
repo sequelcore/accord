@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stage 12's check against uutils coreutils: its tests of `wc`, run against
-# uutils' own `wc`, then against the port in conformance/programs/wc twice:
-# under `accord run`, and as the module `accord build` writes, run in Node.
+# uutils' own `wc`, then against the port in conformance/programs/wc three
+# times: under `accord run`, as the module `accord build` writes, run in Node,
+# and as the executable `accord build --target native` writes.
 # Each run of the port may fail only the tests listed for it in
 # conformance/programs/wc/uutils-failures and must pass every other; a listed
 # test that passes is an error too, so the list can't go stale.
@@ -9,8 +10,9 @@
 # Usage: scripts/check-wc.sh <empty folder> [coreutils repository]
 # It needs Linux, git, a Rust toolchain and C linker that build uutils, Node 22.6
 # or later (its --experimental-strip-types runs the generated TypeScript),
-# network access, and the solvers (ACCORD_Z3 and ACCORD_CVC5). Every run's
-# output is kept in the folder.
+# clang for an LLVM version native code is tested with (on the PATH, or named
+# by ACCORD_CLANG), network access, and the solvers (ACCORD_Z3 and
+# ACCORD_CVC5). Every run's output is kept in the folder.
 set -euo pipefail
 
 work="${1:?usage: scripts/check-wc.sh <empty folder> [coreutils repository]}"
@@ -40,10 +42,11 @@ cp "$root"/conformance/programs/wc/*.accord "$work/port/"
 # allows; `accord build` refuses a program that isn't proved.
 "$accord" check "$work/port" > "$work/check.log" || true
 "$accord" build "$work/port" --out "$work/generated"
+"$accord" build "$work/port" --target native --out "$work/native"
 
 # uutils' tests run `<binary> wc <arguments>` in a folder of their own, the
 # binary named by UUTESTS_BINARY_PATH, with an environment they clear, so the
-# stand-in names the solvers `accord run` looks for.
+# stand-in names the solvers `accord run` looks for, and Node by its path.
 stand_in() { # name command...
   mkdir -p "$work/$1"
   {
@@ -55,7 +58,9 @@ stand_in() { # name command...
   chmod +x "$work/$1/coreutils"
 }
 stand_in interpreter "'$accord' run '$work/port'"
-stand_in node "node --experimental-strip-types --disable-warning=ExperimentalWarning '$work/generated/accord-main.ts'"
+node="$(command -v node)" || { echo "node: not on the PATH" >&2; exit 2; }
+stand_in node "'$node' --experimental-strip-types --disable-warning=ExperimentalWarning '$work/generated/accord-main.ts'"
+stand_in native "'$work/native/port'"
 
 run() { # label [binary]
   local log="$work/$1.log" status=0
@@ -75,9 +80,9 @@ run() { # label [binary]
 }
 
 # The tests uutils-failures lists for a run: a line names a test, the runs it
-# fails in (`both`, `interpreter` or `node`), then why.
+# fails in, separated by commas, then why.
 listed() { # label
-  grep -vE '^(#|$)' "$failures" | awk -v run="$1" '$2 == "both" || $2 == run { print $1 }' | sort
+  grep -vE '^(#|$)' "$failures" | awk -v run="$1" '{ n = split($2, runs, ","); for (i = 1; i <= n; i++) if (runs[i] == run) print $1 }' | sort
 }
 
 compare() { # label
@@ -96,6 +101,14 @@ compare() { # label
   [ -z "$unexpected" ] && [ -z "$stale" ]
 }
 
+# A run uutils-failures names that isn't one of these would never be checked.
+unknown="$(grep -vE '^(#|$)' "$failures" | awk '{ n = split($2, runs, ","); for (i = 1; i <= n; i++) if (runs[i] !~ /^(interpreter|node|native)$/) print $1 ": " runs[i] }')"
+if [ -n "$unknown" ]; then
+  echo "uutils-failures names a run that doesn't exist:" >&2
+  echo "$unknown" >&2
+  exit 2
+fi
+
 failed=0
 run original || failed=1
 if [ -s "$work/original.failed" ]; then
@@ -103,7 +116,7 @@ if [ -s "$work/original.failed" ]; then
   cat "$work/original.failed" >&2
   failed=1
 fi
-for executor in interpreter node; do
+for executor in interpreter node native; do
   if run "$executor" "$work/$executor/coreutils"; then
     compare "$executor" || failed=1
   else

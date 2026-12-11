@@ -220,12 +220,11 @@ are in [`programs/wc/NOTICE`](programs/wc/NOTICE).
 
 `scripts/check-wc.sh <empty folder>` clones uutils at that commit and runs its
 tests of `wc` against uutils' own `wc`, which must pass them all, then against
-the port under `accord run` and built for Node, each through a stand-in for
-uutils' binary named by `UUTESTS_BINARY_PATH`. Each run of the port may fail
+the port under `accord run`, built for Node and built as a native executable,
+each through a stand-in for uutils' binary named by `UUTESTS_BINARY_PATH`. Each run of the port may fail
 only the tests listed for it in
 [`programs/wc/uutils-failures`](programs/wc/uutils-failures): those of
 `--debug`, which reports uutils' own SIMD paths; and a test that allows four
-open files, too few for `accord run` to read the program and its ledger, or
-for Node to start. A listed test that passes
-fails the check too. It needs Linux, a Rust toolchain, Node 22.6 or later and
-network access, so CI doesn't run it.
+open files, too few for `/bin/sh` to run the stand-in. A listed test that passes
+fails the check too. It needs Linux, a Rust toolchain, Node 22.6 or later,
+clang and network access, so CI doesn't run it.

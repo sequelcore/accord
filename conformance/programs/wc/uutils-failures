@@ -1,6 +1,7 @@
 # uutils' tests of `wc` that the port fails, one per line: the test's name,
-# the runs that fail it (`both`, `interpreter` or `node`), then why.
+# the runs that fail it (`interpreter`, `node` or `native`, separated by
+# commas), then why.
 # scripts/check-wc.sh accepts these failures only.
-test_count_bytes_page_aligned_without_splice               both         allows four open files; accord run reads the program and its ledger first, and Node can't start with so few
-test_debug_reports_sse2_on_x86_64                          both         --debug, uutils' report of its SIMD paths, is out of scope
-test_simd_respects_glibc_tunables                          both         --debug, uutils' report of its SIMD paths, is out of scope
+test_count_bytes_page_aligned_without_splice               interpreter,node,native allows four open files, too few for /bin/sh to run the stand-in for uutils' binary
+test_debug_reports_sse2_on_x86_64                          interpreter,node,native --debug, uutils' report of its SIMD paths, is out of scope
+test_simd_respects_glibc_tunables                          interpreter,node,native --debug, uutils' report of its SIMD paths, is out of scope
