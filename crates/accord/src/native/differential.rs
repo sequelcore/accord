@@ -52,8 +52,8 @@ fn scratch(what: &str) -> PathBuf {
     dir
 }
 
-/// Writes `ir` in `dir`, links it and runs it: its exit code, standard
-/// output and standard error.
+/// Writes `ir` in `dir`, links it and runs it there: its exit code,
+/// standard output and standard error.
 fn compile_and_run(clang: &Clang, dir: &Path, ir: &str) -> (Option<i32>, String, String) {
     compile_and_run_with(clang, dir, ir, &[])
 }
@@ -72,6 +72,7 @@ fn compile_and_run_with(
         panic!("{} doesn't build: {words}", source.display());
     }
     let ran = Command::new(&executable)
+        .current_dir(dir)
         .output()
         .expect("the executable runs");
     (
@@ -476,6 +477,12 @@ start:
     let _ = std::fs::remove_dir_all(&dir);
     for (name, ir, exit) in built_cases() {
         let dir = scratch("sanitized");
+        // A case may read its own source, as `tests/native.rs` runs it.
+        std::fs::copy(
+            Path::new(&name).join("main.accord"),
+            dir.join("main.accord"),
+        )
+        .expect("the case's source copied");
         let (got, _, stderr) = compile_and_run_with(&clang, &dir, &sanitized(&ir), &flags);
         assert_eq!(got, exit, "{name} under AddressSanitizer: {stderr}");
         let _ = std::fs::remove_dir_all(&dir);
