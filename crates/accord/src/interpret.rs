@@ -98,11 +98,13 @@ pub(crate) trait Host: Sync {
 }
 
 /// Runs `function` in code on `names`, with `host` giving each runtime
-/// call its value. Its `requires` is the caller's to check.
+/// call its value and, with a `budget`, the calls fitting in it. Its
+/// `requires` is the caller's to check.
 pub(crate) fn launch(
     function: &Function,
     names: &[(String, Value)],
     functions: &[Function],
+    budget: Option<&Budget>,
     host: &dyn Host,
 ) -> Result<Value, String> {
     let env = Env {
@@ -114,7 +116,7 @@ pub(crate) fn launch(
         runtime: None,
         host: Some(host),
         depth: 0,
-        budget: None,
+        budget,
     };
     body(function, &env)
 }

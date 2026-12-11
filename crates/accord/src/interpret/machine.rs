@@ -251,7 +251,7 @@ fn main(args: List<Text>) -> i64 / { stdin }
             opened: Mutex::new(0),
         };
         let args = vec![("args".to_string(), Value::list(Vec::new()))];
-        let value = launch(main, &args, &program.functions, &input);
+        let value = launch(main, &args, &program.functions, None, &input);
         let opened = *input.opened.lock().expect("unpoisoned");
         (value, opened)
     }
