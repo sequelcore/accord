@@ -15,6 +15,7 @@ pub mod native;
 mod obligation;
 mod openness;
 mod package;
+mod parallel;
 pub mod receipt;
 mod run;
 mod solver;

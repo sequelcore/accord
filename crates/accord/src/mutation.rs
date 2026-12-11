@@ -16,13 +16,12 @@
 
 mod mutants;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use mutants::{Change, describe, mutate};
 
 use crate::identity::Unit;
 use crate::interpret::{self, Replay};
 use crate::obligation::{self, Polarity};
+use crate::parallel::{half_the_threads, in_parallel};
 use crate::syntax::{ClauseKind, Function};
 use crate::{Inputs, Outcome, Refutation, Solvers};
 
@@ -99,7 +98,9 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         mutants.push((change, mutant));
     }
     strength.tried = mutants.len();
-    let judged = in_parallel(&mutants, |(change, mutant)| {
+    // Each judgment runs both solvers at once, so half the machine's
+    // threads judge at a time.
+    let judged = in_parallel(&mutants, half_the_threads(), |(change, mutant)| {
         judge_one(original, mutant, change, unit, solvers, &datatypes)
     });
     for verdict in judged {
@@ -220,48 +221,6 @@ fn judge_one(
         }
         _ => Judged::Undecided,
     }
-}
-
-/// `judge` of each item, in the items' order. Each judgment runs both
-/// solvers at once, so up to half the machine's threads judge at a time.
-fn in_parallel<T: Sync, R: Send>(items: &[T], judge: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |n| (n.get() / 2).max(1))
-        .min(items.len());
-    let next = AtomicUsize::new(0);
-    let mut out: Vec<Option<R>> = items.iter().map(|_| None).collect();
-    std::thread::scope(|scope| {
-        let started: Vec<_> = (0..workers)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .stack_size(crate::STACK)
-                    .spawn_scoped(scope, || {
-                        let mut done = Vec::new();
-                        loop {
-                            let index = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(item) = items.get(index) else {
-                                return done;
-                            };
-                            done.push((index, judge(item)));
-                        }
-                    })
-                    .ok()
-            })
-            .collect();
-        for thread in started {
-            let done = thread
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            for (index, result) in done {
-                out[index] = Some(result);
-            }
-        }
-    });
-    // Whatever no thread took, as when none could start, is judged here.
-    out.into_iter()
-        .zip(items)
-        .map(|(result, item)| result.unwrap_or_else(|| judge(item)))
-        .collect()
 }
 
 /// Whether the compiler would refuse `mutant` as a body of the unit's

@@ -36,6 +36,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod parallel;
+
 fn read(path: &Path) -> String {
     match fs::read_to_string(path) {
         Ok(text) => text,
@@ -282,20 +284,18 @@ fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool 
 
 #[test]
 fn every_case_runs_as_expected() {
-    let mut in_node = 0;
-    let mut native = 0;
-    for case in cases("run") {
+    let ran = parallel::in_parallel(&cases("run"), |case| {
         let name = case.file_name().expect("a name").to_string_lossy();
         // A copy, so the ledger a run keeps lands outside the repository.
-        let dir = folder_for(&case, &name);
+        let dir = folder_for(case, &name);
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
-        let input = Input::of(&case, &[]);
+        let input = Input::of(case, &[]);
         let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
         command.arg("run").arg("main.accord").args(&input.args);
         let output = run_with(command, &dir, &input);
         let stdout = text(output.stdout, "output");
         let stderr = text(output.stderr, "errors");
-        let want = Expected::of(&case, &name);
+        let want = Expected::of(case, &name);
         assert_eq!(
             output.status.code(),
             Some(want.exit),
@@ -304,15 +304,16 @@ fn every_case_runs_as_expected() {
         assert_eq!(stdout, want.stdout, "{name}: stdout");
         assert_eq!(stderr, want.stderr, "{name}: stderr");
         check_typescript(&name, &dir, &input, &want);
-        if dir.join("ts").join("accord-main.ts").is_file() {
-            in_node += 1;
-        }
-        if check_native(&name, &dir, &input, &want) {
-            native += 1;
-        }
+        let in_node = dir.join("ts").join("accord-main.ts").is_file();
+        let native = check_native(&name, &dir, &input, &want);
         let _ = fs::remove_dir_all(&dir);
-    }
-    assert!(in_node > 0, "no case ran in Node");
+        (in_node, native)
+    });
+    assert!(
+        ran.iter().any(|&(in_node, _)| in_node),
+        "no case ran in Node"
+    );
+    let native = ran.iter().filter(|&&(_, native)| native).count();
     eprintln!("{native} cases ran natively");
 }
 
