@@ -1,0 +1,53 @@
+// A check that fails inside a machine's event, run by a `fold`, stops the
+// run and names the fold: each function's own calls nest fewer than 1000
+// deep, but the event reaches `steps` through `deeper`, so the first chunk
+// of this file needs more than 1000 calls inside one another.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+
+fn steps(n: i32) -> i32
+    requires n >= 0 and n < 999
+    decreases n
+    ensures result == n
+{
+    if n == 0 { 0 } else { steps(n - 1) + 1 }
+}
+
+fn deeper(n: i32) -> i32
+    requires n >= 0 and n < 999
+    ensures result == n
+{
+    steps(n)
+}
+
+machine Deep {
+    state {
+        chunks: i64,
+    }
+
+    init start() {
+        next { chunks: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires chunks < 1000000
+    {
+        next { chunks: if deeper(n: 998) == 998 { chunks + 1 } else { chunks } }
+    }
+
+    invariant counted: 0 <= chunks and chunks <= 1000000
+}
+
+fn main(args: List<Text>) -> i32 / { files }
+{
+    match open_file(path: "main.accord") {
+        | File(chunks) => match fold chunk in chunks from Deep.start(): take(chunk: chunk) {
+            | Ended(s)                         => 0
+            | Interrupted(state: s, message: _) => 1
+        }
+        | Missing(message) => 2
+    }
+}

@@ -220,13 +220,14 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
 
 /// Stops the run: writes `program: message` to standard error and exits 4.
 /// The compiled code calls it when a check fails, such as an operation
-/// that overflows, with the interpreter's words for it.
+/// that overflows, with the interpreter's words for it. It never returns,
+/// which the IR declares (`noreturn`) and this type checks.
 ///
 /// # Safety
 ///
 /// `message` must point to `length` bytes of UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) {
+pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) -> ! {
     // SAFETY: the caller passes `length` bytes of UTF-8 at `message`.
     let message = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(message, length) });
     stop_within(&message);

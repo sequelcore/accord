@@ -160,6 +160,10 @@ fn every_case_builds_and_runs_as_the_interpreter_runs_it() {
         if let Some(flag) = proof_flag(&ir) {
             panic!("{name}: the IR relies on a proof through `{flag}`");
         }
+        assert!(
+            ir.contains("declare void @accord_stop(ptr, i64) cold noreturn nounwind\n"),
+            "{name}: the IR declares the runtime's stop as one that never returns"
+        );
         let native = Command::new(dir.join("bin").join(format!("main{EXE}")))
             .current_dir(&dir)
             .output()
