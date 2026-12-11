@@ -206,14 +206,106 @@ impl Provided {
     }
 }
 
-/// The real standard output and standard error. Each write reaches its
-/// stream before the call returns, so the two interleave in the order the
-/// program wrote them. It also holds the files `open_file` opened, which a
-/// `Chunks` names by its index here, and what each `Items` has read.
-#[derive(Default)]
-struct Std {
+/// The standard streams a run reads and writes.
+pub(crate) trait Streams: Send {
+    /// The next chunk of standard input; `None` once it has ended, or why
+    /// reading it failed.
+    fn stdin_chunk(&mut self) -> Result<Option<Vec<u8>>, String>;
+
+    /// Writes `text` to standard output: whether it was written.
+    fn stdout(&mut self, text: &str) -> bool;
+
+    /// Writes `text` to standard error: whether it was written.
+    fn stderr(&mut self, text: &str) -> bool;
+}
+
+/// The process's own streams, which `accord run` gives a program. Each
+/// write reaches its stream before the call returns, so standard output and
+/// standard error interleave in the order the program wrote them.
+pub(crate) struct Process;
+
+impl Streams for Process {
+    fn stdin_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        accord_runtime::next_chunk(&mut std::io::stdin().lock())
+    }
+
+    fn stdout(&mut self, text: &str) -> bool {
+        accord_runtime::write_stdout(text)
+    }
+
+    fn stderr(&mut self, text: &str) -> bool {
+        accord_runtime::write_stderr(text)
+    }
+}
+
+/// A standard input given in full, and the standard output and standard
+/// error written so far.
+#[cfg(test)]
+pub(crate) struct Scripted {
+    stdin: std::io::Cursor<Vec<u8>>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+}
+
+#[cfg(test)]
+impl Scripted {
+    pub(crate) fn new(stdin: Vec<u8>) -> Scripted {
+        Scripted {
+            stdin: std::io::Cursor::new(stdin),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Streams for Scripted {
+    fn stdin_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        accord_runtime::next_chunk(&mut self.stdin)
+    }
+
+    fn stdout(&mut self, text: &str) -> bool {
+        self.stdout.extend_from_slice(text.as_bytes());
+        true
+    }
+
+    fn stderr(&mut self, text: &str) -> bool {
+        self.stderr.extend_from_slice(text.as_bytes());
+        true
+    }
+}
+
+/// The runtime's functions, on `streams`. It also holds the files
+/// `open_file` opened, which a `Chunks` names by its index here, and what
+/// each `Items` has read.
+pub(crate) struct Std<S: Streams> {
+    streams: Mutex<S>,
     files: Mutex<Vec<File>>,
     items: Mutex<Vec<(Value, Splitting)>>,
+}
+
+impl<S: Streams> Std<S> {
+    pub(crate) fn new(streams: S) -> Std<S> {
+        Std {
+            streams: Mutex::new(streams),
+            files: Mutex::new(Vec::new()),
+            items: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The streams, once the run is over.
+    #[cfg(test)]
+    pub(crate) fn into_streams(self) -> S {
+        self.streams
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn streams(&self) -> std::sync::MutexGuard<'_, S> {
+        self.streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// What an `Items` holds before its index in `Std`.
@@ -226,13 +318,13 @@ fn file_chunks(index: usize) -> String {
     format!("{FILE}{index}")
 }
 
-impl Host for Std {
+impl<S: Streams> Host for Std<S> {
     fn chunk(&self, chunks: &Value) -> Result<Option<Vec<u8>>, String> {
         let Value::Runtime(_, which) = chunks else {
             return Err("a `fold` was given something other than `Chunks`".to_string());
         };
         if which == "stdin" {
-            return accord_runtime::next_chunk(&mut std::io::stdin().lock());
+            return self.streams().stdin_chunk();
         }
         let mut files = self
             .files
@@ -350,8 +442,8 @@ impl Host for Std {
             return Err(format!("`{name}` was given the wrong arguments"));
         };
         let written = match name {
-            "write_stdout" => accord_runtime::write_stdout(text),
-            "write_stderr" => accord_runtime::write_stderr(text),
+            "write_stdout" => self.streams().stdout(text),
+            "write_stderr" => self.streams().stderr(text),
             _ => {
                 return Err(format!(
                     "`accord run` provides no runtime function `{name}`"
@@ -512,7 +604,7 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
         Err(reason) => return Ok(Execution::Stopped(reason)),
     }
     Ok(
-        match launch(main, &given, &program.functions, &Std::default()) {
+        match launch(main, &given, &program.functions, None, &Std::new(Process)) {
             Ok(Value::Int(code)) => match i32::try_from(code)
                 .map_err(|_| {
                     format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")

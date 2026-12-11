@@ -100,10 +100,11 @@ exported functions, reached 29 of the 127; 88 export no function, 8 hold
 only machines, and 2 only functions with effects. It now calls every
 function native code builds and every init, event and observer of each
 machine, with the record its state is declared for even where no `fold`
-feeds it: 61,926 calls in 146 programs, all agreeing with the interpreter
-(285 s on Windows). It compares 125 of the 126 without a `main`; the other,
-`cases/fold-step`, has only functions with effects. `run/main-signature` is
-in none of the folders the test reads.
+feeds it, and each function whose effects are on standard input, output
+or error, by a run of its own on one of six inputs, comparing what it
+writes: 64,836 calls in 147 programs, all agreeing with the interpreter
+(333 s on Linux, 4 cores). It compares all 126 without a `main`.
+`run/main-signature` is in none of the folders the test reads.
 
 **uutils' tests of `wc` give the native executable what they give the
 interpreter and Node:** 65 of 68 pass in each of the three runs

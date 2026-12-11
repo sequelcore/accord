@@ -10,7 +10,10 @@
 //! compared: native code checks them only at `main`'s boundary. An input
 //! that needs more calls inside one another than a run holds, or more than
 //! `MAX_STEPS` calls in all, isn't compared either, as in the TypeScript
-//! test.
+//! test. A function whose effects are on standard input, output or error
+//! is called by a run of its own, on a standard input the interpreter reads
+//! too, and what the run writes is compared with what the interpreter
+//! wrote; effects on files, the environment or the exit code are left out.
 //! Arguments on the heap are literals, and each result is let go once
 //! compared, so the runtime's count of values alive at exit checks every
 //! count the compiled functions made.
@@ -30,7 +33,8 @@ use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
 use super::{Clang, Native, compile, ir};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{half_the_threads, in_parallel, threads};
-use crate::syntax::{Program, Record, Role};
+use crate::run::{Scripted, Std};
+use crate::syntax::{Effect, Program, Record, Role, Type};
 use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::typescript::differential::{Checked, checked};
 use crate::{Solvers, Sources};
@@ -70,14 +74,37 @@ fn compile_and_run_with(
     ir: &str,
     flags: &[&str],
 ) -> (Option<i32>, String, String) {
+    let executable = build(clang, dir, ir, flags);
+    run(&executable, dir, &[], b"")
+}
+
+/// Writes `ir` in `dir` and links it there with clang `flags`: the
+/// executable.
+fn build(clang: &Clang, dir: &Path, ir: &str, flags: &[&str]) -> PathBuf {
     let source = dir.join("main.ll");
     let executable = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&source, ir).expect("written");
     if let Err(words) = compile(clang, &source, &executable, flags) {
         panic!("{} doesn't build: {words}", source.display());
     }
-    let ran = Command::new(&executable)
+    executable
+}
+
+/// Runs `executable` in `dir` with `args`, reading `stdin` from a file, as
+/// [`accord_runtime::next_chunk`] reads the same bytes from a `Cursor` in
+/// the interpreter: its exit code, standard output and standard error.
+fn run(
+    executable: &Path,
+    dir: &Path,
+    args: &[&str],
+    stdin: &[u8],
+) -> (Option<i32>, String, String) {
+    let input = dir.join("stdin");
+    std::fs::write(&input, stdin).expect("written");
+    let ran = Command::new(executable)
+        .args(args)
         .current_dir(dir)
+        .stdin(std::fs::File::open(&input).expect("just written"))
         .output()
         .expect("the executable runs");
     (
@@ -199,11 +226,63 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
 }
 
 /// The functions of `program` the differential test calls: run as code
-/// with no effects, and built by native code.
+/// with no effect but on the standard streams, and built by native code.
 fn callable(program: &Program) -> Vec<usize> {
     (0..program.functions.len())
         .filter(|&index| left_out(program, index).is_none())
         .collect()
+}
+
+/// The effects a call can have and still be compared: the same standard
+/// input gives the same run, and what it writes is compared. Files, the
+/// environment and the exit code depend on the machine the test runs on.
+const STREAMS: [Effect; 3] = [Effect::Stdin, Effect::Stdout, Effect::Stderr];
+
+/// The standard inputs calls with effects read, in turn: none, lines, items
+/// each ended by a zero byte, an item longer than 100 bytes, an empty item
+/// first and the word `stop`, and lines filling more than one chunk.
+fn stdins() -> Vec<Vec<u8>> {
+    let long = "n".repeat(120);
+    let mut chunks = String::new();
+    let mut line = 0;
+    while chunks.len() <= accord_runtime::CHUNK {
+        chunks.push_str(&format!("line {line}\n"));
+        line += 1;
+    }
+    [
+        String::new(),
+        "one\ntwo\n\nthree".to_string(),
+        "a\0bb\0\0é\0".to_string(),
+        format!("{long}\0short\0{long}\n"),
+        "\0first\0stop\0after\0".to_string(),
+        chunks,
+    ]
+    .into_iter()
+    .map(String::into_bytes)
+    .collect()
+}
+
+/// Whether a value of `ty` can hold a value of a runtime type, which only
+/// the runtime makes, so that no input of it can be written.
+fn holds_runtime(ty: &Type, program: &Program) -> bool {
+    match ty {
+        Type::Runtime(_) => true,
+        Type::List(element) | Type::Set(element) => holds_runtime(element, program),
+        Type::Map(key, value) => holds_runtime(key, program) || holds_runtime(value, program),
+        Type::Record(name) => program
+            .records
+            .iter()
+            .filter(|r| r.name == *name)
+            .flat_map(|r| &r.fields)
+            .any(|(_, field)| holds_runtime(field, program)),
+        Type::Enum(name) => program
+            .enums
+            .iter()
+            .filter(|e| e.name == *name)
+            .flat_map(|e| e.fields.iter().flatten())
+            .any(|(_, field)| holds_runtime(field, program)),
+        Type::Bool | Type::Int(_) | Type::Text | Type::Bytes => false,
+    }
 }
 
 /// Why the function at `index` isn't called natively, if it isn't.
@@ -213,12 +292,14 @@ fn left_out(program: &Program, index: usize) -> Option<&'static str> {
         f.params.iter().all(|(_, ty)| lower(ty, program).is_ok()) && lower(&f.ret, program).is_ok();
     if f.spec {
         Some("a spec function")
-    } else if !f.effects.is_empty() {
-        Some("effects")
+    } else if f.effects.iter().any(|e| !STREAMS.contains(e)) {
+        Some("effects beyond the standard streams")
     } else if f.machine.is_some() {
         Some("a machine's")
     } else if f.is_runtime() {
         Some("the runtime's")
+    } else if f.params.iter().any(|(_, ty)| holds_runtime(ty, program)) {
+        Some("a parameter holding a value only the runtime makes")
     } else if !lowered {
         Some("a type native code doesn't lower")
     } else if Module::new(program).function(index).is_err() {
@@ -395,10 +476,65 @@ fn call(
     }
 }
 
+/// A call with effects, made by a run of its own: the call, the standard
+/// input the run reads, and what the interpreter wrote on the same input.
+struct Streamed {
+    call: Call,
+    stdin: Vec<u8>,
+    stdout: String,
+    stderr: String,
+}
+
+/// How many calls one function of the entry point makes.
+const GROUP: usize = 64;
+
+/// The function `symbol` that makes `calls` in turn: 0 once all give the
+/// results expected, or 1 at the first that doesn't, once it has said which.
+/// It isn't inlined, so each stays small for clang.
+fn checking(symbol: &str, calls: &[Call]) -> String {
+    let mut lines = format!("define internal i32 {symbol}() noinline {{\nstart:\n");
+    for (k, call) in calls.iter().enumerate() {
+        lines.push_str(&checked_call(&k.to_string(), call));
+    }
+    lines.push_str("  ret i32 0\n}\n");
+    lines
+}
+
+/// The entry point's lines that make `call`, numbered `k`, and stop the run
+/// unless it gives the result expected; they end at the label `next.{k}`.
+fn checked_call(k: &str, call: &Call) -> String {
+    let Call {
+        call,
+        ty: t,
+        expected,
+        compare,
+        release,
+        message: (constant, length),
+    } = call;
+    let mut lines = format!("  %r.{k} = call {call}\n");
+    lines.push_str(&match compare {
+        Some(compare) => format!(
+            "  %o.{k} = call i32 {compare}({t} %r.{k}, {t} {expected})\n  %e.{k} = icmp eq i32 %o.{k}, 0\n"
+        ),
+        None => format!("  %e.{k} = icmp eq {t} %r.{k}, {expected}\n"),
+    });
+    // Let the result go, so the runtime's count of values alive at exit
+    // checks the counts the compiled code made.
+    if let Some(release) = release {
+        lines.push_str(&format!("  call void {release}({t} %r.{k})\n"));
+    }
+    lines.push_str(&format!(
+        "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
+    ));
+    lines
+}
+
 /// One program's functions and machine members called natively and compared with the
 /// interpreter, in a scratch folder of its own: how many calls, or why none
 /// was made. Its inputs are seeded by its place, so they don't depend on
-/// which thread takes it.
+/// which thread takes it. Calls with no effects are made by one run; each
+/// call with effects is made by a run of its own, on a standard input of its
+/// own, and its output is compared too.
 fn compare(
     clang: &Clang,
     index: usize,
@@ -425,6 +561,8 @@ fn compare(
     let mut seeded = Seeded(5 + index as u64);
     let mut module = Module::new(program);
     let mut calls = Vec::new();
+    let mut streamed = Vec::new();
+    let stdins = stdins();
     for &at in &chosen {
         let function = &program.functions[at];
         let symbol = module.function(at).expect("built above");
@@ -448,7 +586,16 @@ fn compare(
                 continue;
             }
             let budget = Budget::new(MAX_STEPS);
-            let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
+            let stdin = &stdins[streamed.len() % stdins.len()];
+            let (ran, written) = if function.effects.is_empty() {
+                let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
+                (ran, None)
+            } else {
+                let host = Std::new(Scripted::new(stdin.clone()));
+                let ran =
+                    interpret::launch(function, &given, &program.functions, Some(&budget), &host);
+                (ran, Some(host.into_streams()))
+            };
             let want = match ran {
                 Ok(value) => value,
                 Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
@@ -468,7 +615,7 @@ fn compare(
                 .zip(&types)
                 .map(|(a, ty)| operand(&mut module, a, ty, program))
                 .collect();
-            calls.push(call(
+            let made = call(
                 &mut module,
                 program,
                 &symbol,
@@ -476,7 +623,16 @@ fn compare(
                 &ret,
                 &want,
                 &words,
-            ));
+            );
+            match written {
+                None => calls.push(made),
+                Some(written) => streamed.push(Streamed {
+                    call: made,
+                    stdin: stdin.clone(),
+                    stdout: String::from_utf8(written.stdout).expect("UTF-8 output"),
+                    stderr: String::from_utf8(written.stderr).expect("UTF-8 errors"),
+                }),
+            }
         }
     }
     for &(at, place) in &chosen_members {
@@ -564,54 +720,84 @@ fn compare(
             ));
         }
     }
-    if calls.is_empty() {
+    if calls.is_empty() && streamed.is_empty() {
         return Err("no input compared".to_string());
     }
-    // It stands in for `main`, which owns the arguments: here an empty
-    // list, with no elements to let go.
-    let mut entry = String::from(
-        "define internal i32 @accord.differential(ptr %args) {\nstart:\n  call void @accord_free(ptr %args)\n",
-    );
-    for (
-        k,
-        Call {
-            call,
-            ty: t,
-            expected,
-            compare,
-            release,
-            message: (constant, length),
-        },
-    ) in calls.iter().enumerate()
-    {
-        entry.push_str(&format!("  %r.{k} = call {call}\n"));
-        entry.push_str(&match compare {
-            Some(compare) => format!(
-                "  %o.{k} = call i32 {compare}({t} %r.{k}, {t} {expected})\n  %e.{k} = icmp eq i32 %o.{k}, 0\n"
-            ),
-            None => format!("  %e.{k} = icmp eq {t} %r.{k}, {expected}\n"),
-        });
-        // Let the result go, so the runtime's count of values alive at
-        // exit checks the counts the compiled code made.
-        if let Some(release) = release {
-            entry.push_str(&format!("  call void {release}({t} %r.{k})\n"));
-        }
-        entry.push_str(&format!(
-            "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
+    // It stands in for `main`, which owns the arguments. How many there are
+    // picks the run: none makes every call without effects, and `k` makes
+    // the call with effects numbered `k`, from 1. The calls are spread over
+    // functions of a few each, which clang optimizes in time linear in their
+    // number, where one function of thousands of calls takes it minutes.
+    let strings = lower(&Type::List(Box::new(Type::Text)), program).expect("a list of text");
+    let release = module.helper(Helper::Release, &strings);
+    let groups: Vec<&[Call]> = calls.chunks(GROUP).collect();
+    let mut entry = String::new();
+    for (g, group) in groups.iter().enumerate() {
+        entry.push_str(&checking(&format!("@accord.calls.{g}"), group));
+    }
+    for (k, run) in streamed.iter().enumerate() {
+        entry.push_str(&checking(
+            &format!("@accord.streamed.{}", k + 1),
+            std::slice::from_ref(&run.call),
         ));
     }
-    entry.push_str("  ret i32 0\n}\n");
+    let runs: Vec<String> = (1..=streamed.len())
+        .map(|k| format!("i64 {k}, label %streamed.{k}"))
+        .collect();
+    entry.push_str(&format!(
+        "define internal i32 @accord.differential(ptr %args) {{\nstart:\n  %count.at = getelementptr {{ i64, i64 }}, ptr %args, i64 0, i32 1\n  %count = load i64, ptr %count.at\n  call void {release}(ptr %args)\n  switch i64 %count, label %pure [ {} ]\npure:\n",
+        runs.join(" ")
+    ));
+    for g in 0..groups.len() {
+        entry.push_str(&format!(
+            "  %g.{g} = call i32 @accord.calls.{g}()\n  %ok.{g} = icmp eq i32 %g.{g}, 0\n  br i1 %ok.{g}, label %after.{g}, label %stop\nafter.{g}:\n"
+        ));
+    }
+    entry.push_str("  ret i32 0\nstop:\n  ret i32 1\n");
+    for k in 1..=streamed.len() {
+        entry.push_str(&format!(
+            "streamed.{k}:\n  %s.{k} = call i32 @accord.streamed.{k}()\n  ret i32 %s.{k}\n"
+        ));
+    }
+    entry.push_str("}\n");
     let functions = format!("{}\n{entry}", module.finish());
     let dir = scratch(&format!("differential-{index}"));
-    let got = compile_and_run(clang, &dir, &ir(name, &functions, "@accord.differential"));
+    let executable = build(
+        clang,
+        &dir,
+        &ir(name, &functions, "@accord.differential"),
+        &[],
+    );
+    let got = run(&executable, &dir, &[], b"");
     assert_eq!(
         got,
         (Some(0), String::new(), String::new()),
         "{name}: native code disagrees with the interpreter; the IR is in {}",
         dir.display()
     );
+    for (
+        k,
+        Streamed {
+            call,
+            stdin,
+            stdout,
+            stderr,
+        },
+    ) in streamed.iter().enumerate()
+    {
+        let args = vec!["x"; k + 1];
+        let got = run(&executable, &dir, &args, stdin);
+        assert_eq!(
+            got,
+            (Some(0), stdout.clone(), stderr.clone()),
+            "{name}: `{}` on standard input {:?}: native code disagrees with the interpreter; the IR is in {}",
+            call.call,
+            String::from_utf8_lossy(stdin),
+            dir.display()
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
-    Ok(calls.len())
+    Ok(calls.len() + streamed.len())
 }
 
 #[cfg(target_os = "linux")]

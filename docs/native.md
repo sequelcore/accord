@@ -148,7 +148,9 @@ proved equivalent to the program: Accord's tests build each program in
 call every function and machine member native code builds, in every
 proved conformance program, on the inputs the TypeScript output is tested
 with, comparing each result, and each state a member ends in, with the
-interpreter's. On Linux they also run each program under AddressSanitizer,
+interpreter's. A function that reads standard input or writes standard
+output or error is called by a run of its own, on an input the test gives
+both, and what it writes is compared too. On Linux they also run each program under AddressSanitizer,
 which reports a value read after it is freed. The
 executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
