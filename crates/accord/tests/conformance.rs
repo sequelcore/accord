@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use accord::{Openness, Outcome, Refutation, Run, Solvers, verify};
 
+mod parallel;
+
 fn cases() -> Vec<PathBuf> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases");
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
@@ -83,9 +85,9 @@ fn every_case_gives_its_declared_outcomes() {
     let solvers = Solvers::from_env()
         .expect("Z3 and cvc5 are available (see conformance/README.md)")
         .with_cross_check();
-    let mut failures = Vec::new();
-    for path in cases() {
-        let source = fs::read_to_string(&path).expect("readable case");
+    let failures: Vec<String> = parallel::in_parallel(&cases(), |path| {
+        let mut failures = Vec::new();
+        let source = fs::read_to_string(path).expect("readable case");
         let want = expected(&source);
         let report = verify(&source, &solvers);
         let got: Vec<String> = match &report {
@@ -111,37 +113,30 @@ fn every_case_gives_its_declared_outcomes() {
                 ));
             }
         }
-    }
+        // Every refutation names a value for each parameter.
+        for result in report.iter().flat_map(|report| &report.verdicts) {
+            if let Outcome::Refuted {
+                evidence: Refutation::Counterexample(counterexample),
+            } = &result.outcome
+                && counterexample.is_empty()
+            {
+                failures.push(format!(
+                    "{}: refutation of `{}` has no counterexample",
+                    path.display(),
+                    result.clause
+                ));
+            }
+        }
+        failures
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(
         failures.is_empty(),
         "conformance failures:\n{}",
         failures.join("\n")
     );
-}
-
-#[test]
-fn every_refutation_names_a_value_for_each_parameter() {
-    let solvers =
-        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    for path in cases() {
-        let source = fs::read_to_string(&path).expect("readable case");
-        let Ok(report) = verify(&source, &solvers) else {
-            continue;
-        };
-        for result in report.verdicts {
-            if let Outcome::Refuted {
-                evidence: Refutation::Counterexample(counterexample),
-            } = &result.outcome
-            {
-                assert!(
-                    !counterexample.is_empty(),
-                    "{}: refutation of `{}` has no counterexample",
-                    path.display(),
-                    result.clause
-                );
-            }
-        }
-    }
 }
 
 /// Each folder in `conformance/programs` is one program: every file in it is
@@ -158,7 +153,7 @@ fn every_program_gives_its_declared_outcomes() {
         .collect();
     folders.sort();
     assert!(!folders.is_empty(), "no conformance programs found");
-    let mut failures = Vec::new();
+    let mut checks = Vec::new();
     for folder in folders {
         let mut files: Vec<(String, String)> = fs::read_dir(&folder)
             .expect("readable folder")
@@ -175,9 +170,15 @@ fn every_program_gives_its_declared_outcomes() {
             .collect();
         files.sort();
         let sources = accord::Sources::files(files.clone());
-        for (name, source) in &files {
+        for (name, source) in files {
+            checks.push((folder.clone(), sources.clone(), name, source));
+        }
+    }
+    let failures: Vec<String> =
+        parallel::in_parallel(&checks, |(folder, sources, name, source)| {
+            let mut failures = Vec::new();
             let want = expected(source);
-            let report = accord::verify_program(&sources, Some(name), &solvers);
+            let report = accord::verify_program(sources, Some(name), &solvers);
             let got: Vec<String> = match &report {
                 Ok(report) => outcomes(report),
                 Err(_) => vec!["error".to_string()],
@@ -201,8 +202,11 @@ fn every_program_gives_its_declared_outcomes() {
                     ));
                 }
             }
-        }
-    }
+            failures
+        })
+        .into_iter()
+        .flatten()
+        .collect();
     assert!(
         failures.is_empty(),
         "conformance failures:\n{}",
@@ -227,10 +231,10 @@ fn every_package_gives_its_declared_outcomes() {
         .collect();
     packages.sort();
     assert!(!packages.is_empty(), "no conformance packages found");
-    let mut failures = Vec::new();
-    for package in packages {
-        let program = accord::load(&package);
-        let mut files: Vec<PathBuf> = fs::read_dir(&package)
+    let failures: Vec<String> = parallel::in_parallel(&packages, |package| {
+        let mut failures = Vec::new();
+        let program = accord::load(package);
+        let mut files: Vec<PathBuf> = fs::read_dir(package)
             .expect("readable package")
             .map(|entry| entry.expect("readable entry").path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "accord"))
@@ -254,7 +258,11 @@ fn every_package_gives_its_declared_outcomes() {
                 ));
             }
         }
-    }
+        failures
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(
         failures.is_empty(),
         "conformance failures:\n{}",

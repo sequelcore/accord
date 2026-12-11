@@ -22,6 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use serde_json::{Value as Json, json};
 
@@ -30,6 +31,7 @@ pub(crate) mod inputs;
 use super::expr::camel;
 use crate::Solvers;
 use crate::interpret::{self, Value};
+use crate::parallel::{half_the_threads, in_parallel, threads};
 use crate::syntax::{Function, Machine, Program, Role, Type, Width};
 use inputs::{SAFE, Seeded, inputs, member_inputs};
 
@@ -298,103 +300,154 @@ fn typecheck(root: &Path) {
     );
 }
 
+/// A conformance program as `accord build` checks it, with its check's
+/// report: proved once, for both differential tests.
+pub(crate) struct Checked {
+    pub(crate) name: String,
+    pub(crate) program: Program,
+    pub(crate) names: Vec<String>,
+    pub(crate) report: crate::Report,
+}
+
+/// Each program `programs` finds, checked, or its name when it doesn't
+/// check. The checks run once per test process, on half the machine's
+/// threads, since each runs both solvers at once.
+pub(crate) fn checked() -> &'static [Result<Checked, String>] {
+    static CHECKED: OnceLock<Vec<Result<Checked, String>>> = OnceLock::new();
+    CHECKED.get_or_init(|| {
+        let solvers =
+            Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+        in_parallel(&programs(), half_the_threads(), |(name, files)| {
+            let (program, names) =
+                crate::package::program_of(&crate::Sources::files(files.clone()))
+                    .map_err(|_| name.clone())?;
+            let report = crate::report(&program, None, &names, &solvers);
+            Ok(Checked {
+                name: name.clone(),
+                program,
+                names,
+                report,
+            })
+        })
+    })
+}
+
+/// The calls to make in Node for one program, written as modules in a
+/// folder of its own under `root`, each with the interpreter's result. Its
+/// inputs are seeded by its place, so they don't depend on which thread
+/// takes it.
+fn program_calls(
+    root: &Path,
+    index: usize,
+    checked: &Checked,
+) -> (Vec<Json>, Vec<(String, String, Json)>) {
+    let Checked {
+        name,
+        program,
+        names,
+        report,
+    } = checked;
+    let mut seeded = Seeded(3 + index as u64);
+    let (mut calls, mut wanted) = (Vec::new(), Vec::new());
+    let dir = root.join(index.to_string());
+    std::fs::create_dir_all(&dir).expect("a module folder");
+    for (module, source) in super::modules(program, names, &report.openness) {
+        std::fs::write(dir.join(module), source).expect("written");
+    }
+    // A function with effects reads and writes the world, so it isn't
+    // called with generated inputs; the run cases run those in Node.
+    for function in program
+        .functions
+        .iter()
+        .filter(|f| f.public && !f.spec && !super::expr::suspends(f))
+    {
+        let module = dir.join(format!(
+            "{}.ts",
+            names[function.file]
+                .strip_suffix(".accord")
+                .unwrap_or(&names[function.file])
+        ));
+        for args in inputs(program, report, function, &mut seeded) {
+            let names: Vec<(String, Value)> = function
+                .params
+                .iter()
+                .map(|(n, _)| n.clone())
+                .zip(args.iter().cloned())
+                .collect();
+            let Some(want) = expected(function, &names, &program.functions, program) else {
+                continue;
+            };
+            wanted.push((checked.name.clone(), function.name.clone(), want));
+            calls.push(json!({
+                "module": module.display().to_string(),
+                "name": camel(&function.name),
+                "args": args
+                    .iter()
+                    .zip(&function.params)
+                    .map(|(a, (_, ty))| to_json(a, ty, program))
+                    .collect::<Vec<_>>(),
+            }));
+        }
+    }
+    for machine in program.machines.iter().filter(|m| m.public) {
+        let module = dir.join(format!(
+            "{}.ts",
+            names[machine.file]
+                .strip_suffix(".accord")
+                .unwrap_or(&names[machine.file])
+        ));
+        let callable = machine.functions(&program.functions);
+        for member in machine.members() {
+            let reads = member.machine.is_some_and(|m| m.role != Role::Init);
+            for (state, args) in member_inputs(program, machine, member, &mut seeded) {
+                wanted.push((
+                    name.clone(),
+                    member.name.clone(),
+                    expected_member(machine, member, &state, &args, &callable, program),
+                ));
+                let mut given: Vec<Json> = Vec::new();
+                if reads {
+                    given.push(state_json(machine, &state, program));
+                }
+                let own = &member.params[member.machine.map_or(0, |m| m.state)..];
+                given.extend(
+                    args.iter()
+                        .zip(own)
+                        .map(|(a, (_, ty))| to_json(a, ty, program)),
+                );
+                calls.push(json!({
+                    "module": module.display().to_string(),
+                    "name": camel(&member.name),
+                    "args": given,
+                }));
+            }
+        }
+    }
+    (calls, wanted)
+}
+
 #[test]
 fn generated_modules_agree_with_the_interpreter() {
-    let solvers =
-        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
     let root = std::env::temp_dir().join(format!("accord-differential-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a temporary folder");
     std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
-    let mut seeded = Seeded(3);
-    let (mut calls, mut wanted, mut built) = (Vec::new(), Vec::new(), 0);
-    for (index, (name, files)) in programs().into_iter().enumerate() {
-        let Ok((program, names)) = crate::package::program_of(&crate::Sources::files(files)) else {
-            continue;
-        };
+    let chosen: Vec<(usize, &Checked)> = checked()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, checked)| Some((index, checked.as_ref().ok()?)))
         // What `accord build` refuses, it never writes.
-        if super::check_writable(&program, &names).is_err() {
-            continue;
-        }
-        let report = crate::report(&program, None, &names, &solvers);
-        if !super::proved(&report) {
-            continue;
-        }
-        built += 1;
-        let dir = root.join(index.to_string());
-        std::fs::create_dir_all(&dir).expect("a module folder");
-        for (module, source) in super::modules(&program, &names, &report.openness) {
-            std::fs::write(dir.join(module), source).expect("written");
-        }
-        // A function with effects reads and writes the world, so it isn't
-        // called with generated inputs; the run cases run those in Node.
-        for function in program
-            .functions
-            .iter()
-            .filter(|f| f.public && !f.spec && !super::expr::suspends(f))
-        {
-            let module = dir.join(format!(
-                "{}.ts",
-                names[function.file]
-                    .strip_suffix(".accord")
-                    .unwrap_or(&names[function.file])
-            ));
-            for args in inputs(&program, &report, function, &mut seeded) {
-                let names: Vec<(String, Value)> = function
-                    .params
-                    .iter()
-                    .map(|(n, _)| n.clone())
-                    .zip(args.iter().cloned())
-                    .collect();
-                let Some(want) = expected(function, &names, &program.functions, &program) else {
-                    continue;
-                };
-                wanted.push((name.clone(), function.name.clone(), want));
-                calls.push(json!({
-                    "module": module.display().to_string(),
-                    "name": camel(&function.name),
-                    "args": args
-                        .iter()
-                        .zip(&function.params)
-                        .map(|(a, (_, ty))| to_json(a, ty, &program))
-                        .collect::<Vec<_>>(),
-                }));
-            }
-        }
-        for machine in program.machines.iter().filter(|m| m.public) {
-            let module = dir.join(format!(
-                "{}.ts",
-                names[machine.file]
-                    .strip_suffix(".accord")
-                    .unwrap_or(&names[machine.file])
-            ));
-            let callable = machine.functions(&program.functions);
-            for member in machine.members() {
-                let reads = member.machine.is_some_and(|m| m.role != Role::Init);
-                for (state, args) in member_inputs(&program, machine, member, &mut seeded) {
-                    wanted.push((
-                        name.clone(),
-                        member.name.clone(),
-                        expected_member(machine, member, &state, &args, &callable, &program),
-                    ));
-                    let mut given: Vec<Json> = Vec::new();
-                    if reads {
-                        given.push(state_json(machine, &state, &program));
-                    }
-                    let own = &member.params[member.machine.map_or(0, |m| m.state)..];
-                    given.extend(
-                        args.iter()
-                            .zip(own)
-                            .map(|(a, (_, ty))| to_json(a, ty, &program)),
-                    );
-                    calls.push(json!({
-                        "module": module.display().to_string(),
-                        "name": camel(&member.name),
-                        "args": given,
-                    }));
-                }
-            }
-        }
+        .filter(|(_, c)| {
+            super::check_writable(&c.program, &c.names).is_ok() && super::proved(&c.report)
+        })
+        .collect();
+    let built = chosen.len();
+    let (mut calls, mut wanted) = (Vec::new(), Vec::new());
+    for (some, more) in in_parallel(&chosen, threads(), |&(index, checked)| {
+        program_calls(&root, index, checked)
+    }) {
+        calls.extend(some);
+        wanted.extend(more);
     }
     assert!(built > 0, "no program built");
     typecheck(&root);

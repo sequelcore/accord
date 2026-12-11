@@ -19,15 +19,17 @@
 //! These tests need clang, found as `accord build` finds it; without one
 //! they say so and pass, except in CI (`CI` set), where they fail.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ir::{Helper, Module, Ty, counted, elements, lower};
 use super::{Clang, Native, compile, ir};
 use crate::interpret::{self, Value};
-use crate::syntax::{Function, Program};
+use crate::parallel::{half_the_threads, in_parallel, threads};
+use crate::syntax::Program;
 use crate::typescript::differential::inputs::{Seeded, inputs};
-use crate::typescript::differential::programs;
+use crate::typescript::differential::{Checked, checked};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {
@@ -196,21 +198,46 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
 /// The functions of `program` the differential test calls: exported, run
 /// as code with no effects, and built by native code.
 fn callable(program: &Program) -> Vec<usize> {
-    let lowered = |f: &Function| {
-        f.params.iter().all(|(_, ty)| lower(ty, program).is_ok()) && lower(&f.ret, program).is_ok()
-    };
     (0..program.functions.len())
-        .filter(|&index| {
-            let f = &program.functions[index];
-            f.public
-                && !f.spec
-                && f.effects.is_empty()
-                && f.machine.is_none()
-                && !f.is_runtime()
-                && lowered(f)
-                && Module::new(program).function(index).is_ok()
-        })
+        .filter(|&index| left_out(program, index).is_none())
         .collect()
+}
+
+/// Why the function at `index` isn't called natively, if it isn't.
+fn left_out(program: &Program, index: usize) -> Option<&'static str> {
+    let f = &program.functions[index];
+    let lowered =
+        f.params.iter().all(|(_, ty)| lower(ty, program).is_ok()) && lower(&f.ret, program).is_ok();
+    if !f.public {
+        Some("not exported")
+    } else if f.spec {
+        Some("a spec function")
+    } else if !f.effects.is_empty() {
+        Some("effects")
+    } else if f.machine.is_some() {
+        Some("a machine's")
+    } else if f.is_runtime() {
+        Some("the runtime's")
+    } else if !lowered {
+        Some("a type native code doesn't lower")
+    } else if Module::new(program).function(index).is_err() {
+        Some("a construct native code doesn't build")
+    } else {
+        None
+    }
+}
+
+/// Why no function of `program` is called natively: each reason its
+/// functions are left out, once.
+fn none_callable(program: &Program) -> String {
+    let reasons: BTreeSet<&str> = (0..program.functions.len())
+        .filter_map(|index| left_out(program, index))
+        .collect();
+    if reasons.is_empty() {
+        "no function".to_string()
+    } else {
+        reasons.into_iter().collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// The programs in `conformance/native` that `accord build` writes.
@@ -238,121 +265,174 @@ fn native_cases() -> Vec<(String, Vec<(String, String)>)> {
 fn exported_functions_agree_with_the_interpreter() {
     let Some(clang) = clang() else { return };
     let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
-    let mut seeded = Seeded(5);
-    let (mut built, mut compared) = (0, 0);
-    for (index, (name, files)) in programs().into_iter().chain(native_cases()).enumerate() {
-        let Ok((program, names)) = crate::package::program_of(&Sources::files(files)) else {
-            continue;
-        };
-        let chosen = callable(&program);
-        if chosen.is_empty() {
-            continue;
-        }
+    // `conformance/native`'s cases, checked here; the other programs are
+    // checked once for both differential tests.
+    let cases = in_parallel(&native_cases(), half_the_threads(), |(name, files)| {
+        let (program, names) =
+            crate::package::program_of(&Sources::files(files.clone())).map_err(|_| name.clone())?;
         let report = crate::report(&program, None, &names, &solvers);
-        if !crate::typescript::proved(&report) {
-            continue;
-        }
-        let mut module = Module::new(&program);
-        let mut calls = Vec::new();
-        for &at in &chosen {
-            let function = &program.functions[at];
-            let symbol = module.function(at).expect("built above");
-            let types: Vec<Ty> = function
-                .params
-                .iter()
-                .map(|(_, ty)| lower(ty, &program).expect("chosen above"))
-                .collect();
-            let ret = lower(&function.ret, &program).expect("chosen above");
-            for args in inputs(&program, &report, function, &mut seeded) {
-                let given: Vec<(String, Value)> = function
-                    .params
-                    .iter()
-                    .map(|(n, _)| n.clone())
-                    .zip(args.iter().cloned())
-                    .collect();
-                if !matches!(
-                    interpret::broken_requires(function, &given, &program.functions),
-                    Ok(None)
-                ) {
-                    continue;
-                }
-                let want = match interpret::execute(function, &given, &program.functions, None) {
-                    Ok(value) => value,
-                    Err(reason) if interpret::too_deep(&reason) => continue,
-                    Err(reason) => panic!("{name}: {}: no result: {reason}", function.name),
+        Ok(Checked {
+            name: name.clone(),
+            program,
+            names,
+            report,
+        })
+    });
+    let entries: Vec<(usize, &Result<Checked, String>)> =
+        checked().iter().chain(&cases).enumerate().collect();
+    let outcomes = in_parallel(&entries, threads(), |&(index, checked)| {
+        compare(&clang, index, checked)
+    });
+    let (mut built, mut compared) = (0, 0);
+    // Each program no call reached, by why: what this test leaves to
+    // `tests/native.rs` and `tests/run.rs`, which build `main`.
+    let mut skipped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (outcome, (_, checked)) in outcomes.into_iter().zip(&entries) {
+        match outcome {
+            Ok(calls) => {
+                built += 1;
+                compared += calls;
+            }
+            Err(why) => {
+                let name = match checked {
+                    Ok(checked) => checked.name.clone(),
+                    Err(name) => name.clone(),
                 };
-                let shown: Vec<String> = args.iter().map(Value::source).collect();
-                let words = format!(
-                    "`{}({})` doesn't give {}",
-                    function.name,
-                    shown.join(", "),
-                    want.source()
-                );
-                let operands: Vec<String> = args
-                    .iter()
-                    .zip(&types)
-                    .map(|(a, ty)| {
-                        let value = constant(&mut module, a, ty, &program);
-                        format!("{} {value}", ty.llvm())
-                    })
-                    .collect();
-                let expected = constant(&mut module, &want, &ret, &program);
-                let compare = ret.compound().then(|| module.helper(Helper::Compare, &ret));
-                let release = counted(&ret, &program).then(|| module.helper(Helper::Release, &ret));
-                let message = module.message(&words);
-                calls.push((
-                    format!("{} {symbol}({})", ret.llvm(), operands.join(", ")),
-                    ret.llvm(),
-                    expected,
-                    compare,
-                    release,
-                    message,
-                ));
+                skipped.entry(why).or_default().push(name);
             }
         }
-        if calls.is_empty() {
-            continue;
-        }
-        built += 1;
-        compared += calls.len();
-        // It stands in for `main`, which owns the arguments: here an empty
-        // list, with no elements to let go.
-        let mut entry = String::from(
-            "define internal i32 @accord.differential(ptr %args) {\nstart:\n  call void @accord_free(ptr %args)\n",
-        );
-        for (k, (call, t, expected, compare, release, (constant, length))) in
-            calls.iter().enumerate()
-        {
-            entry.push_str(&format!("  %r.{k} = call {call}\n"));
-            entry.push_str(&match compare {
-                Some(compare) => format!(
-                    "  %o.{k} = call i32 {compare}({t} %r.{k}, {t} {expected})\n  %e.{k} = icmp eq i32 %o.{k}, 0\n"
-                ),
-                None => format!("  %e.{k} = icmp eq {t} %r.{k}, {expected}\n"),
-            });
-            // Let the result go, so the runtime's count of values alive at
-            // exit checks the counts the compiled code made.
-            if let Some(release) = release {
-                entry.push_str(&format!("  call void {release}({t} %r.{k})\n"));
-            }
-            entry.push_str(&format!(
-                "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
-            ));
-        }
-        entry.push_str("  ret i32 0\n}\n");
-        let functions = format!("{}\n{entry}", module.finish());
-        let dir = scratch(&format!("differential-{index}"));
-        let got = compile_and_run(&clang, &dir, &ir(&name, &functions, "@accord.differential"));
-        assert_eq!(
-            got,
-            (Some(0), String::new(), String::new()),
-            "{name}: native code disagrees with the interpreter; the IR is in {}",
-            dir.display()
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(built > 0, "no program compared");
     eprintln!("{built} programs, {compared} calls compared natively");
+    for (why, names) in &skipped {
+        eprintln!("{} programs not compared: {why}", names.len());
+        for name in names {
+            eprintln!("  {name}");
+        }
+    }
+}
+
+/// One program's functions called natively and compared with the
+/// interpreter, in a scratch folder of its own: how many calls, or why none
+/// was made. Its inputs are seeded by its place, so they don't depend on
+/// which thread takes it.
+fn compare(
+    clang: &Clang,
+    index: usize,
+    checked: &Result<Checked, String>,
+) -> Result<usize, String> {
+    let Ok(Checked {
+        name,
+        program,
+        report,
+        ..
+    }) = checked
+    else {
+        return Err("not checked".to_string());
+    };
+    let chosen = callable(program);
+    if chosen.is_empty() {
+        return Err(none_callable(program));
+    }
+    if !crate::typescript::proved(report) {
+        return Err("not proved".to_string());
+    }
+    let mut seeded = Seeded(5 + index as u64);
+    let mut module = Module::new(program);
+    let mut calls = Vec::new();
+    for &at in &chosen {
+        let function = &program.functions[at];
+        let symbol = module.function(at).expect("built above");
+        let types: Vec<Ty> = function
+            .params
+            .iter()
+            .map(|(_, ty)| lower(ty, program).expect("chosen above"))
+            .collect();
+        let ret = lower(&function.ret, program).expect("chosen above");
+        for args in inputs(program, report, function, &mut seeded) {
+            let given: Vec<(String, Value)> = function
+                .params
+                .iter()
+                .map(|(n, _)| n.clone())
+                .zip(args.iter().cloned())
+                .collect();
+            if !matches!(
+                interpret::broken_requires(function, &given, &program.functions),
+                Ok(None)
+            ) {
+                continue;
+            }
+            let want = match interpret::execute(function, &given, &program.functions, None) {
+                Ok(value) => value,
+                Err(reason) if interpret::too_deep(&reason) => continue,
+                Err(reason) => panic!("{name}: {}: no result: {reason}", function.name),
+            };
+            let shown: Vec<String> = args.iter().map(Value::source).collect();
+            let words = format!(
+                "`{}({})` doesn't give {}",
+                function.name,
+                shown.join(", "),
+                want.source()
+            );
+            let operands: Vec<String> = args
+                .iter()
+                .zip(&types)
+                .map(|(a, ty)| {
+                    let value = constant(&mut module, a, ty, program);
+                    format!("{} {value}", ty.llvm())
+                })
+                .collect();
+            let expected = constant(&mut module, &want, &ret, program);
+            let compare = ret.compound().then(|| module.helper(Helper::Compare, &ret));
+            let release = counted(&ret, program).then(|| module.helper(Helper::Release, &ret));
+            let message = module.message(&words);
+            calls.push((
+                format!("{} {symbol}({})", ret.llvm(), operands.join(", ")),
+                ret.llvm(),
+                expected,
+                compare,
+                release,
+                message,
+            ));
+        }
+    }
+    if calls.is_empty() {
+        return Err("no input compared".to_string());
+    }
+    // It stands in for `main`, which owns the arguments: here an empty
+    // list, with no elements to let go.
+    let mut entry = String::from(
+        "define internal i32 @accord.differential(ptr %args) {\nstart:\n  call void @accord_free(ptr %args)\n",
+    );
+    for (k, (call, t, expected, compare, release, (constant, length))) in calls.iter().enumerate() {
+        entry.push_str(&format!("  %r.{k} = call {call}\n"));
+        entry.push_str(&match compare {
+            Some(compare) => format!(
+                "  %o.{k} = call i32 {compare}({t} %r.{k}, {t} {expected})\n  %e.{k} = icmp eq i32 %o.{k}, 0\n"
+            ),
+            None => format!("  %e.{k} = icmp eq {t} %r.{k}, {expected}\n"),
+        });
+        // Let the result go, so the runtime's count of values alive at
+        // exit checks the counts the compiled code made.
+        if let Some(release) = release {
+            entry.push_str(&format!("  call void {release}({t} %r.{k})\n"));
+        }
+        entry.push_str(&format!(
+            "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
+        ));
+    }
+    entry.push_str("  ret i32 0\n}\n");
+    let functions = format!("{}\n{entry}", module.finish());
+    let dir = scratch(&format!("differential-{index}"));
+    let got = compile_and_run(clang, &dir, &ir(name, &functions, "@accord.differential"));
+    assert_eq!(
+        got,
+        (Some(0), String::new(), String::new()),
+        "{name}: native code disagrees with the interpreter; the IR is in {}",
+        dir.display()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(calls.len())
 }
 
 #[cfg(target_os = "linux")]
