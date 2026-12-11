@@ -8,8 +8,9 @@
 //! value, an observer's, and the state an init or event ends in. An input
 //! that breaks a `requires`, or a state that breaks an invariant, isn't
 //! compared: native code checks them only at `main`'s boundary. An input
-//! that needs more calls inside one another than a run holds isn't compared
-//! either, as in the TypeScript test.
+//! that needs more calls inside one another than a run holds, or more than
+//! `MAX_STEPS` calls in all, isn't compared either, as in the TypeScript
+//! test.
 //! Arguments on the heap are literals, and each result is let go once
 //! compared, so the runtime's count of values alive at exit checks every
 //! count the compiled functions made.
@@ -27,7 +28,7 @@ use std::process::Command;
 
 use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
 use super::{Clang, Native, compile, ir};
-use crate::interpret::{self, Value};
+use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{half_the_threads, in_parallel, threads};
 use crate::syntax::{Program, Record, Role};
 use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
@@ -446,9 +447,13 @@ fn compare(
             ) {
                 continue;
             }
-            let want = match interpret::execute(function, &given, &program.functions, None) {
+            let budget = Budget::new(MAX_STEPS);
+            let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
+            let want = match ran {
                 Ok(value) => value,
-                Err(reason) if interpret::too_deep(&reason) => continue,
+                Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
+                    continue;
+                }
                 Err(reason) => panic!("{name}: {}: no result: {reason}", function.name),
             };
             let shown: Vec<String> = args.iter().map(Value::source).collect();
@@ -504,17 +509,21 @@ fn compare(
             if !matches!(interpret::broken_requires(member, &given, &[]), Ok(None)) {
                 continue;
             }
+            let budget = Budget::new(MAX_STEPS);
             let ran = match role {
-                Role::Observer => interpret::execute(member, &given, &functions, None),
-                Role::Init | Role::Event => interpret::transition(member, &given, &functions, None)
-                    .map(|next| {
+                Role::Observer => interpret::execute(member, &given, &functions, Some(&budget)),
+                Role::Init | Role::Event => {
+                    interpret::transition(member, &given, &functions, Some(&budget)).map(|next| {
                         let named = machine.state.iter().map(|(field, _)| field.clone());
                         Value::Record(machine.name.clone(), named.zip(next).collect())
-                    }),
+                    })
+                }
             };
             let want = match ran {
                 Ok(value) => value,
-                Err(reason) if interpret::too_deep(&reason) => continue,
+                Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
+                    continue;
+                }
                 Err(reason) => panic!("{name}: {}: no result: {reason}", member.name),
             };
             let shown: Vec<String> = given

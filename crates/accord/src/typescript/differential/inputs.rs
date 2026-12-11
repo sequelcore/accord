@@ -158,7 +158,9 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
 }
 
 /// A few values of `fields` together: every combination of the first
-/// `FIELD_VALUES` values of each field's domain, as named fields.
+/// `FIELD_VALUES` values of each field's domain, as named fields, or a
+/// seeded sample of `LIMIT` of them, since a record of many fields has more
+/// combinations than memory holds.
 fn structured(
     fields: &[(String, Type)],
     program: &Program,
@@ -166,24 +168,44 @@ fn structured(
     seeded: &mut Seeded,
 ) -> Vec<Vec<(String, Value)>> {
     const FIELD_VALUES: usize = 3;
-    let mut out: Vec<Vec<(String, Value)>> = vec![Vec::new()];
-    for (field, ty) in fields {
-        let values: Vec<Value> = domain(ty, program, words, seeded)
-            .into_iter()
-            .take(FIELD_VALUES)
+    let domains: Vec<Vec<Value>> = fields
+        .iter()
+        .map(|(_, ty)| {
+            let values = domain(ty, program, words, seeded);
+            values.into_iter().take(FIELD_VALUES).collect()
+        })
+        .collect();
+    let named = |values: Vec<Value>| -> Vec<(String, Value)> {
+        fields.iter().map(|(f, _)| f.clone()).zip(values).collect()
+    };
+    let total = domains
+        .iter()
+        .map(Vec::len)
+        .try_fold(1usize, usize::checked_mul);
+    if total.is_none_or(|n| n > LIMIT) {
+        return (0..LIMIT)
+            .map(|_| {
+                let values = domains
+                    .iter()
+                    .map(|d| d[usize::try_from(seeded.next()).unwrap_or(0) % d.len()].clone());
+                named(values.collect())
+            })
             .collect();
+    }
+    let mut out: Vec<Vec<Value>> = vec![Vec::new()];
+    for values in &domains {
         out = out
             .iter()
             .flat_map(|prefix| {
                 values.iter().map(move |v| {
                     let mut next = prefix.clone();
-                    next.push((field.clone(), v.clone()));
+                    next.push(v.clone());
                     next
                 })
             })
             .collect();
     }
-    out
+    out.into_iter().map(named).collect()
 }
 
 /// Every combination of `domains`, or a seeded sample of `LIMIT` of them.
