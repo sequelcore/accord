@@ -1,0 +1,6698 @@
+[
+ {
+  "target": "cases/bare-variant-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/branch-guard-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/branch-guard.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-count-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-count.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-equal.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-in-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-in-mismatch.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-in.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-index-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-index.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-literal-range.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-range-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/bytes-range.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-argument-type.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-decide.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-guarded.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-in-spec.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-labels-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-mutual-decreases.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-mutual.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-recursive.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-requires-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call-weak-contract.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/call.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/cedar-partial-decision-forbid-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/cedar-partial-decision-residual-forbid-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/cedar-partial-decision-residual-permit-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/choice-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/choice.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-arith-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-arith.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-otherwise-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-otherwise.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-shadowed-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide-shadowed.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decide.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decreases-before-requires.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decreases-not-integer.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decreases-result.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decreases-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/decreases-unused.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-decide.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-division.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-empty.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-example.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-observer.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-pure-caller.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-spec.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/effects.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/else-block-if.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/else-if.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/enum-compare-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/enum-compare.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/enum-not-bool.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/enum-value-not-text.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/enum-value-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-decide-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-decide.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-label-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-labels-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-overflow-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-overflow.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-requires-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-requires.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example-unknown-function.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/example.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-chunk-name.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-event-argument.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-event-parameter.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-fed-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-init-requires-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-init-requires.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-member.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-pure.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-source.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-spec.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-state-bare.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-argument.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-first.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-record.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-source.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step-until.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-step.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold-unknown-machine.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/fold.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/identity-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/identity.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/int-compare-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/int-compare.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/intent.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-chain.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-hides.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-no-value.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-scope.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-tail.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-untyped.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let-unused-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/let.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-all.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-any-count.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-binder-shadows.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-count-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-count-nested.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-empty-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-enum.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-equal.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-in-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-in-mismatch.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-in.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-index-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-index-requires.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-index-spec-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-index-type.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-index.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-indices.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-nested.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-of-bytes.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-of-integers-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-of-integers.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-quantifier-not-list.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-readers-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-readers.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-text-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-text-length.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-variants-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-variants.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/list-weak-callee.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/literal-too-wide.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/literal-unknown-type.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-dead-event-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-decide.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-event-ensures.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-helped.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-init-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-init-missing-field.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-init-overflow-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-invariant-call.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-invariant-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-let-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-let-field.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-let.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-next-twice.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-no-init.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-observer.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-overflow-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-overflow-step-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-overflow.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-param-field.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-record-state.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-unhelped.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-unknown-field.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine-wide-argument-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/machine.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-empty-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-insert-fault.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-insert.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-key-list.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-keys.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/map-lookup-fault.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-binder-shadows.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-catch-all.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-guard-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-guard.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-missing-variant.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-nested.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-not-enum.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-positional-fields.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/match-repeated-variant.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/mixed-widths.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/multiply-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/multiply.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/mutation-passed-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/mutation-vacuous-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/mutation.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/negate-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/negate.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/nesting-at-limit.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/nesting-chain-past-limit.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/nesting-past-limit.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/nesting-type-past-limit.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-determined.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-implies.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-mixed.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-table.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-when-not-bool.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-when-partial.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-when-result.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-when-several.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/open-when.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/opossum-admits-call-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/opossum-trip-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/order-enum-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/order-enum.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/order-list.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/order-record.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/order-variant.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/overflow-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/overflow.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-drop-row-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-example-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-off-by-one-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-order-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-requires-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-shadowed-row-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome-wrong-result-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/proof-outcome.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/provider-retry-ignore-cancel-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/provider-retry-replay-tool-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/provider-retry.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/qualified-variant.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-field-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-list-of-integers.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-list.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-name-taken.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-recursive.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record-unknown-field.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/record.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-bound-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-depth.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-list.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-measure-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-tail-broken-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion-tail.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/recursion.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/requires-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/requires.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-body.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-contract.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-example.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-fresh-fault.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-let.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-pub.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-spec.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-type-equal.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime-type-list.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/runtime.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/set-insert.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/shared-variant.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-calls-fn.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-decreases.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-ensures.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-in-body.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-in-example.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-in-machine.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-index-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-list-changes.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-match.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-measure-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-mutual.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-open.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-recursive-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-recursive-unmeasured.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-recursive.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-requires-reveal.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-requires.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn-returns-list.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-fn.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-mathematical-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/spec-mathematical.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-accented-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-accented.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-at-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-at.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-backslash.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-beyond-solvers.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-compare-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-compare.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat-limit-fault.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat-limit.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat-mixed.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat-order-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-concat.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-decimal-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-decimal-join.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-decimal-text.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-decimal.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escape-beyond.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escape-long.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escape-surrogate.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escape-unclosed.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escape-unknown.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escaped-direction.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escapes-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-escapes.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-length-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-length-limit-fault.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-length-limit.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-length.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-mixed.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-ordered-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-ordered-law.accord",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-ordered.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-quantified.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-raw-direction.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-raw-tab.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-slice-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/text-slice.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/u8-literal-range.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/u8-negative.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/u8-overflow-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/unknown-name.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/variant-field-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/variant-fields-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/variant-fields.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/variant-labels-missing.accord",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/weakening-command-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/weakening-existed-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/weakening-matched-fault.accord",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "cases/weakening.accord",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/axios-retry",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/axios-retry-status-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/cedar",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/cedar-error-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/cedar-permit-overrides-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/cedar-residual-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/duplicate-name",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/opossum",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/semver",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/semver-numeric-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/semver-prefix-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/semver-skip-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/shared-enum",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-gate-keeps-working-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-gate-preexisting-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-gate-reader-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-gate-send-back-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-verdict-coverage-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-verdict-opinion-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/tesota-verdict-stale-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/wc",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/wc-overlong-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/wc-quote-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/wc-total-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "programs/wc-words-fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/arithmetic",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/bytes",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/calls",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/decide",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/effects",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/fold-callee",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/imports",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/let",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/let-record",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/let-tail",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/list-integers",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/lists",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/machine",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/match-value",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/order",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/recursion",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/refused",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/refused-machine",
+  "typescript": {
+   "exit": 3,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/spec-fn",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/structured",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/tail-recursion",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/text",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/text-access",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/text-and-lists",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/text-concat",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/text-escapes",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/values",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "typescript/wc",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/bytes",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/exit-code",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/exit-negative",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/exit-range",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/fold-event-too-deep",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/helpers",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/index-out-of-range",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/lists",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/nested-999",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/nested-too-deep",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/operators",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/overflow-add-i32",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/overflow-mul-i64",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/overflow-neg-i64",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/overflow-sub-u8",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/records",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/refused-maps",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0018"
+   ],
+   "first": "main.accord:10: native code doesn't build maps and sets yet; `--target typescript` builds this program [ACC0018]"
+  }
+ },
+ {
+  "target": "native/scalars",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/slice-out-of-range",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/tail-million",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/text",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/text-loop",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/variants",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/widths",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "native/zero",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/argument-beyond",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/connective-effects",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/echo",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/environment",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/exit",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/exit-range",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fault",
+  "typescript": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 1,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/file-size",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fold-boundary",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fold-observer",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fold-step",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fold-step-item",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/fold-step-utf8",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/main-signature",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/no-main",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/open-file-opened",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/requires",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/runtime-signature",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/runtime-type",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/runtime-unknown",
+  "typescript": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  },
+  "native": {
+   "exit": 4,
+   "codes": [
+    "ACC0001"
+   ],
+   "first": null
+  }
+ },
+ {
+  "target": "run/stderr",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-bytes",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-empty",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-file",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-file-stdin",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-lines-bytes",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-missing",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ },
+ {
+  "target": "run/wc-option",
+  "typescript": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  },
+  "native": {
+   "exit": 0,
+   "codes": [],
+   "first": null
+  }
+ }
+]
