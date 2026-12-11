@@ -184,7 +184,7 @@ fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usi
 }
 
 /// The record a machine's state is, which `check` declares for it.
-fn state_type(program: &Program, machine: usize) -> Result<Ty, String> {
+pub(crate) fn state_type(program: &Program, machine: usize) -> Result<Ty, String> {
     lower(
         &Type::Record(program.machines[machine].name.clone()),
         program,
@@ -350,6 +350,16 @@ impl<'a> Module<'a> {
     /// with every function it calls.
     pub(crate) fn function(&mut self, index: usize) -> Result<String, Unsupported> {
         self.code(Code::Function(index))
+    }
+
+    /// The symbol of the member at `member` among the inits, events and
+    /// observers of `program.machines[machine]`, written along with every
+    /// function it calls. It takes the machine's fields, which an init
+    /// doesn't read, then its own parameters; an init or event gives the
+    /// state.
+    #[cfg(test)]
+    pub(crate) fn member(&mut self, machine: usize, member: usize) -> Result<String, Unsupported> {
+        self.code(Code::Member { machine, member })
     }
 
     /// The symbol of `code`, which is written along with every function it

@@ -67,7 +67,7 @@ jobs:
       - name: Build native code with the lowest LLVM in range
         run: |
           cargo test --locked --test native
-          cargo test --locked --lib native:: -- --skip exported_functions_agree_with_the_interpreter
+          cargo test --locked --lib native:: -- --skip functions_and_machines_agree_with_the_interpreter
         env:
           ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer

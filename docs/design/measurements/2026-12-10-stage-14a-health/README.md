@@ -28,7 +28,7 @@ structure?
   and runs `accord build` on it twice: for TypeScript and for native code.
   [`summarize.py`](summarize.py) reads [`coverage.json`](coverage.json) into
   [`summary.txt`](summary.txt). The native differential test,
-  `native::differential::exported_functions_agree_with_the_interpreter`, run
+  `native::differential::functions_and_machines_agree_with_the_interpreter`, run
   with `--nocapture`, prints how many programs and calls it compared.
 - **The checkpoint after 14a-f:** [`checkpoint.sh`](checkpoint.sh) runs the
   natively built `wc` port with `-c -l`, `-l` and `-c` against GNU `wc` on ten
@@ -95,6 +95,16 @@ uses: 33,987 calls in 34 programs, all agreeing with the interpreter
 (355 s). The 34 include programs with a `main`, so at least 92 of the 126
 contribute no call; which, and why, wasn't counted.
 
+*Counted on 2026-12-11:* the differential test, which then called only
+exported functions, reached 29 of the 127; 88 export no function, 8 hold
+only machines, and 2 only functions with effects. It now calls every
+function native code builds and every init, event and observer of each
+machine, with the record its state is declared for even where no `fold`
+feeds it: 62,006 calls in 146 programs, all agreeing with the interpreter
+(366 s on Windows). It compares 125 of the 126 without a `main`; the other,
+`cases/fold-step`, has only functions with effects. `run/main-signature` is
+in none of the folders the test reads.
+
 **uutils' tests of `wc` give the native executable what they give the
 interpreter and Node:** 65 of 68 pass in each of the three runs
 (`scripts/check-wc.sh`). The three that fail are listed in
@@ -143,7 +153,7 @@ With `accord` built in release, and `ACCORD_Z3`, `ACCORD_CVC5` and
 ```sh
 python -I coverage.py <accord> <conformance> <work folder> 6 > coverage.json
 python -I summarize.py coverage.json
-cargo test --locked --lib native::differential::exported_functions_agree_with_the_interpreter -- --nocapture
+cargo test --locked --lib native::differential::functions_and_machines_agree_with_the_interpreter -- --nocapture
 accord build <copy of programs/wc> --target native --out <folder>
 checkpoint.sh <folder>/<executable> <work folder>
 python -I ../2026-12-03-stage-12-health/size.py <before worktree> <after worktree>

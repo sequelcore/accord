@@ -145,8 +145,9 @@ than a proof: the runtime's Rust type for it never returns, and a runtime
 that broke this would be a fault in the runtime, as any other is. It is not
 proved equivalent to the program: Accord's tests build each program in
 `conformance/native` and compare the executable with `accord run`, and
-call every exported function native code builds on the inputs the
-TypeScript output is tested with, comparing each result with the
+call every function and machine member native code builds, in every
+proved conformance program, on the inputs the TypeScript output is tested
+with, comparing each result, and each state a member ends in, with the
 interpreter's. On Linux they also run each program under AddressSanitizer,
 which reports a value read after it is freed. The
 executable rests on Accord's IR generator, clang, and the native runtime,

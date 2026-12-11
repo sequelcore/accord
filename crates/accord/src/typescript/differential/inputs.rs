@@ -238,7 +238,7 @@ fn integers(expr: &Expr, found: &mut Vec<i128>) {
 /// include each integer the machine's clauses name and its neighbours, so that
 /// some states meet its invariants and others break them. An init takes no
 /// state, so its states are empty.
-pub(super) fn member_inputs(
+pub(crate) fn member_inputs(
     program: &Program,
     machine: &Machine,
     member: &Function,

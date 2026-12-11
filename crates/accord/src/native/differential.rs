@@ -1,13 +1,15 @@
 //! Native code compared with the interpreter, beyond what `accord build`
 //! writes.
 //!
-//! Every exported function of a conformance program that native code
-//! builds, whose program is proved, is called natively through a generated
-//! entry point on the inputs the TypeScript differential test uses, and
-//! each result is compared with the interpreter's. An input that breaks the
-//! function's `requires` isn't compared: native code checks `requires` only
-//! at `main`'s boundary. An input that needs more calls inside one another
-//! than a run holds isn't compared either, as in the TypeScript test.
+//! Every function and machine member of a conformance program that native
+//! code builds, whose program is proved, is called natively through a
+//! generated entry point on the inputs the TypeScript differential test
+//! uses, and each result is compared with the interpreter's: a function's
+//! value, an observer's, and the state an init or event ends in. An input
+//! that breaks a `requires`, or a state that breaks an invariant, isn't
+//! compared: native code checks them only at `main`'s boundary. An input
+//! that needs more calls inside one another than a run holds isn't compared
+//! either, as in the TypeScript test.
 //! Arguments on the heap are literals, and each result is let go once
 //! compared, so the runtime's count of values alive at exit checks every
 //! count the compiled functions made.
@@ -23,12 +25,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::ir::{Helper, Module, Ty, counted, elements, lower};
+use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
 use super::{Clang, Native, compile, ir};
 use crate::interpret::{self, Value};
 use crate::parallel::{half_the_threads, in_parallel, threads};
-use crate::syntax::Program;
-use crate::typescript::differential::inputs::{Seeded, inputs};
+use crate::syntax::{Program, Record, Role};
+use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::typescript::differential::{Checked, checked};
 use crate::{Solvers, Sources};
 
@@ -195,8 +197,8 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
     }
 }
 
-/// The functions of `program` the differential test calls: exported, run
-/// as code with no effects, and built by native code.
+/// The functions of `program` the differential test calls: run as code
+/// with no effects, and built by native code.
 fn callable(program: &Program) -> Vec<usize> {
     (0..program.functions.len())
         .filter(|&index| left_out(program, index).is_none())
@@ -208,9 +210,7 @@ fn left_out(program: &Program, index: usize) -> Option<&'static str> {
     let f = &program.functions[index];
     let lowered =
         f.params.iter().all(|(_, ty)| lower(ty, program).is_ok()) && lower(&f.ret, program).is_ok();
-    if !f.public {
-        Some("not exported")
-    } else if f.spec {
+    if f.spec {
         Some("a spec function")
     } else if !f.effects.is_empty() {
         Some("effects")
@@ -227,11 +227,54 @@ fn left_out(program: &Program, index: usize) -> Option<&'static str> {
     }
 }
 
-/// Why no function of `program` is called natively: each reason its
-/// functions are left out, once.
+/// The members of `program`'s machines the differential test calls, each
+/// as its machine's place and its own among the machine's members: those
+/// native code builds.
+fn callable_members(program: &Program) -> Vec<(usize, usize)> {
+    members(program)
+        .filter(|&(machine, member)| Module::new(program).member(machine, member).is_ok())
+        .collect()
+}
+
+/// `program`, with the record each machine's state is declared for every
+/// machine: `check` declares it only for a machine a `fold` feeds, the one
+/// way native code reaches a machine, so that its members are built and
+/// compared even where no `fold` feeds it.
+fn with_states(program: &Program) -> Program {
+    let mut program = program.clone();
+    for machine in &program.machines {
+        if !program.records.iter().any(|r| r.name == machine.name) {
+            program.records.push(Record {
+                name: machine.name.clone(),
+                public: machine.public,
+                fields: machine.state.clone(),
+                line: machine.line,
+                file: machine.file,
+            });
+        }
+    }
+    program
+}
+
+/// Every member of `program`'s machines, as [`callable_members`] places it.
+fn members(program: &Program) -> impl Iterator<Item = (usize, usize)> {
+    let machines = program.machines.iter().enumerate();
+    machines
+        .flat_map(|(at, machine)| (0..machine.members().count()).map(move |member| (at, member)))
+}
+
+/// Why no function or machine member of `program` is called natively: each
+/// reason one is left out, once.
 fn none_callable(program: &Program) -> String {
-    let reasons: BTreeSet<&str> = (0..program.functions.len())
-        .filter_map(|index| left_out(program, index))
+    let refused = |(machine, member): (usize, usize)| {
+        let built = Module::new(program).member(machine, member);
+        built
+            .err()
+            .map(|refused| format!("a machine member: {}", refused.what))
+    };
+    let reasons: BTreeSet<String> = (0..program.functions.len())
+        .filter_map(|index| left_out(program, index).map(str::to_string))
+        .chain(members(program).filter_map(refused))
         .collect();
     if reasons.is_empty() {
         "no function".to_string()
@@ -262,7 +305,7 @@ fn native_cases() -> Vec<(String, Vec<(String, String)>)> {
 }
 
 #[test]
-fn exported_functions_agree_with_the_interpreter() {
+fn functions_and_machines_agree_with_the_interpreter() {
     let Some(clang) = clang() else { return };
     let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
     // `conformance/native`'s cases, checked here; the other programs are
@@ -312,7 +355,46 @@ fn exported_functions_agree_with_the_interpreter() {
     }
 }
 
-/// One program's functions called natively and compared with the
+/// `value`, of type `ty`, as an argument of a call.
+fn operand(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> String {
+    format!("{} {}", ty.llvm(), constant(module, value, ty, program))
+}
+
+/// A call the entry point makes and checks: the call, its result's type,
+/// the result it must give, the helpers that compare that result and let
+/// it go, if its type needs them, and the message a mismatch stops with.
+struct Call {
+    call: String,
+    ty: String,
+    expected: String,
+    compare: Option<String>,
+    release: Option<String>,
+    message: (String, usize),
+}
+
+/// The call of `symbol` on `operands`, which must give `want`, of type
+/// `ret`; `words` say what a mismatch means.
+fn call(
+    module: &mut Module,
+    program: &Program,
+    symbol: &str,
+    operands: &[String],
+    ret: &Ty,
+    want: &Value,
+    words: &str,
+) -> Call {
+    let expected = constant(module, want, ret, program);
+    Call {
+        call: format!("{} {symbol}({})", ret.llvm(), operands.join(", ")),
+        ty: ret.llvm(),
+        expected,
+        compare: ret.compound().then(|| module.helper(Helper::Compare, ret)),
+        release: counted(ret, program).then(|| module.helper(Helper::Release, ret)),
+        message: module.message(words),
+    }
+}
+
+/// One program's functions and machine members called natively and compared with the
 /// interpreter, in a scratch folder of its own: how many calls, or why none
 /// was made. Its inputs are seeded by its place, so they don't depend on
 /// which thread takes it.
@@ -330,8 +412,10 @@ fn compare(
     else {
         return Err("not checked".to_string());
     };
+    let program = &with_states(program);
     let chosen = callable(program);
-    if chosen.is_empty() {
+    let chosen_members = callable_members(program);
+    if chosen.is_empty() && chosen_members.is_empty() {
         return Err(none_callable(program));
     }
     if !crate::typescript::proved(report) {
@@ -377,22 +461,97 @@ fn compare(
             let operands: Vec<String> = args
                 .iter()
                 .zip(&types)
-                .map(|(a, ty)| {
-                    let value = constant(&mut module, a, ty, program);
-                    format!("{} {value}", ty.llvm())
-                })
+                .map(|(a, ty)| operand(&mut module, a, ty, program))
                 .collect();
-            let expected = constant(&mut module, &want, &ret, program);
-            let compare = ret.compound().then(|| module.helper(Helper::Compare, &ret));
-            let release = counted(&ret, program).then(|| module.helper(Helper::Release, &ret));
-            let message = module.message(&words);
-            calls.push((
-                format!("{} {symbol}({})", ret.llvm(), operands.join(", ")),
-                ret.llvm(),
-                expected,
-                compare,
-                release,
-                message,
+            calls.push(call(
+                &mut module,
+                program,
+                &symbol,
+                &operands,
+                &ret,
+                &want,
+                &words,
+            ));
+        }
+    }
+    for &(at, place) in &chosen_members {
+        let machine = &program.machines[at];
+        let member = machine
+            .members()
+            .nth(place)
+            .expect("a member of its machine");
+        let symbol = module.member(at, place).expect("built above");
+        let role = member.machine.expect("a machine's member").role;
+        let lowered = |ty| lower(ty, program).expect("built above");
+        let fields: Vec<Ty> = machine.state.iter().map(|(_, ty)| lowered(ty)).collect();
+        let own = &member.params[fields.len()..];
+        let types: Vec<Ty> = own.iter().map(|(_, ty)| lowered(ty)).collect();
+        let ret = match role {
+            Role::Observer => lowered(&member.ret),
+            Role::Init | Role::Event => state_type(program, at).expect("built above"),
+        };
+        let functions = machine.functions(&program.functions);
+        for (state, args) in member_inputs(program, machine, member, &mut seeded) {
+            let mut given = Vec::new();
+            if role != Role::Init {
+                if !matches!(interpret::broken_invariant(member, &state), Ok(None)) {
+                    continue;
+                }
+                given.extend(interpret::fields(member, &state));
+            }
+            given.extend(own.iter().map(|(n, _)| n.clone()).zip(args.iter().cloned()));
+            // A machine's clauses call no function.
+            if !matches!(interpret::broken_requires(member, &given, &[]), Ok(None)) {
+                continue;
+            }
+            let ran = match role {
+                Role::Observer => interpret::execute(member, &given, &functions, None),
+                Role::Init | Role::Event => interpret::transition(member, &given, &functions, None)
+                    .map(|next| {
+                        let named = machine.state.iter().map(|(field, _)| field.clone());
+                        Value::Record(machine.name.clone(), named.zip(next).collect())
+                    }),
+            };
+            let want = match ran {
+                Ok(value) => value,
+                Err(reason) if interpret::too_deep(&reason) => continue,
+                Err(reason) => panic!("{name}: {}: no result: {reason}", member.name),
+            };
+            let shown: Vec<String> = given
+                .iter()
+                .map(|(n, v)| format!("{n}: {}", v.source()))
+                .collect();
+            let words = format!(
+                "`{}` on {} doesn't give {}",
+                member.name,
+                shown.join(", "),
+                want.source()
+            );
+            // An init doesn't read the fields it is given.
+            let mut operands: Vec<String> = match role {
+                Role::Init => fields
+                    .iter()
+                    .map(|ty| format!("{} {}", ty.llvm(), ty.zero()))
+                    .collect(),
+                Role::Event | Role::Observer => state
+                    .iter()
+                    .zip(&fields)
+                    .map(|(v, ty)| operand(&mut module, v, ty, program))
+                    .collect(),
+            };
+            operands.extend(
+                args.iter()
+                    .zip(&types)
+                    .map(|(a, ty)| operand(&mut module, a, ty, program)),
+            );
+            calls.push(call(
+                &mut module,
+                program,
+                &symbol,
+                &operands,
+                &ret,
+                &want,
+                &words,
             ));
         }
     }
@@ -404,7 +563,18 @@ fn compare(
     let mut entry = String::from(
         "define internal i32 @accord.differential(ptr %args) {\nstart:\n  call void @accord_free(ptr %args)\n",
     );
-    for (k, (call, t, expected, compare, release, (constant, length))) in calls.iter().enumerate() {
+    for (
+        k,
+        Call {
+            call,
+            ty: t,
+            expected,
+            compare,
+            release,
+            message: (constant, length),
+        },
+    ) in calls.iter().enumerate()
+    {
         entry.push_str(&format!("  %r.{k} = call {call}\n"));
         entry.push_str(&match compare {
             Some(compare) => format!(
