@@ -33,6 +33,17 @@ is unverified. A declared freedom is not silently described as accepted by a
 person. Determined means one permitted result outside declared freedoms; it does
 not establish that the result is intended.
 
+Above the view, text mode warns of each function whose `requires` clauses no
+input satisfies together: `warning      f: no input satisfies all its
+`requires` clauses`, then `The proof covers no calls. Check the requirements.`
+Both solvers must find no input of the parameters' types; an unknown answer,
+a disagreement or a missing solver gives no warning, and nothing is inferred
+from examples. The warning asks the solvers once more for each function with a
+`requires`, in text mode only. It changes no standing, exit code, JSON receipt,
+build or run. A machine's members are not covered: an init's `requires` and
+each event's admission are obligations of their own. The check covers the
+`requires` clauses and the parameters' types, not a callee's contract.
+
 ## Exit code and streams
 
 | Code | Meaning |
@@ -309,7 +320,9 @@ is not proof of anything. Human acceptance remains a separate decision.
 The ledger in `.accord/` caches only proved, refuted and weak_callee outcomes
 (a machine's trace and not_inductive outcomes are made again from the solvers'
 answer and the exploration),
-keyed by the normalized script and compiler/solver builds. A script holds a
+keyed by the normalized script, whether the claim is universal or existential,
+and the compiler and solver builds. The same input can show that a row is
+reachable in one table and that another table misses a case. A script holds a
 callee's contract, never its body; an outcome resting on a replayed model, which
 runs the body, is also keyed by every callee's body. An unreadable or nonmatching entry
 is recomputed; undecided checks run again. Examples always execute. Deleting

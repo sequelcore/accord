@@ -2,6 +2,8 @@
 //! its dependents', stale; a rename changes none. Evidence is stale when its
 //! obligation is decided again rather than reused from the ledger.
 
+use std::path::PathBuf;
+
 use accord::{Report, Solvers, verify};
 
 const ORIGINAL: &str = "enum Light { Red, Amber, Green }
@@ -56,6 +58,34 @@ fn reuse(report: &Report) -> Vec<(String, Vec<bool>)> {
             (d.name.clone(), reused)
         })
         .collect()
+}
+
+#[test]
+fn a_reachable_row_cannot_prove_coverage_after_an_edit() {
+    let dir = std::env::temp_dir().join(format!("accord-polarity-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("isolated ledger");
+    let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+    let original = "fn choose(flag: Bool) -> Bool
+decide {
+    | not flag => true
+}
+";
+    // flag = false witnesses the original row and refutes coverage of
+    // the edited table. Both questions send the same script to the solvers.
+    let edited = original.replace("not flag", "flag");
+    let first = verify(original, &solvers).unwrap();
+    let second = verify(&edited, &solvers).unwrap();
+    let repeated = verify(&edited, &solvers).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(first.standing, accord::Standing::Failed);
+    assert_eq!(second.standing, accord::Standing::Failed);
+    assert!(matches!(
+        second.verdicts[0].outcome,
+        accord::Outcome::Refuted { .. }
+    ));
+    assert!(!second.verdicts[0].reused);
+    assert_eq!(repeated.standing, second.standing);
+    assert!(all(&repeated, true));
 }
 
 #[test]
@@ -138,6 +168,115 @@ fn a_change_re_checks_exactly_what_it_touches_and_a_rename_nothing() {
     assert!(all(&check(ORIGINAL), false), "corrupt entries are misses");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The JSON receipt of `source` checked with `solvers`, without the marks
+/// of which outcomes came from the ledger, and how many did.
+fn receipt(source: &str, solvers: &Solvers) -> (serde_json::Value, usize) {
+    let report = verify(source, solvers).expect("the case checks");
+    let reused = report.verdicts.iter().filter(|v| v.reused).count();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&accord::receipt::json(&report, "case.accord")).expect("JSON");
+    fn unmark(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("reused");
+                map.values_mut().for_each(unmark);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(unmark),
+            _ => {}
+        }
+    }
+    unmark(&mut value);
+    (value, reused)
+}
+
+/// Conformance cases with a decision table, each correct version beside a
+/// fault that edits it, so the two ask the solvers the same questions, some
+/// of them of opposite polarity. `call-decide` adds a callee's body to the
+/// key.
+const TABLES: [&str; 12] = [
+    "decide",
+    "decide-fault",
+    "decide-shadowed",
+    "decide-shadowed-fault",
+    "decide-otherwise",
+    "decide-otherwise-fault",
+    "decide-arith",
+    "decide-arith-fault",
+    "example-decide",
+    "example-decide-fault",
+    "call-decide",
+    "proof-outcome-drop-row-fault",
+];
+
+/// A ledger is only a cache: checking with one, filled in either order by
+/// programs that share scripts, gives the receipt checking without one
+/// gives. A case that fails without it is the polarity of
+/// `a_reachable_row_cannot_prove_coverage_after_an_edit`.
+#[test]
+fn a_ledger_filled_in_either_order_changes_no_receipt() {
+    // On the stack the compiler's own threads take.
+    std::thread::Builder::new()
+        .stack_size(accord::STACK)
+        .spawn(ledger_filled_in_either_order)
+        .expect("a thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn ledger_filled_in_either_order() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cases");
+    let mut cases: Vec<(&str, String)> = TABLES
+        .iter()
+        .map(|name| {
+            let path = dir.join(format!("{name}.accord"));
+            (
+                *name,
+                std::fs::read_to_string(&path).expect("readable case"),
+            )
+        })
+        .collect();
+    // A row one table reaches with `flag = false`, and a table that input
+    // misses: the same script, asked of some input and of every input.
+    let reached = "fn choose(flag: Bool) -> Bool\ndecide {\n    | not flag => true\n}\n";
+    cases.push(("a reachable row", reached.to_string()));
+    cases.push(("a table it misses", reached.replace("not flag", "flag")));
+    let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
+    let fresh = |order: &str| {
+        let dir = std::env::temp_dir().join(format!("accord-order-{order}-{}", std::process::id()));
+        std::fs::create_dir(&dir).expect("new isolated ledger");
+        (solvers.clone().with_ledger(&dir), dir)
+    };
+    let cold: Vec<_> = cases.iter().map(|(_, s)| receipt(s, &solvers).0).collect();
+    let (forward, forward_dir) = fresh("forward");
+    let (reverse, reverse_dir) = fresh("reverse");
+    let mut reused = [0; 3];
+    let mut differ = Vec::new();
+    let mut compare = |pass: usize, index: usize, ledger: &Solvers| {
+        let (warm, count) = receipt(&cases[index].1, ledger);
+        reused[pass] += count;
+        if warm != cold[index] {
+            differ.push(format!("pass {pass}: {}", cases[index].0));
+        }
+    };
+    for index in 0..cases.len() {
+        compare(0, index, &forward);
+    }
+    for index in (0..cases.len()).rev() {
+        compare(1, index, &reverse);
+    }
+    // Every case again, now that each of its outcomes may be stored.
+    for index in 0..cases.len() {
+        compare(2, index, &forward);
+    }
+    let _ = std::fs::remove_dir_all(forward_dir);
+    let _ = std::fs::remove_dir_all(reverse_dir);
+    assert!(differ.is_empty(), "receipts differ:\n{}", differ.join("\n"));
+    // Each order shared outcomes between cases, and the second pass reused
+    // more than the first: the comparisons are of reused outcomes.
+    assert!(reused[0] > 0 && reused[1] > 0, "{reused:?}");
+    assert!(reused[2] > reused[0], "{reused:?}");
 }
 
 #[test]

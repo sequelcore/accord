@@ -37,7 +37,35 @@ pub(crate) fn broken(
     kind: ClauseKind,
     functions: &[Function],
 ) -> Result<Option<String>, String> {
-    let env = Env::contract(names, None, functions);
+    first_broken(function, names, None, kind, functions)
+}
+
+/// The first `ensures` of `function` that `result`, its value on `names`,
+/// doesn't meet, as written.
+#[cfg(test)]
+pub(crate) fn broken_ensures(
+    function: &Function,
+    names: &[(String, Value)],
+    result: &Value,
+    functions: &[Function],
+) -> Result<Option<String>, String> {
+    first_broken(
+        function,
+        names,
+        Some(result),
+        ClauseKind::Ensures,
+        functions,
+    )
+}
+
+fn first_broken(
+    function: &Function,
+    names: &[(String, Value)],
+    result: Option<&Value>,
+    kind: ClauseKind,
+    functions: &[Function],
+) -> Result<Option<String>, String> {
+    let env = Env::contract(names, result, functions);
     for clause in function.clauses.iter().filter(|c| c.kind == kind) {
         if !env.boolean(&clause.expr)? {
             return Ok(Some(clause.text.clone()));

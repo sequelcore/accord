@@ -9,10 +9,17 @@
 export type Standing = "decide" | "gap" | "holds" | "opinion";
 
 export function decisions(standings: readonly Standing[]): number {
-  if (!Array.isArray(standings) || !standings.every((item) => ["decide", "gap", "holds", "opinion"].includes(item))) {
+  if (!Array.isArray(standings)) {
     throw new TypeError("decisions: standings must be a List<Standing>");
   }
-  const result = decisions$(standings);
+  const standings$ = Array.from({ length: standings.length }, (_, index0$) => {
+    const item0$ = standings[index0$]!;
+    if (!["decide", "gap", "holds", "opinion"].includes(item0$)) {
+      throw new TypeError(`decisions: standings[${index0$}] must be a Standing`);
+    }
+    return item0$;
+  });
+  const result = decisions$(standings$);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("decisions: the result is not a safe integer");
   }
@@ -24,10 +31,17 @@ function decisions$(standings: readonly Standing[]): bigint {
 }
 
 export function partlyHolds(standings: readonly Standing[]): boolean {
-  if (!Array.isArray(standings) || !standings.every((item) => ["decide", "gap", "holds", "opinion"].includes(item))) {
+  if (!Array.isArray(standings)) {
     throw new TypeError("partlyHolds: standings must be a List<Standing>");
   }
-  return partlyHolds$(standings);
+  const standings$ = Array.from({ length: standings.length }, (_, index0$) => {
+    const item0$ = standings[index0$]!;
+    if (!["decide", "gap", "holds", "opinion"].includes(item0$)) {
+      throw new TypeError(`partlyHolds: standings[${index0$}] must be a Standing`);
+    }
+    return item0$;
+  });
+  return partlyHolds$(standings$);
 }
 
 function partlyHolds$(standings: readonly Standing[]): boolean {
@@ -35,19 +49,40 @@ function partlyHolds$(standings: readonly Standing[]): boolean {
 }
 
 export function allCovered(proved: readonly boolean[], tested: readonly boolean[], exercised: readonly boolean[]): boolean {
-  if (!Array.isArray(proved) || !proved.every((item) => typeof item === "boolean")) {
+  if (!Array.isArray(proved)) {
     throw new TypeError("allCovered: proved must be a List<Bool>");
   }
-  if (!Array.isArray(tested) || !tested.every((item) => typeof item === "boolean")) {
+  const proved$ = Array.from({ length: proved.length }, (_, index0$) => {
+    const item0$ = proved[index0$]!;
+    if (typeof item0$ !== "boolean") {
+      throw new TypeError(`allCovered: proved[${index0$}] must be a Bool`);
+    }
+    return item0$;
+  });
+  if (!Array.isArray(tested)) {
     throw new TypeError("allCovered: tested must be a List<Bool>");
   }
-  if (!Array.isArray(exercised) || !exercised.every((item) => typeof item === "boolean")) {
+  const tested$ = Array.from({ length: tested.length }, (_, index0$) => {
+    const item0$ = tested[index0$]!;
+    if (typeof item0$ !== "boolean") {
+      throw new TypeError(`allCovered: tested[${index0$}] must be a Bool`);
+    }
+    return item0$;
+  });
+  if (!Array.isArray(exercised)) {
     throw new TypeError("allCovered: exercised must be a List<Bool>");
   }
-  if (!((BigInt(tested.length) === BigInt(proved.length)) && (BigInt(exercised.length) === BigInt(proved.length)))) {
+  const exercised$ = Array.from({ length: exercised.length }, (_, index0$) => {
+    const item0$ = exercised[index0$]!;
+    if (typeof item0$ !== "boolean") {
+      throw new TypeError(`allCovered: exercised[${index0$}] must be a Bool`);
+    }
+    return item0$;
+  });
+  if (!((BigInt(tested$.length) === BigInt(proved$.length)) && (BigInt(exercised$.length) === BigInt(proved$.length)))) {
     throw new RangeError("allCovered: requires length(tested) == length(proved) and length(exercised) == length(proved)");
   }
-  return allCovered$(proved, tested, exercised);
+  return allCovered$(proved$, tested$, exercised$);
 }
 
 function allCovered$(proved: readonly boolean[], tested: readonly boolean[], exercised: readonly boolean[]): boolean {

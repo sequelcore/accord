@@ -438,6 +438,21 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
     if as_json {
         println!("{}", receipt::json(&report, path));
     } else {
+        // A function is named only when both solvers found no input.
+        match accord::empty_domains(&sources, None, &solvers) {
+            Ok(names) => {
+                for name in names {
+                    println!(
+                        "warning      {name}: no input satisfies all its `requires` clauses\n             \
+                         The proof covers no calls. Check the requirements."
+                    );
+                }
+            }
+            Err(diagnostic) => eprintln!(
+                "{path}: couldn't check whether any input satisfies the `requires` clauses: {}",
+                diagnostic.message
+            ),
+        }
         println!("{}", receipt::text(&report));
     }
     match report.standing {

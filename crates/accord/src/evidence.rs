@@ -338,3 +338,115 @@ pub(crate) fn report(
         openness,
     }
 }
+
+/// The functions declared in file `target`, or in every file, whose
+/// `requires` both solvers find no input meets.
+pub(crate) fn empty_domains(
+    program: &syntax::Program,
+    target: Option<usize>,
+    solvers: &Solvers,
+) -> Vec<String> {
+    identity::units(program)
+        .iter()
+        .filter(|unit| target.is_none_or(|t| unit.source.file == t))
+        .filter(|unit| {
+            matches!(
+                admission(unit, solvers),
+                Some(Outcome::Refuted {
+                    evidence: Refutation::NoSuchInput
+                })
+            )
+        })
+        .map(|unit| unit.source.name.clone())
+        .collect()
+}
+
+/// Whether some input meets every `requires` of `unit`'s function, when it
+/// has one. It is refuted only when both solvers find none; an unknown, a
+/// disagreement or a solver that didn't answer leaves it undecided.
+fn admission(unit: &identity::Unit, solvers: &Solvers) -> Option<Outcome> {
+    let o = obligation::admission(&unit.program)?;
+    let replay = |model: &Inputs| interpret::replay(&o, model);
+    Some(
+        solvers
+            .decide_calls(&o.script, "", &o.params, o.polarity, replay)
+            .0,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Outcome, Refutation, Solvers, check, identity, syntax};
+
+    /// What the solvers establish of whether some input meets the first
+    /// function's `requires`, or `None` when it has none.
+    fn admits(source: &str, solvers: &Solvers) -> Option<Outcome> {
+        let mut program = syntax::parse(source).expect("parses");
+        check::check(&mut program, &[]).expect("checks");
+        let units = identity::units(&program);
+        super::admission(&units[0], solvers)
+    }
+
+    fn solvers() -> Solvers {
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)")
+    }
+
+    const CONTRADICTORY: &str = "fn identity(x: i32) -> i32
+    requires x > 0 and x < 0
+    ensures result != x
+{
+    x
+}
+";
+
+    const NO_INPUT: Option<Outcome> = Some(Outcome::Refuted {
+        evidence: Refutation::NoSuchInput,
+    });
+
+    #[test]
+    fn requires_no_input_meets_are_refuted() {
+        assert_eq!(admits(CONTRADICTORY, &solvers()), NO_INPUT);
+        // Two clauses that each admit an input, but not together.
+        let split = CONTRADICTORY.replace(
+            "    requires x > 0 and x < 0\n",
+            "    requires x > 0\n    requires x < 0\n",
+        );
+        assert_eq!(admits(&split, &solvers()), NO_INPUT);
+    }
+
+    #[test]
+    fn a_requires_only_its_type_excludes_is_refuted() {
+        let source = "fn big(x: u8) -> u8
+    requires x > 300
+{
+    x
+}
+";
+        assert_eq!(admits(source, &solvers()), NO_INPUT);
+    }
+
+    #[test]
+    fn a_requires_some_input_meets_is_proved_by_a_replayed_witness() {
+        let source = CONTRADICTORY.replace("x > 0 and x < 0", "x > 0");
+        assert!(matches!(
+            admits(&source, &solvers()),
+            Some(Outcome::Proved { witness: Some(_) })
+        ));
+    }
+
+    #[test]
+    fn a_function_without_requires_has_nothing_to_admit() {
+        let source = CONTRADICTORY.replace("    requires x > 0 and x < 0\n", "");
+        assert_eq!(admits(&source, &solvers()), None);
+    }
+
+    #[test]
+    fn without_answers_no_input_is_never_claimed_missing() {
+        let mut missing = solvers();
+        missing.z3 = "no-such-solver-z3".into();
+        assert!(matches!(
+            admits(CONTRADICTORY, &missing),
+            Some(Outcome::Undecided { .. })
+        ));
+    }
+}

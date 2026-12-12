@@ -11,10 +11,17 @@ export function stop(light: Light, lights: readonly Light[]): boolean {
   if (!["red", "green"].includes(light)) {
     throw new TypeError("stop: light must be a Light");
   }
-  if (!Array.isArray(lights) || !lights.every((item) => ["red", "green"].includes(item))) {
+  if (!Array.isArray(lights)) {
     throw new TypeError("stop: lights must be a List<Light>");
   }
-  return stop$(light, lights);
+  const lights$ = Array.from({ length: lights.length }, (_, index0$) => {
+    const item0$ = lights[index0$]!;
+    if (!["red", "green"].includes(item0$)) {
+      throw new TypeError(`stop: lights[${index0$}] must be a Light`);
+    }
+    return item0$;
+  });
+  return stop$(light, lights$);
 }
 
 function stop$(light: Light, lights: readonly Light[]): boolean {

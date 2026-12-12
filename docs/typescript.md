@@ -214,6 +214,10 @@ An `i64` result that isn't a safe integer, alone or as a field of a result,
 throws a `RangeError` instead of losing precision. So the generated function accepts fewer inputs than the
 proofs cover, and never runs on one they don't.
 
+List checks read each index once and reject missing elements. The preconditions
+and body use the checked copy, including for nested lists, so an array getter
+cannot supply a different value after validation.
+
 ## What it trusts
 
 A module is not proved equivalent to the Accord program it comes from. The
@@ -229,3 +233,10 @@ invariant or helper invariant, which the module must reject. An input that
 needs more than the interpreter's 1000 calls inside one another, not
 counting calls in tail position, isn't compared. Agreement on those inputs is evidence, not a
 proof.
+
+The same tests hold the interpreter's result for each sampled function input
+that its `requires` admit to every `ensures` of that function, which the
+solvers proved. A result that breaks one fails the test, and the test counts
+the results it judged and those too deep to judge. That checks the proofs
+against the interpreter on samples only. It doesn't cover machine members or
+callees' contracts, and both sides share the parser and the checker.

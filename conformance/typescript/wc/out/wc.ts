@@ -27,13 +27,20 @@ type Counter$ = {
 };
 
 export async function main(args: readonly string[]): Promise<number> {
-  if (!Array.isArray(args) || !args.every((item) => typeof item === "string")) {
+  if (!Array.isArray(args)) {
     throw new TypeError("main: args must be a List<Text>");
   }
-  if (!args.every(isText$)) {
-    throw new RangeError("main: args must hold only characters up to U+2FFFF, with no lone surrogates");
-  }
-  return await main$(args);
+  const args$ = Array.from({ length: args.length }, (_, index0$) => {
+    const item0$ = args[index0$]!;
+    if (typeof item0$ !== "string") {
+      throw new TypeError(`main: args[${index0$}] must be a Text`);
+    }
+    if (!isText$(item0$)) {
+      throw new RangeError(`main: args[${index0$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
+    }
+    return item0$;
+  });
+  return await main$(args$);
 }
 
 async function main$(args: readonly string[]): Promise<number> {

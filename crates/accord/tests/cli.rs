@@ -152,6 +152,64 @@ fn check_exits_3_when_nothing_is_checked() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("unverified"));
 }
 
+/// A proof under `requires` no input meets covers no call: the text
+/// receipt says so above itself, and nothing else changes.
+#[test]
+fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
+    let dir = std::env::temp_dir().join(format!("accord-empty-domain-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("a new temporary folder");
+    let vacuous = dir.join("vacuous.accord");
+    let source = "fn identity(x: i32) -> i32
+    requires x > 0
+    requires x < 0
+    ensures result != x
+{
+    x
+}
+";
+    std::fs::write(&vacuous, source).expect("written");
+    let admitted = dir.join("admitted.accord");
+    let control = source
+        .replace("    requires x < 0\n", "")
+        .replace("result != x", "result == x");
+    std::fs::write(&admitted, control).expect("written");
+    let check = |file: &std::path::Path, json: bool| {
+        let path = file.to_string_lossy();
+        let mut args = vec!["check", path.as_ref()];
+        if json {
+            args.push("--json");
+        }
+        let output = accord(&args);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.code(), stdout)
+    };
+    let (text, json) = (check(&vacuous, false), check(&vacuous, true));
+    let control = check(&admitted, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(text.0, Some(0), "the proof's standing doesn't change");
+    assert!(
+        text.1.starts_with(
+            "warning      identity: no input satisfies all its `requires` clauses\n             \
+             The proof covers no calls. Check the requirements.\n"
+        ),
+        "{}",
+        text.1
+    );
+    assert!(
+        text.1.contains("standing     identity: verified"),
+        "{}",
+        text.1
+    );
+    assert_eq!(json.0, Some(0));
+    assert!(
+        json.1.starts_with('{') && !json.1.contains("warning"),
+        "{}",
+        json.1
+    );
+    assert_eq!(control.0, Some(0));
+    assert!(!control.1.contains("warning"), "{}", control.1);
+}
+
 #[test]
 fn check_exits_1_and_shows_the_counterexample_when_one_is_refuted() {
     let output = accord(&["check", &case("identity-fault")]);
