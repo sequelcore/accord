@@ -184,9 +184,8 @@ impl<'a> Renamer<'a> {
                     self.expr(&mut arm.result, params);
                 }
             }
-            // A proof reads a `let`'s value wherever its name is: the name
-            // can't hide another, so no other binding is in the way, and it
-            // never reaches a script or a hash. The value stays where it was
+            // A proof reads a `let`'s value wherever its name is in scope.
+            // The name never reaches a script or a hash. The value stays where it was
             // written too, so its obligations hold once, whether or not the
             // name is read.
             Expr::Let(name, _, value, rest, _) => {
@@ -381,6 +380,15 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
 
 /// `expr` with every `name` it reads replaced by `value`.
 fn inline(expr: &mut Expr, name: &str, value: &Expr) {
+    // Disjoint effectful matches can reuse a generated binding. Inlining
+    // a source let can nest them. The inner binding owns its body, but
+    // its initializer still sees the outer scope.
+    if let Expr::Let(inner, _, init, _, _) = expr
+        && inner == name
+    {
+        inline(init, name, value);
+        return;
+    }
     if matches!(expr, Expr::Name(n, _) if n == name) {
         *expr = value.clone();
         return;
