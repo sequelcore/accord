@@ -23,6 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value as Json, json};
 
@@ -32,7 +33,7 @@ use super::expr::camel;
 use crate::Solvers;
 use crate::interpret::{self, Value};
 use crate::parallel::{half_the_threads, in_parallel, threads};
-use crate::syntax::{Function, Machine, Program, Role, Type, Width};
+use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 use inputs::{SAFE, Seeded, inputs, member_inputs};
 
 /// The type of `field` among `fields`.
@@ -109,6 +110,60 @@ fn holds_unsafe(value: &Value) -> bool {
     }
 }
 
+/// How many sampled results were held to their function's `ensures`, and how
+/// many were too deep or too long to judge. Every function built is proved,
+/// so a result that breaks an `ensures` is a defect in the proof, the
+/// interpreter or the sampled input's admission. Meeting them on samples is
+/// an observation, never a proof.
+struct Observed {
+    met: AtomicUsize,
+    unjudged: AtomicUsize,
+}
+
+static ENSURES: Observed = Observed {
+    met: AtomicUsize::new(0),
+    unjudged: AtomicUsize::new(0),
+};
+
+impl Observed {
+    /// Counts `result`, `function`'s value on `names`, as meeting every
+    /// `ensures` or as too deep to judge; or says which one it breaks.
+    fn observe(
+        &self,
+        function: &Function,
+        names: &interpret::Names,
+        result: &Value,
+        functions: &[Function],
+    ) -> Result<(), String> {
+        if !function
+            .clauses
+            .iter()
+            .any(|c| c.kind == ClauseKind::Ensures)
+        {
+            return Ok(());
+        }
+        match interpret::broken_ensures(function, names, result, functions) {
+            Ok(None) => {
+                self.met.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            Ok(Some(clause)) => Err(format!(
+                "{}: the proved `{clause}` fails for {names:?}, whose result is {}",
+                function.name,
+                result.source()
+            )),
+            Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
+                self.unjudged.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(reason) => Err(format!(
+                "{}: an `ensures` can't be evaluated: {reason}",
+                function.name
+            )),
+        }
+    }
+}
+
 /// What the generated function must do for `names`; `None` when the
 /// interpreter needs more calls inside one another than it runs.
 fn expected(
@@ -133,7 +188,13 @@ fn expected(
         Ok(None) => {}
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", function.name),
     }
-    match interpret::result(function, names, functions, None) {
+    let result = interpret::result(function, names, functions, None);
+    if let Ok(result) = &result {
+        ENSURES
+            .observe(function, names, result, functions)
+            .unwrap_or_else(|failure| panic!("{failure}"));
+    }
+    match result {
         Ok(result) if holds_unsafe(&result) => Some(json!({"error": "RangeError"})),
         Ok(result) => Some(json!({"ok": to_json(&result, &function.ret, program)})),
         Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => None,
@@ -438,7 +499,7 @@ fn generated_modules_agree_with_the_interpreter() {
         .filter_map(|(index, checked)| Some((index, checked.as_ref().ok()?)))
         // What `accord build` refuses, it never writes.
         .filter(|(_, c)| {
-            super::check_writable(&c.program, &c.names).is_ok() && super::proved(&c.report)
+            super::check_writable(&c.program, &c.names).is_ok() && c.report.permits_execution()
         })
         .collect();
     let built = chosen.len();
@@ -450,6 +511,14 @@ fn generated_modules_agree_with_the_interpreter() {
         wanted.extend(more);
     }
     assert!(built > 0, "no program built");
+    let (met, unjudged) = (
+        ENSURES.met.load(Ordering::Relaxed),
+        ENSURES.unjudged.load(Ordering::Relaxed),
+    );
+    // The samples are an observation beside the proofs; none is skipped
+    // without being counted.
+    assert!(met > 0, "no sampled result was held to an `ensures`");
+    eprintln!("{met} sampled results met every proved `ensures`; {unjudged} too deep to judge");
     typecheck(&root);
     let runner = root.join("runner.mjs");
     std::fs::write(&runner, RUNNER).expect("written");
@@ -490,6 +559,35 @@ fn generated_modules_agree_with_the_interpreter() {
         differing.join("\n")
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The check of sampled results finds a result an `ensures` doesn't allow,
+/// and counts one it does. Neither function here is proved: the check reads
+/// only the clauses and the interpreter.
+#[test]
+fn a_sampled_result_that_breaks_an_ensures_is_reported() {
+    let check = |ensures: &str| {
+        let source = format!("fn f(x: i32) -> i32\n    ensures {ensures}\n{{\n    x\n}}\n");
+        let mut program = crate::syntax::parse(&source).expect("parses");
+        crate::check::check(&mut program, &[]).expect("checks");
+        let names = vec![("x".to_string(), Value::Int(1))];
+        let function = &program.functions[0];
+        let result = interpret::result(function, &names, &program.functions, None).unwrap();
+        let observed = Observed {
+            met: AtomicUsize::new(0),
+            unjudged: AtomicUsize::new(0),
+        };
+        let outcome = observed.observe(function, &names, &result, &program.functions);
+        (outcome, observed.met.into_inner())
+    };
+    let (broken, met) = check("result > x");
+    let broken = broken.expect_err("a result equal to x breaks `result > x`");
+    assert!(
+        broken.contains("the proved `ensures result > x` fails"),
+        "{broken}"
+    );
+    assert_eq!(met, 0);
+    assert_eq!(check("result == x"), (Ok(()), 1));
 }
 
 const RUNNER: &str = r#"import { readFileSync } from "node:fs";

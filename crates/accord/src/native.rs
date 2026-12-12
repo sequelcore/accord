@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::syntax::Program;
-use crate::{Diagnostic, DiagnosticCode, Outcome, Report, Run, Solvers, Sources};
+use crate::{Diagnostic, DiagnosticCode, Report, Solvers, Sources};
 
 /// The LLVM majors whose clang Accord is tested with, lowest and highest. A
 /// clang outside them is refused: textual IR has no compatibility promise.
@@ -176,12 +176,9 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
     let report = crate::report(&native.program, None, &native.names, solvers);
-    let proved = report
-        .verdicts
-        .iter()
-        .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-        && report.examples.iter().all(|e| e.run == Run::Passed);
-    let ir = proved.then(|| ir(name, &native.functions, &native.main));
+    let ir = report
+        .permits_execution()
+        .then(|| ir(name, &native.functions, &native.main));
     NativeBuild { report, ir }
 }
 

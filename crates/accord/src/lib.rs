@@ -382,6 +382,17 @@ pub struct Report {
     pub openness: Vec<Determinacy>,
 }
 
+impl Report {
+    /// Runs and builds require every obligation to be proved and every
+    /// example to pass. Open specifications affect review standing only.
+    pub(crate) fn permits_execution(&self) -> bool {
+        self.verdicts
+            .iter()
+            .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+            && self.examples.iter().all(|e| e.run == Run::Passed)
+    }
+}
+
 /// Parses and checks `source`, decides every obligation in it and runs every
 /// example.
 ///
@@ -411,4 +422,22 @@ pub fn verify_program(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(report(&program, target, &names, solvers))
+}
+
+/// The functions among those [`verify_program`] decides whose `requires`,
+/// taken together, no input meets: a proof about one covers no call. A
+/// function is named only when both solvers find no input; an unknown, a
+/// disagreement or a solver that didn't answer names none. It asks the
+/// solvers once for each function with a `requires`, and changes no report.
+pub fn empty_domains(
+    sources: &Sources,
+    only: Option<&str>,
+    solvers: &Solvers,
+) -> Result<Vec<String>, Diagnostic> {
+    let (program, names) = package::program_of(sources)?;
+    let target = only.and_then(|name| names.iter().position(|n| n == name));
+    if only.is_some() && target.is_none() {
+        return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
+    }
+    Ok(evidence::empty_domains(&program, target, solvers))
 }

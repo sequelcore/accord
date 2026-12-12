@@ -8,7 +8,7 @@ use accord_runtime::Splitting;
 
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
-use crate::{Diagnostic, Outcome, Report, Run, Solvers, Sources};
+use crate::{Diagnostic, Report, Solvers, Sources};
 
 /// How a run ended.
 #[derive(Debug)]
@@ -574,12 +574,7 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
     let report = crate::report(&program, None, &names, solvers);
-    let proved = report
-        .verdicts
-        .iter()
-        .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-        && report.examples.iter().all(|e| e.run == Run::Passed);
-    if !proved {
+    if !report.permits_execution() {
         return Ok(Execution::NotRun(report));
     }
     for (index, arg) in args.iter().enumerate() {

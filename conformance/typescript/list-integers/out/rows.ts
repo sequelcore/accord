@@ -9,15 +9,16 @@ export function firstOr(xs: readonly number[], fallback: number): number {
   if (!Array.isArray(xs)) {
     throw new TypeError("firstOr: xs must be a List<i64>");
   }
-  xs.forEach((item0$, index0$) => {
+  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
     if (typeof item0$ !== "number") {
       throw new TypeError(`firstOr: xs[${index0$}] must be an i64`);
     }
     if (!Number.isSafeInteger(item0$)) {
       throw new RangeError(`firstOr: xs[${index0$}] must be a safe integer`);
     }
+    return BigInt(item0$);
   });
-  const xs$ = xs.map((item0$) => BigInt(item0$));
   if (typeof fallback !== "number") {
     throw new TypeError("firstOr: fallback must be an i64");
   }
@@ -39,17 +40,20 @@ export function row(rows: readonly (readonly number[])[], r: number): readonly n
   if (!Array.isArray(rows)) {
     throw new TypeError("row: rows must be a List<List<i32>>");
   }
-  rows.forEach((item0$, index0$) => {
+  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+    const item0$ = rows[index0$]!;
     if (!Array.isArray(item0$)) {
       throw new TypeError(`row: rows[${index0$}] must be a List<i32>`);
     }
-    item0$.forEach((item1$, index1$) => {
+    return Array.from({ length: item0$.length }, (_, index1$) => {
+      const item1$ = item0$[index1$]!;
       if (typeof item1$ !== "number") {
         throw new TypeError(`row: rows[${index0$}][${index1$}] must be an i32`);
       }
       if (!Number.isInteger(item1$) || item1$ < -2147483648 || item1$ > 2147483647) {
         throw new RangeError(`row: rows[${index0$}][${index1$}] must be an i32`);
       }
+      return item1$;
     });
   });
   if (typeof r !== "number") {
@@ -58,10 +62,10 @@ export function row(rows: readonly (readonly number[])[], r: number): readonly n
   if (!Number.isSafeInteger(r)) {
     throw new RangeError("row: r must be a safe integer");
   }
-  if (!((0n <= BigInt(r)) && (BigInt(r) < BigInt(rows.length)))) {
+  if (!((0n <= BigInt(r)) && (BigInt(r) < BigInt(rows$.length)))) {
     throw new RangeError("row: requires 0 <= r and r < length(rows)");
   }
-  return row$(rows, BigInt(r));
+  return row$(rows$, BigInt(r));
 }
 
 function row$(rows: readonly (readonly number[])[], r: bigint): readonly number[] {

@@ -14,16 +14,30 @@ export function reader(tool: string, readers: readonly string[], verdicts: reado
   if (!isText$(tool)) {
     throw new RangeError("reader: tool must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!Array.isArray(readers) || !readers.every((item) => typeof item === "string")) {
+  if (!Array.isArray(readers)) {
     throw new TypeError("reader: readers must be a List<Text>");
   }
-  if (!readers.every(isText$)) {
-    throw new RangeError("reader: readers must hold only characters up to U+2FFFF, with no lone surrogates");
-  }
-  if (!Array.isArray(verdicts) || !verdicts.every((item) => ["proved", "send_back"].includes(item))) {
+  const readers$ = Array.from({ length: readers.length }, (_, index0$) => {
+    const item0$ = readers[index0$]!;
+    if (typeof item0$ !== "string") {
+      throw new TypeError(`reader: readers[${index0$}] must be a Text`);
+    }
+    if (!isText$(item0$)) {
+      throw new RangeError(`reader: readers[${index0$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
+    }
+    return item0$;
+  });
+  if (!Array.isArray(verdicts)) {
     throw new TypeError("reader: verdicts must be a List<Verdict>");
   }
-  return reader$(tool, readers, verdicts);
+  const verdicts$ = Array.from({ length: verdicts.length }, (_, index0$) => {
+    const item0$ = verdicts[index0$]!;
+    if (!["proved", "send_back"].includes(item0$)) {
+      throw new TypeError(`reader: verdicts[${index0$}] must be a Verdict`);
+    }
+    return item0$;
+  });
+  return reader$(tool, readers$, verdicts$);
 }
 
 function reader$(tool: string, readers: readonly string[], verdicts: readonly Verdict[]): boolean {
@@ -37,10 +51,17 @@ export function trusted(tool: string, flags: readonly boolean[]): boolean {
   if (!isText$(tool)) {
     throw new RangeError("trusted: tool must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!Array.isArray(flags) || !flags.every((item) => typeof item === "boolean")) {
+  if (!Array.isArray(flags)) {
     throw new TypeError("trusted: flags must be a List<Bool>");
   }
-  return trusted$(tool, flags);
+  const flags$ = Array.from({ length: flags.length }, (_, index0$) => {
+    const item0$ = flags[index0$]!;
+    if (typeof item0$ !== "boolean") {
+      throw new TypeError(`trusted: flags[${index0$}] must be a Bool`);
+    }
+    return item0$;
+  });
+  return trusted$(tool, flags$);
 }
 
 function trusted$(tool: string, flags: readonly boolean[]): boolean {

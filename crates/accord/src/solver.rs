@@ -1,6 +1,6 @@
 //! Runs Z3 and cvc5 as separate programs and combines their answers.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 /// `docs/design/measurements/2026-11-29-resource-limits`.
 #[derive(Clone, Debug)]
 pub struct Solvers {
-    z3: PathBuf,
+    pub(crate) z3: PathBuf,
     cvc5: PathBuf,
     timeout: Duration,
     z3_units: u64,
@@ -168,7 +168,7 @@ impl Solvers {
             vec![script, &with_bodies]
         };
         for key in &keys {
-            if let Some(outcome) = self.ledger.as_ref().and_then(|l| l.get(key)) {
+            if let Some(outcome) = self.ledger.as_ref().and_then(|l| l.get(polarity, key)) {
                 return (outcome, true);
             }
         }
@@ -227,7 +227,7 @@ impl Solvers {
             } else {
                 script
             };
-            ledger.put(key, &outcome);
+            ledger.put(polarity, key, &outcome);
         }
         (outcome, false)
     }
@@ -307,30 +307,49 @@ fn run(
             return Answer::Unknown(format!("{} didn't start: {error}", program.display()));
         }
     };
-    if let Some(mut stdin) = child.stdin.take()
-        && stdin.write_all(script.as_bytes()).is_err()
-    {
-        let _ = child.kill();
-        return Answer::Unknown(format!("{} didn't take the script", program.display()));
-    }
-    // The solver's own limit should end it first; this is the backstop.
+    // The solver's own limit should end it first; this is the backstop. It
+    // runs while the script is written and the reply read, each on a thread
+    // of its own: a solver can stop reading its input, or fill the pipe with
+    // its reply before it exits.
     let deadline = Instant::now() + timeout + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Answer::Unknown(format!("{} ran out of time", program.display()));
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    std::thread::scope(|scope| {
+        // The input closes when the writer ends: the script is complete.
+        let write = scope.spawn(move || stdin.write_all(script.as_bytes()));
+        let read = scope.spawn(move || std::io::read_to_string(stdout));
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                _ => {
+                    // Killing it closes its ends of both pipes, which ends
+                    // both threads before the scope returns.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Answer::Unknown(format!("{} ran out of time", program.display()));
+                }
             }
         }
-    }
-    let mut output = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut output);
-    }
-    parse_answer(&output, params)
+        let written = write
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        if written.is_err() {
+            return Answer::Unknown(format!("{} didn't take the script", program.display()));
+        }
+        let reply = read
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        match reply {
+            Ok(output) => parse_answer(&output, params),
+            Err(error) => Answer::Unknown(format!(
+                "{}'s reply couldn't be read: {error}",
+                program.display()
+            )),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -423,7 +442,8 @@ mod tests {
         let args = ["--ignored", "--exact", "solver::tests::never_answers"];
         let timeout = Duration::from_millis(100);
         let start = std::time::Instant::now();
-        let answer = super::run(&this, &args, "(check-sat)\n", timeout, &[]);
+        // More than a pipeful, so writing also stalls until the child dies.
+        let answer = super::run(&this, &args, &" ".repeat(1 << 20), timeout, &[]);
         let elapsed = start.elapsed();
         assert_eq!(
             answer,
@@ -431,6 +451,25 @@ mod tests {
         );
         // The backstop waits five seconds past the limit, then kills it.
         assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_reply_larger_than_the_pipe_is_read_to_completion() {
+        let solvers = Solvers::from_env().unwrap();
+        let script = format!(
+            "(assert false)\n(check-sat)\n(echo \"{}\")\n",
+            "x".repeat(1 << 20)
+        );
+        assert_eq!(
+            super::run(
+                &solvers.z3,
+                &["-in", "-smt2"],
+                &script,
+                Duration::from_secs(2),
+                &[]
+            ),
+            Answer::Unsat
+        );
     }
 
     #[test]

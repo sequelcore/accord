@@ -240,6 +240,31 @@ console.log(JSON.stringify([
 }
 
 #[test]
+fn list_arguments_are_dense_and_read_once_before_the_observer_runs() {
+    let out = node(
+        "pub machine Sample {
+    state { fallback: i64 }
+    init start() { next { fallback: 0 } }
+    fn first(xs: List<i64>) -> i64 {
+        if length(xs) == 0 { fallback } else { xs[0] }
+    }
+    fn flags(xs: List<List<Bool>>) -> List<List<Bool>> { xs }
+}
+",
+        "import * as m from './m.ts';
+import assert from 'node:assert/strict';
+const state = m.start();
+let reads = 0;
+const xs = [5];
+Object.defineProperty(xs, 0, { get() { return ++reads === 1 ? 5 : 9; } });
+console.log(m.first(state, xs));
+assert.throws(() => m.flags(state, [new Array(1)]), TypeError);
+",
+    );
+    assert_eq!(out.trim(), "5");
+}
+
+#[test]
 fn fields_named_state_and_where_build_and_import() {
     let source = "pub machine Odd {
     state { state: i32, where: i32 }

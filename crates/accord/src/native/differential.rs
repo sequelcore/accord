@@ -555,7 +555,7 @@ fn compare(
     if chosen.is_empty() && chosen_members.is_empty() {
         return Err(none_callable(program));
     }
-    if !crate::typescript::proved(report) {
+    if !report.permits_execution() {
         return Err("not proved".to_string());
     }
     let mut seeded = Seeded(5 + index as u64);

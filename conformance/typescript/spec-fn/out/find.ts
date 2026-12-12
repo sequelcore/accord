@@ -6,19 +6,26 @@
 // throws a TypeError or a RangeError when one doesn't hold.
 
 export function find(xs: readonly boolean[], k: number): number {
-  if (!Array.isArray(xs) || !xs.every((item) => typeof item === "boolean")) {
+  if (!Array.isArray(xs)) {
     throw new TypeError("find: xs must be a List<Bool>");
   }
+  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
+    if (typeof item0$ !== "boolean") {
+      throw new TypeError(`find: xs[${index0$}] must be a Bool`);
+    }
+    return item0$;
+  });
   if (typeof k !== "number") {
     throw new TypeError("find: k must be an i64");
   }
   if (!Number.isSafeInteger(k)) {
     throw new RangeError("find: k must be a safe integer");
   }
-  if (!((0n <= BigInt(k)) && (BigInt(k) <= BigInt(xs.length)))) {
+  if (!((0n <= BigInt(k)) && (BigInt(k) <= BigInt(xs$.length)))) {
     throw new RangeError("find: requires 0 <= k and k <= length(xs)");
   }
-  const result = find$(xs, BigInt(k));
+  const result = find$(xs$, BigInt(k));
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("find: the result is not a safe integer");
   }

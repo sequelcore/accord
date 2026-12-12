@@ -65,7 +65,10 @@ export function numeric(ids: readonly Id[]): number {
   if (!Array.isArray(ids)) {
     throw new TypeError("numeric: ids must be a List<Id>");
   }
-  const ids$ = ids.map((item$, index$) => checkId$(`numeric: ids[${index$}]`, item$));
+  const ids$ = Array.from({ length: ids.length }, (_, index0$) => {
+    const item0$ = ids[index0$]!;
+    return checkId$(`numeric: ids[${index0$}]`, item0$);
+  });
   const result = numeric$(ids$);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("numeric: the result is not a safe integer");

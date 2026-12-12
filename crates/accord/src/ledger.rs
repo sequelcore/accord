@@ -1,11 +1,12 @@
 //! The evidence ledger: a local cache of what the solvers established, so an
 //! obligation that hasn't changed isn't decided again.
 //!
-//! An entry's key is the hash of the obligation's script together with the
+//! An entry's key binds the obligation's polarity and script to the
 //! exact tools that decided it: Z3's and cvc5's versions and the hash of the
 //! running program, so a rebuilt compiler or another solver re-checks
-//! everything. Only `proved` and `refuted` are stored; an undecided obligation
-//! is evidence of nothing and is decided again on every run. Each entry is a
+//! everything. Only proved, refuted and weak-callee outcomes are stored; an
+//! undecided obligation is evidence of nothing and is decided again on every
+//! run. Each entry is a
 //! file of its own, written whole and then renamed into place, so an entry
 //! that can't be read is a miss: it is decided again, never trusted.
 //!
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use crate::identity::{hash, hash_bytes};
+use crate::obligation::Polarity;
 use crate::{Inputs, Outcome, Refutation};
 
 #[derive(Clone, Debug)]
@@ -53,24 +55,26 @@ impl Ledger {
         })
     }
 
-    fn path(&self, script: &str) -> PathBuf {
-        self.dir
-            .join(format!("{}.json", hash(&format!("{}{script}", self.tools))))
+    fn path(&self, polarity: Polarity, script: &str) -> PathBuf {
+        // The same unsatisfiable query proves a universal claim and
+        // refutes an existential one. We store that verdict, not the reply.
+        let key = hash(&format!("{}{polarity:?}\n{script}", self.tools));
+        self.dir.join(format!("{key}.json"))
     }
 
     /// The stored outcome of `script`, if there is one and it can be read.
-    pub fn get(&self, script: &str) -> Option<Outcome> {
-        let text = std::fs::read_to_string(self.path(script)).ok()?;
+    pub fn get(&self, polarity: Polarity, script: &str) -> Option<Outcome> {
+        let text = std::fs::read_to_string(self.path(polarity, script)).ok()?;
         from_json(&serde_json::from_str(&text).ok()?)
     }
 
     /// Stores `outcome` for `script` if it's evidence. A failure to write is
     /// ignored: the obligation is simply decided again next time.
-    pub fn put(&self, script: &str, outcome: &Outcome) {
+    pub fn put(&self, polarity: Polarity, script: &str, outcome: &Outcome) {
         let Some(value) = to_json(outcome) else {
             return;
         };
-        let path = self.path(script);
+        let path = self.path(polarity, script);
         // Unique to this write: obligations are decided on several threads,
         // and two may store the same script at once.
         static WRITES: AtomicU64 = AtomicU64::new(0);

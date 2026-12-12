@@ -22,7 +22,7 @@ use crate::openness::{Determinacy, Openness};
 use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Traversal, Type, Width,
 };
-use crate::{Diagnostic, Outcome, Report, Run, Solvers, Sources};
+use crate::{Diagnostic, Report, Solvers, Sources};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
 use structured::{Structured, checker, declarations, holds_i64, inner, outer_copy, reached};
@@ -64,15 +64,6 @@ pub struct Build {
     pub modules: Option<Vec<Module>>,
 }
 
-/// Whether every obligation is proved and every example passed.
-pub(crate) fn proved(report: &Report) -> bool {
-    report
-        .verdicts
-        .iter()
-        .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-        && report.examples.iter().all(|e| e.run == Run::Passed)
-}
-
 /// Checks a program and writes it as TypeScript when every obligation is
 /// proved and every example passes. An open case doesn't block it: each
 /// module's header names the functions that have one.
@@ -87,7 +78,7 @@ pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> 
     check_writable(&program, &names)?;
     check_exports(&program, &names)?;
     let report = crate::report(&program, None, &names, solvers);
-    let modules = proved(&report).then(|| {
+    let modules = report.permits_execution().then(|| {
         modules(&program, &names, &report.openness)
             .into_iter()
             .map(|(name, source)| Module { name, source })

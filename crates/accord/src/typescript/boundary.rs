@@ -131,7 +131,17 @@ pub(super) fn field_check(
     ty: &Type,
     words: &Words,
 ) -> (String, bool, String) {
-    let p = camel(field);
+    value_check(program, &camel(field), ty, words, 0)
+}
+
+fn value_check(
+    program: &Program,
+    field: &str,
+    ty: &Type,
+    words: &Words,
+    depth: usize,
+) -> (String, bool, String) {
+    let p = field.to_string();
     let subject = (words.subject)(&p);
     let must = |what: &str| (words.render)(&format!("{subject} must be {what}"));
     let variants = |enum_name: &str| -> String {
@@ -224,49 +234,34 @@ pub(super) fn field_check(
                 &must(&format!("a {name}")),
             );
         }
-        Type::List(element) if Structured::of(element, program).is_some() => {
-            out += &throw(
-                &format!("!Array.isArray({p})"),
-                "TypeError",
-                &must(&format!("a {}", ty.name())),
-            );
-            value = format!(
-                "{p}.map((item$, index$) => check{}$({}, item$))",
-                element.name(),
-                (words.place)(&p, Some("index$"))
-            );
-        }
-        Type::List(element) if matches!(**element, Type::Int(_) | Type::List(_) | Type::Bytes) => {
-            out += &throw(
-                &format!("!Array.isArray({p})"),
-                "TypeError",
-                &must(&format!("a {}", ty.name())),
-            );
-            let place = (words.place)(&p, Some("index0$"));
-            let (checks, uses_text) = item_checks(program, element, "item0$", &place, 0);
-            text |= uses_text;
-            out += &each(&p, 0, &checks);
-            if let Some(converted) = item_value(program, element, "item0$", &place, 0) {
-                value = mapped(&p, 0, &converted);
-            }
-        }
         Type::List(element) => {
-            let item = match element.as_ref() {
-                Type::Bool => "typeof item === \"boolean\"".to_string(),
-                Type::Text => "typeof item === \"string\"".to_string(),
-                Type::Enum(e) => format!("{}.includes(item)", variants(e)),
-                other => unreachable!("`check` admits no List<{}>", other.name()),
+            out += &throw(
+                &format!("!Array.isArray({p})"),
+                "TypeError",
+                &must(&format!("a {}", ty.name())),
+            );
+            // Read each index once, including holes. A getter can return a
+            // different value if the body reads the caller's array again.
+            let index = format!("index{depth}$");
+            let item = format!("item{depth}$");
+            let place = (words.place)(&p, Some(&index));
+            let subject = inside(&place);
+            let item_words = Words {
+                subject: &|_| subject.clone(),
+                render: &|message| format!("`{message}`"),
+                place: &|_, i| match i {
+                    None => place.clone(),
+                    Some(i) => format!("`{subject}[${{{i}}}]`"),
+                },
             };
-            let check = format!("!Array.isArray({p}) || !{p}.every((item) => {item})");
-            out += &throw(&check, "TypeError", &must(&format!("a {}", ty.name())));
-            if **element == Type::Text {
-                text = true;
-                out += &throw(
-                    &format!("!{p}.every(isText$)"),
-                    "RangeError",
-                    &(words.render)(&format!("{subject} {TEXT_RANGE}")),
-                );
-            }
+            let (checks, uses_text, converted) =
+                value_check(program, &item, element, &item_words, depth + 1);
+            text = uses_text;
+            let body = format!("  const {item} = {p}[{index}]!;\n{checks}  return {converted};\n");
+            value = format!(
+                "Array.from({{ length: {p}.length }}, (_, {index}) => {{\n{}  }})",
+                indent(&body)
+            );
         }
     }
     (out, text, value)
@@ -285,23 +280,6 @@ fn inside(place: &str) -> String {
     escaped(&quoted.replace("\\\"", "\"").replace("\\\\", "\\"))
 }
 
-/// `list.forEach` running `checks` on each element, `item<depth>$` at
-/// `index<depth>$`; nothing when there are none.
-fn each(list: &str, depth: usize, checks: &str) -> String {
-    if checks.is_empty() {
-        return String::new();
-    }
-    let index = if checks.contains(&format!("index{depth}$")) {
-        format!(", index{depth}$")
-    } else {
-        String::new()
-    };
-    format!(
-        "  {list}.forEach((item{depth}${index}) => {{\n{}  }});\n",
-        indent(checks)
-    )
-}
-
 /// `list.map` giving `value` for each element, `item<depth>$` at
 /// `index<depth>$`.
 fn mapped(list: &str, depth: usize, value: &str) -> String {
@@ -311,128 +289,6 @@ fn mapped(list: &str, depth: usize, value: &str) -> String {
         String::new()
     };
     format!("{list}.map((item{depth}${index}) => {value})")
-}
-
-/// The checks of `item`, an element of a list `depth` lists deep, of type
-/// `ty`, that `place` names; and whether one is of a text. A record or a
-/// variant with fields is checked as [`item_value`] copies it.
-fn item_checks(
-    program: &Program,
-    ty: &Type,
-    item: &str,
-    place: &str,
-    depth: usize,
-) -> (String, bool) {
-    let must = |what: &str| format!("`{} must be {what}`", inside(place));
-    let mut out = String::new();
-    let mut text = false;
-    if Structured::of(ty, program).is_some() {
-        return (out, text);
-    }
-    match ty {
-        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
-        Type::Bool => {
-            out += &throw(
-                &format!("typeof {item} !== \"boolean\""),
-                "TypeError",
-                &must("a Bool"),
-            );
-        }
-        Type::Text => {
-            text = true;
-            out += &throw(
-                &format!("typeof {item} !== \"string\""),
-                "TypeError",
-                &must("a Text"),
-            );
-            out += &throw(
-                &format!("!isText$({item})"),
-                "RangeError",
-                &format!("`{} {TEXT_RANGE}`", inside(place)),
-            );
-        }
-        Type::Int(width) => {
-            let article = if *width == Width::U8 { "a" } else { "an" };
-            let label = format!("{article} {}", width.name());
-            out += &throw(
-                &format!("typeof {item} !== \"number\""),
-                "TypeError",
-                &must(&label),
-            );
-            out += &match width {
-                Width::U8 | Width::I32 => throw(
-                    &format!(
-                        "!Number.isInteger({item}) || {item} < {} || {item} > {}",
-                        width.min(),
-                        width.max()
-                    ),
-                    "RangeError",
-                    &must(&label),
-                ),
-                Width::I64 => throw(
-                    &format!("!Number.isSafeInteger({item})"),
-                    "RangeError",
-                    &must("a safe integer"),
-                ),
-            };
-        }
-        Type::Enum(e) => {
-            let e = enumeration(program, e).expect("`check` resolves every enum");
-            let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
-            out += &throw(
-                &format!("![{}].includes({item})", values.join(", ")),
-                "TypeError",
-                &must(&format!("a {}", e.name)),
-            );
-        }
-        Type::Bytes => {
-            out += &throw(
-                &format!("!({item} instanceof Uint8Array)"),
-                "TypeError",
-                &must("a Bytes"),
-            );
-        }
-        Type::List(element) => {
-            out += &throw(
-                &format!("!Array.isArray({item})"),
-                "TypeError",
-                &must(&format!("a {}", ty.name())),
-            );
-            let inner = format!("item{}$", depth + 1);
-            let at = format!("`{}[${{index{}$}}]`", inside(place), depth + 1);
-            let (checks, uses_text) = item_checks(program, element, &inner, &at, depth + 1);
-            text |= uses_text;
-            out += &each(item, depth + 1, &checks);
-        }
-        Type::Record(_) => unreachable!("a record is structured"),
-        Type::Runtime(_) => unreachable!("`check` admits no list of a runtime type"),
-    }
-    (out, text)
-}
-
-/// `item`, of type `ty`, as the body takes it, when that differs: an `i64`
-/// as a `bigint`, a record or variant checked and copied, a list of either
-/// mapped.
-fn item_value(
-    program: &Program,
-    ty: &Type,
-    item: &str,
-    place: &str,
-    depth: usize,
-) -> Option<String> {
-    if Structured::of(ty, program).is_some() {
-        return Some(format!("check{}$({place}, {item})", ty.name()));
-    }
-    match ty {
-        Type::Int(Width::I64) => Some(format!("BigInt({item})")),
-        Type::List(element) => {
-            let inner = format!("item{}$", depth + 1);
-            let at = format!("`{}[${{index{}$}}]`", inside(place), depth + 1);
-            item_value(program, element, &inner, &at, depth + 1)
-                .map(|value| mapped(item, depth + 1, &value))
-        }
-        _ => None,
-    }
 }
 
 /// `value`, of type `ty`, for the caller, when that differs: a `bigint`

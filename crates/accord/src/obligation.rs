@@ -364,6 +364,42 @@ pub(crate) fn mutant_obligations<'a>(
         .filter(|o| !matches!(o.claim, Claim::Ensures(_)))
         .collect()
 }
+/// Whether some input meets every `requires` of a unit's function, the first
+/// in its program, as its parameters' types allow: an existential question
+/// whose answer, when no input does, makes each universal obligation of the
+/// function hold only because nothing is admitted. `None` for a function
+/// without a `requires`, a runtime function, and a machine's member, whose
+/// own obligations already ask whether it is allowed.
+pub(crate) fn admission(program: &Program) -> Option<Obligation<'_>> {
+    let function = program.functions.first()?;
+    let requires = function
+        .clauses
+        .iter()
+        .any(|c| c.kind == ClauseKind::Requires);
+    if !requires || function.machine.is_some() || function.is_runtime() {
+        return None;
+    }
+    let params: Vec<String> = function.params.iter().map(|(n, _)| n.clone()).collect();
+    let script = format!(
+        "{}{}(assert true)\n{}",
+        prelude(function, program, &definitions(program)),
+        list_facts(&[function]),
+        ending(&params)
+    );
+    Some(Obligation {
+        function,
+        functions: &program.functions,
+        clause: format!("`{}` is allowed for some input", function.name),
+        line: function.line,
+        params,
+        calls: Vec::new(),
+        bound: Vec::new(),
+        polarity: Polarity::Existential,
+        claim: Claim::Allowed,
+        script,
+    })
+}
+
 /// The obligations of a unit's function, the first in its program; the
 /// others are its callees, known only through their contracts.
 pub(crate) fn unit_obligations(program: &Program) -> Vec<Obligation<'_>> {
