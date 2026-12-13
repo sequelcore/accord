@@ -1,0 +1,137 @@
+{
+  "revision": "00094b17efa2431dc722044da0655038378d9b5d",
+  "budget": "Two engineering days including pilot. 10 s per solver call.",
+  "controls": {
+    "grow": [
+      "overflow-add-i32",
+      "i32",
+      "all",
+      [
+        "-2147483648",
+        "0",
+        "2147483647"
+      ]
+    ],
+    "less": [
+      "overflow-sub-u8",
+      "u8",
+      "all",
+      [
+        "0",
+        "1",
+        "128",
+        "255"
+      ]
+    ],
+    "flip": [
+      "overflow-neg-i64",
+      "i64",
+      "all",
+      [
+        "-9223372036854775808",
+        "-1",
+        "0",
+        "9223372036854775807"
+      ]
+    ],
+    "spread": [
+      "scalars",
+      "i32",
+      "box",
+      [
+        "-999 999",
+        "0 0",
+        "999 -999",
+        "-1000 0",
+        "0 1000"
+      ]
+    ],
+    "top_u8": [
+      "widths",
+      "u8",
+      "belowMax",
+      [
+        "0",
+        "127",
+        "254",
+        "255"
+      ]
+    ],
+    "bottom_i32": [
+      "widths",
+      "i32",
+      "aboveMin",
+      [
+        "-2147483648",
+        "-2147483647",
+        "0",
+        "2147483647"
+      ]
+    ],
+    "top_i64": [
+      "widths",
+      "i64",
+      "belowMax",
+      [
+        "-9223372036854775808",
+        "-1",
+        "9223372036854775806",
+        "9223372036854775807"
+      ]
+    ],
+    "least_i64": [
+      "widths",
+      "i64",
+      "aboveMin",
+      [
+        "-9223372036854775808",
+        "-9223372036854775807",
+        "0",
+        "9223372036854775807"
+      ]
+    ],
+    "product": [
+      "widths",
+      "i64",
+      "singleton",
+      [
+        "3037000499 3037000499",
+        "0 0"
+      ]
+    ],
+    "compare_u8": [
+      "operators",
+      "u8",
+      "all",
+      [
+        "1 2",
+        "2 1",
+        "0 0",
+        "255 0"
+      ]
+    ],
+    "compare_i32": [
+      "operators",
+      "i32",
+      "all",
+      [
+        "1 2",
+        "2 1",
+        "0 0",
+        "-2147483648 2147483647"
+      ]
+    ],
+    "compare_i64": [
+      "operators",
+      "i64",
+      "all",
+      [
+        "1 2",
+        "2 1",
+        "0 0",
+        "-9223372036854775808 9223372036854775807"
+      ]
+    ]
+  },
+  "expectations": "12 inhabited, unchanged domains, interpreter agrees with source, no stop or value differences. Changed grow operand, less signedness, spread branch, missing grow check, flipped comparison signedness in spread (pilot), swapped phi inputs compare_u8, negation operand flip, and changed product operand must all differ on admitted inputs. Replay both witnesses each. Narrow grow below maximum masks missing check, contradictory grow excluded. Refuse poison and unsupported instructions. Timeout, unknown, disagreement or malformed output never count. Proceed if controls agree and all mutations are detected, otherwise revise or stop. No change to compiler trust."
+}
