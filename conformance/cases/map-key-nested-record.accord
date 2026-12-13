@@ -1,0 +1,7 @@
+// expect: error
+// A collection nested inside records and variants still leaves no order.
+record Inner { tags: Set<Text> }
+enum Holder { Nothing, Holding(inner: Inner) }
+record Outer { holder: Holder, name: Text }
+
+fn f(m: Map<Outer, i64>) -> i64 ensures result >= 0 { length(m) }

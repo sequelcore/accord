@@ -1,0 +1,5 @@
+// expect: error
+// `<` needs the built-in order, which a record holding a set doesn't have.
+record Bag { items: Set<i64> }
+
+fn before(a: Bag, b: Bag) -> Bool { a < b }

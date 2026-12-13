@@ -1,0 +1,19 @@
+// expect: proved, proved, passed, passed
+// Keys of records and variants of ordered fields keep the built-in order,
+// and a map's values may still be sets.
+enum Slot { Empty, Full(n: i64) }
+record Key { slot: Slot, name: Text }
+
+fn add(m: Map<Key, Set<i64>>, k: Key) -> Map<Key, Set<i64>>
+    requires length(m) < 1000
+    ensures k in result
+{
+    insert(m, k, Set.empty)
+}
+
+fn order(m: Map<Key, Set<i64>>) -> List<Key> {
+    keys(m)
+}
+
+example order(m: insert(insert(Map.empty, Key { slot: Full(n: 1), name: "b" }, Set.empty), Key { slot: Empty, name: "z" }, Set.empty)) == [Key { slot: Empty, name: "z" }, Key { slot: Full(n: 1), name: "b" }]
+example add(m: Map.empty, k: Key { slot: Full(n: 2), name: "a" }) == insert(Map.empty, Key { slot: Full(n: 2), name: "a" }, Set.empty)
