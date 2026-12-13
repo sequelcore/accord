@@ -8,9 +8,13 @@ pub(super) const LIMIT: usize = 4096;
 pub(super) const SAFE: i128 = 9_007_199_254_740_991;
 
 /// A deterministic sequence, so a failure reproduces.
-pub(crate) struct Seeded(pub(crate) u64);
+pub(crate) struct Seeded(u64);
 
 impl Seeded {
+    pub(crate) fn for_program(index: usize) -> Self {
+        Self(3 + index as u64)
+    }
+
     pub(super) fn next(&mut self) -> u64 {
         self.0 = self
             .0

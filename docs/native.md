@@ -1,7 +1,8 @@
 # Native code
 
-**Status: unstable until the first release, and partial: stage 14a
-([#139](https://github.com/sequelcore/accord/issues/139)) builds it up.**
+**Status: experimental and unstable until the first release.** The
+[stage 14a target](https://github.com/sequelcore/accord/issues/139) is
+the `wc` port.
 
 ```
 accord build <file or folder> --target native --out <folder>
@@ -143,16 +144,20 @@ constraints](design/native-code-constraints.md), condition 6). It
 declares the runtime's stop `noreturn`, a fact about the runtime rather
 than a proof: the runtime's Rust type for it never returns, and a runtime
 that broke this would be a fault in the runtime, as any other is. It is not
-proved equivalent to the program: Accord's tests build each program in
-`conformance/native` and compare the executable with `accord run`, and
-call every function and machine member native code builds, in every
-proved conformance program, on the inputs the TypeScript output is tested
-with, comparing each result, and each state a member ends in, with the
-interpreter's. A function that reads standard input or writes standard
-output or error is called by a run of its own, on an input the test gives
-both, and what it writes is compared too. On Linux they also run each program under AddressSanitizer,
-which reports a value read after it is freed. The
-executable rests on Accord's IR generator, clang, and the native runtime,
+proved equivalent to the program.
+
+The tests compare the native executable with `accord run` and Node on
+the [`wc` cases](../conformance/README.md#wc). They also compare function
+results and machine states with the interpreter. Public functions and
+machines sampled in Node share the same generated inputs with native code.
+The native test skips inputs outside preconditions or invariants and runs
+that exceed the interpreter's limits. It checks private functions too.
+Calls with effects on standard streams run separately with identical input
+and must agree on output and errors. File and environment effects are
+exercised through whole programs. On Linux, AddressSanitizer checks the
+executable cases in `conformance/native` for memory errors.
+
+The executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
 it and links into each executable. `accord run` gives the interpreter the
 same library's functions, so both decode arguments, write, read the

@@ -282,8 +282,8 @@ fn conformance() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance")
 }
 
-/// Every program in `conformance`: each case file alone, each folder of
-/// `programs` and each `src` folder of `typescript`.
+/// Each case file alone, each folder of `programs`, each `src` folder of
+/// `typescript` and the run cases that can only be built as libraries.
 pub(crate) fn programs() -> Vec<(String, Vec<(String, String)>)> {
     let read = |path: &Path| std::fs::read_to_string(path).expect("readable");
     // A checked folder holds a ledger in `.accord`, which is no source.
@@ -331,6 +331,12 @@ pub(crate) fn programs() -> Vec<(String, Vec<(String, String)>)> {
     for dir in entries(conformance().join("typescript"), true) {
         found.push((dir.display().to_string(), folder(&dir.join("src"))));
     }
+    // The executable tests check that these entry points are refused.
+    // They still build as modules, and native code can call their functions.
+    for case in ["no-main", "main-signature"] {
+        let dir = conformance().join("run").join(case);
+        found.push((dir.display().to_string(), folder(&dir)));
+    }
     found
 }
 
@@ -370,6 +376,18 @@ pub(crate) struct Checked {
     pub(crate) report: crate::Report,
 }
 
+impl Checked {
+    pub(crate) fn builds_typescript(&self) -> bool {
+        self.report.permits_execution() && super::check_writable(&self.program, &self.names).is_ok()
+    }
+}
+
+/// Functions called by the Node runner. Native-only calls must not advance
+/// the sequence of inputs shared with these functions.
+pub(crate) fn sampled_in_node(function: &Function) -> bool {
+    function.public && !function.spec && !super::expr::suspends(function)
+}
+
 /// Each program `programs` finds, checked, or its name when it doesn't
 /// check. The checks run once per test process, on half the machine's
 /// threads, since each runs both solvers at once.
@@ -379,10 +397,30 @@ pub(crate) fn checked() -> &'static [Result<Checked, String>] {
         let solvers =
             Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
         in_parallel(&programs(), half_the_threads(), |(name, files)| {
-            let (program, names) =
-                crate::package::program_of(&crate::Sources::files(files.clone()))
-                    .map_err(|_| name.clone())?;
+            // A solver timeout must not quietly remove a positive case
+            // from both backends. Use the fixture's independent expectation.
+            let expected = (Path::new(name).is_absolute() && Path::new(name).join("out").is_dir())
+                || files.iter().all(|(_, source)| {
+                    source
+                        .lines()
+                        .next()
+                        .and_then(|line| line.strip_prefix("// expect:"))
+                        .is_some_and(|list| {
+                            list.split(',')
+                                .all(|item| matches!(item.trim(), "" | "proved" | "passed"))
+                        })
+                });
+            let sources = crate::Sources::files(files.clone());
+            let (program, names) = crate::package::program_of(&sources).map_err(|diagnostic| {
+                assert!(!expected, "{name}: {}", diagnostic.message);
+                name.clone()
+            })?;
             let report = crate::report(&program, None, &names, &solvers);
+            assert!(
+                !expected || report.permits_execution(),
+                "{name}: expected every obligation proved and every example passed, first unproved outcome: {:?}",
+                report.verdicts.iter().map(|v| &v.outcome).find(|o| !matches!(o, crate::Outcome::Proved { .. }))
+            );
             Ok(Checked {
                 name: name.clone(),
                 program,
@@ -408,7 +446,7 @@ fn program_calls(
         names,
         report,
     } = checked;
-    let mut seeded = Seeded(3 + index as u64);
+    let mut seeded = Seeded::for_program(index);
     let (mut calls, mut wanted) = (Vec::new(), Vec::new());
     let dir = root.join(index.to_string());
     std::fs::create_dir_all(&dir).expect("a module folder");
@@ -417,11 +455,7 @@ fn program_calls(
     }
     // A function with effects reads and writes the world, so it isn't
     // called with generated inputs; the run cases run those in Node.
-    for function in program
-        .functions
-        .iter()
-        .filter(|f| f.public && !f.spec && !super::expr::suspends(f))
-    {
+    for function in program.functions.iter().filter(|f| sampled_in_node(f)) {
         let module = dir.join(format!(
             "{}.ts",
             names[function.file]
@@ -498,9 +532,7 @@ fn generated_modules_agree_with_the_interpreter() {
         .enumerate()
         .filter_map(|(index, checked)| Some((index, checked.as_ref().ok()?)))
         // What `accord build` refuses, it never writes.
-        .filter(|(_, c)| {
-            super::check_writable(&c.program, &c.names).is_ok() && c.report.permits_execution()
-        })
+        .filter(|(_, c)| c.builds_typescript())
         .collect();
     let built = chosen.len();
     let (mut calls, mut wanted) = (Vec::new(), Vec::new());

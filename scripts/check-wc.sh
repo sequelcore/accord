@@ -33,14 +33,16 @@ git -C "$repo" -c core.autocrlf=false checkout --quiet "$commit"
 
 (cd "$root" && cargo build --release --quiet)
 accord="${CARGO_TARGET_DIR:-$root/target}/release/accord"
-# A copy, so the ledger `accord check` writes beside the program stays out of
-# the repository; it proves the program once, and every `accord run` after
-# reads the ledger.
+# Prime the interpreter's proof ledger on empty input before the tests run
+# concurrently. This needs the proofs for execution, without the separate
+# mutation analysis that `accord check` performs.
 mkdir -p "$work/port"
 cp "$root"/conformance/programs/wc/*.accord "$work/port/"
-# `accord check` exits 3 for the port's open cases too, which `accord run`
-# allows; `accord build` refuses a program that isn't proved.
-"$accord" check "$work/port" > "$work/check.log" || true
+"$accord" run "$work/port" -c </dev/null > "$work/empty.out"
+if [ "$(cat "$work/empty.out")" != 0 ]; then
+  echo "wc -c on empty input must print 0" >&2
+  exit 1
+fi
 "$accord" build "$work/port" --out "$work/generated"
 "$accord" build "$work/port" --target native --out "$work/native"
 
@@ -67,15 +69,23 @@ run() { # label [binary]
   (
     cd "$repo"
     if [ -n "${2:-}" ]; then export UUTESTS_BINARY_PATH="$2"; fi
-    cargo test --no-default-features --features wc --test tests -- test_wc::
+    cargo test --no-default-features --features wc --test tests -- --format pretty test_wc::
   ) > "$log" 2>&1 || status=$?
   # The harness lists each failed test, indented, after the line `failures:`.
   { grep -E '^    test_wc::' "$log" || true; } | sed 's/^    test_wc:://' | sort > "$work/$1.failed"
   local result; result="$(grep -E '^test result:' "$log" || true)"
   echo "$1: ${result:-no result} (output in $log)"
-  if [ -z "$result" ]; then
-    echo "$1: the tests didn't run (exit $status)" >&2
+  # The pinned Linux suite has 68 tests. A missing or ignored test must
+  # not turn into a pass just because it isn't on the failure list.
+  sed -n 's/^test test_wc::\(.*\) \.\.\. ok$/\1/p' "$log" | sort > "$work/$1.passed"
+  sort -u "$work/$1.passed" "$work/$1.failed" > "$work/$1.ran"
+  if [ -z "$result" ] || [ "$(wc -l < "$work/$1.ran")" -ne 68 ] ||
+     { [ "$status" -ne 0 ] && [ ! -s "$work/$1.failed" ]; }; then
+    echo "$1: incomplete wc test run (exit $status, see $log)" >&2
     return 1
+  fi
+  if [ "$1" != original ]; then
+    diff -u "$work/original.ran" "$work/$1.ran"
   fi
 }
 
@@ -123,4 +133,12 @@ for executor in interpreter node native; do
     failed=1
   fi
 done
+if [ -f "$work/interpreter.passed" ] && [ -f "$work/native.passed" ]; then
+  missed="$(comm -23 "$work/interpreter.passed" "$work/native.passed")"
+  if [ -n "$missed" ]; then
+    echo "native missed tests the interpreter passed:" >&2
+    echo "$missed" >&2
+    failed=1
+  fi
+fi
 exit "$failed"

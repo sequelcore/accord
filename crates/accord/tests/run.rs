@@ -17,13 +17,11 @@
 //!
 //! Each case is also built as a native executable, which must give the same
 //! exit code, standard output and standard error, stops included. Native
-//! code may refuse only a program `accord run` rejects too, or one that uses
-//! `fold` or the runtime functions that feed one, which it doesn't build
-//! yet.
+//! code may refuse only a program `accord run` rejects too.
 //!
 //! Each case in `conformance/wc` is laid out the same way, without a
 //! program: it runs the `wc` port in `conformance/programs/wc`, under
-//! `accord run` and in Node, with `LC_ALL=C.UTF-8` unless its `env` names
+//! `accord run`, in Node and natively, with `LC_ALL=C.UTF-8` unless its `env` names
 //! `LC_ALL`.
 //!
 //! The variables that choose a locale or POSIX behavior (`LANG`, `LC_ALL`,
@@ -237,38 +235,45 @@ fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
     typecheck(name, &out);
 }
 
-/// Builds the case in `dir` as a native executable and, when it is built,
-/// runs it on the same input and compares what it gives with `want`, stops
-/// included: the runtime stops with the interpreter's words. Gives whether
-/// it ran. A program `accord build` refuses must be one `accord run` rejects
-/// too. Without a
-/// clang in range it says so and gives `false`, except in CI, where it
-/// fails.
-fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool {
+/// Only a missing or unsupported clang outside CI may skip a runnable program.
+fn build_native(source: &Path, out: &Path, runnable: bool) -> Option<PathBuf> {
     let built = Command::new(env!("CARGO_BIN_EXE_accord"))
-        .current_dir(dir)
-        .args(["build", "main.accord", "--target", "native", "--out", "bin"])
+        .arg("build")
+        .arg(source)
+        .args(["--target", "native", "--out"])
+        .arg(out)
         .output()
         .expect("accord build runs");
     let stderr = text(built.stderr, "build errors");
-    if stderr.contains("[ACC0017]") {
+    if built.status.code() == Some(4) && stderr.contains("[ACC0017]") {
         assert!(
             std::env::var_os("CI").is_none(),
             "CI must have a clang in range: {stderr}"
         );
-        eprintln!("{name}: not built natively: {stderr}");
-        return false;
+        eprintln!("{}: not built natively: {stderr}", source.display());
+        return None;
     }
-    let executable = dir
-        .join("bin")
-        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
-    if !executable.is_file() {
-        assert!(
-            want.stderr.contains("[ACC") || want.stderr.contains(": not run:"),
-            "{name}: `accord build --target native` wrote no program, though `accord run` ran it: {stderr}"
-        );
-        return false;
+    let executable = out
+        .join(source.file_stem().expect("a name"))
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    if !runnable && !executable.is_file() {
+        return None;
     }
+    assert!(
+        built.status.success() && executable.is_file(),
+        "{}: native build failed ({}): {stderr}",
+        source.display(),
+        built.status
+    );
+    Some(executable)
+}
+
+fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool {
+    let runnable = !want.stderr.contains("[ACC") && !want.stderr.contains(": not run:");
+    let Some(executable) = build_native(&dir.join("main.accord"), &dir.join("bin"), runnable)
+    else {
+        return false;
+    };
     let mut command = Command::new(&executable);
     command.args(&input.args);
     let output = run_with(command, dir, input);
@@ -355,6 +360,7 @@ fn the_wc_port_gives_what_wc_gives() {
     );
     fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
     typecheck("wc", &out);
+    let native = build_native(&program, &program.join("bin"), true);
     let mut failures = Vec::new();
     for case in cases("wc") {
         let name = case.file_name().expect("a name").to_string_lossy();
@@ -369,6 +375,13 @@ fn the_wc_port_gives_what_wc_gives() {
         let in_node = node(&out.join("accord-main.ts"), &dir, &input);
         if let Some(wrong) = difference(in_node, &want) {
             failures.push(format!("{name} in Node: {wrong}"));
+        }
+        if let Some(executable) = &native {
+            let mut command = Command::new(executable);
+            command.args(&input.args);
+            if let Some(wrong) = difference(run_with(command, &dir, &input), &want) {
+                failures.push(format!("{name} natively: {wrong}"));
+            }
         }
         let _ = fs::remove_dir_all(&dir);
     }

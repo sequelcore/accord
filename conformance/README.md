@@ -201,8 +201,9 @@ generated from the `unicode-width` version uutils locks by
 `cargo run --manifest-path scripts/wc-widths/Cargo.toml`.
 
 Each folder in [`wc/`](wc) is a case, laid out as a case in `run/` is, and
-taken from uutils' `wc`: `cargo test --test run` builds the port once and
-runs every case through `accord run` and through Node, with `LC_ALL=C.UTF-8`
+taken from uutils' `wc`. `cargo test --test run` builds the port once per
+target and checks the exit code, output and errors of every case under
+`accord run`, in Node and natively, with `LC_ALL=C.UTF-8`
 unless the case's `env` file sets it. The port reads the locale from
 `LC_ALL`, `LC_CTYPE` and `LANG`, and `POSIXLY_CORRECT`, as uutils does, but
 writes names as they are in every locale; `--debug`, `--help` and
@@ -226,5 +227,7 @@ only the tests listed for it in
 [`programs/wc/uutils-failures`](programs/wc/uutils-failures): those of
 `--debug`, which reports uutils' own SIMD paths; and a test that allows four
 open files, too few for `/bin/sh` to run the stand-in. A listed test that passes
-fails the check too. It needs Linux, a Rust toolchain, Node 22.6 or later,
+fails the check too. All four runs must account for the same 68 tests, and
+the native executable must pass every test the interpreter passes.
+The script needs Linux, a Rust toolchain, Node 22.6 or later,
 clang and network access, so CI doesn't run it.

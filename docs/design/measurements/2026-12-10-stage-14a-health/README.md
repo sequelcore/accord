@@ -103,8 +103,23 @@ machine, with the record its state is declared for even where no `fold`
 feeds it, and each function whose effects are on standard input, output
 or error, by a run of its own on one of six inputs, comparing what it
 writes: 64,836 calls in 147 programs, all agreeing with the interpreter
-(333 s on Linux, 4 cores). It compares all 126 without a `main`.
-`run/main-signature` is in none of the folders the test reads.
+(333 s on Linux, 4 cores). That run covered 125 of the 126 targets without
+a `main`. Its input folders omitted both `run/no-main` and
+`run/main-signature`.
+
+**Coverage rechecked on 2026-12-12.** The two run cases build as modules.
+Their executable tests check refusal, so the differential test now calls
+their functions directly. With clang 20.1.2 on Linux, 64,896 calls in 149
+programs agreed with the interpreter. Of the 402 inputs to the test, 253
+were listed as skipped. Subtracting those names from the inputs and
+matching the remainder against [the inventory](coverage.json) accounted
+for all 127 targets that built as TypeScript but lacked a usable entry
+point. This includes the 126 without `main` and the one with the wrong
+signature. The 149 also include programs tested as executables.
+
+The two backends now use the same seed for shared inputs. Calls made only
+by the native test use a separate sequence. A positive case that fails
+verification fails the comparison instead of silently dropping out.
 
 **uutils' tests of `wc` give the native executable what they give the
 interpreter and Node:** 65 of 68 pass in each of the three runs
@@ -142,8 +157,8 @@ all ten together with their total, and standard input.
   same tests differ by 2 min 39 s.
 - **Not Windows or macOS CI time,** whose `platforms` jobs run once per pull
   request.
-- **Not the code native builds as functions alone** in the 126 programs
-  without a `main`, beyond the differential test's 34.
+- **Not exhaustive input coverage.** The comparison samples large domains
+  and omits calls outside preconditions or beyond the interpreter's limits.
 - **Not speed.** Stage 14b measures it against uutils' Rust `wc`.
 
 ## Rerun
