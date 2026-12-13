@@ -1,0 +1,17 @@
+// expect: refuted
+// The two reads can differ even when both matches bind their own input.
+enum Reading { Low, High }
+runtime fn read() -> Reading / { stdin }
+
+fn same() -> Bool / { stdin }
+    ensures result
+{
+    let first = match read() {
+        | Low => true
+        | High => false
+    }
+    match read() {
+        | Low => first
+        | High => not first
+    }
+}
