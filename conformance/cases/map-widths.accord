@@ -1,0 +1,12 @@
+// expect: proved, proved, proved
+// Both key and value widths distinguish maps. The byte value keeps its upper bound.
+fn key_width(a: Map<i32, Bool>, b: Map<i64, Bool>) -> Bool ensures result {
+    length(a) >= 0 and length(b) >= 0
+}
+
+fn value_width(a: Map<Bool, u8>, b: Map<Bool, i64>) -> Bool
+    requires true in a
+    ensures result
+{
+    a[true] <= 255 and length(b) >= 0
+}

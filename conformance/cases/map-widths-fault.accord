@@ -1,0 +1,7 @@
+// expect: refuted, proved
+// A signed key can be negative even when the other map has only byte keys.
+fn nonnegative(a: Map<u8, Bool>, b: Map<i64, Bool>) -> Bool
+    ensures result
+{
+    not -1 in b and length(a) >= 0
+}
