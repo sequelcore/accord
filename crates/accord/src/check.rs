@@ -249,6 +249,17 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
                     ),
                 ));
             }
+            // Maps and sets have no order, including inside records and
+            // enums, so none can be a key.
+            if types.holds(key, &|t| matches!(t, Type::Map(..) | Type::Set(_))) {
+                return Err(Diagnostic::new(
+                    line,
+                    format!(
+                        "`{}` has no order, which a map's keys and a set's values need: maps and sets have no order",
+                        type_name(key)
+                    ),
+                ));
+            }
             Ok(())
         }
         Type::List(element) => {

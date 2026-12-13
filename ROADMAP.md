@@ -13,6 +13,39 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-13:
+
+- **Stage 13 starts its next work with proof integrity.** The
+  [architecture review](docs/design/stage-13-review.md) found a false
+  individual proof, two collection failures and retained file handles.
+  Address these before extending the affected mechanisms. Keep the
+  [E2](docs/design/e2-human-review/README.md) scorer first (13a) and
+  materials generator second (13b). Those names identify the delivery
+  targets. The numbered steps below order the work across both targets
+  ([#142](https://github.com/sequelcore/accord/issues/142)).
+
+### Stage 13 work sequence
+
+| Step | Focus | Check before moving on |
+| --- | --- | --- |
+| 13.0 | Architecture review | [Findings and experiments](docs/design/stage-13-review.md) recorded |
+| 13.1 | Verification integrity and compiler correctness | Independent calls stay independent with fresh and reused proofs, collection checks neither panic nor emit duplicate declarations, and repeated file reads use bounded handles ([#178](https://github.com/sequelcore/accord/issues/178), [#179](https://github.com/sequelcore/accord/issues/179), [#180](https://github.com/sequelcore/accord/issues/180), [#181](https://github.com/sequelcore/accord/issues/181)) |
+| 13.2 | Types, generics, equality and ordering | Establish which keys are admissible and check generic lookup, including a missing key |
+| 13.3 | Memory, ownership and resource lifetimes | Check sharing, early termination and cleanup on errors across supported execution paths |
+| 13.4 | Functions, closures and composition | Compare higher-order and first-order solutions to an E2 grouping operation, including captured values and effects |
+| 13.5 | Errors, effects, capabilities and services | Distinguish permission, failure and proved guarantees for a replaceable operation |
+| 13.6 | Modules and standard library | Exercise qualified imports and shared collections in the interpreter and generated TypeScript |
+| 13.7 | Numerics, serialization and data processing | Compare the scorer's draws, arithmetic and results against agreed fixtures |
+| 13.8 | Interoperability and system operations | Check generator file and process failures and account for trusted operations |
+| 13.9 | Application validation and architecture review | Run both rewrites in CI and check their results, materials and trusted components |
+
+Before each step, study its target, compare alternatives and record the
+decision and expected outcomes. A topic on this list can end with an
+existing construct meeting the need. Changes to the language or targets
+require their own decision.
+
+### Earlier decisions
+
 Taken on 2026-12-04:
 
 - **Stage 15 takes a guard for coding agents as its outside target:**
@@ -226,7 +259,7 @@ Taken on 2026-11-07:
 | 10. State machines | `machine` declarations, invariants, explicit-state model checking, planted faults | A Tesota design model ported, its faults detected; the circuit breaker of [opossum](https://github.com/nodeshift/opossum) (Apache-2.0), closed, open and half-open, proved, and opossum's tests pass with the generated module | Done ([#82](https://github.com/sequelcore/accord/issues/82)): machines checked by the solvers and an explorer, and written as TypeScript ([syntax](docs/design/syntax.md#machines), [TypeScript](docs/typescript.md)); Tesota's ProviderRetry model in `conformance/cases/provider-retry.accord`, its two faults refuted and its 148 states matching tla-ts ([measurement](docs/design/measurements/2026-11-12-stage-10-machines/README.md)); opossum's breaker in `conformance/programs/opossum/`, proved, with opossum's lint and tests passing with the generated module (`scripts/check-opossum.sh`) |
 | 11. Structured data | Records, sum types and `match`, recursion with `decreases`, `Text` operations beyond equality | Version comparison from [node-semver](https://github.com/npm/node-semver) (ISC) proved, and node-semver's tests for it pass with the generated module | Done ([#83](https://github.com/sequelcore/accord/issues/83)): node-semver's comparison in `conformance/programs/semver/`, proved through spec functions, its three planted faults refuted; node-semver's comparison tests pass with the generated module in place (`scripts/check-semver.sh`); [proof cost, undecided rate and solver stability](docs/design/measurements/2026-11-28-stage-11-health/README.md) |
 | 12. Complete programs | Effects (files, standard input and output, exit codes) declared in types, errors as values, a `main` | `wc` from [uutils/coreutils](https://github.com/uutils/coreutils) (MIT) written only in Accord, its effects in its types and its proofs still fail-closed; uutils' tests for `wc` pass against it | Done ([#96](https://github.com/sequelcore/accord/issues/96)): `wc` in `conformance/programs/wc/`, 393 obligations proved, each of its four planted faults caught (one refuted, three by a failing example); 65 of uutils' 68 `wc` tests pass through both the interpreter and the generated TypeScript (`scripts/check-wc.sh`), and the other 3 are listed with their reasons in `conformance/programs/wc/uutils-failures`; [proof cost, undecided rate and solver stability](docs/design/measurements/2026-12-03-stage-12-health/README.md) |
-| 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | |
+| 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | [13.1 complete, 13.2 next](#stage-13-work-sequence). Maps, sets and local package imports have initial implementations. |
 | 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | Done ([#139](https://github.com/sequelcore/accord/issues/139)). CI builds [native](docs/native.md) `wc` and runs the same 76 cases through the executable, the interpreter and Node on Linux, Windows and macOS. All three pass the same 65 of 68 upstream tests on Linux ([exceptions](conformance/programs/wc/uutils-failures)). The [native comparison](docs/design/measurements/2026-12-10-stage-14a-health/README.md) covers all 127 targets in the inventory without a usable entry point. Equivalence is tested, not proved. |
 | 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | |

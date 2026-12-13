@@ -1,0 +1,5 @@
+// expect: error
+// A variant is ordered by its fields too, and a map field has no order.
+enum Slot { Empty, Full(items: Map<i64, Bool>) }
+
+fn f(s: Set<Slot>) -> i64 ensures result >= 0 { length(s) }

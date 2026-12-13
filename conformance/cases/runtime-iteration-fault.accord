@@ -1,0 +1,17 @@
+// expect: unsupported, proved
+runtime fn coin() -> Bool / { stdin }
+fn toss() -> Bool / { stdin } { coin() }
+fn uniform(xs: List<Bool>) -> Bool / { stdin }
+    requires xs == [true, false]
+    ensures not result
+{
+    all x in xs: toss() == x
+}
+
+fn bound(xs: List<Bool>) -> Bool / { stdin }
+    requires xs == [true, false]
+    ensures not result
+{
+    let b = toss()
+    all x in xs: b == x
+}

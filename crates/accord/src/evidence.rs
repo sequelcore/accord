@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// The value a model gives each runtime call of `o`, named by the call as
-/// written and its place among the function's runtime calls.
+/// written and its place among the function's potentially effectful calls.
 fn runtime_values(unit: &identity::Unit, o: &obligation::Obligation, model: &Inputs) -> Inputs {
     o.calls
         .iter()
@@ -100,6 +100,23 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
     }
 }
 
+/// All body obligations share the call facts. A single number for a call
+/// evaluated on each iteration would make those facts unsound, even on a
+/// ledger hit. This applies equally to functions and machine members.
+fn decide_body(unit: &identity::Unit, decide: impl FnOnce() -> (Outcome, bool)) -> (Outcome, bool) {
+    if unit.repeated_effect {
+        let reason =
+            "an effectful call in a quantifier can give a different value on each iteration";
+        return (
+            Outcome::Unsupported {
+                reason: reason.into(),
+            },
+            false,
+        );
+    }
+    decide()
+}
+
 /// Everything a check establishes about a checked program's functions: all
 /// of them, or only those declared in file `target`. The functions they call
 /// are checked too, since a caller is verified only when its callees are,
@@ -134,14 +151,16 @@ pub(crate) fn report(
     let mut verdicts = Vec::new();
     for unit in &units {
         for o in obligation::unit_obligations(&unit.program) {
-            let (outcome, reused) = solvers.decide_enumerating(
-                &o.script,
-                &unit.callee_bodies,
-                &o.params,
-                o.polarity,
-                |model| interpret::replay(&o, model),
-                Some(&|| interpret::enumerate(&o, &unit.program)),
-            );
+            let (outcome, reused) = decide_body(unit, || {
+                solvers.decide_enumerating(
+                    &o.script,
+                    &unit.callee_bodies,
+                    &o.params,
+                    o.polarity,
+                    |model| interpret::replay(&o, model),
+                    Some(&|| interpret::enumerate(&o, &unit.program)),
+                )
+            });
             verdicts.push(Verdict {
                 kind: match o.claim {
                     obligation::Claim::Ensures(_) => ObligationKind::Postcondition,

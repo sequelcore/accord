@@ -1,0 +1,3 @@
+// expect: error
+// A set's values need the built-in order, which sets don't have.
+fn f(s: Set<Set<i64>>) -> i64 ensures result >= 0 { length(s) }

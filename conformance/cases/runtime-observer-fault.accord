@@ -1,0 +1,16 @@
+// expect: proved, proved, proved, unsupported
+// A runtime declaration without an effect can also reach a machine observer.
+runtime fn coin() -> Bool
+fn toss() -> Bool { coin() }
+machine Counter {
+    state { flag: Bool, }
+    init start() { next { flag: true } }
+    event step() { next { } }
+    fn same(xs: List<Bool>) -> Bool
+        requires xs == [true, false]
+        ensures not result
+    {
+        all x in xs: toss() == x
+    }
+    invariant ok: flag
+}

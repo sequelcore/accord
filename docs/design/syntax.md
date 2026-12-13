@@ -615,6 +615,11 @@ fn lines() -> i64 / { stdin }
   the event to each chunk in order until the input ends. `chunks` is a value
   of a runtime type, and each chunk is `Bytes`. The event takes one
   parameter, a `Bytes`, and is given the chunk itself.
+- Copies of the `Chunks` from one successful `open_file` share a read
+  position. When a read observes the end of the file, the runtime closes
+  the file. All copies stay at the end even if more bytes are appended.
+  Open the file again to read its current contents from the beginning.
+  Stopping early with `until` does not by itself mean a read reached the end.
 - It gives a `Fed<M>`: `Ended(state: M)` when the input ended, or
   `Interrupted(state: M, message: Text)`, with the state after the last chunk,
   when a read failed. Inside `Fed<M>`, `M` is a record of the machine's

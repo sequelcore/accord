@@ -93,10 +93,16 @@ impl Scope<'_> {
                             type_name(&l)
                         ),
                     ))
-                } else if matches!(l, Type::Map(..) | Type::Set(_)) {
+                } else if self
+                    .types
+                    .holds(&l, &|t| matches!(t, Type::Map(..) | Type::Set(_)))
+                {
                     Err(Diagnostic::new(
                         line,
-                        format!("`{}` can't be ordered", type_name(&l)),
+                        format!(
+                            "`{}` can't be ordered: maps and sets have no order",
+                            type_name(&l)
+                        ),
                     ))
                 } else {
                     Ok((Type::Bool, Some(self.ordered(l))))

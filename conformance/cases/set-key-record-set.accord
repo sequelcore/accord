@@ -1,0 +1,5 @@
+// expect: error
+// A record is ordered by its fields, and a set field has no order.
+record Bag { items: Set<i64> }
+
+fn f(s: Set<Bag>) -> i64 ensures result >= 0 { length(s) }

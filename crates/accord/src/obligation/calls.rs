@@ -87,9 +87,9 @@ pub(crate) fn declarations(program: &Program, names: &[String]) -> String {
             clauses(ClauseKind::Ensures)
         );
         let mut sorts: Vec<String> = f.params.iter().map(|(_, ty)| sort(ty)).collect();
-        // A runtime call's value is the runtime's, one per call: its last
-        // argument is the call's number.
-        if f.is_runtime() {
+        // Only the result depends on the evaluation number. The contract
+        // still takes just the source arguments and (for ensures) the result.
+        if crate::identity::may_vary(program, f) {
             sorts.push("Int".to_string());
         }
         out += &format!("(declare-fun {name} ({}) {ret})\n", sorts.join(" "));

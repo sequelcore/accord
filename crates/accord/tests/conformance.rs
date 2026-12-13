@@ -269,3 +269,23 @@ fn every_package_gives_its_declared_outcomes() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn traversing_one_stream_twice_can_return_different_counts() {
+    // The run suite checks all three executors print 6 0 and exit with 3.
+    // Plant the false claim only here: an unproved obligation blocks execution.
+    let source = include_str!("../../../conformance/run/stream-twice/main.accord").replace(
+        "-> i32 / { files, stdout }",
+        "-> i32 / { files, stdout } ensures result != 3",
+    );
+    let report = verify(&source, &Solvers::from_env().unwrap().with_cross_check()).unwrap();
+    let main = report
+        .verdicts
+        .iter()
+        .find(|v| v.function == "main")
+        .unwrap();
+    assert!(
+        matches!(main.outcome, Outcome::Undecided { .. }),
+        "{main:?}"
+    );
+}

@@ -160,9 +160,8 @@ pub(crate) struct Site {
     pub width: Option<Width>,
     pub text: String,
     pub line: usize,
-    /// For a call to a `runtime fn`, the call's place among the function's
-    /// runtime calls, which the normalizer sets: each runtime call gives a
-    /// value of its own, and the copies a `let` makes share their call's.
+    /// The call's place among potentially effectful calls, assigned before
+    /// normalization so copies of a `let` binding keep the same number.
     pub call: Option<usize>,
 }
 

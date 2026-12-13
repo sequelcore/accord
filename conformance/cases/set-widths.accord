@@ -1,0 +1,13 @@
+// expect: proved, proved, proved
+// The same two set types work in either order. Repeated types share a declaration.
+fn narrow_first(a: Set<u8>, b: Set<i64>) -> Bool ensures result {
+    length(a) >= 0 and length(b) >= 0
+}
+
+fn wide_first(a: Set<i64>, b: Set<u8>) -> Bool ensures result {
+    length(a) >= 0 and length(b) >= 0
+}
+
+fn same_width(a: Set<i32>, b: Set<i32>) -> Bool ensures result {
+    length(a) >= 0 and length(b) >= 0
+}

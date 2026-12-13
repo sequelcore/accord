@@ -6,9 +6,9 @@
 //! function, so a rename changes no script, and a script declares only the
 //! enums its function and its callees' contracts use.
 //!
-//! A caller is proved through its callees' contracts, never their bodies, so
-//! its identity covers each callee's contract and not its body: changing only
-//! a callee's body leaves its callers' evidence current.
+//! A caller relies on its callees' contracts. Changing a body alone preserves
+//! a caller's proof unless it changes whether calls can reach the runtime
+//! and therefore need separate evaluation numbers.
 //!
 //! What the solvers say about a normalized function is translated back to
 //! source names only for people to read.
@@ -30,6 +30,8 @@ pub(crate) struct Unit<'a> {
     pub program: Program,
     /// The function as written.
     pub source: &'a Function,
+    /// A single call number cannot distinguish successive iterations.
+    pub repeated_effect: bool,
     /// Each normalized enum's source declaration, by index, including those
     /// only a callee's body uses.
     enums: Vec<&'a Enum>,
@@ -79,7 +81,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         functions: Vec::new(),
     };
     let mut function = renamer.contract(source);
-    number_runtime_calls(program, &mut function);
+    let repeated_effect = number_effectful_calls(program, &mut function);
     renamer.body(&mut function, &source.params);
     // A function that calls itself takes the name its calls give it, so
     // they name it rather than a copy of its contract.
@@ -111,7 +113,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized.name = format!("f{index}");
             callees.push(normalized);
         }
-        number_runtime_calls(program, &mut callees[index]);
+        number_effectful_calls(program, &mut callees[index]);
         renamer.body(&mut callees[index], &callee.params);
         index += 1;
     }
@@ -162,6 +164,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             machine_examples: Vec::new(),
         },
         source,
+        repeated_effect,
         enums: renamer.enums,
         records: renamer.records,
         callees: callee_names,
@@ -170,38 +173,67 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     }
 }
 
-/// Numbers each call to a `runtime fn` in `function`'s body, in order, before
-/// its names are normalized: each such call gives a value of its own, which a
-/// script keeps apart by its number, and the copies of a `let`'s value keep
-/// their call's.
-fn number_runtime_calls(program: &Program, function: &mut Function) {
-    fn number(program: &Program, expr: &mut Expr, next: &mut usize) {
+/// Even a runtime declaration without effects promises only its result type.
+/// Follow wrappers of such declarations too, including recursive functions.
+pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
+    let mut pending = vec![function];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(f) = pending.pop() {
+        if f.is_runtime() || !f.effects.is_empty() {
+            return true;
+        }
+        if seen.insert(&f.name) {
+            for name in crate::check::body_callees(f) {
+                if let Some(callee) = program.functions.iter().find(|c| c.name == name) {
+                    pending.push(callee);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Number before inlining so copies of a binding share one evaluation.
+/// Detect repeated calls here too: a binding outside a quantifier can be
+/// read inside it without repeating the call.
+fn number_effectful_calls(program: &Program, function: &mut Function) -> bool {
+    fn number(program: &Program, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
+        if let Expr::Quantified(_, _, range, condition, _) = expr {
+            number(program, range.list_mut(), next, repeated);
+            let before = *next;
+            number(program, condition, next, repeated);
+            *repeated |= *next != before;
+            return;
+        }
         if let Expr::Call(name, _, site) = expr
             && program
                 .functions
                 .iter()
-                .any(|f| f.name == *name && f.is_runtime())
+                .any(|f| f.name == *name && may_vary(program, f))
         {
             site.call = Some(*next);
             *next += 1;
         }
         for child in expr.children_mut() {
-            number(program, child, next);
+            number(program, child, next, repeated);
         }
     }
     let mut next = 0;
+    let mut repeated = false;
+    let mut visit = |expr: &mut Expr| number(program, expr, &mut next, &mut repeated);
     match &mut function.body {
         Body::Runtime | Body::Fold(_) => {}
-        Body::Expr(body) => number(program, body, &mut next),
+        Body::Expr(body) => visit(body),
         Body::Decide(rows, _) => {
             for row in rows {
                 if let Some(condition) = &mut row.condition {
-                    number(program, condition, &mut next);
+                    visit(condition);
                 }
-                number(program, &mut row.result, &mut next);
+                visit(&mut row.result);
             }
         }
     }
+    repeated
 }
 
 #[cfg(test)]

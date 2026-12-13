@@ -10,16 +10,10 @@ use super::lists::MAX_LENGTH;
 use super::smt::{less, sort};
 use crate::syntax::{Expr, Function, Keyed, Program, Type};
 
-/// The SMT-LIB name of the operation `operation` of the map or set type
-/// `ty`, or of the sort itself when `operation` is empty. Quoted symbols
-/// can't hold `|`, so a sort inside is written without its quotes.
+/// Name the sort and its operations by the full Accord type. Using the
+/// lowered SMT sorts here would give all integer widths the same name.
 pub(super) fn symbol(ty: &Type, operation: &str) -> String {
-    let bare = |t: &Type| sort(t).replace('|', "");
-    let name = match ty {
-        Type::Map(key, value) => format!("Map<{},{}>", bare(key), bare(value)),
-        Type::Set(element) => format!("Set<{}>", bare(element)),
-        _ => unreachable!("only a map or a set is a sort of its own"),
-    };
+    let name = ty.name();
     if operation.is_empty() {
         format!("|{name}|")
     } else {
