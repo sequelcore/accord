@@ -86,7 +86,7 @@ versioned [comparison format](diff.md).
 | `ir` | The LLVM IR's file name, kept beside it |
 | `clang` | The version of the clang that compiled and linked it, such as `20.1.8` |
 | `equivalence` | `tested`: native code is tested against the interpreter, not proved equivalent to the program |
-| `trusted` | `ir_generator`, `clang` and `native_runtime`: what the executable's behavior rests on beyond the proofs |
+| `trusted` | `ir_generator` (including the loop for each `fold`), `clang` and `native_runtime`. A definition that uses `fold` also lists `fold_trusted` under `not_proved`. |
 
 Each definition has these fields:
 

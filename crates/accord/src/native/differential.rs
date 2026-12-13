@@ -36,7 +36,7 @@ use crate::parallel::{half_the_threads, in_parallel, threads};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Effect, Program, Record, Role, Type};
 use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
-use crate::typescript::differential::{Checked, checked};
+use crate::typescript::differential::{Checked, checked, sampled_in_node};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {
@@ -420,7 +420,15 @@ fn functions_and_machines_agree_with_the_interpreter() {
             }
             Err(why) => {
                 let name = match checked {
-                    Ok(checked) => checked.name.clone(),
+                    Ok(checked) => {
+                        assert!(
+                            !checked.builds_typescript()
+                                || checked.program.functions.iter().any(crate::run::is_main),
+                            "{}: no native comparison for a buildable library: {why}",
+                            checked.name
+                        );
+                        checked.name.clone()
+                    }
                     Err(name) => name.clone(),
                 };
                 skipped.entry(why).or_default().push(name);
@@ -540,25 +548,43 @@ fn compare(
     index: usize,
     checked: &Result<Checked, String>,
 ) -> Result<usize, String> {
-    let Ok(Checked {
-        name,
-        program,
-        report,
-        ..
-    }) = checked
-    else {
+    let Ok(checked) = checked else {
         return Err("not checked".to_string());
     };
-    let program = &with_states(program);
-    let chosen = callable(program);
-    let chosen_members = callable_members(program);
-    if chosen.is_empty() && chosen_members.is_empty() {
-        return Err(none_callable(program));
-    }
+    let name = &checked.name;
+    let report = &checked.report;
     if !report.permits_execution() {
         return Err("not proved".to_string());
     }
-    let mut seeded = Seeded(5 + index as u64);
+    let program = &with_states(&checked.program);
+    let chosen = callable(program);
+    let chosen_members = callable_members(program);
+    if checked.builds_typescript() {
+        for (at, function) in program.functions.iter().enumerate() {
+            if sampled_in_node(function) {
+                assert!(
+                    chosen.contains(&at),
+                    "{name}: {} left out of native comparisons: {:?}",
+                    function.name,
+                    left_out(program, at)
+                );
+            }
+        }
+        for (at, place) in members(program) {
+            assert!(
+                chosen_members.contains(&(at, place)),
+                "{name}: {} member {place} left out of native comparisons",
+                program.machines[at].name
+            );
+        }
+    }
+    if chosen.is_empty() && chosen_members.is_empty() {
+        return Err(none_callable(program));
+    }
+    // Node visits only public, synchronous functions and public machines.
+    // Keep its sequence intact when we also call private or effectful code.
+    let mut shared = Seeded::for_program(index);
+    let mut extra = Seeded::for_program(index);
     let mut module = Module::new(program);
     let mut calls = Vec::new();
     let mut streamed = Vec::new();
@@ -572,7 +598,12 @@ fn compare(
             .map(|(_, ty)| lower(ty, program).expect("chosen above"))
             .collect();
         let ret = lower(&function.ret, program).expect("chosen above");
-        for args in inputs(program, report, function, &mut seeded) {
+        let seeded = if sampled_in_node(function) {
+            &mut shared
+        } else {
+            &mut extra
+        };
+        for args in inputs(program, report, function, seeded) {
             let given: Vec<(String, Value)> = function
                 .params
                 .iter()
@@ -652,7 +683,12 @@ fn compare(
             Role::Init | Role::Event => state_type(program, at).expect("built above"),
         };
         let functions = machine.functions(&program.functions);
-        for (state, args) in member_inputs(program, machine, member, &mut seeded) {
+        let seeded = if machine.public {
+            &mut shared
+        } else {
+            &mut extra
+        };
+        for (state, args) in member_inputs(program, machine, member, seeded) {
             let mut given = Vec::new();
             if role != Role::Init {
                 if !matches!(interpret::broken_invariant(member, &state), Ok(None)) {
