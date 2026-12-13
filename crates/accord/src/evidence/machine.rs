@@ -151,13 +151,15 @@ impl Context<'_> {
     /// The solvers' outcome of the obligation `ob` of member `m`.
     fn solve(&self, m: usize, ob: &Obligation) -> Solved {
         let unit = &self.units[m];
-        let (outcome, reused) = self.solvers.decide_calls(
-            &ob.script,
-            &unit.callee_bodies,
-            &ob.params,
-            ob.polarity,
-            |model| interpret::replay(ob, model),
-        );
+        let (outcome, reused) = super::decide_body(unit, || {
+            self.solvers.decide_calls(
+                &ob.script,
+                &unit.callee_bodies,
+                &ob.params,
+                ob.polarity,
+                |model| interpret::replay(ob, model),
+            )
+        });
         // An init that breaks an invariant is a run of one step.
         let started = match (&ob.claim, &outcome) {
             (

@@ -1,0 +1,13 @@
+// expect: proved, proved, undecided, proved
+runtime fn read_byte() -> u8 / { stdin }
+fn one(n: u8) -> u8 / { stdin } ensures result >= 0 { read_byte() }
+fn through(n: u8) -> u8 / { stdin } ensures result >= 0 { one(n) }
+
+fn same(n: u8) -> Bool / { stdin } ensures result {
+    through(n) == through(n)
+}
+
+fn bounded(n: u8) -> Bool / { stdin } ensures result {
+    let x = through(n)
+    x == x and through(n) >= 0
+}

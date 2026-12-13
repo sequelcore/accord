@@ -1,0 +1,47 @@
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+machine Counter {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant nonneg: 0 <= bytes
+}
+
+fn total(chunks: Chunks) -> i64 / { files }
+{
+    match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+        | Ended(s) => s.bytes
+        | Interrupted(state: s, message: m) => 0 - 1
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files, stdout }
+{
+    match open_file(path: "small.txt") {
+        | File(c) => {
+            let a = total(chunks: c)
+            let b = total(chunks: c)
+            let w1 = write_stdout(text: decimal(a))
+            let w2 = write_stdout(text: " ")
+            let w3 = write_stdout(text: decimal(b))
+            if a == b { 0 } else { 3 }
+        }
+        | Missing(message: e) => 1
+    }
+}

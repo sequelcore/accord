@@ -1,0 +1,7 @@
+// expect: undecided
+// Replay cannot supply the runtime inside one. Two reads may differ.
+runtime fn read_byte() -> u8 / { stdin }
+fn one() -> u8 / { stdin } { read_byte() }
+fn same() -> Bool / { stdin } ensures result {
+    one() == one()
+}

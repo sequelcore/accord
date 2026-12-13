@@ -1,0 +1,7 @@
+// expect: proved
+runtime fn read_byte() -> u8 / { stdin }
+fn one() -> u8 / { stdin } { read_byte() }
+fn same() -> Bool / { stdin } ensures result {
+    let x = one()
+    x == x
+}

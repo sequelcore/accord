@@ -6,6 +6,46 @@ use std::path::PathBuf;
 
 use accord::{Report, Solvers, verify};
 
+#[test]
+fn independent_calls_and_one_bound_call_never_share_evidence() {
+    use accord::Outcome;
+
+    let independent = include_str!("../../../conformance/cases/runtime-wrapper-fault.accord");
+    let bound = include_str!("../../../conformance/cases/runtime-wrapper-bound.accord");
+    // A pure call still generates the old, unnumbered wrapper query.
+    let pure = "fn one() -> u8 { 0 }
+fn same() -> Bool ensures result { one() == one() }";
+    for (i, order) in [
+        [independent, bound, pure],
+        [bound, independent, pure],
+        [pure, independent, bound],
+        [pure, bound, independent],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = std::env::temp_dir().join(format!("accord-reads-{}-{i}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+        let check = |source: &str| verify(source, &solvers).unwrap().verdicts.remove(0);
+        let mut keys = std::collections::HashSet::new();
+        for warm in [false, true] {
+            for source in order {
+                let v = check(source);
+                assert_eq!(keys.insert(v.key), !warm);
+                if source == independent {
+                    assert!(matches!(v.outcome, Outcome::Undecided { .. }));
+                    assert!(!v.reused);
+                } else {
+                    assert!(matches!(v.outcome, Outcome::Proved { .. }));
+                    assert_eq!(v.reused, warm);
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 const ORIGINAL: &str = "enum Light { Red, Amber, Green }
 
 fn next(light: Light) -> Light

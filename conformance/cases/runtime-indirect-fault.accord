@@ -1,0 +1,6 @@
+// expect: undecided
+// Even without a declared effect, the runtime promises only a type.
+runtime fn sample() -> u8
+fn one() -> u8 { sample() }
+fn through() -> u8 { one() }
+fn same() -> Bool ensures result { through() == through() }
