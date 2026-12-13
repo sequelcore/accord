@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::sync::Mutex;
 
-use accord_runtime::Splitting;
+use accord_runtime::{OpenFile, Splitting};
 
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
@@ -280,7 +280,7 @@ impl Streams for Scripted {
 /// each `Items` has read.
 pub(crate) struct Std<S: Streams> {
     streams: Mutex<S>,
-    files: Mutex<Vec<File>>,
+    files: Mutex<Vec<OpenFile>>,
     items: Mutex<Vec<(Value, Splitting)>>,
 }
 
@@ -334,7 +334,7 @@ impl<S: Streams> Host for Std<S> {
             .strip_prefix(FILE)
             .and_then(|n| n.parse::<usize>().ok());
         match index.and_then(|index| files.get_mut(index)) {
-            Some(file) => accord_runtime::next_chunk(file),
+            Some(file) => file.next_chunk(),
             None => Err(format!("`accord run` gave no chunks `{which}`")),
         }
     }
@@ -395,7 +395,7 @@ impl<S: Streams> Host for Std<S> {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let which = file_chunks(files.len());
-                    files.push(file);
+                    files.push(OpenFile::new(file));
                     variant(
                         "File",
                         "chunks",

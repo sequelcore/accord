@@ -135,6 +135,32 @@ pub fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+/// A file a `Chunks` reads, whose handle is closed once its end is read,
+/// so a program that reads many files to their ends holds no more of the
+/// system's handles than one that reads one. A `Chunks` can be copied, and
+/// a read after the end, through any copy, finds the input ended still, as
+/// the TypeScript runtime does. A file not read to its end stays open
+/// until the run ends, since a copy of its `Chunks` may read on.
+pub struct OpenFile(Option<File>);
+
+impl OpenFile {
+    pub fn new(file: File) -> Self {
+        OpenFile(Some(file))
+    }
+
+    /// [`next_chunk`] of the file; `None` at its end and after.
+    pub fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let Some(file) = &mut self.0 else {
+            return Ok(None);
+        };
+        let chunk = next_chunk(file);
+        if matches!(chunk, Ok(None)) {
+            self.0 = None;
+        }
+        chunk
+    }
+}
+
 /// What `file_size` says of a path.
 #[derive(Debug, PartialEq)]
 pub enum FileSize {
@@ -307,7 +333,7 @@ pub unsafe extern "C" fn accord_refused(
 
 /// The files `open_file` opened, whose chunks a `fold` reads: `Chunks` `k`
 /// is the file at `k - 1` here, and `Chunks` 0 standard input.
-static FILES: Mutex<Vec<File>> = Mutex::new(Vec::new());
+static FILES: Mutex<Vec<OpenFile>> = Mutex::new(Vec::new());
 
 /// The chunks of standard input.
 #[unsafe(no_mangle)]
@@ -328,7 +354,7 @@ pub unsafe extern "C" fn accord_open_file(path: *const Header, message: *mut *mu
     match File::open(unsafe { borrowed(path) }) {
         Ok(file) => {
             let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-            files.push(file);
+            files.push(OpenFile::new(file));
             files.len() as i64
         }
         Err(error) => {
@@ -371,7 +397,7 @@ fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
         .ok()
         .and_then(|k| files.get_mut(k));
     match file {
-        Some(file) => next_chunk(file),
+        Some(file) => file.next_chunk(),
         None => halt(&format!("no chunks {chunks}")),
     }
 }
@@ -773,9 +799,9 @@ pub extern "C" fn accord_decimal(n: i64) -> *mut Header {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHUNK, Header, Splitting, accord_alloc, accord_decimal, accord_free, accord_text_concat,
-        accord_text_slice, accord_text_starts_with, decoded, elements, exit_code, failure,
-        holdable, item_text, next_chunk, text,
+        CHUNK, Header, OpenFile, Splitting, accord_alloc, accord_decimal, accord_free,
+        accord_text_concat, accord_text_slice, accord_text_starts_with, decoded, elements,
+        exit_code, failure, holdable, item_text, next_chunk, text,
     };
 
     fn read(value: *const Header) -> String {
@@ -884,6 +910,29 @@ mod tests {
         );
         assert_eq!(next_chunk(&mut reader), Ok(Some(vec![7])));
         assert_eq!(next_chunk(&mut reader), Ok(None));
+    }
+
+    #[test]
+    fn a_file_is_closed_at_its_end_and_stays_ended() {
+        let path = std::env::temp_dir().join(format!("accord-open-{}", std::process::id()));
+        std::fs::File::create_new(&path)
+            .and_then(|mut new| std::io::Write::write_all(&mut new, b"abc"))
+            .expect("a new file, written");
+        let mut file = OpenFile::new(std::fs::File::open(&path).expect("opened"));
+        assert_eq!(file.next_chunk(), Ok(Some(b"abc".to_vec())));
+        assert!(file.0.is_some(), "open until its end is read");
+        assert_eq!(file.next_chunk(), Ok(None));
+        assert!(file.0.is_none(), "closed at its end");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut out| std::io::Write::write_all(&mut out, b"def"))
+            .expect("appended");
+        assert_eq!(file.next_chunk(), Ok(None), "ended still");
+        let mut reopened = OpenFile::new(std::fs::File::open(&path).expect("reopened"));
+        assert_eq!(reopened.next_chunk(), Ok(Some(b"abcdef".to_vec())));
+        assert_eq!(reopened.next_chunk(), Ok(None));
+        std::fs::remove_file(path).expect("removed");
     }
 
     #[test]
