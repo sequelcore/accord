@@ -26,6 +26,8 @@ fn condition(function: &Function, kind: ClauseKind) -> String {
 pub(super) fn at_least_as_strong(
     stronger: (&Function, &Unit),
     weaker: (&Function, &Unit),
+    names_from: &Unit,
+    definitions: &str,
     solvers: &Solvers,
 ) -> Result<Option<Loosening>, String> {
     let (s, unit) = stronger;
@@ -39,8 +41,7 @@ pub(super) fn at_least_as_strong(
         return Err("a contract that calls a spec function isn't compared yet".to_string());
     }
     let (s_functions, w_functions) = (&unit.program.functions, &weak_unit.program.functions);
-    let datatypes = obligation::definitions(&unit.program);
-    let mut prelude = format!("(set-option :produce-models true)\n(set-logic ALL)\n{datatypes}");
+    let mut prelude = format!("(set-option :produce-models true)\n(set-logic ALL)\n{definitions}");
     for (name, ty) in &s.params {
         prelude += &format!("(declare-const {name} {})\n", obligation::sort(ty));
         if let Some(fact) = obligation::fits(name, ty, &unit.program) {
@@ -72,7 +73,7 @@ pub(super) fn at_least_as_strong(
         Outcome::Proved { .. } => {}
         Outcome::Refuted {
             evidence: crate::Refutation::Counterexample(inputs),
-        } => return Ok(Some(Loosening::Rejects(unit.source_inputs(&inputs)))),
+        } => return Ok(Some(Loosening::Rejects(names_from.source_inputs(&inputs)))),
         Outcome::Undecided { reason } | Outcome::Unsupported { reason } => return Err(reason),
         Outcome::Refuted { .. } | Outcome::WeakCallee { .. } | Outcome::NotInductive { .. } => {
             return Err("no counterexample".to_string());
@@ -120,10 +121,13 @@ pub(super) fn at_least_as_strong(
             let result = inputs
                 .iter()
                 .find(|(n, _)| n == "result")
-                .map(|(_, v)| unit.source_value(v))
+                .map(|(_, v)| names_from.source_value(v))
                 .unwrap_or_default();
             let inputs: Inputs = inputs.into_iter().filter(|(n, _)| n != "result").collect();
-            Ok(Some(Loosening::Allows(unit.source_inputs(&inputs), result)))
+            Ok(Some(Loosening::Allows(
+                names_from.source_inputs(&inputs),
+                result,
+            )))
         }
         Outcome::Undecided { reason } | Outcome::Unsupported { reason } => Err(reason),
         Outcome::Refuted { .. } | Outcome::WeakCallee { .. } | Outcome::NotInductive { .. } => {
