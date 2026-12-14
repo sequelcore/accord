@@ -184,3 +184,180 @@ fn a_fold_whose_machine_shares_a_name_with_a_function_is_refused() {
         "{refused:?}"
     );
 }
+
+/// A `fold` of names that counts them in `seen`, whose `requires` ends with
+/// `step_requires`, stopping when `until` holds.
+fn names_fold(step_requires: &str, until: &str) -> String {
+    format!(
+        "runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / {{ stdin }}
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Seen {{
+    names: i64,
+}}
+
+fn seen(r: Seen, name: Text) -> Seen
+    requires 0 <= r.names and r.names < 1000000{step_requires}
+{{
+    Seen {{ names: if r.names < 999999 {{ r.names + 1 }} else {{ r.names }} }}
+}}
+
+fn main(args: List<Text>) -> i32 / {{ stdin }}
+{{
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = Seen {{ names: 0 }}: seen(r: r, name: name){until} {{
+        | Ended(last) => 0
+        | Interrupted(state: last, message: _) => 1
+    }}
+}}
+"
+    )
+}
+
+/// A `fold` of chunks through a private machine, with `invariant` among its
+/// declarations and `take`'s `requires` ending with `take_requires`.
+fn chunks_fold(invariant: &str, take_requires: &str) -> String {
+    format!(
+        "runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / {{ stdin }}
+
+machine Counter {{
+    state {{
+        bytes: i64,
+    }}
+{invariant}
+    init start() {{
+        next {{ bytes: 0 }}
+    }}
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000{take_requires}
+    {{
+        next {{ bytes: bytes + length(chunk) }}
+    }}
+}}
+
+fn main(args: List<Text>) -> i32 / {{ stdin }}
+{{
+    match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {{
+        | Ended(t) => 0
+        | Interrupted(state: t, message: _) => 1
+    }}
+}}
+"
+    )
+}
+
+const COUNTER: &str = "machine Counter {\n    state {\n        n: i64,\n    }\n\n    init start() {\n        next { n: 0 }\n    }\n";
+
+#[test]
+fn a_map_or_a_set_a_module_would_check_is_refused_before_anything_is_written() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    // Each program, and the line of the operation the refusal names.
+    let cases = [
+        (
+            "a map in an exported function's requires",
+            "pub fn allowed(k: i64) -> Bool\n    requires k in insert(Map.empty, k, true)\n{\n    true\n}\n".to_string(),
+            2,
+        ),
+        (
+            "a set in an exported function's requires",
+            "pub fn allowed(k: i64) -> Bool\n    requires length(insert(Set.empty, k)) == 1\n{\n    true\n}\n".to_string(),
+            2,
+        ),
+        (
+            "a set inside `all` in an exported function's requires",
+            "pub fn allowed(xs: List<i64>) -> Bool\n    requires all x in xs: x in insert(Set.empty, x)\n{\n    true\n}\n".to_string(),
+            2,
+        ),
+        (
+            "a set in a public machine's invariant",
+            format!("pub {COUNTER}\n    invariant member: n in insert(Set.empty, n)\n}}\n"),
+            10,
+        ),
+        (
+            "a set in a public machine's event's requires",
+            format!(
+                "pub {COUNTER}\n    event bump(k: i64)\n        requires k in insert(Set.empty, k) and k == 1\n    {{\n        next {{ n: n }}\n    }}\n}}\n"
+            ),
+            11,
+        ),
+        (
+            "a set in a fold step's requires",
+            names_fold(" and r.names in insert(Set.empty, r.names)", ""),
+            12,
+        ),
+        (
+            "a set in a fold's until",
+            names_fold("", " until r.names in insert(Set.empty, r.names)"),
+            19,
+        ),
+        (
+            "a set in the requires of the event a fold applies",
+            chunks_fold("", " and bytes in insert(Set.empty, bytes)"),
+            15,
+        ),
+    ];
+    for (what, source, line) in cases {
+        let refused = build(
+            &accord::Sources::files(vec![("rule.accord".to_string(), source)]),
+            &solvers,
+        )
+        .expect_err(what);
+        assert_eq!(
+            refused.message, "`accord build` doesn't write a map or a set as TypeScript yet",
+            "{what}"
+        );
+        assert_eq!(refused.line, line, "{what}");
+    }
+}
+
+#[test]
+fn a_map_or_a_set_only_the_proofs_read_is_no_obstacle() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    // No module checks these, so each program is written without them.
+    let cases = [
+        (
+            "a map in an ensures",
+            "pub fn allowed(k: i64) -> Bool\n    ensures result == (k in insert(Map.empty, k, true))\n{\n    true\n}\n".to_string(),
+        ),
+        (
+            "a map in a private function's requires",
+            "fn allowed(k: i64) -> Bool\n    requires k in insert(Map.empty, k, true)\n{\n    true\n}\n\npub fn use_it(k: i64) -> Bool\n{\n    allowed(k: k)\n}\n".to_string(),
+        ),
+        (
+            "a set in a private machine's invariant",
+            format!(
+                "{COUNTER}\n    invariant member: n in insert(Set.empty, n)\n}}\n\npub fn yes() -> Bool\n{{\n    true\n}}\n"
+            ),
+        ),
+        (
+            "a set in the invariant of the machine a fold feeds",
+            chunks_fold("\n    invariant small: bytes in insert(Set.empty, bytes)\n", ""),
+        ),
+    ];
+    for (what, source) in cases {
+        let built = build(
+            &accord::Sources::files(vec![("rule.accord".to_string(), source)]),
+            &solvers,
+        )
+        .unwrap_or_else(|diagnostic| panic!("{what}: {diagnostic:?}"));
+        let modules = built
+            .modules
+            .unwrap_or_else(|| panic!("{what}: {:?}", built.report.standing));
+        let module = modules
+            .iter()
+            .find(|m| m.name == "rule.ts")
+            .expect("the file's module");
+        assert!(
+            !module.source.contains("insert"),
+            "{what}: {}",
+            module.source
+        );
+    }
+}
