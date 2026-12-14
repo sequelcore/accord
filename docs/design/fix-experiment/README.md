@@ -15,7 +15,7 @@ doesn't count as a run.
 
 Can a developer who has never seen Accord turn a failed check into a
 verified fix that keeps the function's intent, with only the compiler's
-output and the [syntax reference](../syntax.md)? The
+output and the [syntax reference](../../syntax.md)? The
 [comprehension check](../comprehension-check/README.md) asks whether people
 can read Accord; this asks whether they can repair it, which is where a
 verifier usually costs the most time.

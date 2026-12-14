@@ -1,13 +1,15 @@
 //! Check the source readers copy. Fences marked `accord excerpt` need
 //! surrounding declarations or a package and are not standalone programs.
-use accord::{ObligationKind, Outcome, Run, Solvers, Standing, verify};
+use accord::{ObligationKind, Outcome, Refutation, Run, Solvers, Standing, verify};
 use std::fs;
 use std::process::Command;
 
 const README: &str = include_str!("../../../README.md");
+const LEARN: &str = include_str!("../../../docs/learn.md");
+const RECEIPT: &str = include_str!("../../../docs/receipt.md");
 const RUN: &str = include_str!("../../../docs/run.md");
 const NATIVE: &str = include_str!("../../../docs/native.md");
-const SYNTAX: &str = include_str!("../../../docs/design/syntax.md");
+const SYNTAX: &str = include_str!("../../../docs/syntax.md");
 
 fn programs(page: &str) -> Vec<String> {
     let mut lines = page.lines();
@@ -46,6 +48,74 @@ fn readme_proves_the_contract_and_overflow_check_and_runs_the_example() {
         [&ObligationKind::Postcondition, &ObligationKind::Overflow]
     );
     assert_eq!(report.examples.len(), 1);
+}
+
+#[test]
+fn tutorial_proves_the_refund_limit_and_checks_both_branches() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let source = program(LEARN);
+    let report = verify(&source, &solvers).expect("refund example checks");
+    assert_eq!(report.standing, Standing::Verified);
+    assert_eq!(report.examples.len(), 2);
+    assert_eq!(report.verdicts.len(), 3);
+    let faulty = source.replace("if requested <= paid", "if requested < 500");
+    let report = verify(&faulty, &solvers).expect("tutorial edit checks");
+    assert_eq!(
+        report
+            .verdicts
+            .iter()
+            .filter(|v| matches!(v.outcome, Outcome::Refuted { .. }))
+            .count(),
+        2
+    );
+    assert!(
+        report
+            .examples
+            .iter()
+            .all(|example| example.run == Run::Passed)
+    );
+}
+
+#[test]
+fn breaking_the_contract_keeps_the_example_passing() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let original = program(README);
+    let (_, excerpt) = RECEIPT
+        .split_once("## Break a contract")
+        .expect("contract exercise")
+        .1
+        .split_once("```accord excerpt\n")
+        .expect("replacement");
+    let (body, _) = excerpt.split_once("\n```").expect("end of replacement");
+    for (source, kind, value) in [
+        (
+            original.replace("    n + 1", body),
+            ObligationKind::Postcondition,
+            "0",
+        ),
+        (
+            original.replace("    requires n < 100\n", ""),
+            ObligationKind::Overflow,
+            "2147483647",
+        ),
+    ] {
+        let report = verify(&source, &solvers).expect("exercise checks");
+        assert_eq!(report.examples[0].run, Run::Passed);
+        assert_eq!(report.verdicts.len(), 2);
+        let (failed, proved) = if report.verdicts[0].kind == kind {
+            (&report.verdicts[0], &report.verdicts[1])
+        } else {
+            (&report.verdicts[1], &report.verdicts[0])
+        };
+        assert_eq!(failed.kind, kind);
+        assert_eq!(
+            failed.outcome,
+            Outcome::Refuted {
+                evidence: Refutation::Counterexample(vec![("n".to_owned(), value.to_owned())]),
+            }
+        );
+        assert!(matches!(proved.outcome, Outcome::Proved { .. }));
+    }
 }
 
 #[test]

@@ -78,7 +78,7 @@ the count from 1 to 900 reads raised native handles from 52 to 951 and
 interpreter handles from 57 to 956. These measurements do not cover Node
 or other operating systems ([#181](https://github.com/sequelcore/accord/issues/181)).
 
-The [input rules](syntax.md) check permission at open time. Passing a
+The [input rules](../syntax.md) check permission at open time. Passing a
 stream can share its position. Test a second traversal, an early stop,
 an unused input and a read error before changing when the resource closes.
 Compare scoped ownership with explicit consumption. A service that supplies

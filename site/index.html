@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Accord</title>
+<link rel="icon" href="/accord.svg" type="image/svg+xml">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<script nonce="{{nonce}}" type="module" src="/app.js"></script>
+</head>
+<body class="{{mode}}">
+<a class="skip" href="#content">Skip to content</a>
+<header>
+  <a class="brand" href="/" aria-label="Accord"><span>Accord</span></a>
+  <nav aria-label="Main"><a href="/docs">Docs</a><a href="/playground">Playground</a></nav>
+  <div class="tools">
+    <button id="search" aria-label="Search documentation" title="Search documentation (/)" aria-haspopup="dialog" aria-keyshortcuts="/">
+      <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+    </button>
+    <a class="github" href="https://github.com/sequelcore/accord" aria-label="Accord on GitHub" title="Accord on GitHub"></a>
+    <button id="theme" aria-label="Switch to Light Paper">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5" fill="none"/><path fill="currentColor" d="M10 2a8 8 0 0 1 0 16Z"/></svg>
+    </button>
+  </div>
+</header>
+<main id="content">
+  <!-- home -->
+  <div class="workspace">
+    <section class="intro">
+      <div>
+        <h1>Prove what<br>your code<br>promises.</h1>
+        <p>Write a contract alongside your code. Accord checks whether the two agree.</p>
+        <div class="actions"><a href="/learn">Write your first contract</a><a href="/playground">Open playground</a></div>
+      </div>
+      <div class="engraving" aria-hidden="true"><canvas id="knot" width="480" height="450"></canvas></div>
+    </section>
+    <section class="studies" aria-labelledby="cases-title">
+      <h2 id="cases-title">Programs checked with Accord</h2>
+      <div class="choices" role="group" aria-label="Program">
+        <button aria-pressed="true" aria-controls="wc">Word count</button>
+        <button aria-pressed="false" aria-controls="semver">Version order</button>
+        <button aria-pressed="false" aria-controls="opossum">Circuit breaker</button>
+      </div>
+      <div aria-live="polite">
+        <div class="study" id="wc">
+          <div><h3>wc</h3>
+            <p>Accord proved 393 obligations. It refuted one planted fault and caught three more with failing examples.</p>
+            <a href="https://github.com/sequelcore/accord/tree/main/conformance/programs/wc">Read the source ↗</a>
+          </div>
+          <div><strong>65 of 68 upstream tests passed</strong>
+            <div class="matrix" aria-hidden="true"></div>
+            <p>Two debug tests and one file-limit test failed. <a href="https://github.com/sequelcore/accord/blob/main/conformance/programs/wc/uutils-failures">See why ↗</a></p>
+          </div>
+        </div>
+        <div class="study" id="semver" hidden>
+          <div><h3>semver</h3>
+            <p>Accord checked how the port orders version numbers. The generated TypeScript passed node-semver’s comparison tests.</p>
+            <a href="https://github.com/sequelcore/accord/tree/main/conformance/programs/semver">Read the source ↗</a>
+          </div>
+          <div><strong>3 of 3 planted faults refuted</strong>
+            <p>Each mutation changes a comparison rule. The verifier found a counterexample for each one.</p>
+          </div>
+        </div>
+        <div class="study" id="opossum" hidden>
+          <div><h3>Opossum</h3>
+            <p>Accord proved the contracts for a circuit breaker that stops calls to a failing service and later lets it retry.</p>
+            <a href="https://github.com/sequelcore/accord/tree/main/conformance/programs/opossum">Read the source ↗</a>
+          </div>
+          <div><strong>Closed, open and half-open</strong>
+            <p>Opossum’s tests passed with the generated TypeScript module. The proof covers the Accord source.</p>
+          </div>
+        </div>
+      </div>
+      <footer>Recorded results <a href="https://github.com/sequelcore/accord/blob/main/ROADMAP.md">Methods and limits ↗</a></footer>
+    </section>
+  </div>
+  <!-- playground -->
+  <div class="workspace">
+    <section class="lab" aria-label="Check a contract">
+      <div class="lab-heading"><h1>Playground</h1>
+        <p>Edit a single file. Accord checks its contracts and examples as you type.
+          <a id="retry" href="/playground?example={{fault}}" data-fixed="{{fixed}}">Try a retry policy with a planted fault</a></p></div>
+      <div class="editor">
+        <div class="toolbar"><span class="filename">play.accord</span>
+          <button id="share">Copy link</button>
+          <button id="reset">Reset</button>
+          <button class="primary" id="check">Check</button>
+        </div>
+        <div id="notice" role="status"></div>
+        <div class="panes">
+          <div id="source"></div>
+          <div class="result"><strong role="status" id="status">Loading example…</strong>
+            <p id="explanation"></p>
+            <button id="fix" hidden>Apply fix</button>
+            <details id="proof" hidden>
+              <summary>Proof details</summary>
+              <div id="summary"></div>
+              <details><summary>JSON receipt</summary><pre id="output" tabindex="0"></pre></details>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <!-- docs -->
+  <div class="reader">
+    <nav class="chapters" aria-label="Documentation"><strong>Documentation</strong>{{nav}}</nav>
+    <article>{{article}}</article>
+    <nav class="outline" aria-label="On this page"><strong>On this page</strong>{{outline}}</nav>
+  </div>
+  <!-- end -->
+</main>
+<dialog aria-label="Search documentation">
+  <form method="dialog"><input type="search" placeholder="Search documentation" aria-label="Search documentation" aria-controls="matches" autofocus><button>Close</button></form>
+  <div id="matches" aria-label="Results"></div>
+</dialog>
+</body>
+</html>

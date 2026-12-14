@@ -1,9 +1,5 @@
 # Accord
 
-Start with the [language reference](docs/design/syntax.md) for syntax,
-[concepts](docs/concepts.md) for terminology and the [roadmap](ROADMAP.md)
-for planned work.
-
 ## Rules
 
 - **Fail closed.** A result claims only what was checked: an obligation is
@@ -13,10 +9,6 @@ for planned work.
 - **Conformance first.** A construct joins the language with conformance
   cases whose expected outcomes are written before the compiler code, planted
   faults included.
-- **Keep the reference current.** Update the relevant reference alongside
-  changes to syntax, semantics, verification outcomes or commands. Link to
-  the rule where it lives. Label proposals and incomplete snippets, and
-  test complete examples against their documented outcomes.
 - **Specification semantics are defined, not borrowed.** Where Accord's
   meaning differs from TypeScript's or Rust's (integer width, overflow,
   evaluation order), the reference says so and a case covers it.
@@ -36,13 +28,42 @@ for planned work.
 - **No releases yet.** Publishing a package or a release, and announcing
   one, are the maintainers' decisions.
 
+## Documentation
+
+When behavior changes, update the page that owns the rule in the same
+change. Link to it from other pages instead of repeating the rule.
+
+| If you change | Start here |
+| --- | --- |
+| First example or local setup | [README](README.md) |
+| Learning path | [Write a contract](docs/learn.md) |
+| Accepted syntax or semantics | [Syntax reference](docs/syntax.md) |
+| Terminology or verification outcomes | [Concepts](docs/concepts.md) and [receipts](docs/receipt.md) |
+| Commands | [Check](docs/receipt.md), [run](docs/run.md), [build TypeScript](docs/typescript.md), [build native](docs/native.md) or [diff](docs/diff.md) |
+| Design rationale or stage targets | [Design records](docs/design/) or [roadmap](ROADMAP.md) |
+
+Label proposals explicitly. Use `accord` fences for standalone programs
+and `accord excerpt` for fragments. Cover complete examples and their
+expected outcomes in [documentation tests](crates/accord/tests/documentation.rs).
+
+The site renders the same Markdown. Register new reader pages in
+[site/docs.js](site/docs.js) for navigation and search. Restart the
+local server to see Markdown changes. Keep private plans and work
+tracking outside the repository.
+
 ## Checks
 
-The tests need Z3, cvc5 and Node 22.6 or later. `scripts/install-solvers.sh
-<folder>` downloads the pinned solvers, verifies their checksums and prints
+Use Node.js 24.2 or newer for the [local site](README.md#local-documentation-and-playground)
+and the full test suite. For documentation changes, build the debug
+binary with `cargo build --locked --bin accord` and set the solver variables
+below. Run `cargo test --locked --test documentation`, `npm ci --prefix site`
+and `npm test --prefix site`.
+
+`scripts/install-solvers.sh <folder>` downloads the pinned solvers,
+verifies their checksums and prints
 the `ACCORD_Z3` and `ACCORD_CVC5` values to export; CI runs the same script.
-Node runs the generated TypeScript; `ACCORD_NODE` names it when it isn't on
-the `PATH`. Without them, the tests fail rather than skipping.
+The generated TypeScript tests alone need Node 22.6 or later. Set
+`ACCORD_NODE` when Node isn't on the `PATH`. Missing tools fail the tests.
 
 Node strips types without checking them, so CI also typechecks the
 generated TypeScript with the compiler `scripts/typecheck` pins: `npm ci

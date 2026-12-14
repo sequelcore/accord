@@ -156,7 +156,7 @@ read as meant by nearly every reader. What it shows is that none misleads.
 
 The maintainers accepted A on 2026-12-02, as the rule gives: `fold …
 from r = first: step(…) until condition`,
-[syntax decision 17](../../syntax.md#decisions).
+[syntax decision 17](../../syntax-decisions.md).
 
 What the replies ask of the reference and the diagnostics, whichever is
 chosen:
