@@ -1,7 +1,7 @@
 # Comprehension check
 
-**Status:** registered on 2026-11-07, before any run. Not run yet. The stage 1
-done-when in the [roadmap](../../../ROADMAP.md) and issue
+Registered on 2026-11-07 before the [models arm](#result-of-the-models-arm-2026-11-07)
+ran. This check evaluates the stage 1 goal in the [roadmap](../../../ROADMAP.md) and
 [#2](https://github.com/sequelcore/accord/issues/2).
 
 ## Question

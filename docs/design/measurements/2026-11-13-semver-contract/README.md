@@ -1,11 +1,9 @@
 # Semver port's obligations before its code: solver answers, 2026-11-13
 
-**Status:** hand-written obligations of the node-semver port, shaped as
-Accord's compiler writes them, run on one machine before any stage 11 code.
-They inform stage 11's contract for precedence
-([#83](https://github.com/sequelcore/accord/issues/83)). They are not the
-obligations Accord will generate: there is no compiler for records, sums or
-`match` yet.
+This study ran on one machine before stage 11 added records, variants
+with fields and `match`. It used a hand-written model of the node-semver
+port to inform the contract for precedence
+([#83](https://github.com/sequelcore/accord/issues/83)).
 
 ## Question
 
@@ -27,10 +25,13 @@ Stated before the results:
 
 ## What runs
 
-[`gen.py`](gen.py) writes [`cases/`](cases), 58 files. [`run.sh`](run.sh) runs
-each one five times with `z3 -smt2 -t:10000` and `cvc5 --lang smt2 --mbqi
---tlimit-per=10000`, the options Accord uses, and prints the answers and the
-minimum, median and maximum time in milliseconds. [`results.txt`](results.txt)
+With `ACCORD_Z3` and `ACCORD_CVC5` set to the solver executables, run
+`bash run.sh` from this directory. [`run.sh`](run.sh) uses Python 3 and
+[`gen.py`](gen.py) to generate the 58 inputs in a temporary folder and
+removes them on exit. It runs each five times with `z3 -smt2 -t:10000` and
+`cvc5 --lang smt2 --mbqi --tlimit-per=10000`, the options used in the study.
+It prints the answers and the minimum, median and maximum time in
+milliseconds. [`results.txt`](results.txt)
 is its output. Each file asserts the negation of a claim: `unsat` proves it,
 `sat` refutes it. A fault's case asserts the faulty body in place of the
 port's, and one clause of its contract; `unsat` there means that clause
@@ -110,8 +111,8 @@ Faults (`sat` means the clause catches it):
 | `skip` on `cmp_list` `eq` | **unknown** | **unknown** |
 | `skip` on the other clauses | unsat | unsat |
 
-Alternative shapes, one run each. They are not in `cases/`; `SHAPE=` and
-`FORMS=` in `gen.py` write them:
+For the alternative shapes below, set `SHAPE` and `FORMS` when invoking
+`run.sh`. Each was measured once.
 
 | Shape | Result |
 | --- | --- |

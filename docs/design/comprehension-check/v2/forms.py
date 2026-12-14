@@ -1,6 +1,4 @@
-"""Write the three forms of every snippet from one template.
-
-Usage: python forms.py
+"""Render a study snippet from its template.
 
 In templates/, a variant is written `{Type.Variant}`. Each form spells it one
 way, and nothing else differs between forms:
@@ -40,15 +38,7 @@ def align(text: str) -> str:
     return "\n".join(out[:-1])
 
 
-def main() -> None:
-    for template in sorted((HERE / "templates").glob("*.txt")):
-        source = template.read_text(encoding="utf-8")
-        for form, spell in SPELLINGS.items():
-            text = align(VARIANT.sub(lambda m: spell(m.group(1), m.group(2)), source))
-            target = HERE / "forms" / form / template.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8", newline="\n")
-
-
-if __name__ == "__main__":
-    main()
+def render(form: str, snippet: str) -> str:
+    source = (HERE / "templates" / f"{snippet}.txt").read_text(encoding="utf-8")
+    spell = SPELLINGS[form]
+    return align(VARIANT.sub(lambda m: spell(m.group(1), m.group(2)), source))

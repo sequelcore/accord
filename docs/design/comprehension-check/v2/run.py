@@ -15,14 +15,15 @@ import pathlib
 import sys
 import urllib.request
 
+from forms import SPELLINGS, render
+
 HERE = pathlib.Path(__file__).parent
 KEY = os.environ["OPENROUTER_API_KEY"]
 PROMPT = (HERE / "prompt.txt").read_text(encoding="utf-8")
 
 
 def ask(model: str, form: str, snippet: str, repetition: int) -> dict:
-    source = (HERE / "forms" / form / f"{snippet}.txt").read_text(encoding="utf-8")
-    code, questions = source.split("\n---\n")
+    code, questions = render(form, snippet).split("\n---\n")
     body = {
         "model": model,
         "max_tokens": 16000,
@@ -48,8 +49,8 @@ def ask(model: str, form: str, snippet: str, repetition: int) -> dict:
 
 def main() -> None:
     models, repetitions = sys.argv[1].split(","), int(sys.argv[2])
-    forms = sorted(p.name for p in (HERE / "forms").iterdir())
-    snippets = sorted(p.stem for p in (HERE / "forms" / forms[0]).glob("*.txt"))
+    forms = sorted(SPELLINGS)
+    snippets = sorted(p.stem for p in (HERE / "templates").glob("*.txt"))
     jobs = [(m, f, s, r) for m in models for f in forms for s in snippets for r in range(1, repetitions + 1)]
     with concurrent.futures.ThreadPoolExecutor(8) as pool, open(
         HERE / "replies.jsonl", "a", encoding="utf-8", newline="\n"
