@@ -51,7 +51,7 @@ export async function check(source, disconnect) {
       const valid = receipt.status === 'checked'
         ? expected[receipt.standing] === code
         : ['rejected', 'unavailable'].includes(receipt.status) && receipt.standing === null && code === 4
-      if (!valid || receipt.receipt !== 15) throw new Error('Unexpected compiler receipt.')
+      if (!valid || receipt.receipt !== 16) throw new Error('Unexpected compiler receipt.')
       return receipt
     } finally {
       signal.removeEventListener('abort', abort)

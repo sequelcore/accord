@@ -734,6 +734,9 @@ pub(crate) struct Function {
     pub effects: Vec<Effect>,
     pub clauses: Vec<Clause>,
     pub body: Body,
+    /// The body as written, with its first line, for a function read from
+    /// source: a spec function's receipt shows it as its specification.
+    pub written: Option<(usize, String)>,
     pub machine: Option<Member>,
 }
 

@@ -1,0 +1,7 @@
+// expect: refuted
+// A spec function's slice must be within its text for every input: a text
+// shorter than two code points has no `slice(t, 0, 2)`.
+spec fn prefix(t: Text) -> Text
+{
+    slice(t, 0, 2)
+}

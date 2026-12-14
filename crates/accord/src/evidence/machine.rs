@@ -453,6 +453,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         hash,
         standing: Standing::Unverified,
         unverified_callees: Vec::new(),
+        unverified_specs: Vec::new(),
         runtime_callees: Vec::new(),
         measures_text: units
             .iter()

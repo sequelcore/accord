@@ -530,6 +530,7 @@ fn traversal(name: &str, fold: &Fold, machine: &Machine, init: &str, event: &str
             init: init.name.clone(),
             event: event.to_string(),
         }))),
+        written: None,
         machine: None,
     }
 }
@@ -651,6 +652,7 @@ fn stepped_traversal(
             until: until.map(|u| substituted(u, binder, &first)),
             record: record.clone(),
         }))),
+        written: None,
         machine: None,
     }
 }

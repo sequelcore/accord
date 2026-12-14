@@ -1,9 +1,14 @@
 //! Review metadata and limits shared by the text and JSON projections.
-use crate::{Definition, Openness, Outcome, Report, Run};
+use crate::{Definition, DefinitionKind, Openness, Outcome, Report, Run};
 
 pub(super) fn signature(d: &Definition) -> String {
     let Some(result_type) = &d.result_type else {
         return format!("machine {}", d.name);
+    };
+    let spec = if d.kind == DefinitionKind::SpecFunction {
+        "spec "
+    } else {
+        ""
     };
     let params = d
         .params
@@ -16,7 +21,11 @@ pub(super) fn signature(d: &Definition) -> String {
     } else {
         format!(" / {{ {} }}", d.effects.join(", "))
     };
-    format!("fn {}({params}) -> {}{effects}", d.name, result_type.name())
+    format!(
+        "{spec}fn {}({params}) -> {}{effects}",
+        d.name,
+        result_type.name()
+    )
 }
 
 pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'static str)> {
@@ -34,9 +43,11 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here.",
         ),
     ];
-    if d.params
-        .iter()
-        .any(|(_, ty)| matches!(ty, crate::Type::List(_) | crate::Type::Bytes))
+    // A spec function's proofs assume nothing of its parameters.
+    if d.kind != DefinitionKind::SpecFunction
+        && d.params
+            .iter()
+            .any(|(_, ty)| matches!(ty, crate::Type::List(_) | crate::Type::Bytes))
     {
         out.push((
             "list_assumptions",
@@ -120,6 +131,12 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "It calls a function that isn't verified; its own proofs assume that function's contract.",
         ));
     }
+    if !d.unverified_specs.is_empty() {
+        out.push((
+            "unverified_spec",
+            "Its proofs rest on the definition of a spec function that isn't proved defined for every input.",
+        ));
+    }
     let not_inductive = verdicts.iter().filter_map(|v| match &v.outcome {
         Outcome::NotInductive { unenumerated, .. } => Some(unenumerated.is_empty()),
         _ => None,
@@ -153,6 +170,15 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             "unsupported_obligation",
             "At least one obligation is outside the supported checks.",
         ));
+    }
+    // A spec function is a definition, not a contract: it has no examples,
+    // `ensures` or mutants, and its callers' proofs read its body.
+    if d.kind == DefinitionKind::SpecFunction {
+        out.push((
+            "spec_unfolding",
+            "A caller's proof knows this function by one step of its definition at each call; a fact about it that needs induction over the definition isn't proved.",
+        ));
+        return out;
     }
     let examples: Vec<_> = report
         .examples

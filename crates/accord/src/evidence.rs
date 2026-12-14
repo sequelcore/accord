@@ -4,7 +4,7 @@
 mod machine;
 mod standing;
 
-use standing::{file_standing, standing_of};
+use standing::{file_standing, standing_of, with_callees};
 
 use crate::{
     Definition, DefinitionKind, Determinacy, ExampleRun, Inputs, ObligationKind, Outcome,
@@ -212,8 +212,16 @@ pub(crate) fn report(
         })
         .collect::<Vec<_>>();
     let openness = openness::determinacy(&units, solvers);
+    let kind_of = |unit: &identity::Unit| {
+        if unit.source.spec {
+            DefinitionKind::SpecFunction
+        } else {
+            DefinitionKind::Function
+        }
+    };
     let own = |unit: &identity::Unit| {
         standing_of(
+            kind_of(unit),
             verdicts.iter().filter(|v| v.function == unit.source.name),
             runs.iter()
                 .map(|(run, _)| run)
@@ -240,30 +248,45 @@ pub(crate) fn report(
             .iter()
             .any(|f| f.name == name && f.is_runtime())
     };
+    let spec = |name: &str| program.functions.iter().any(|f| f.name == name && f.spec);
+    // The callees of `own` that aren't verified: the functions whose
+    // contracts its proofs assume, then the spec functions whose definitions
+    // they rest on. A function that calls itself has its own standing
+    // already, and the runtime's functions are trusted.
+    let unverified = |own: &str, callees: &[String]| -> (Vec<String>, Vec<String>) {
+        callees
+            .iter()
+            .filter(|name| *name != own && !runtime(name))
+            .filter(|name| standing_of_name(name) != Standing::Verified)
+            .cloned()
+            .partition(|name| !spec(name))
+    };
     let definitions: Vec<Definition> = units
         .iter()
         .map(|unit| {
-            let unverified_callees: Vec<String> = unit
-                .callees
-                .iter()
-                // A function that calls itself has its own standing already.
-                .filter(|name| **name != unit.source.name)
-                .filter(|name| !runtime(name))
-                .filter(|name| standing_of_name(name) != Standing::Verified)
-                .cloned()
-                .collect();
+            let (unverified_callees, unverified_specs) =
+                unverified(&unit.source.name, &unit.callees);
             let runtime_callees: Vec<String> = unit
                 .callees
                 .iter()
                 .filter(|name| runtime(name))
                 .cloned()
                 .collect();
-            let mut standing = standing_of_name(&unit.source.name);
-            if standing == Standing::Verified && !unverified_callees.is_empty() {
-                standing = Standing::Incomplete;
-            }
+            let standing = with_callees(
+                standing_of_name(&unit.source.name),
+                &unverified_callees,
+                &unverified_specs,
+            );
+            let mut specification: Vec<(usize, String)> = unit
+                .source
+                .clauses
+                .iter()
+                .map(|c| (c.line, c.text.clone()))
+                .collect();
+            // A spec function's body is the definition its callers rely on.
+            specification.extend(unit.source.written.clone().filter(|_| unit.source.spec));
             Definition {
-                kind: DefinitionKind::Function,
+                kind: kind_of(unit),
                 support: Vec::new(),
                 name: unit.source.name.clone(),
                 intent: unit.source.intent.clone(),
@@ -276,17 +299,13 @@ pub(crate) fn report(
                     .iter()
                     .map(|e| e.name().to_string())
                     .collect(),
-                specification: unit
-                    .source
-                    .clauses
-                    .iter()
-                    .map(|c| (c.line, c.text.clone()))
-                    .collect(),
+                specification,
                 enums: unit.source_enums(),
                 file: file_of(unit.source.file),
                 hash: unit.hash.clone(),
                 standing,
                 unverified_callees,
+                unverified_specs,
                 runtime_callees,
                 measures_text: obligation::takes_text_length(&unit.program),
                 assumes_decimal_length: obligation::takes_decimal(&unit.program),
@@ -319,16 +338,18 @@ pub(crate) fn report(
     for (machine, checked) in machines {
         let mut definition = checked.definition;
         definition.file = file_of(machine.file);
-        definition.unverified_callees = checked
-            .callees
-            .into_iter()
-            .filter(|name| !runtime(name))
-            .filter(|name| standing_of_name(name) != Standing::Verified)
-            .collect();
-        definition.standing = standing_of(checked.verdicts.iter(), checked.runs.iter(), None);
-        if definition.standing == Standing::Verified && !definition.unverified_callees.is_empty() {
-            definition.standing = Standing::Incomplete;
-        }
+        (definition.unverified_callees, definition.unverified_specs) =
+            unverified(&machine.name, &checked.callees);
+        definition.standing = with_callees(
+            standing_of(
+                DefinitionKind::Machine,
+                checked.verdicts.iter(),
+                checked.runs.iter(),
+                None,
+            ),
+            &definition.unverified_callees,
+            &definition.unverified_specs,
+        );
         definitions.push(definition);
         verdicts.extend(checked.verdicts);
         examples.extend(checked.runs);

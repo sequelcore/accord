@@ -1,7 +1,7 @@
 //! The parser: tokens to a [`Program`].
 
 use super::token::{Token, tokenize};
-use super::{Program, RuntimeType, Site, quoted};
+use super::{Program, RuntimeType, Site};
 use crate::Diagnostic;
 
 pub(super) struct Parser<'a> {
@@ -89,29 +89,25 @@ impl Parser<'_> {
         }
     }
 
-    /// The source text of tokens `start..self.pos`, as written when they are
-    /// on one line.
-    fn text_since(&self, start: usize) -> String {
-        let tokens = &self.tokens[start..self.pos];
-        let len = |token: &Token| match token {
+    /// The source text of tokens `start..self.pos`: on each of their lines,
+    /// from its first token to its last, so comments are left out, and the
+    /// lines joined by spaces.
+    pub(super) fn text_since(&self, start: usize) -> String {
+        self.tokens[start..self.pos]
+            .chunk_by(|a, b| a.1 == b.1)
+            .map(|line| self.on_line(&line[0], &line[line.len() - 1]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The source text from token `first` to token `last`, on one line.
+    fn on_line(&self, first: &(Token, usize, usize), last: &(Token, usize, usize)) -> &str {
+        let len = match &last.0 {
             Token::Word(w) => w.len(),
             Token::Sym(s) => s.len(),
             Token::Str(_, width) => *width,
         };
-        match (tokens.first(), tokens.last()) {
-            (Some(first), Some(last)) if first.1 == last.1 => {
-                self.source[first.1 - 1][first.2..last.2 + len(&last.0)].to_string()
-            }
-            _ => tokens
-                .iter()
-                .map(|t| match &t.0 {
-                    Token::Word(w) => w.clone(),
-                    Token::Sym(s) => (*s).to_string(),
-                    Token::Str(s, _) => quoted(s),
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
-        }
+        &self.source[first.1 - 1][first.2..last.2 + len]
     }
 
     pub(super) fn site(&self, start: usize) -> Site {
@@ -258,12 +254,11 @@ pub(crate) fn parse_file(
             && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Word(w), ..)) if w == "fn")
         {
             parser.pos += 1;
-            let mut function = parser.function()?;
-            function.spec = true;
+            let mut function = parser.function(true)?;
             function.public = public;
             program.functions.push(function);
         } else {
-            let mut function = parser.function()?;
+            let mut function = parser.function(false)?;
             function.public = public;
             program.functions.push(function);
         }

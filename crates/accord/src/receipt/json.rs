@@ -302,6 +302,7 @@ pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value
         "hash": definition.hash,
         "standing": definition.standing.name(),
         "unverified_callees": definition.unverified_callees,
+        "unverified_specs": definition.unverified_specs,
         "obligations": report
             .verdicts
             .iter()

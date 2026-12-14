@@ -285,15 +285,17 @@ pub struct ExampleRun {
 /// What a definition's evidence, or a file's, adds up to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Standing {
-    /// Every obligation proved and every example passed.
+    /// Every obligation proved and every example passed; for a spec
+    /// function, which claims only that it is defined for every input, every
+    /// obligation it has proved, if it has any.
     Verified,
     /// Nothing failed, but something keeps it from verified: an undecided or
-    /// unsupported obligation, an open case, or, for a file, a definition
-    /// with no evidence.
+    /// unsupported obligation, an open case, a callee or spec function that
+    /// isn't verified, or, for a file, a definition with no evidence.
     Incomplete,
     /// An obligation was refuted or an example failed.
     Failed,
-    /// There is no evidence: nothing was checked.
+    /// There is no evidence: nothing was checked. Never a spec function's.
     Unverified,
 }
 
@@ -302,6 +304,10 @@ pub enum Standing {
 pub enum DefinitionKind {
     /// A function.
     Function,
+    /// A spec function: a definition that specifications call, with no
+    /// contract of its own. All it claims is that its body is defined for
+    /// every input.
+    SpecFunction,
     /// A machine.
     Machine,
 }
@@ -311,6 +317,7 @@ impl DefinitionKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Function => "function",
+            Self::SpecFunction => "spec_function",
             Self::Machine => "machine",
         }
     }
@@ -353,6 +360,9 @@ pub struct Definition {
     /// The functions it calls, directly or not, that aren't verified; its
     /// own proofs assume their contracts.
     pub unverified_callees: Vec<String>,
+    /// The spec functions it calls, directly or not, that aren't proved
+    /// defined for every input; its own proofs rest on their definitions.
+    pub unverified_specs: Vec<String>,
     /// The runtime's functions it calls, directly or not, which are trusted:
     /// its proofs know only their results' types.
     pub runtime_callees: Vec<String>,

@@ -21,7 +21,7 @@ see the retained [notice](../../../conformance/programs/cedar/NOTICE).
 
 ```text
 function     fn partial_decision(satisfied_forbid: Bool, satisfied_permit: Bool, residual_permit: Bool, residual_forbid: Bool) -> PartialDecision (partial-decision.accord)
-review_hash  a3faade9d6a4b753f816a1361aff979b1e1aca8f71c87456651bea271e007119
+review_hash  acb124a5101cd3bac47f4c389566833e5b755bf20c5b5af860e69d4426c09700
 type         enum PartialDecision { Deny, Allow, Unknown }
 intent       partial_decision (partial-decision.accord) (unchecked): Deny on a satisfied forbid or no possible permit; allow on a satisfied permit with no possible forbid; otherwise keep the decision unknown.
 specification line 21: ensures result == Deny implies satisfied_forbid or (not satisfied_permit and not residual_permit)
@@ -73,7 +73,7 @@ not_proved   trusted_components: The parser, obligation generator, solvers, and 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     partial_decision (partial-decision.accord): verified
 function     fn some_policy(effects: List<Effect>, evaluations: List<Evaluation>, effect: Effect, evaluation: Evaluation) -> Bool (policy-set.accord)
-review_hash  d2ebd4812fa1a9c0e1e3c1047128a273030db335f0f72eaa112cb6f3a91b3ec5
+review_hash  ee76c96ae372cf098d5321492ebbd3ad36ba8e94d161124e61d8ac7838ec9180
 type         enum Effect { Permit, Forbid }
 type         enum Evaluation { Satisfied, NotSatisfied, Residual, Error }
 intent       some_policy (policy-set.accord) (unchecked): Some policy with this effect evaluated to this result.
@@ -98,7 +98,7 @@ not_proved   admitted_domain: Guarantees apply only to inputs meeting requires; 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     some_policy (policy-set.accord): verified
 function     fn partial_authorization(effects: List<Effect>, evaluations: List<Evaluation>) -> PartialDecision (policy-set.accord)
-review_hash  01e2b491b9dbf987385757add804a24f77301a2e42cb0effb598354af7194a95
+review_hash  39b14a851fb1bcfcc6d378be6ac592a7aca20f24f85437f56075dc5059828db7
 type         enum Effect { Permit, Forbid }
 type         enum Evaluation { Satisfied, NotSatisfied, Residual, Error }
 type         enum PartialDecision { Deny, Allow, Unknown }
@@ -147,7 +147,7 @@ not_proved   admitted_domain: Guarantees apply only to inputs meeting requires; 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     partial_authorization (policy-set.accord): verified
 function     fn is_authorized(effects: List<Effect>, evaluations: List<Evaluation>) -> Decision (policy-set.accord)
-review_hash  26ef0974a6e2590b454b3493ac854c72b0acacddff9fe15e43a86c480d3af055
+review_hash  1fc9e663b3716b170da0b3987a8024f1f62f7d29b60fd796bd72009f6b7dc846
 type         enum Effect { Permit, Forbid }
 type         enum Evaluation { Satisfied, NotSatisfied, Residual, Error }
 type         enum Decision { Allow, Deny }

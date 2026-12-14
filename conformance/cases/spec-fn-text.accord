@@ -1,0 +1,15 @@
+// expect: proved, proved
+// A spec function's texts are mathematical, as its integers are: its join
+// carries no length obligation, since it never runs. `greet`'s join runs,
+// so it carries one, which its `requires` settles.
+spec fn greeting(name: Text) -> Text
+{
+    "hi " + name
+}
+
+fn greet(name: Text) -> Text
+    requires length(name) < 100
+    ensures result == greeting(name: name)
+{
+    "hi " + name
+}

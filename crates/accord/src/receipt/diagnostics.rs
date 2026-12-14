@@ -81,12 +81,17 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
                 );
             }
         }
-        if !d.unverified_callees.is_empty() {
-            add(
-                C::UnverifiedCallee,
-                d.line,
-                format!("/definitions/{index}/unverified_callees"),
-            );
+        for (field, names) in [
+            ("unverified_callees", &d.unverified_callees),
+            ("unverified_specs", &d.unverified_specs),
+        ] {
+            if !names.is_empty() {
+                add(
+                    C::UnverifiedCallee,
+                    d.line,
+                    format!("/definitions/{index}/{field}"),
+                );
+            }
         }
         if d.standing == Standing::Unverified {
             add(C::NoEvidence, d.line, format!("/definitions/{index}"));

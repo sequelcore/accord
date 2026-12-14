@@ -267,11 +267,14 @@ impl Parser<'_> {
             effects,
             clauses: Vec::new(),
             body: Body::Runtime,
+            written: None,
             machine: None,
         })
     }
 
-    pub(super) fn function(&mut self) -> Result<Function, Diagnostic> {
+    /// A function; a `spec` one keeps its body as written, which its
+    /// receipt shows as its specification.
+    pub(super) fn function(&mut self, spec: bool) -> Result<Function, Diagnostic> {
         let line = self.line();
         self.expect_word("fn")?;
         let name = self.name()?;
@@ -281,15 +284,17 @@ impl Parser<'_> {
         let effects = self.effects()?;
         let intent = self.intent()?;
         let clauses = self.clauses(&["requires", "ensures", "decreases", "open"])?;
+        let (start, first) = (self.pos, self.line());
         let body = if self.at_word("decide") {
             self.decide(Self::expr)?
         } else {
             Body::Expr(self.block()?)
         };
+        let written = spec.then(|| (first, self.text_since(start)));
         Ok(Function {
             name,
             public: false,
-            spec: false,
+            spec,
             intent,
             line,
             file: 0,
@@ -298,6 +303,7 @@ impl Parser<'_> {
             clauses,
             body,
             effects,
+            written,
             machine: None,
         })
     }

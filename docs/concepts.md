@@ -173,6 +173,16 @@ A call is proved through its callee's contract, never its body, so a
 caller's proofs hold only if its callees keep their contracts: a definition is
 verified only when every function it calls, directly or not, is verified too.
 
+A [spec function](design/syntax.md#spec-functions) is the exception: it has no
+contract, and a caller's proof reads its body. All it claims is that the body
+is defined for every input, which its own obligations settle: each index,
+slice and lookup in range, each call to itself with a smaller measure and, in
+a decision table, a row for every input and no row out of reach; a width, a
+text's length or a map's capacity limits only running code, so none applies.
+It is verified when they are all proved, including when it has none, and never
+unverified. A caller rests on the definition of each spec function it reaches,
+and is verified only when each of them is proved defined.
+
 An obligation is *proved*; a definition is *verified*. A weak contract is
 reported but doesn't change standing, since mutation tries only a sample of
 changes. Verified never means the specification captures what the person

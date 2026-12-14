@@ -1,0 +1,8 @@
+// expect: refuted
+// A call a spec function makes to itself inside a quantifier must make its
+// measure smaller too: this one passes `k` unchanged.
+spec fn all_false(xs: List<i64>, k: i64) -> Bool
+    decreases k
+{
+    all x in xs: not all_false(xs: xs, k: k)
+}
