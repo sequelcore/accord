@@ -5,8 +5,9 @@ Start with [a runnable program](../run.md) or look up
 [expressions](#expressions) and [effects](#effects).
 The [concepts](../concepts.md) define the terms.
 
-The [design decisions](#decisions) include proposals. The compiler accepts
-built-in types such as `List<Text>` but rejects generic function declarations.
+The [design decisions](#decisions) include proposals. For example, you
+can use a built-in type such as `List<Text>`, but declaring a function
+with its own type parameter (`fn largest<T>`) is still a proposal.
 
 ## A complete example
 
@@ -283,7 +284,8 @@ fn find(xs: List<Bool>, k: i64) -> i64
   join is for a text (`conformance/cases/map-*.accord`,
   `set-insert.accord`). A counterexample with a map or a set comes only
   from the small inputs tried, since the solvers' values for one can't be
-  read back. `accord build` doesn't write them as TypeScript yet.
+  read back. See the limits on maps and sets in
+  [TypeScript](../typescript.md#unsupported-programs) and [native code](../native.md).
 - `i32`, `i64`: signed integers of that width. Arithmetic that could leave the
   range is an obligation; the program can't overflow. The obligation holds
   under the conditions that make the operation run: only the branch of an

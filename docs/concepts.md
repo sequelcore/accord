@@ -1,11 +1,8 @@
 # Concepts
 
-The meaning of each term Accord uses, one concept per term. This page owns
-the vocabulary until the compiler's types do: from stage 2, a closed type in
-the code owns each set of states below, and this page explains it.
-
-The terms build on Tesota's receipt v3 where the concept is the same, and say
-so where they differ.
+Use these terms to read a [verification result](receipt.md). For the
+reasoning behind Accord's approach to evidence and open cases, see the
+[design background](design/background.md).
 
 ## Three authorities
 
