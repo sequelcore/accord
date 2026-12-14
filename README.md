@@ -2,43 +2,57 @@
 
 A programming language whose compiler proves what the code promises.
 
-**Status:** experimental. Nothing is released. The compiler checks and
-proves programs, and writes proved programs as TypeScript: the
-[roadmap](ROADMAP.md) says what's being built and in what order.
+Write what a function must do alongside its implementation. Accord checks
+the implementation against that specification. You decide whether the
+specification captures your intent.
 
-## The idea
+```accord
+fn successor(n: i32) -> i32
+    requires n < 100
+    ensures result == n + 1
+{
+    n + 1
+}
 
-When an agent writes code, a person still has to decide whether it does what
-they meant. Accord puts what that decision needs into the language itself:
-the intent in plain words, the specification, and the evidence. The compiler
-is the verifier: it turns each specification into proof obligations,
-discharges them with SMT solvers, and reports each one as proved, refuted,
-undecided or unsupported, with the inputs that show it where there are any.
-Evidence is bound to the exact content it checked and goes stale when that
-changes. Nothing undecided is reported as proved. The
-[concepts](docs/concepts.md) define each term, and the
-[background](docs/design/background.md) says where the design comes from.
+example successor(n: 4) == 5
+```
 
-`accord check <file or folder>` presents each function for review, with its
-unchecked intent, complete specification, evidence, and proof limits. Add
-`--json` for structured diagnostics with stable codes. The
-[receipt reference](docs/receipt.md) describes both views; the
-[readability packets](docs/design/stage-7-review/README.md) await human review.
+The example checks one input. The contract promises that for every
+`i32` below 100, the result is exactly one greater than the input.
+See [how an example can pass while a proof remains incomplete](docs/receipt.md#when-an-example-passes-but-the-proof-is-incomplete).
 
-`accord build <file or folder> --out <folder>` writes a program whose
-obligations are all proved as TypeScript modules, with a check of every
-`requires` where a caller enters them. The
-[TypeScript reference](docs/typescript.md) says what a module holds and what
-it trusts. With `--target native` it writes an executable instead, through
-clang, for a program with a `main`. The
-[native reference](docs/native.md) says what it builds so far, what it needs
-and what it trusts.
+## Get started
 
-`accord run <file or folder> [argument...]` checks a program the same way
-and runs its `main` in the interpreter, with the runtime's functions that
-write to standard output and standard error and read standard input. The
-[run reference](docs/run.md) lists what the runtime provides and the exit
-codes.
+Accord is under development. No version has been released. From a checkout
+with Rust installed through rustup, run these commands in Bash (Git Bash
+on Windows).
+
+```sh
+cargo build --locked --bin accord
+export PATH="$PWD/target/debug:$PATH"
+bash scripts/install-solvers.sh "$PWD/target/solvers"
+```
+
+Export `ACCORD_Z3` and `ACCORD_CVC5` using the paths the script prints.
+Then [run your first program](docs/run.md#count-seats).
+
+## Check, run and build
+
+- [Check a program](docs/receipt.md) with `accord check <file or folder>`.
+  Read what the compiler proved and what remains unproved.
+- [Run a program](docs/run.md) with `accord run <file or folder>`.
+  The interpreter runs `main` once every obligation is proved and every example passes.
+- [Build TypeScript modules](docs/typescript.md) with
+  `accord build <file or folder> --out <folder>`. Add `--target native`
+  to [build an executable](docs/native.md) for a program with a `main`.
+
+## Reference
+
+The [syntax reference](docs/design/syntax.md) covers the language rules.
+[Concepts](docs/concepts.md) explains intent, specifications and evidence.
+[Compare contracts](docs/diff.md) to see what changed between revisions.
+
+See the [roadmap](ROADMAP.md) for progress and planned work.
 
 ## License
 

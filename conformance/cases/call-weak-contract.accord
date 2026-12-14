@@ -1,4 +1,4 @@
-// expect: proved, proved, weak_callee, proved
+// expect: proved, proved, weak_callee, proved, passed
 // `successor`'s contract allows any larger result, and its body gives n + 1.
 // `plus_one` holds when run, but can't be proved from the contract alone: the
 // solvers' counterexample fails only with a result the contract allows and
@@ -16,3 +16,5 @@ fn plus_one(n: i32) -> i32
 {
     successor(n)
 }
+
+example plus_one(n: 4) == 5

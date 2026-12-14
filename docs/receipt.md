@@ -6,11 +6,23 @@ same facts as a structured record with stable diagnostic codes, and
 `--cross-check` to also run each machine against what the solvers proved. Both report
 only checks actually performed; neither records human approval.
 
-[Concepts](concepts.md) defines the terms. The
-[human readability check](design/stage-7-review/README.md) contains generated
-packets for the whole gate rule and Cedar. Human acceptance is separate from
-compiler and material checks. [E2](design/e2-human-review/README.md) remains a
-draft, not a registered or completed experiment.
+## When an example passes but the proof is incomplete
+
+From the repository root, check [a function with a weak helper
+contract](../conformance/cases/call-weak-contract.accord).
+
+```sh
+accord check conformance/cases/call-weak-contract.accord
+```
+
+The example passes because `plus_one(4)` returns `5`. The proof uses
+the contract of `successor`, which promises only `result > n`. For input
+`4`, that promise also permits `6`. The caller needs exactly `5`.
+
+Accord reports `weak callee` for `plus_one` and exits with code 3.
+The counterexample shows a gap in the contract. In a copy of the file,
+change `successor`'s guarantee to `ensures result == n + 1` and check
+again. All four obligations now pass and the example still returns `5`.
 
 ## What each function shows
 

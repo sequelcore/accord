@@ -1,9 +1,8 @@
 # Accord
 
-Instructions for agents contributing to Accord, a language and proof-oriented
-compiler. The [README](README.md) says why it exists, the [roadmap](ROADMAP.md)
-what is built and in what order, and the [concepts](docs/concepts.md) what
-each term means.
+Start with the [language reference](docs/design/syntax.md) for syntax,
+[concepts](docs/concepts.md) for terminology and the [roadmap](ROADMAP.md)
+for planned work.
 
 ## Rules
 
@@ -14,6 +13,10 @@ each term means.
 - **Conformance first.** A construct joins the language with conformance
   cases whose expected outcomes are written before the compiler code, planted
   faults included.
+- **Keep the reference current.** Update the relevant reference alongside
+  changes to syntax, semantics, verification outcomes or commands. Link to
+  the rule where it lives. Label proposals and incomplete snippets, and
+  test complete examples against their documented outcomes.
 - **Specification semantics are defined, not borrowed.** Where Accord's
   meaning differs from TypeScript's or Rust's (integer width, overflow,
   evaluation order), the reference says so and a case covers it.
@@ -48,10 +51,10 @@ scripts/typecheck` for `conformance/typescript`'s expected modules, and
 `ACCORD_TSC` set to that `tsc` for every module the differential test writes.
 Without `ACCORD_TSC` the differential test doesn't typecheck.
 
-CI runs fmt, clippy and the tests (`.github/workflows/ci.yml`); run them
-locally before every push, and push only a finished change: every push runs
-CI and holds up review. Linux runs on every push and is the required check.
-Windows and macOS run once per pull request, before merging: add the
+Run fmt, clippy and the tests locally before every push. Push only a
+finished change. [CI](.github/workflows/ci.yml) runs the required Linux
+check on pull request updates, merge groups and pushes to `main`.
+For Windows and macOS, run once per pull request before merging. Add the
 `full-ci` label (remove and add it again to rerun after a later push).
 
 `main` takes changes only through pull requests, merged as merge commits once

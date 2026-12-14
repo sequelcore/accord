@@ -10,14 +10,43 @@ accord run <file or folder> [argument...]
 `main` in the interpreter, with each argument after the file or folder as one
 `Text`. The program's exit code is `main`'s result.
 
+## Count seats
+
+Save this program as `seats.accord`. Each guest needs a seat, and the
+smallest table seats two. The program prints how many seats to reserve.
+
 ```accord
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
+fn larger(a: i64, b: i64) -> i64
+    ensures result >= a and result >= b
+    ensures result == a or result == b
+{
+    if a >= b { a } else { b }
+}
+
+example larger(a: 1, b: 2) == 2
+
 fn main(args: List<Text>) -> i32 / { stdout }
 {
-    if write_stdout(text: "hello\n") { 0 } else { 1 }
+    let seats = larger(a: length(args), b: 2)
+    if write_stdout(text: decimal(seats) + "\n") { 0 } else { 1 }
 }
 ```
+
+```sh
+accord check seats.accord
+accord run seats.accord Ada Ben Cam
+```
+
+The first command proves both clauses of `larger` and checks that the
+output fits in a `Text`. It runs the example with one guest. The runtime
+is trusted, so the proof cannot guarantee that the write succeeds.
+
+The second command prints `3` and exits with code 0 on a successful
+write. Each argument is a `Text`, so `main` takes `List<Text>`.
+`write_stdout` requires text. [`decimal`](design/syntax.md#types-and-values)
+formats the integer, and `/ { stdout }` declares the effect.
 
 ## When it runs
 
@@ -50,10 +79,10 @@ included:
 | `runtime fn file_size(path: Text) -> FileSize / { files }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
 | `runtime fn environment(name: Text) -> Variable / { env }` | The environment variable `name`: `Set(value)`, an empty value included, or `Unset`. An empty name, or one holding `=` or NUL, is `Unset`, since no variable can have it. A value that isn't UTF-8 has each invalid sequence replaced by U+FFFD |
 
-The results of `open_file`, `file_size` and `environment` are enums the
-program declares, exactly as:
+Declare the result types of `open_file`, `file_size` and `environment`
+exactly as in this excerpt. `Opened` also needs `runtime type Chunks`.
 
-```accord
+```accord excerpt
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 enum FileSize { Regular(bytes: i64), Other, Unknown }
 enum Variable { Set(value: Text), Unset }
