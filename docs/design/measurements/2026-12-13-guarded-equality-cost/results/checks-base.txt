@@ -1,0 +1,32 @@
+# provenance: {"base_sha256": "2f5801aa7835c37c33e094dc726e8ed43dbc17ad337cd7c25a810e3abd102f11", "proto_sha256": "42842c69aa1b97f2365bfe76e3e1f8178462e1823b627b9952505850490439b3", "z3": "Z3 version 5.4.1 - 64 bit - build hashcode 145c0c51570a357cc558ce898ce77573ba9d4fbf", "cvc5": "cvc5 1.4.2 [git 282d5e0 on branch HEAD]", "cases": {"different_value": "5d812718048b0b774dde9c07234692758d7d2e83f4469aeeb3e5dfced24f0686", "value_fault": "8f7dcb9e8fcbcb99e3fc4e32e1679b78bd851d49c864e477371375e1540b7498", "no_equality_fault": "60622334db27a41b046fb88da5fcc950ca6d00fe8d05ec1d636491fc75e831f0"}, "lanes": ["base"], "cross": false, "started": "2026-12-14T00:07:11-0800"}
+
+## lane-base-first / different_value
+  1-fresh-base: standing=incomplete wall=47.23s ledger_after=3 reused=1/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
+    obligations: postcondition:undecided overflow:proved overflow:proved overflow:proved*
+    z3   obligation: 3 q 33.7s unknown:1,unsat:2 | other: 1 q 0.5s unsat:1
+    cvc5 obligation: 3 q 31.4s unknown:1,unsat:2 | other: 1 q 0.5s unsat:1
+  2-warm-base: standing=incomplete wall=33.14s ledger_after=3 reused=3/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
+    obligations: postcondition:undecided overflow:proved* overflow:proved* overflow:proved*
+    z3   obligation: 1 q 30.0s unknown:1 | other: 0 q 0.0s 
+    cvc5 obligation: 1 q 23.6s unknown:1 | other: 0 q 0.0s 
+
+## lane-base-first / no_equality_fault
+  1-fresh-base: standing=incomplete wall=91.59s ledger_after=1 reused=0/2 determined=None mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
+    obligations: postcondition:proved overflow:undecided
+    z3   obligation: 2 q 35.0s unknown:1,unsat:1 | other: 1 q 38.5s unknown:1
+    cvc5 obligation: 2 q 33.8s unknown:1,unsat:1 | other: 1 q 36.2s unknown:1
+  2-warm-base: standing=incomplete wall=59.73s ledger_after=1 reused=1/2 determined=None mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
+    obligations: postcondition:proved* overflow:undecided
+    z3   obligation: 1 q 13.8s unknown:1 | other: 1 q 31.8s unknown:1
+    cvc5 obligation: 1 q 14.1s unknown:1 | other: 1 q 31.5s unknown:1
+
+## lane-base-first / value_fault
+  1-fresh-base: standing=failed wall=69.81s ledger_after=4 reused=1/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
+    obligations: postcondition:refuted overflow:proved overflow:proved overflow:proved*
+    z3   obligation: 3 q 39.8s unknown:1,unsat:2 | other: 1 q 1.2s unsat:1
+    cvc5 obligation: 3 q 38.4s unknown:1,unsat:2 | other: 1 q 1.8s unsat:1
+  2-warm-base: standing=failed wall=6.48s ledger_after=4 reused=4/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=0
+    obligations: postcondition:refuted* overflow:proved* overflow:proved* overflow:proved*
+    z3   obligation: 0 q 0.0s  | other: 0 q 0.0s 
+    cvc5 obligation: 0 q 0.0s  | other: 0 q 0.0s 
+

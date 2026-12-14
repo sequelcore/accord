@@ -1,0 +1,9 @@
+run	solver	queries	solver_s	replies	replies_differing_from_capture
+lane-base-first/different_value/1-fresh-base	cvc5	4	14.4	unknown:1,unsat:3	0
+lane-base-first/different_value/1-fresh-base	z3	4	22.4	unknown:1,unsat:3	0
+lane-base-first/no_equality_fault/1-fresh-base	cvc5	3	39.3	unknown:2,unsat:1	0
+lane-base-first/no_equality_fault/1-fresh-base	z3	3	38.5	unknown:2,unsat:1	0
+lane-base-first/set_order/1-fresh-base	cvc5	6	17.5	unknown:1,unsat:5	0
+lane-base-first/set_order/1-fresh-base	z3	6	18.0	unknown:1,unsat:5	0
+lane-base-first/value_fault/1-fresh-base	cvc5	4	30.9	unknown:1,unsat:3	0
+lane-base-first/value_fault/1-fresh-base	z3	4	26.8	unknown:1,unsat:3	0

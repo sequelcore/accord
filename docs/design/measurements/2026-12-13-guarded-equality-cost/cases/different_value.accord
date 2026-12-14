@@ -1,0 +1,6 @@
+fn overwritten(a: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1, true), 1, false) != insert(a, 1, true)
+}

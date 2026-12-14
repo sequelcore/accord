@@ -1,0 +1,8 @@
+// expect: proved, undecided
+// An `insert` with no bound on the map's size may hold more keys than a
+// list does; the solvers find no such map, and no small input reaches one.
+fn grow(m: Map<i64, Bool>, k: i64) -> Map<i64, Bool>
+    ensures k in result
+{
+    insert(m, k, true)
+}

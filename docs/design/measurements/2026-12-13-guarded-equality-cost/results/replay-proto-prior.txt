@@ -1,0 +1,9 @@
+run	solver	queries	solver_s	replies	replies_differing_from_capture
+prior/different_value/proto	cvc5	25	73.8	unknown:2,unsat:23	0
+prior/different_value/proto	z3	25	70.9	unknown:2,unsat:23	0
+prior/map-insert-fault/proto	cvc5	3	38.7	unknown:2,unsat:1	0
+prior/map-insert-fault/proto	z3	3	33.0	unknown:2,unsat:1	0
+prior/set_order/proto	cvc5	24	237.2	unknown:10,unsat:14	0
+prior/set_order/proto	z3	24	173.4	unknown:10,unsat:14	0
+prior/value_fault/proto	cvc5	5	62.0	unknown:2,unsat:3	0
+prior/value_fault/proto	z3	5	62.9	unknown:2,unsat:3	0

@@ -1,0 +1,7 @@
+fn same(a: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1, true), 2, false) == insert(insert(a, 2, false), 1, true)
+}
+example same(a: Map.empty) == true
