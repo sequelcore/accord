@@ -1,0 +1,7 @@
+// expect: proved, proved, proved
+// A lookup guarded by `in` reads the value at the key it was given.
+fn read(m: Map<i64, Bool>, k: i64, fallback: Bool) -> Bool
+    ensures (k in m) implies result == m[k]
+{
+    if k in m { m[k] } else { fallback }
+}

@@ -1,0 +1,8 @@
+// expect: refuted, proved, proved, proved
+// Reading the first key instead of the one given is wrong once a map holds
+// two keys with different values; a small input with such a map refutes it.
+fn read(m: Map<i64, Bool>, k: i64, fallback: Bool) -> Bool
+    ensures (k in m) implies result == m[k]
+{
+    if k in m { m[keys(m)[0]] } else { fallback }
+}
