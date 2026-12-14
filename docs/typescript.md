@@ -114,10 +114,15 @@ beside it, as for a function:
 An `i64` field is a `number` in the state, and an event that would leave one
 that isn't a safe integer throws a `RangeError`, as a function does for its
 result. A module whose exported names, or their bodies' names, would collide, or whose exported types (enums and machines) share a name, is
-refused, and nothing is written. So is a program whose `requires` calls a
-spec function, which isn't written as TypeScript yet, a program that uses
-a map or a set, and a program that imports a package. A spec function itself
-is never written: only specifications call it.
+refused, and nothing is written. The compiler also refuses package imports
+and a `requires` that calls a spec function.
+
+The module cannot represent a map or set in a field or function signature.
+It also cannot run a map or set operation, even in a check such as an
+exported function's `requires`. The compiler reports these uses before
+writing any files. An operation used only in a proof, such as an `ensures`,
+can still be checked without generating TypeScript for it. Spec functions
+are never written to the module.
 
 No Accord name holds a `$`, so `$kind` never collides with a field, and an
 enum that gains its first variant with fields leaves its other values as
