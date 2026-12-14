@@ -1,0 +1,10 @@
+// expect: undecided
+// A false claim that neither solver refutes and no small input reaches stays
+// undecided, never proved: equal maps are never unequal.
+fn far(a: Map<i64, Bool>, b: Map<i64, Bool>) -> Bool
+    requires 4611686018427387904 in a
+    requires a == b
+    ensures result
+{
+    a != b
+}

@@ -7,7 +7,8 @@ use crate::syntax::{Expr, Op, Ordered, Type, Width};
 
 impl Scope<'_> {
     /// The type of `left op right`, and what it orders when it orders values
-    /// other than integers; for `in` on a map or a set, the map or set.
+    /// other than integers; for `in` on a map or a set, and for `==` or `!=`
+    /// between maps or sets, the map or set.
     pub(super) fn binary(
         &self,
         op: Op,
@@ -83,6 +84,10 @@ impl Scope<'_> {
                             type_name(&l)
                         ),
                     ))
+                } else if !ordered && matches!(l, Type::Map(..) | Type::Set(_)) {
+                    // Equal maps or sets hold the same contents, which a
+                    // proof can only compare knowing their type.
+                    Ok((Type::Bool, Some(self.ordered(l))))
                 } else if !ordered || matches!(l, Type::Int(_)) {
                     Ok((Type::Bool, None))
                 } else if self

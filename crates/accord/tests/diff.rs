@@ -26,6 +26,16 @@ const ADD: &str = "fn add(a: i32, b: i32) -> i32
 ";
 
 #[test]
+fn a_collection_comparison_in_only_one_contract_is_declared_in_both_directions() {
+    for ty in ["Map<i64, Bool>", "Set<i64>"] {
+        let equal = format!("fn ok(m: {ty}) -> Bool requires m == m ensures result {{ true }}\n");
+        let plain = equal.replace("m == m", "true");
+        assert_eq!(only(&compare(&equal, &plain)), &Change::Equivalent);
+        assert_eq!(only(&compare(&plain, &equal)), &Change::Equivalent);
+    }
+}
+
+#[test]
 fn renaming_and_restating_the_same_contract_is_equivalent() {
     let restated = "fn add(x: i32, y: i32) -> i32
     requires x + y > 0

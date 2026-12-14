@@ -278,7 +278,14 @@ fn find(xs: List<Bool>, k: i64) -> i64
   is in the map is an obligation, proved when the program is checked, not
   tested when it runs. `keys(map)` and `keys(set)` are a list of the keys
   in the built-in order, not the order they were inserted: the keys of a
-  map given 3 and then 1 are `[1, 3]`. Every
+  map given 3 and then 1 are `[1, 3]`. Two maps are equal (`==`) when
+  they hold the same keys and the same value at each key, and two sets
+  when they hold the same values, whatever order these were inserted in;
+  a proof compares them the same way, nested maps and sets included
+  (`conformance/cases/map-equal*.accord`, `set-equal*.accord`). A record,
+  list or variant that holds a map or a set compares it the same way when
+  it runs, but a proof that two such values are equal may stay undecided
+  when their maps or sets were built differently. Every
   map and set is assumed to hold at most 4,294,967,295 keys, as a list
   does, and an `insert` is an obligation that what it gives does too, as a
   join is for a text (`conformance/cases/map-*.accord`,

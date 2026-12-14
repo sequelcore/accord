@@ -1,0 +1,23 @@
+// expect: refuted, proved, proved, proved, proved, refuted, refuted
+// Maps that differ in one value are not equal, and equal maps are never
+// unequal: each claim is false for some input.
+fn reordered(a: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1, true), 2, false) == insert(insert(a, 2, true), 1, true)
+}
+
+fn same_keys(a: Map<i64, Bool>, b: Map<i64, Bool>) -> Bool
+    requires a == b
+    ensures result
+{
+    keys(a) != keys(b)
+}
+
+fn consistent(a: Map<i64, Bool>, b: Map<i64, Bool>) -> Bool
+    requires a == b
+    ensures result
+{
+    a != b
+}

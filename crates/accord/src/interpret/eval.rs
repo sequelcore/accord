@@ -503,6 +503,12 @@ impl Env<'_> {
                 Ok(Value::Text(joined))
             }
             Expr::Decimal(value, _) => Ok(Value::Text(self.int(value)?.to_string())),
+            // Maps and sets keep their entries in the built-in order, so
+            // equal contents are equal values.
+            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
+                let (l, r) = (self.eval(left)?, self.eval(right)?);
+                Ok(Value::Bool((l == r) == (*op == Op::Eq)))
+            }
             Expr::Order(op, left, right, ordered) => {
                 let order = super::value::order(&self.eval(left)?, &self.eval(right)?, ordered);
                 Ok(Value::Bool(match op {

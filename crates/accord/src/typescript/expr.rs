@@ -356,6 +356,8 @@ impl Scope<'_> {
                 )
             }
             Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
+            // Equality between maps or sets is equality as elsewhere.
+            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => self.binary(*op, left, right),
             // `false` comes before `true`.
             Expr::Order(op, left, right, ordered) if ordered.ty == Type::Bool => {
                 let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));

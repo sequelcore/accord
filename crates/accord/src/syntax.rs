@@ -223,8 +223,9 @@ pub(crate) enum Expr {
     /// writes one, from a `length` whose argument is a `Text`.
     TextLength(Box<Expr>, usize),
     /// `<`, `<=`, `>` or `>=` between values of a type other than an
-    /// integer, in the built-in order. Only the checker writes one, from a
-    /// comparison of such values.
+    /// integer, in the built-in order; or `==` or `!=` between maps or
+    /// sets, which compares their contents. Only the checker writes one,
+    /// from a comparison of such values.
     Order(Op, Box<Expr>, Box<Expr>, Ordered),
     /// `a + b` between texts: `a` followed by `b`. Only the checker writes
     /// one, from a `+` whose operands are `Text`; it keeps the `+`'s site
@@ -276,8 +277,9 @@ pub(crate) enum Keyed {
 /// the first are equal.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Ordered {
-    /// The type of both values: `Bool`, `Text`, an enum or a record. In an
-    /// [`Expr::Keyed`], the map or set, whose keys are ordered.
+    /// The type of both values: `Bool`, `Text`, an enum or a record, or a
+    /// map or set compared with `==` or `!=`. In an [`Expr::Keyed`], the map
+    /// or set, whose keys are ordered.
     pub ty: Type,
     /// The variants, in the order declared, of each enum a value of `ty`
     /// holds, `ty` included.
