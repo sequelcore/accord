@@ -1,0 +1,18 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved
+// A map's values compare by contents too: here sets, then maps, each built
+// in different orders.
+fn sets(a: Map<i64, Set<i64>>, s: Set<i64>) -> Bool
+    requires length(a) == 0
+    requires length(s) == 0
+    ensures result
+{
+    insert(a, 1, insert(insert(s, 1), 2)) == insert(a, 1, insert(insert(s, 2), 1))
+}
+
+fn maps(a: Map<i64, Map<i64, Bool>>, m: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    requires length(m) == 0
+    ensures result
+{
+    insert(a, 1, insert(insert(m, 1, true), 2, false)) == insert(a, 1, insert(insert(m, 2, false), 1, true))
+}

@@ -1,0 +1,8 @@
+// expect: refuted, proved, proved, proved, proved
+// The sets differ in one element.
+fn reordered(s: Set<i64>) -> Bool
+    requires length(s) == 0
+    ensures result
+{
+    insert(insert(s, 1), 2) == insert(insert(s, 1), 3)
+}

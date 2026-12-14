@@ -1,0 +1,8 @@
+// expect: refuted, proved, proved, proved, proved
+// One value differs, at the largest key.
+fn narrow(a: Map<u8, u8>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 255, 0), 0, 255) == insert(insert(a, 0, 255), 255, 255)
+}

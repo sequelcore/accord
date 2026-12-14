@@ -100,11 +100,13 @@ pub(crate) fn term(expr: &Expr) -> String {
             let (l, r) = (term(left), term(right));
             let less = |a: &str, b: &str| less(&ordered.ty, a, b);
             match op {
+                Op::Eq => keyed::equal(&ordered.ty, &l, &r),
+                Op::Ne => format!("(not {})", keyed::equal(&ordered.ty, &l, &r)),
                 Op::Lt => less(&l, &r),
                 Op::Le => format!("(not {})", less(&r, &l)),
                 Op::Gt => less(&r, &l),
                 Op::Ge => format!("(not {})", less(&l, &r)),
-                _ => unreachable!("`check` writes only orderings as an `Order`"),
+                _ => unreachable!("`check` writes only comparisons as an `Order`"),
             }
         }
         Expr::Index(list, index, _) => format!("(seq.nth {} {})", term(list), term(index)),

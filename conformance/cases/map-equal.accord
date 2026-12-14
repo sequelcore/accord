@@ -1,0 +1,34 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed
+// `==` on maps compares contents: the same keys, and the same value at each.
+// Maps built in different orders are equal, and equal maps have equal keys.
+fn reordered(a: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1, true), 2, false) == insert(insert(a, 2, false), 1, true)
+}
+
+fn both_empty(a: Map<i64, Bool>, b: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    requires length(b) == 0
+    ensures result
+{
+    a == b
+}
+
+fn same_keys(a: Map<i64, Bool>, b: Map<i64, Bool>) -> Bool
+    requires a == b
+    ensures result
+{
+    keys(a) == keys(b)
+}
+
+fn replaced(a: Map<i64, Bool>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1, true), 1, false) != insert(a, 1, true)
+}
+
+example reordered(a: Map.empty) == true
+example replaced(a: Map.empty) == true

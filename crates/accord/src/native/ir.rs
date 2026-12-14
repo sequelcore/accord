@@ -1278,7 +1278,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 self.emit(format!("{out} = xor i1 {value}, true"));
                 Ok((out, Ty::Bool))
             }
-            Expr::Binary(op, left, right) => self.binary(*op, left, right),
+            Expr::Binary(op, left, right) | Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
+                self.binary(*op, left, right)
+            }
             Expr::Order(op, left, right, ordered) => self.order(*op, left, right, ordered),
             Expr::Arith(arith, left, right, site) => {
                 let width = self.width(site)?;
