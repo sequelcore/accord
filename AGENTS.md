@@ -72,7 +72,16 @@ scripts/typecheck` for `conformance/typescript`'s expected modules, and
 `ACCORD_TSC` set to that `tsc` for every module the differential test writes.
 Without `ACCORD_TSC` the differential test doesn't typecheck.
 
-Run fmt, clippy and the tests locally before every push. Push only a
+CI also checks E2's draft review materials against the debug binary: run
+`python3 docs/design/e2-human-review/score.py --self-test` and
+`python3 docs/design/e2-human-review/materials.py target/debug/accord`.
+`materials.py` fails when the receipt has a version or a diagnostic code it
+doesn't know (`validate_wire` and `KNOWN_CODES`) or when a generated card no
+longer matches what the compiler gives. After a receipt change, update `validate_wire`, then add
+`--write` to regenerate the cards and review their diff.
+
+Run fmt, clippy, the tests and the review-material checks locally before
+every push. Push only a
 finished change. [CI](.github/workflows/ci.yml) runs the required Linux
 check on pull request updates, merge groups and pushes to `main`.
 For Windows and macOS, run once per pull request before merging. Add the
