@@ -6,6 +6,25 @@ same facts as a structured record with stable diagnostic codes, and
 `--cross-check` to also run each machine against what the solvers proved. Both report
 only checks actually performed; neither records human approval.
 
+## Break a contract
+
+Save the [README example](../README.md#accord) as `successor.accord`.
+Run `accord check successor.accord`. Accord proves the result and checks
+that the addition stays within `i32`.
+
+Replace only the line inside the braces with this expression.
+
+```accord excerpt
+    if n == 0 { 2 } else { n + 1 }
+```
+
+Check again. The example still passes for `4`. Look for `refuted` and
+`n = 0` in the output. The function returns `2` where it promised `1`.
+
+Restore `n + 1`, then remove `requires n < 100` and check again.
+This time the result satisfies the equation, but the addition overflows
+when `n = 2147483647`. Restore the precondition to prove both obligations.
+
 ## When an example passes but the proof is incomplete
 
 From the repository root, check [a function with a weak helper

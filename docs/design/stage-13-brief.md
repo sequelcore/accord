@@ -213,7 +213,7 @@ What verifiers that have floats report:
 **Recommendation:** exact rationals in 13a, with `f64` left for a target that
 needs it. The irreversible part is the name and the meaning of `/` on them:
 `/` carries a non-zero divisor obligation, as integer `/` does
-([syntax](syntax.md)), and a rational prints only through an explicit
+([syntax](../syntax.md)), and a rational prints only through an explicit
 rounding function, never by default. The ambitious route is `f64` now, which
 would reproduce Python's bytes; it waits on Dafny's own experience, which is
 months old and unreleased.
@@ -239,7 +239,7 @@ Evidence that would change it:
 ## 4. Imports between packages
 
 Today every `.accord` file directly in a folder sees every other's
-declarations, with no import syntax ([syntax](syntax.md)). Stage 13 adds a
+declarations, with no import syntax ([syntax](../syntax.md)). Stage 13 adds a
 standard library and a program that uses it.
 
 - Silk: "Each Silk source file defines one module", and "imports create
@@ -295,7 +295,7 @@ standard library and a program that uses it.
 
 Accord already makes Dafny's split by kind. A caller's proof knows a `fn`
 only by its contract, and knows a `spec fn` by one unfolding of its body
-([syntax, spec functions](syntax.md#spec-functions)). So across a package
+([syntax, spec functions](../syntax.md#spec-functions)). So across a package
 boundary, a `pub fn` is Dafny's `provides` and a `pub spec fn` is its
 `reveals`, with no export sets.
 

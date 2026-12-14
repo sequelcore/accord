@@ -1,0 +1,26 @@
+{
+  "name": "accord-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@lezer/highlight": "1.2.5",
+    "esbuild": "0.28.2",
+    "github-slugger": "2.0.0",
+    "marked": "18.4.1"
+  },
+  "engines": {
+    "node": ">=24.2.0"
+  }
+}

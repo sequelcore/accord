@@ -119,7 +119,7 @@ meet the diagnostic. B's costs are that `next` is a reserved word, so no
 parameter or field can use it, and that `next { field: value }` looks like a
 record before records exist; stage 11 decides records on their own.
 `helper invariant` is kept. Accepted as
-[decision 7](../../syntax.md#decisions).
+[decision 7](../../syntax-decisions.md).
 
 ## Limits
 

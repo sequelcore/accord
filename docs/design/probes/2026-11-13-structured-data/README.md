@@ -121,7 +121,7 @@ here has one field, so no reader could swap fields by position; `match` arms
 used a row syntax unlike `decide`'s; and a record built with braces must stay
 apart from a block, as in `if x == On { On }`. The maintainers accepted the
 rule's result with the review's changes, as
-[syntax decisions 8 to 12](../../syntax.md#decisions): positional patterns
+[syntax decisions 8 to 12](../../syntax-decisions.md): positional patterns
 only for one field and labels beyond, `match` rows written as `decide`'s,
 `_`, records with every field named, `spec fn` with mathematical integers
 and no `requires`, and code point `length` and `<` on `Text`. The record's

@@ -150,7 +150,7 @@ aside a rule written before the runs would let the result choose it:
 effects after the result type, `/ { … }`, and `fold` for the traversal.
 They also accepted `let name = value`, which every version held constant and
 no reader named as hard. All three are
-[syntax decisions 13 to 15](../../syntax.md#decisions).
+[syntax decisions 13 to 15](../../syntax-decisions.md).
 
 What the replies ask of the reference and the diagnostics, whatever is
 chosen:

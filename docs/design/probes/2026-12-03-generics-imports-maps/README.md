@@ -216,7 +216,7 @@ chosen:
 ## Decision
 
 The maintainers accepted A on 2026-12-03, as the rule gives: `review.name(…)`
-and `insert(…)`, [syntax decision 19](../../syntax.md#decisions).
+and `insert(…)`, [syntax decision 19](../../syntax-decisions.md).
 
 ## Limits
 

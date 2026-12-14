@@ -8,7 +8,7 @@ ran. This check evaluates the stage 1 goal in the [roadmap](../../../ROADMAP.md)
 
 Do readers who have never seen Accord explain its code correctly without a
 reference? It tests the first design goal in [influences](../influences.md)
-on the [accepted syntax](../syntax.md).
+on the [accepted syntax](../../syntax.md).
 
 ## Material
 

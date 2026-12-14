@@ -1,6 +1,6 @@
 # Text escapes
 
-Research behind [syntax decision 16](syntax.md#decisions), accepted by the
+Research behind [syntax decision 16](syntax-decisions.md), accepted by the
 maintainers on 2026-11-30 for stage 12
 ([#96](https://github.com/sequelcore/accord/issues/96)). Searched on
 2026-11-30.

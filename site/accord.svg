@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke-width="14">
+  <style>
+    svg { stroke: #152a29 }
+    @media (prefers-color-scheme: dark) { svg { stroke: #f2efe8 } }
+  </style>
+  <path id="strand" d="M39.62 84.39
+    C32.30 87.40 24.88 87.82 19.11 85.85
+    C13.34 83.89 9.26 79.57 7.94 74.18
+    C6.62 68.78 8.08 62.36 12.20 56.61
+    C16.33 50.85 23.10 45.81 31.25 42.77
+    C39.39 39.74 48.86 38.73 57.80 40.00"/>
+  <use href="#strand" transform="rotate(120 50 55)"/>
+  <use href="#strand" transform="rotate(240 50 55)"/>
+</svg>
