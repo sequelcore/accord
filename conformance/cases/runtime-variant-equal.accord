@@ -1,0 +1,16 @@
+// expect: error
+// An enum with a variant that holds a runtime type's value can't be
+// compared, in a specification as in code, even with a variant that holds
+// none.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+fn absent(opened: Opened) -> Bool
+    ensures result == (opened == Missing(message: "absent"))
+{
+    match opened {
+        | File(chunks)     => false
+        | Missing(message) => message == "absent"
+    }
+}

@@ -131,6 +131,12 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
     if let Some((_, line, file)) = fields.chain(signatures).find(|(t, ..)| keyed(t)) {
         return refuse("a map or a set", line, file);
     }
+    if let Some((line, file)) = checked(program)
+        .into_iter()
+        .find_map(|(expr, file)| keyed_operation(expr).map(|line| (line, file)))
+    {
+        return refuse("a map or a set", line, file);
+    }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
     for function in program.functions.iter().filter(|f| !f.spec) {
@@ -152,9 +158,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             Body::Runtime | Body::Fold(_) => Vec::new(),
         };
         while let Some(expr) = pending.pop() {
-            if let Expr::Keyed(.., site) = expr {
-                return refuse("a map or a set", site.line, function.file);
-            }
             if let Expr::Quantified(_, _, _, condition, line) = expr
                 && code.suspending(condition)
             {
@@ -191,6 +194,70 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         }
     }
     Ok(())
+}
+
+/// Every expression a module runs or checks, with its file: each written
+/// function's body; the `requires` of each exported function and of each
+/// public machine's members, and each public machine's invariants and helper
+/// invariants, which the boundary checks; and what a `fold` checks of each
+/// item, its step's or event's `requires`, and its `until`. A specification
+/// only the proofs read, such as an `ensures`, is not among them.
+fn checked(program: &Program) -> Vec<(&Expr, usize)> {
+    fn requires(function: &Function) -> impl Iterator<Item = (&Expr, usize)> {
+        function
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Requires)
+            .map(|c| (&c.expr, function.file))
+    }
+    let mut out = Vec::new();
+    for function in program.functions.iter().filter(|f| !f.spec) {
+        match &function.body {
+            Body::Expr(body) => out.push((body, function.file)),
+            Body::Decide(rows, _) => out.extend(
+                rows.iter()
+                    .flat_map(|r| r.condition.iter().chain([&r.result]))
+                    .map(|e| (e, function.file)),
+            ),
+            Body::Fold(traversal) => match traversal.as_ref() {
+                Traversal::State(stepped) => {
+                    out.extend(
+                        [Some(&stepped.call), stepped.until.as_ref()]
+                            .into_iter()
+                            .flatten()
+                            .map(|e| (e, function.file)),
+                    );
+                    let step = program.functions.iter().find(|f| f.name == stepped.step);
+                    out.extend(step.into_iter().flat_map(requires));
+                }
+                Traversal::Machine(feed) => {
+                    let event = feed.machine.events.iter().find(|e| e.name == feed.event);
+                    out.extend(event.into_iter().flat_map(requires));
+                }
+            },
+            Body::Runtime => {}
+        }
+        if exported(function) {
+            out.extend(requires(function));
+        }
+    }
+    for machine in program.machines.iter().filter(|m| m.public) {
+        out.extend(machine.members().flat_map(requires));
+        out.extend(machine.invariants.iter().map(|c| (&c.expr, machine.file)));
+    }
+    out
+}
+
+/// The line of the first operation on a map or a set in `expr`, if it has one.
+fn keyed_operation(expr: &Expr) -> Option<usize> {
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        if let Expr::Keyed(.., site) = expr {
+            return Some(site.line);
+        }
+        pending.extend(expr.children());
+    }
+    None
 }
 
 /// Whether `ty` is or holds a map or a set, which no TypeScript is written

@@ -1,0 +1,11 @@
+// expect: error
+// A record that holds a runtime type's value can't be compared: `==` would
+// compare the value inside, which Accord can't.
+runtime type Chunks
+
+record Wrapped { stream: Chunks }
+
+fn same(a: Wrapped, b: Wrapped) -> Bool
+{
+    a == b
+}

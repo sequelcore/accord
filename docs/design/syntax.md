@@ -329,7 +329,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | Kind | Forms |
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
-| Comparison | `==`, `!=` on any type; `<`, `<=`, `>`, `>=` in the built-in order, on any type that holds no list, map, set or runtime value; `in` from an element to a list, or from a key to a map or a set |
+| Comparison | `==`, `!=` on types that neither are nor contain runtime types. Ordering with `<`, `<=`, `>`, `>=` also excludes lists, bytes, maps, sets and types containing them. Use `in` for list elements, map keys and set members. |
 | Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
 | Choice | `if condition { a } else { b }`, always with `else`; `else if condition { … }` chains another condition, and an `else` block that holds only an `if` is an error |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
@@ -433,8 +433,9 @@ runtime fn open_file(path: Text) -> Opened / { files }
 
 - `runtime type Name` is a type whose values only the runtime makes. Accord
   passes them along, in parameters, fields and variants, and can't compare
-  them or hold them in a list yet. Ordinary enums and records carry what the
-  runtime returns.
+  them or hold them in a list yet. A record or enum that can hold a runtime
+  value, even in a nested field or a single variant, cannot be compared as
+  a whole. Its other fields can still be compared when their types allow it.
 - `runtime fn` has a signature and effects, an `intent` if wanted, and no
   contract and no body. A caller knows only its result's type: each call is
   a value of its own, so two reads of a byte may differ, while the copies a
