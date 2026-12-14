@@ -117,6 +117,7 @@ fn outcome_text(verdict: &Verdict) -> String {
         Outcome::Unsupported { reason } => {
             format!("unsupported  {place}\n             {reason}")
         }
+        Outcome::Blocked => format!("blocked      {place}\n             {}", review::WITHHELD),
         Outcome::WeakCallee { inputs, calls } => format!(
             "weak callee  {place}\n             not proved from the contracts it calls: fails with {} only when {}, which the callee's contract allows and its body doesn't give",
             values(inputs),
@@ -207,6 +208,11 @@ fn openness_text(d: &Determinacy) -> Vec<String> {
             "undecided    {}: whether the contract determines the result\n             {reason}",
             d.function
         )),
+        Openness::Blocked => Some(format!(
+            "blocked      {}: whether the contract determines the result\n             {}",
+            d.function,
+            review::WITHHELD
+        )),
     });
     lines
 }
@@ -266,6 +272,12 @@ fn definedness_text(definition: &Definition, verdicts: &[&Verdict]) -> String {
         }
         (Standing::Verified, _) => {
             format!("for every input ({proved} of {total} obligations proved)")
+        }
+        // A spec function calls only spec functions, so with no obligation
+        // of its own, one of those is what isn't proved defined.
+        (Standing::Incomplete | Standing::Failed | Standing::Unverified, 0) => {
+            "not proved (0 obligations of its own; it calls a spec function not proved defined)"
+                .to_string()
         }
         (Standing::Incomplete | Standing::Failed | Standing::Unverified, _) => {
             format!("not proved ({proved} of {total} obligations proved)")

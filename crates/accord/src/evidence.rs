@@ -4,7 +4,7 @@
 mod machine;
 mod standing;
 
-use standing::{file_standing, standing_of, with_callees};
+use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
 use crate::{
     Definition, DefinitionKind, Determinacy, ExampleRun, Inputs, ObligationKind, Outcome,
@@ -211,7 +211,7 @@ pub(crate) fn report(
             Some((run, reported))
         })
         .collect::<Vec<_>>();
-    let openness = openness::determinacy(&units, solvers);
+    let mut openness = openness::determinacy(&units, solvers);
     let kind_of = |unit: &identity::Unit| {
         if unit.source.spec {
             DefinitionKind::SpecFunction
@@ -219,7 +219,7 @@ pub(crate) fn report(
             DefinitionKind::Function
         }
     };
-    let own = |unit: &identity::Unit| {
+    let own = |unit: &identity::Unit, verdicts: &[Verdict], openness: &[Determinacy]| {
         standing_of(
             kind_of(unit),
             verdicts.iter().filter(|v| v.function == unit.source.name),
@@ -232,9 +232,14 @@ pub(crate) fn report(
                 .map(|d| &d.openness),
         )
     };
+    // Each function's standing from its own evidence as the solvers decided
+    // it, before anything is withheld: a spec function is listed among a
+    // caller's `unverified_specs` only when its own obligations don't prove
+    // it defined. One defined through another that isn't is not listed; that
+    // other one is, since a caller reaches it too.
     let own_standings: Vec<(String, Standing)> = units
         .iter()
-        .map(|unit| (unit.source.name.clone(), own(unit)))
+        .map(|unit| (unit.source.name.clone(), own(unit, &verdicts, &openness)))
         .collect();
     let standing_of_name = |name: &str| {
         own_standings
@@ -261,11 +266,28 @@ pub(crate) fn report(
             .cloned()
             .partition(|name| !spec(name))
     };
+    let unverified_of: Vec<(Vec<String>, Vec<String>)> = units
+        .iter()
+        .map(|unit| unverified(&unit.source.name, &unit.callees))
+        .collect();
+    // A definition's standing is taken from what stands once that is
+    // withheld: one whose only failures were withheld isn't failed.
+    for (unit, (_, specs)) in units.iter().zip(&unverified_of) {
+        if specs.is_empty() {
+            continue;
+        }
+        let name = &unit.source.name;
+        for verdict in verdicts.iter_mut().filter(|v| &v.function == name) {
+            withhold(&mut verdict.outcome);
+        }
+        for found in openness.iter_mut().filter(|d| &d.function == name) {
+            withhold_openness(&mut found.openness);
+        }
+    }
     let definitions: Vec<Definition> = units
         .iter()
-        .map(|unit| {
-            let (unverified_callees, unverified_specs) =
-                unverified(&unit.source.name, &unit.callees);
+        .zip(unverified_of)
+        .map(|(unit, (unverified_callees, unverified_specs))| {
             let runtime_callees: Vec<String> = unit
                 .callees
                 .iter()
@@ -273,7 +295,7 @@ pub(crate) fn report(
                 .cloned()
                 .collect();
             let standing = with_callees(
-                standing_of_name(&unit.source.name),
+                own(unit, &verdicts, &openness),
                 &unverified_callees,
                 &unverified_specs,
             );
@@ -335,11 +357,17 @@ pub(crate) fn report(
         .collect();
     let units: Vec<_> = units.into_iter().filter(|unit| targeted(unit)).collect();
     let (mut definitions, mut verdicts, mut examples) = (definitions, verdicts, examples);
-    for (machine, checked) in machines {
+    for (machine, mut checked) in machines {
         let mut definition = checked.definition;
         definition.file = file_of(machine.file);
         (definition.unverified_callees, definition.unverified_specs) =
             unverified(&machine.name, &checked.callees);
+        // A machine is one definition: what any member reaches, all wait on.
+        if !definition.unverified_specs.is_empty() {
+            for verdict in &mut checked.verdicts {
+                withhold(&mut verdict.outcome);
+            }
+        }
         definition.standing = with_callees(
             standing_of(
                 DefinitionKind::Machine,
@@ -380,21 +408,33 @@ pub(crate) fn report(
 }
 
 /// The functions declared in file `target`, or in every file, whose
-/// `requires` both solvers find no input meets.
+/// `requires` both solvers find no input meets. That is withheld, as an
+/// obligation's is, for a function whose definition among `definitions`
+/// rests on a spec function not proved defined.
 pub(crate) fn empty_domains(
     program: &syntax::Program,
     target: Option<usize>,
+    definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<String> {
     identity::units(program)
         .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .filter(|unit| {
+            let Some(mut outcome) = admission(unit, solvers) else {
+                return false;
+            };
+            if definitions
+                .iter()
+                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
+            {
+                withhold(&mut outcome);
+            }
             matches!(
-                admission(unit, solvers),
-                Some(Outcome::Refuted {
+                outcome,
+                Outcome::Refuted {
                     evidence: Refutation::NoSuchInput
-                })
+                }
             )
         })
         .map(|unit| unit.source.name.clone())

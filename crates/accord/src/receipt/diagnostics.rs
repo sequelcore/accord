@@ -23,7 +23,9 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
             .enumerate()
         {
             let code = match &v.outcome {
-                Outcome::Proved { .. } => None,
+                // A blocked proof has no finding of its own: the
+                // definition's ACC0014 names the spec functions it rests on.
+                Outcome::Proved { .. } | Outcome::Blocked => None,
                 Outcome::Refuted { .. } => Some(C::ObligationRefuted),
                 Outcome::Undecided { .. } => Some(C::ObligationUndecided),
                 Outcome::Unsupported { .. } => Some(C::ObligationUnsupported),
@@ -59,7 +61,8 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
             let code = match o.openness {
                 Openness::Open { .. } => Some(C::OpenCase),
                 Openness::Undecided { .. } => Some(C::OpennessUndecided),
-                Openness::Determined => None,
+                // `verify_callee` on its `unverified_specs` already points there.
+                Openness::Determined | Openness::Blocked => None,
             };
             if let Some(code) = code {
                 add(code, d.line, format!("/definitions/{index}/openness"));

@@ -1,0 +1,16 @@
+// expect: refuted, blocked, blocked
+// `bad` never ends, so its definition, `bad(n) == bad(n) + 1`, lets the
+// solvers prove anything of it. Each of `zero`'s obligations is proved only
+// through that definition, so none counts as proved until `bad` is defined.
+spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn zero(n: i64) -> i64
+    ensures result == 0
+    ensures bad(n: n) == bad(n: n) + 1
+{
+    0
+}

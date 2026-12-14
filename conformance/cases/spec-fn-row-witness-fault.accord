@@ -1,0 +1,13 @@
+// expect: refuted, blocked, proved, proved
+// `head` isn't defined for the empty list, so `pick`'s coverage, which the
+// solvers prove through its definition, is withheld. Each row's witness
+// stands: the interpreter replays it, `head` included, on a list that isn't
+// empty.
+spec fn head(xs: List<i64>) -> i64 { xs[0] }
+
+fn pick(xs: List<i64>) -> Bool
+    requires length(xs) > 0 and head(xs: xs) > 0
+decide {
+    | length(xs) > 1 => true
+    | otherwise => false
+}

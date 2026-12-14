@@ -1,0 +1,15 @@
+// expect: proved
+// open: open
+// Control for `spec-fn-undefined-open`: with `good` defined for every input,
+// the same contract is searched as any other, and it is open, since any
+// result meets it.
+spec fn good(n: i64) -> i64
+{
+    n
+}
+
+fn anything(n: i64) -> i64
+    ensures result >= 0 or good(n: n) == good(n: n)
+{
+    0
+}

@@ -4,7 +4,7 @@
 //! caller is verified only when every spec function it rests on is.
 use std::path::PathBuf;
 
-use accord::{DefinitionKind, Report, Solvers, Standing, receipt, verify, verify_program};
+use accord::{DefinitionKind, Outcome, Report, Solvers, Standing, receipt, verify, verify_program};
 
 fn check(source: &str) -> Report {
     verify(source, &Solvers::from_env().expect("solvers")).expect("checked")
@@ -273,11 +273,455 @@ fn the_semver_program_rests_on_defined_spec_functions() {
         if definition.kind == DefinitionKind::SpecFunction {
             assert_eq!(definition.standing, Standing::Verified, "{definition:?}");
         }
+        // What keeps a function from verified is its own undecided search
+        // for an open case, or a function that has that; never a spec function.
+        if definition.standing != Standing::Verified {
+            let searched = report
+                .openness
+                .iter()
+                .find(|o| o.function == definition.name)
+                .map(|o| &o.openness);
+            assert!(
+                matches!(searched, Some(accord::Openness::Undecided { .. }))
+                    || !definition.unverified_callees.is_empty(),
+                "{definition:?}"
+            );
+            for callee in &definition.unverified_callees {
+                let callee = report
+                    .definitions
+                    .iter()
+                    .find(|d| &d.name == callee)
+                    .expect("a callee in the file");
+                assert_ne!(callee.kind, DefinitionKind::SpecFunction, "{definition:?}");
+            }
+        }
     }
     assert!(
         report
             .verdicts
             .iter()
-            .all(|v| matches!(v.outcome, accord::Outcome::Proved { .. }))
+            .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+    );
+}
+
+const NONTERMINATING: &str = "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn zero(n: i64) -> i64
+    ensures result == 0
+    ensures bad(n: n) == bad(n: n) + 1
+{ 0 }
+";
+
+/// A spec function that isn't defined can prove a contradiction about
+/// itself, so what its callers prove through it is blocked, not proved.
+#[test]
+fn an_obligation_resting_on_an_undefined_spec_function_is_blocked() {
+    let report = check(NONTERMINATING);
+    let outcomes: Vec<_> = report
+        .verdicts
+        .iter()
+        .filter(|v| v.function == "zero")
+        .map(|v| &v.outcome)
+        .collect();
+    assert_eq!(outcomes, [&Outcome::Blocked, &Outcome::Blocked]);
+    assert_eq!(
+        standings(&report),
+        [("bad", Standing::Failed), ("zero", Standing::Incomplete)]
+    );
+    let text = receipt::text(&report);
+    assert!(
+        text.contains("blocked      zero (line 9): ensures bad(n: n) == bad(n: n) + 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(0 of 3 obligations proved"),
+        "a blocked obligation isn't counted as proved:\n{text}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "bad.accord")).expect("JSON");
+    let obligation = &json["definitions"][1]["obligations"][1];
+    assert_eq!(obligation["outcome"], "blocked", "{obligation}");
+    assert_eq!(
+        json["definitions"][1]["unverified_specs"],
+        serde_json::json!(["bad"]),
+        "the definition names what each blocked proof rests on"
+    );
+}
+
+/// `bad` contradicts itself, so both solvers find no input for either row of
+/// `choose`, though `n == 0` reaches the first without calling `bad`.
+const UNREACHABLE_ROW: &str = "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn choose(n: i64) -> Bool
+    requires if n == 0 { true } else { bad(n: n) == 0 }
+decide {
+    | n == 0 => true
+    | otherwise => false
+}
+";
+
+/// The outcomes of `function`'s obligations, in source order.
+fn outcomes<'a>(report: &'a Report, function: &str) -> Vec<&'a Outcome> {
+    report
+        .verdicts
+        .iter()
+        .filter(|v| v.function == function)
+        .map(|v| &v.outcome)
+        .collect()
+}
+
+/// That no input reaches a row is the solvers' conclusion alone, as a proof
+/// is, so it is withheld too: the row isn't reported unreachable, and
+/// `choose` doesn't fail by it.
+#[test]
+fn a_refutation_that_no_input_exists_through_an_undefined_spec_function_is_blocked() {
+    let report = check(UNREACHABLE_ROW);
+    assert_eq!(
+        outcomes(&report, "choose"),
+        [&Outcome::Blocked, &Outcome::Blocked, &Outcome::Blocked]
+    );
+    assert_eq!(
+        standings(&report),
+        [("bad", Standing::Failed), ("choose", Standing::Incomplete)]
+    );
+    let text = receipt::text(&report);
+    assert!(!text.contains("no input reaches it"), "{text}");
+    assert!(
+        text.contains("Accord currently withholds solver conclusions for the whole definition."),
+        "{text}"
+    );
+    let json = receipt::json(&report, "choose.accord");
+    assert!(!json.contains("no_such_input"), "{json}");
+}
+
+/// The text receipt warns of `requires` no input meets only when both
+/// solvers find none, and that too is withheld through `bad`.
+#[test]
+fn requires_resting_on_an_undefined_spec_function_are_not_reported_empty() {
+    let sources = accord::Sources {
+        packages: vec![accord::Package {
+            name: String::new(),
+            dependencies: Vec::new(),
+            files: vec![("choose.accord".to_string(), UNREACHABLE_ROW.to_string())],
+        }],
+    };
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(UNREACHABLE_ROW, &solvers).expect("checked");
+    assert_eq!(
+        accord::empty_domains(&sources, None, &report, &solvers).expect("checked"),
+        Vec::<String>::new()
+    );
+}
+
+/// A witness the interpreter replays stands whatever the solvers' context
+/// holds: `head` isn't defined for the empty list, so `pick`'s coverage is
+/// blocked, and each row's witness, a list that isn't empty, is proved.
+#[test]
+fn a_replayed_witness_through_an_undefined_spec_function_stands() {
+    let report = check(
+        "spec fn head(xs: List<i64>) -> i64 { xs[0] }
+
+fn pick(xs: List<i64>) -> Bool
+    requires length(xs) > 0 and head(xs: xs) > 0
+decide {
+    | length(xs) > 1 => true
+    | otherwise => false
+}
+",
+    );
+    let outcomes = outcomes(&report, "pick");
+    assert_eq!(outcomes[0], &Outcome::Blocked, "{outcomes:?}");
+    assert!(
+        outcomes[1..]
+            .iter()
+            .all(|o| matches!(o, Outcome::Proved { witness: Some(_) })),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        standings(&report),
+        [("head", Standing::Failed), ("pick", Standing::Incomplete)]
+    );
+}
+
+/// Blocking is a policy for the whole definition: an obligation whose script
+/// doesn't need `bad` is withheld alike, and a counterexample the
+/// interpreter replays still refutes one.
+#[test]
+fn every_solver_conclusion_of_a_blocked_definition_is_withheld_alike() {
+    let report = check(
+        "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn mixed(n: i64) -> i64
+    requires n >= 0 and n <= 10
+    ensures result == n + 1
+    ensures result > n + 5
+    ensures bad(n: n) == bad(n: n) + 1
+{
+    n + 1
+}
+",
+    );
+    let lines: Vec<_> = report
+        .verdicts
+        .iter()
+        .filter(|v| v.function == "mixed")
+        .map(|v| (v.line, &v.outcome))
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    for (line, outcome) in lines {
+        match line {
+            10 => assert!(
+                matches!(
+                    outcome,
+                    Outcome::Refuted {
+                        evidence: accord::Refutation::Counterexample(_)
+                    }
+                ),
+                "{outcome:?}"
+            ),
+            _ => assert_eq!(outcome, &Outcome::Blocked, "line {line}"),
+        }
+    }
+    assert_eq!(report.openness[0].openness, accord::Openness::Blocked);
+    assert_eq!(
+        standings(&report),
+        [("bad", Standing::Failed), ("mixed", Standing::Failed)]
+    );
+}
+
+/// `unverified_specs` lists the spec functions not proved defined by their
+/// own obligations: `wrapper` is defined if `bad` is, so the caller lists
+/// `bad` alone, and is blocked through `wrapper` all the same.
+#[test]
+fn a_caller_lists_the_spec_function_a_wrapper_rests_on() {
+    let report = check(
+        "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+spec fn wrapper(n: i64) -> i64 { bad(n: n) }
+
+fn caller(n: i64) -> i64
+    ensures result == 0
+    ensures wrapper(n: n) == wrapper(n: n) + 1
+{ 0 }
+",
+    );
+    assert_eq!(
+        standings(&report),
+        [
+            ("bad", Standing::Failed),
+            ("wrapper", Standing::Incomplete),
+            ("caller", Standing::Incomplete)
+        ]
+    );
+    assert_eq!(report.definitions[1].unverified_specs, ["bad"]);
+    assert_eq!(report.definitions[2].unverified_specs, ["bad"]);
+    assert_eq!(
+        outcomes(&report, "caller"),
+        [&Outcome::Blocked, &Outcome::Blocked]
+    );
+    assert_eq!(report.openness[0].openness, accord::Openness::Blocked);
+}
+
+/// The ledger keeps what the solvers decided, never the withholding, so a
+/// reused proof, or a reused proof that no input exists, through an
+/// undefined spec function is blocked again.
+#[test]
+fn a_reused_conclusion_through_an_undefined_spec_function_stays_blocked() {
+    let dir = std::env::temp_dir().join(format!("accord-blocked-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("a new temporary folder");
+    let solvers = Solvers::from_env().expect("solvers").with_ledger(&dir);
+    for (source, function) in [(NONTERMINATING, "zero"), (UNREACHABLE_ROW, "choose")] {
+        for warm in [false, true] {
+            let report = verify(source, &solvers).expect("checked");
+            for verdict in report.verdicts.iter().filter(|v| v.function == function) {
+                assert_eq!(verdict.reused, warm, "{verdict:?}");
+                assert_eq!(verdict.outcome, Outcome::Blocked, "{verdict:?}");
+            }
+            assert_eq!(report.definitions[1].standing, Standing::Incomplete);
+        }
+    }
+    std::fs::remove_dir_all(&dir).expect("removed");
+}
+
+/// A spec function that calls one not proved defined isn't defined either,
+/// though it has no obligation of its own.
+#[test]
+fn a_spec_function_waits_on_the_spec_functions_it_calls() {
+    let report = check(
+        "spec fn head(xs: List<i64>) -> i64 { xs[0] }\nspec fn twice(xs: List<i64>) -> i64 { head(xs: xs) + head(xs: xs) }\n",
+    );
+    assert_eq!(
+        standings(&report),
+        [("head", Standing::Failed), ("twice", Standing::Incomplete)]
+    );
+    assert_eq!(report.definitions[1].unverified_specs, ["head"]);
+    let text = receipt::text(&report);
+    assert!(
+        text.contains("defined      twice: not proved (0 obligations of its own; it calls a spec function not proved defined)"),
+        "{text}"
+    );
+}
+
+/// The search for an open case proves by the same definitions as a proof, so
+/// its finding none, for a contract that rests on a spec function not proved
+/// defined, is withheld: blocked, never determined.
+#[test]
+fn an_open_case_search_resting_on_an_undefined_spec_function_is_blocked() {
+    let report = check(
+        "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn anything(n: i64) -> i64
+    ensures result >= 0 or bad(n: n) == bad(n: n)
+{ 0 }
+",
+    );
+    assert_eq!(report.openness[0].openness, accord::Openness::Blocked);
+    let text = receipt::text(&report);
+    assert!(!text.contains("none outside declared freedoms"), "{text}");
+    assert!(
+        text.contains("blocked      anything: whether the contract determines the result"),
+        "{text}"
+    );
+    // `unverified_spec` explains it: the search isn't reported as unsettled.
+    assert!(!text.contains("openness_undecided"), "{text}");
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "open.accord")).expect("JSON");
+    let openness = &json["definitions"][1]["openness"];
+    assert_eq!(openness["blocked"], true, "{openness}");
+    assert!(openness.get("determined").is_none(), "{openness}");
+    assert!(openness.get("undecided").is_none(), "{openness}");
+    let codes = json.to_string();
+    assert!(!codes.contains("ACC0010"), "{codes}");
+    assert!(codes.contains("ACC0014"), "{codes}");
+}
+
+const MACHINE: &str = "spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn keep(a: i32) -> i32
+    ensures result == a
+    ensures bad(n: 0) == bad(n: 0) + 1
+{ a }
+
+machine Counter {
+    state {
+        value: i32,
+    }
+
+    init start() {
+        next { value: 0 }
+    }
+
+    event set(a: i32)
+        requires a >= 0 and a <= 3
+    {
+        next { value: keep(a: a) }
+    }
+
+    event bump()
+        requires value < 3
+    {
+        next { value: value + 1 }
+    }
+
+    event never()
+        requires value > 3
+    {
+        next { value: 0 }
+    }
+
+    invariant small: value >= 0 and value <= 3
+}
+";
+
+/// A machine is one definition, and its proofs hold the definitions of the
+/// spec functions any member's callees' contracts use: only `set` calls
+/// `keep`, yet every member's solver conclusion is withheld, `never` being
+/// allowed nowhere included. A run the explorer replays stands: `set` and
+/// `bump` are allowed, and an event that breaks the invariant fails it.
+#[test]
+fn a_machine_that_calls_a_function_resting_on_an_undefined_spec_function_is_blocked() {
+    let report = check(MACHINE);
+    let machine = report
+        .definitions
+        .iter()
+        .find(|d| d.kind == DefinitionKind::Machine)
+        .expect("the machine");
+    assert_eq!(machine.unverified_specs, ["bad"], "{machine:?}");
+    assert_eq!(machine.standing, Standing::Incomplete);
+    let verdicts: Vec<_> = report
+        .verdicts
+        .iter()
+        .filter(|v| v.function == machine.name)
+        .collect();
+    let allowed: Vec<_> = verdicts
+        .iter()
+        .filter(|v| v.kind == accord::ObligationKind::Allowed)
+        .map(|v| (v.line, &v.outcome))
+        .collect();
+    assert!(
+        matches!(
+            allowed[..],
+            [
+                (21, Outcome::Proved { witness: Some(_) }),
+                (27, Outcome::Proved { witness: Some(_) }),
+                (33, Outcome::Blocked)
+            ]
+        ),
+        "{allowed:?}"
+    );
+    for verdict in verdicts
+        .iter()
+        .filter(|v| v.kind != accord::ObligationKind::Allowed)
+    {
+        assert_eq!(verdict.outcome, Outcome::Blocked, "{verdict:?}");
+    }
+
+    let breaking = MACHINE
+        .replace(
+            "next { value: 0 }\n    }\n\n    invariant",
+            "next { value: 5 }\n    }\n\n    invariant",
+        )
+        .replace("requires value > 3\n", "");
+    let report = check(&breaking);
+    let machine = report
+        .definitions
+        .iter()
+        .find(|d| d.kind == DefinitionKind::Machine)
+        .expect("the machine");
+    assert_eq!(machine.standing, Standing::Failed);
+    assert!(
+        report.verdicts.iter().any(|v| v.function == machine.name
+            && matches!(
+                v.outcome,
+                Outcome::Refuted {
+                    evidence: accord::Refutation::Trace(_)
+                }
+            )),
+        "{:?}",
+        report.verdicts
     );
 }

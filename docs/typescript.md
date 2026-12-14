@@ -19,7 +19,7 @@ one. A machine is written only when all its obligations are proved: one that is
 | --- | --- |
 | 0 | Every module written; each path is printed on stdout |
 | 1 | An obligation refuted or an example failed; nothing written |
-| 3 | An obligation undecided or unsupported; nothing written |
+| 3 | An obligation neither proved nor refuted: undecided, unsupported, weak callee, not inductive or blocked; nothing written |
 | 2 | Usage error |
 | 4 | Source rejected, input or output unreadable, or solvers unavailable |
 

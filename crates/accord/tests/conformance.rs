@@ -64,6 +64,7 @@ fn openness_kind(openness: &Openness) -> &'static str {
         Openness::Determined => "determined",
         Openness::Open { .. } => "open",
         Openness::Undecided { .. } => "undecided",
+        Openness::Blocked => "blocked",
     }
 }
 
@@ -75,6 +76,7 @@ fn kind(outcome: &Outcome) -> &'static str {
         Outcome::Unsupported { .. } => "unsupported",
         Outcome::WeakCallee { .. } => "weak_callee",
         Outcome::NotInductive { .. } => "not_inductive",
+        Outcome::Blocked => "blocked",
     }
 }
 

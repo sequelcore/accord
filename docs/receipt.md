@@ -69,9 +69,10 @@ input satisfies together: `warning      f: no input satisfies all its
 `requires` clauses`, then `The proof covers no calls. Check the requirements.`
 Both solvers must find no input of the parameters' types; an unknown answer,
 a disagreement or a missing solver gives no warning, and nothing is inferred
-from examples. The warning asks the solvers once more for each function with a
-`requires`, in text mode only. It changes no standing, exit code, JSON receipt,
-build or run. A machine's members are not covered: an init's `requires` and
+from examples. Like a [blocked](#json-version-16) outcome, it is withheld for a
+function whose `unverified_specs` isn't empty. The warning asks the solvers
+once more for each function with a `requires`, in text mode only. It changes
+no standing, exit code, JSON receipt, build or run. A machine's members are not covered: an init's `requires` and
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
@@ -95,7 +96,8 @@ must never be accepted as verified.
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
 version 15, in which a spec function was a `function` with no evidence, and so
-unverified, and had no `unverified_specs`; there is no legacy-format switch. `accord diff` retains its separately
+unverified, there was no `unverified_specs`, and no obligation was blocked;
+there is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
@@ -154,7 +156,7 @@ that meets every invariant and helper invariant, or allowed), `polarity`
 (existential for row reachability and allowed, otherwise universal), `clause`,
 `line`, `key`, `reused`, and `outcome`. Its key hashes the exact normalized
 SMT-LIB script. Outcomes are proved, refuted, undecided, unsupported,
-weak_callee, or not_inductive.
+weak_callee, not_inductive, or blocked.
 Proved existential checks carry `witness`; refuted universal checks carry
 `counterexample`; refuted existential checks carry `no_such_input: true`.
 Undecided and unsupported outcomes carry a human explanation in `reason`.
@@ -164,6 +166,19 @@ each call in `calls[]` (the call as written, and the `value` the counterexample
 gives it) takes a result its callee's contract allows and its body never gives.
 Strengthening that contract can settle it; it makes standing incomplete, not
 failed.
+A blocked outcome is what the solvers alone concluded, a proof or a proof that
+no input exists (`no_such_input`), withheld because its definition's
+`unverified_specs` isn't empty: every script of a definition holds the
+definition of each spec function it reaches, and one that isn't defined for
+some input, or doesn't end, can make a contradiction follow. The policy is
+conservative: every such conclusion of the definition is withheld, whether or
+not its script needs the spec function, until each is proved defined. It
+carries no other field, is neither proved nor refuted, has no finding of its
+own (the definition's ACC0014 points at `unverified_specs`), and makes
+standing incomplete, not failed. What the interpreter replays stands: a
+counterexample, a witness, a machine's trace. The open-case search proves by
+the same definitions, so for such a definition its finding none is `blocked`
+too, never `determined`.
 
 ### Machines
 
@@ -268,9 +283,13 @@ have been replayed by the interpreter before they are reported.
 - `{"open":{"inputs":[...],"results":[..., ...],"implementation":...},"free":[...]}`:
   one admitted input and two permitted results, plus the implementation's result.
 - `{"undecided":"explanation","free":[...]}`: the search did not settle.
+- `{"blocked":true,"free":[...]}`: the search found no ambiguity, but that is
+  withheld, as a blocked obligation is, because the definition's
+  `unverified_specs` isn't empty. It is reported through `unverified_specs`
+  and ACC0014, not as `openness_undecided` or ACC0010.
 
-Every free entry is an exact `open when` clause. Open cases and undecided searches
-make standing incomplete. No ensures means null, not determined. A domain enum
+Every free entry is an exact `open when` clause. Open cases, undecided searches
+and blocked ones make standing incomplete. No ensures means null, not determined. A domain enum
 variant named Unknown is unrelated to an undecided solver outcome.
 
 ### Mutation and unproved claims
@@ -359,7 +378,9 @@ is not proof of anything. Human acceptance remains a separate decision.
 
 The ledger in `.accord/` caches only proved, refuted and weak_callee outcomes
 (a machine's trace and not_inductive outcomes are made again from the solvers'
-answer and the exploration),
+answer and the exploration, and a blocked one is the solvers' conclusion it
+caches, withheld again by each check while a spec function it rests on isn't
+proved defined),
 keyed by the normalized script, whether the claim is universal or existential,
 and the compiler and solver builds. The same input can show that a row is
 reachable in one table and that another table misses a case. A script holds a

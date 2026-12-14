@@ -1,6 +1,10 @@
 //! Review metadata and limits shared by the text and JSON projections.
 use crate::{Definition, DefinitionKind, Openness, Outcome, Report, Run};
 
+/// Why a definition's blocked outcomes and open-case search are withheld:
+/// its `unverified_spec` limit, and the text receipt's note on each.
+pub(super) const WITHHELD: &str = "Withheld because this definition reaches a spec function whose definedness has not been established. Accord currently withholds solver conclusions for the whole definition.";
+
 pub(super) fn signature(d: &Definition) -> String {
     let Some(result_type) = &d.result_type else {
         return format!("machine {}", d.name);
@@ -132,10 +136,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
         ));
     }
     if !d.unverified_specs.is_empty() {
-        out.push((
-            "unverified_spec",
-            "Its proofs rest on the definition of a spec function that isn't proved defined for every input.",
-        ));
+        out.push(("unverified_spec", WITHHELD));
     }
     let not_inductive = verdicts.iter().filter_map(|v| match &v.outcome {
         Outcome::NotInductive { unenumerated, .. } => Some(unenumerated.is_empty()),
@@ -208,7 +209,8 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
             match o.openness {
                 Openness::Open { .. } => out.push(("open_case", "The contract permits two results for an input outside declared freedoms.")),
                 Openness::Undecided { .. } => out.push(("openness_undecided", "The open-case search did not settle.")),
-                Openness::Determined => {}
+                // `unverified_spec` already says why it is withheld.
+                Openness::Determined | Openness::Blocked => {}
             }
             if !o.free.is_empty() {
                 out.push(("declared_freedoms", "Declared freedoms permit multiple contract-compliant results; their acceptability is not proved or approved here."));

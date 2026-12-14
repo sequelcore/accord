@@ -202,7 +202,10 @@ fn find(xs: List<Bool>, k: i64) -> i64
   `ensures` follows from one unfolding of `first_true` and the contract of
   `find`'s own recursive call. A fact that needs induction over the
   definition isn't proved. A caller's evidence covers every spec function its
-  contracts reach, body included, and its standing waits on theirs.
+  contracts reach, body included, and its standing waits on theirs: while one
+  isn't proved defined, what the solvers alone conclude of the caller is
+  [blocked](../concepts.md#what-the-compiler-checks), neither proved nor
+  refuted.
 - **A machine's clauses can't call one yet**, nor can `accord build` write a
   `requires` that calls one: the module would have to run it.
 

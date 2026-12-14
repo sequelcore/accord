@@ -1,0 +1,18 @@
+// expect: refuted, blocked, blocked, blocked
+// `bad` never ends, so its definition contradicts itself and both solvers
+// find that no input reaches either row of `choose`, though `n == 0` reaches
+// the first without calling `bad`. That no input exists is the solvers'
+// conclusion alone, as a proof is, so it is withheld too while `bad` isn't
+// proved defined.
+spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn choose(n: i64) -> Bool
+    requires if n == 0 { true } else { bad(n: n) == 0 }
+decide {
+    | n == 0 => true
+    | otherwise => false
+}

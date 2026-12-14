@@ -98,6 +98,13 @@ pub enum Outcome {
         /// What isn't supported.
         reason: String,
     },
+    /// What the solvers alone concluded, a proof or a proof that no input
+    /// exists, withheld because its definition reaches a spec function not
+    /// proved defined for every input: one that isn't defined, or doesn't
+    /// end, can make a contradiction follow. Every such conclusion of the
+    /// definition is withheld, whether or not its script needs the spec
+    /// function. The definition's `unverified_specs` names them.
+    Blocked,
     /// Not proved from the contracts of the functions it calls, though the
     /// code may be right: the solvers' counterexample fails only when a call
     /// takes a result its callee's contract allows and its body never gives.
@@ -437,11 +444,15 @@ pub fn verify_program(
 /// The functions among those [`verify_program`] decides whose `requires`,
 /// taken together, no input meets: a proof about one covers no call. A
 /// function is named only when both solvers find no input; an unknown, a
-/// disagreement or a solver that didn't answer names none. It asks the
-/// solvers once for each function with a `requires`, and changes no report.
+/// disagreement or a solver that didn't answer names none, nor does a
+/// function whose definition in `report`, the check of the same `sources`,
+/// rests on a spec function not proved defined: its finding is withheld, as
+/// the report's are. It asks the solvers once for each function with a
+/// `requires`, and changes no report.
 pub fn empty_domains(
     sources: &Sources,
     only: Option<&str>,
+    report: &Report,
     solvers: &Solvers,
 ) -> Result<Vec<String>, Diagnostic> {
     let (program, names) = package::program_of(sources)?;
@@ -449,5 +460,10 @@ pub fn empty_domains(
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
-    Ok(evidence::empty_domains(&program, target, solvers))
+    Ok(evidence::empty_domains(
+        &program,
+        target,
+        &report.definitions,
+        solvers,
+    ))
 }
