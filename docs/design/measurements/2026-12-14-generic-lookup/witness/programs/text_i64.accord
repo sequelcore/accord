@@ -1,0 +1,32 @@
+enum Found { Absent, Present(value: i64) }
+
+fn find(m: Map<Text, i64>, k: Text) -> Found
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+fn wrong_key_read(m: Map<Text, i64>, k: Text) -> Found
+    ensures (k in m) implies result == Present(value: m[k])
+{
+    if k in m { Present(value: m[keys(m)[0]]) } else { Absent }
+}
+
+fn wrong_missing_branch(m: Map<Text, i64>, k: Text, other: i64) -> Found
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Present(value: other) }
+}
+
+fn find_or(m: Map<Text, i64>, k: Text, fallback: i64) -> i64
+    ensures result == fallback implies not (k in m)
+{
+    if k in m { m[k] } else { fallback }
+}
+
+fn caller_assumes_present(m: Map<Text, i64>, k: Text) -> Bool
+    ensures result
+{
+    find(m: m, k: k) != Absent
+}
