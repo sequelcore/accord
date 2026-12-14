@@ -49,6 +49,11 @@ acceptable is the person's decision.
   method Tesota's ClaimCheck adapts.
 - **[Bend 2](https://github.com/bendlang/bend)** (verified): laws written by
   people, proofs written by agents, and its documented trust limits.
+- **[zerolang](https://github.com/vercel-labs/zerolang/tree/4940cf5eff6126dacff967951fd9058a338ae9ad)** (verified)
+  lets agents write machine code directly. Its [artifact contract](https://github.com/vercel-labs/zerolang/blob/4940cf5eff6126dacff967951fd9058a338ae9ad/docs/artifact-contract.md)
+  requires proofs of memory bounds and control flow safety for restricted
+  routines. Test cases check their results. Accord proves contracts at the
+  source level and [tests the generated executable](../native.md#what-it-trusts).
 - **Vera, Intent, Aver, Thermite and Faber Romanus**, from agentlanguages.dev
   (verified there): contracts checked with Z3, export to Lean or Dafny, and
   several renderings of one representation.
