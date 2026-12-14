@@ -1,0 +1,9 @@
+// expect: refuted, proved, proved, proved, proved, proved, proved
+// The inner sets differ in one element.
+fn sets(a: Map<i64, Set<i64>>, s: Set<i64>) -> Bool
+    requires length(a) == 0
+    requires length(s) == 0
+    ensures result
+{
+    insert(a, 1, insert(insert(s, 1), 2)) == insert(a, 1, insert(insert(s, 2), 3))
+}

@@ -1,0 +1,36 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed
+// `==` on sets compares their elements, whatever order they came in, and a
+// set field compares the same way.
+record Bag { items: Set<i64> }
+
+fn reordered(s: Set<i64>) -> Bool
+    requires length(s) == 0
+    ensures result
+{
+    insert(insert(s, 1), 2) == insert(insert(s, 2), 1)
+}
+
+fn duplicate(s: Set<i64>) -> Bool
+    requires length(s) == 0
+    ensures result
+{
+    insert(insert(s, 1), 1) == insert(s, 1)
+}
+
+fn grown(s: Set<i64>) -> Bool
+    requires length(s) == 0
+    ensures result
+{
+    insert(s, 1) != s
+}
+
+fn bags(s: Set<i64>) -> Bool
+    requires length(s) == 0
+    ensures result
+{
+    let a = Bag { items: insert(insert(s, 1), 2) }
+    let b = Bag { items: insert(insert(s, 2), 1) }
+    a.items == b.items
+}
+
+example reordered(s: Set.empty) == true

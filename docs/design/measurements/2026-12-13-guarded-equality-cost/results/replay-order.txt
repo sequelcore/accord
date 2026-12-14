@@ -1,0 +1,5 @@
+run	solver	queries	solver_s	replies	replies_differing_from_capture
+lane-base-first/order/1-fresh-base	cvc5	6	30.4	unknown:1,unsat:5	0
+lane-base-first/order/1-fresh-base	z3	6	19.2	unknown:1,unsat:5	0
+lane-proto-first/order/1-fresh-proto	cvc5	27	260.3	unknown:9,unsat:18	0
+lane-proto-first/order/1-fresh-proto	z3	27	221.2	unknown:9,unsat:18	0

@@ -1,0 +1,7 @@
+fn same(a: Set<i64>) -> Bool
+    requires length(a) == 0
+    ensures result
+{
+    insert(insert(a, 1), 2) == insert(insert(a, 2), 1)
+}
+example same(a: Set.empty) == true

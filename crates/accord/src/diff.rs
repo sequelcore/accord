@@ -119,9 +119,16 @@ fn compare(old: &Unit, new: &Unit, solvers: &Solvers) -> Change {
     if !has_contract(a) && !has_contract(b) {
         return Change::NoContract;
     }
+    // Both queries mention both contracts. A collection comparison may
+    // occur only in the old clauses, even when the signatures match.
+    let mut declarations = new.program.clone();
+    declarations.functions[0]
+        .clauses
+        .extend_from_slice(&a.clauses);
+    let definitions = crate::obligation::definitions(&declarations);
     // The new revision's names read the loosenings in source terms.
-    let new_is_strong = at_least_as_strong((b, new), (a, new), solvers);
-    let old_is_strong = at_least_as_strong((a, new), (b, new), solvers);
+    let new_is_strong = at_least_as_strong((b, new), (a, old), new, &definitions, solvers);
+    let old_is_strong = at_least_as_strong((a, old), (b, new), new, &definitions, solvers);
     match (new_is_strong, old_is_strong) {
         (Err(reason), _) | (_, Err(reason)) => Change::Undecided(reason),
         (Ok(None), Ok(None)) => Change::Equivalent,
