@@ -1,0 +1,32 @@
+enum Found { Absent, Present(value: u8) }
+
+fn find(m: Map<u8, u8>, k: u8) -> Found
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+fn wrong_key_read(m: Map<u8, u8>, k: u8) -> Found
+    ensures (k in m) implies result == Present(value: m[k])
+{
+    if k in m { Present(value: m[keys(m)[0]]) } else { Absent }
+}
+
+fn wrong_missing_branch(m: Map<u8, u8>, k: u8, other: u8) -> Found
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Present(value: other) }
+}
+
+fn find_or(m: Map<u8, u8>, k: u8, fallback: u8) -> u8
+    ensures result == fallback implies not (k in m)
+{
+    if k in m { m[k] } else { fallback }
+}
+
+fn caller_assumes_present(m: Map<u8, u8>, k: u8) -> Bool
+    ensures result
+{
+    find(m: m, k: k) != Absent
+}
