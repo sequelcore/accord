@@ -1,9 +1,8 @@
-# Collection equality in verification (proposal, stage 13.2b)
+# Collection equality in verification (stage 13.2b)
 
-**Status: proposal.** Nothing here is implemented. It states the model
-behind a proposed rule for `==` and `!=` on `Map` and `Set` in proofs, the
-conditions under which that rule is sound, and the controls that try to
-break it. Executable semantics do not change.
+The verifier compares maps and sets by their contents. This note explains
+the model behind that rule, its soundness conditions and the controls
+that try to break it. Executable semantics do not change.
 
 ## The problem
 
@@ -76,26 +75,26 @@ map or set, and `=` otherwise. Types of the model:
   `collected`), so `≈` refers to a sort whose `same` is already defined.
   Equality is well founded because a map is never its own value.
 
-## The proposed rule
+## The rule
 
-For each map or set sort, declare `same` and add two axioms, each with the
+For each directly compared map or set sort, declare `same` and add two axioms, each with the
 pattern `(same a b)`:
 
 1. `same(a, b) ⇔ ∀x. has(a, x) = has(b, x) ∧ (has(a, x) ⇒ get(a, x) ≈ get(b, x))`
 2. `same(a, b) ⇒ a = b`
 
 and encode `a == b` on a map or set as `same(a, b)` and `a != b` as its
-negation. A prototype of this rule was built and run against the existing
-collection conformance cases in a disposable worktree; none of that is in
-this repository.
+negation. The verifier follows map values recursively when they too are
+maps or sets. It scans the whole program for comparisons. Contract
+comparisons in `accord diff` include the clauses from both revisions.
 
 ## Why the rule is sound
 
 A claim is proved when its negation is unsat together with the axioms. If a
 program input broke the claim, the model above, with that input as the
 parameters, would satisfy the axioms and the negation, which contradicts
-unsat. So the rule is sound exactly when **the model above satisfies every
-axiom in every query**. That holds today:
+unsat. It therefore suffices to show that the model satisfies the
+collection axioms, assuming the rest of the encoding is sound.
 
 - Each `keyed.rs` axiom holds in it (`get` after `insert` reads `v` at `k`
   and otherwise `get(m, x)`, which is `d_V` at absent keys on both sides;
@@ -103,31 +102,32 @@ axiom in every query**. That holds today:
 - Axiom 1 is the definition of `same`. Axiom 2 holds because two finite
   functions with equal domains and equal values at each key are the same
   function. Its converse, `a = b ⇒ same(a, b)`, also holds, so in every
-  model of the axioms `=` on the sort coincides with content equality.
-  Datatype `=` on records and SMT `=` on lists holding maps therefore also
-  mean content equality: still sound, only less often proved.
+  model of these two axioms `=` on the sort coincides with content equality.
+  When a comparison only involves records or lists holding maps, the
+  verifier can omit both axioms. The intended model still satisfies the
+  weaker theory, but the solvers may lack enough facts to prove equality.
 - [`model.py`](probes/collection-equality/model.py) checks each of these
   axioms by enumeration over the 27 maps with keys {0, 1, 2} and Boolean
   values: no failures. That is a sanity check of the argument, not a proof
   for infinite key types.
-- Proof evidence cannot be reused across the change: the ledger key hashes
-  the whole script, axioms included (`ledger.rs`).
+- The ledger key hashes the whole script, axioms included (`ledger.rs`).
+  A changed script cannot reuse the old proof through that key.
 
 ## Preconditions
 
 The argument above breaks if any of these stops holding. Each is a check for
 every future collection operation and every encoding change.
 
-1. **No axiom may determine a payload at an absent key.** The `has` guard in
+1. **Absent payloads must be consistent for equal maps.** The `has` guard in
    axiom 1 is not enough on its own. A `remove` whose axiom keeps the old
    payload at the removed key, `get(remove(m, k), x) = get(m, x)`, makes the
    rule **inconsistent**: `remove(insert(empty, 1, true), 1)` and
-   `remove(insert(empty, 1, false), 1)` both equal `empty` by axiom 1, yet
+   `remove(insert(empty, 1, false), 1)` both equal `empty` by axioms 1 and 2, yet
    read `true` and `false` at key 1. Both solvers derive `false` from it
    (`G.remove_junk.false`: unsat, unsat). With the payload left free at the
    removed key (`x ≠ k ⇒ …`), no solver found a contradiction and the
    model satisfies it. The same junk axiom is unsound even without this rule:
-   under today's encoding cvc5 proves those two removals unequal
+   under the 0471034 encoding cvc5 proves those two removals unequal
    (`now.remove_junk.unequal`), which is false when the program runs.
 2. **`less` on every key type is a strict total order agreeing with `=`.** A
    new key type, or an order that ties distinct values, makes `keys`
@@ -158,7 +158,7 @@ enumerator tries stays undecided, never proved.
 
 [`gen.py`](probes/collection-equality/gen.py) writes 42 queries over
 `Map<i64, Bool>` and `Map<i64, Set<i64>>` with the axioms Accord 0471034
-emits, under four rules: today's `=` (`now`), the proposal (`G`), payloads
+emits, under four rules: baseline `=` (`now`), guarded equality (`G`), payloads
 compared at every key without the guard (`U`), and keys only (`K`, a planted
 fault). [`run.py`](probes/collection-equality/run.py) runs them with
 Accord's flags and budgets: Z3 5.4.1 `-t:30000 rlimit=15000000`, cvc5 1.4.2
@@ -191,7 +191,7 @@ Nested and record cases, rule G only:
 
 Readings:
 
-- The proposal proves the true laws the current encoding cannot, and
+- Guarded equality proves the direct equality laws the baseline cannot, and
   proves none of the false claims, including the keys-only and the
   matching-key, different-value witnesses.
 - The keys-only fault is caught by those witnesses on both solvers, so they
@@ -201,22 +201,23 @@ Readings:
   it shows that G fixes absent payloads to agree for equal maps. That is
   what makes precondition 1 necessary.
 - The junk `remove` rows are the decisive control: a single axiom that
-  constrains an absent payload makes G inconsistent and today's encoding
+  preserves a deleted payload makes G inconsistent and the baseline
   unsound. Solver consistency checks catch this one only because the
   ground facts were supplied; they are not a substitute for checking
   precondition 1 by hand.
 - Equality on records and lists that hold maps stays SMT `=`. It is sound
   but not proved within budget. Proving it needs structural equality for
-  compound types, which is outside this proposal.
+  compound types, which is outside this change.
 
 ## Limits
 
 - The controls are hand-written SMT, generated from the axioms in
   `keyed.rs`, not from the obligation generator. The prototype's emitted
   queries agree with them on the shared cases.
-- Every unknown here hit a resource or time limit. Larger budgets were not
-  tried; an unknown on a false claim is the expected outcome.
+- The results record solver replies and elapsed time. They do not distinguish
+  every reason for an unknown reply. Larger budgets were not tried.
 - The soundness argument is by hand. `model.py` checks it on a finite
   universe only.
-- Effect on unrelated queries (every query that uses a collection sort gets
-  the new quantifiers) was not measured here.
+- The [cost study](measurements/2026-12-13-guarded-equality-cost/README.md)
+  measures the prototype. A comparison adds quantifiers to
+  other queries in the same program even when they do not use equality.

@@ -7,8 +7,8 @@
     cvc5 obligation: 5 q 31.5s unknown:1,unsat:4 | other: 1 q 0.4s unsat:1
   2-warm-base: standing=incomplete wall=23.52s ledger_after=5 reused=4/5 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
     obligations: postcondition:undecided overflow:proved* overflow:proved* overflow:proved* overflow:proved*
-    z3   obligation: 1 q 13.9s unknown:1 | other: 0 q 0.0s 
-    cvc5 obligation: 1 q 21.2s unknown:1 | other: 0 q 0.0s 
+    z3   obligation: 1 q 13.9s unknown:1 | other: 0 q 0.0s
+    cvc5 obligation: 1 q 21.2s unknown:1 | other: 0 q 0.0s
   3-cross-proto: standing=verified wall=81.21s ledger_after=23 reused=0/5 determined=True mutants={'tried': 9, 'caught': 0, 'undecided': 9, 'not_tried': 0} peak_solvers=12
     obligations: postcondition:proved overflow:proved overflow:proved overflow:proved overflow:proved
     z3   obligation: 5 q 2.5s unsat:5 | other: 22 q 314.7s unknown:9,unsat:13
@@ -21,8 +21,8 @@
     cvc5 obligation: 5 q 16.4s unknown:1,unsat:4 | other: 1 q 0.2s unsat:1
   2-warm-base: standing=incomplete wall=10.28s ledger_after=5 reused=4/5 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
     obligations: postcondition:undecided overflow:proved* overflow:proved* overflow:proved* overflow:proved*
-    z3   obligation: 1 q 8.5s unknown:1 | other: 0 q 0.0s 
-    cvc5 obligation: 1 q 9.1s unknown:1 | other: 0 q 0.0s 
+    z3   obligation: 1 q 8.5s unknown:1 | other: 0 q 0.0s
+    cvc5 obligation: 1 q 9.1s unknown:1 | other: 0 q 0.0s
 
 ## lane-proto-first / order
   1-fresh-proto: standing=verified wall=82.16s ledger_after=18 reused=0/5 determined=True mutants={'tried': 9, 'caught': 0, 'undecided': 9, 'not_tried': 0} peak_solvers=12
@@ -33,4 +33,3 @@
     obligations: postcondition:proved* overflow:proved* overflow:proved* overflow:proved* overflow:proved*
     z3   obligation: 0 q 0.0s  | other: 9 q 296.6s unknown:9
     cvc5 obligation: 0 q 0.0s  | other: 9 q 296.2s unknown:9
-

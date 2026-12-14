@@ -7,8 +7,8 @@
     cvc5 obligation: 3 q 31.4s unknown:1,unsat:2 | other: 1 q 0.5s unsat:1
   2-warm-base: standing=incomplete wall=33.14s ledger_after=3 reused=3/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
     obligations: postcondition:undecided overflow:proved* overflow:proved* overflow:proved*
-    z3   obligation: 1 q 30.0s unknown:1 | other: 0 q 0.0s 
-    cvc5 obligation: 1 q 23.6s unknown:1 | other: 0 q 0.0s 
+    z3   obligation: 1 q 30.0s unknown:1 | other: 0 q 0.0s
+    cvc5 obligation: 1 q 23.6s unknown:1 | other: 0 q 0.0s
 
 ## lane-base-first / no_equality_fault
   1-fresh-base: standing=incomplete wall=91.59s ledger_after=1 reused=0/2 determined=None mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=2
@@ -27,6 +27,5 @@
     cvc5 obligation: 3 q 38.4s unknown:1,unsat:2 | other: 1 q 1.8s unsat:1
   2-warm-base: standing=failed wall=6.48s ledger_after=4 reused=4/4 determined=True mutants={'tried': 0, 'caught': 0, 'undecided': 0, 'not_tried': 0} peak_solvers=0
     obligations: postcondition:refuted* overflow:proved* overflow:proved* overflow:proved*
-    z3   obligation: 0 q 0.0s  | other: 0 q 0.0s 
-    cvc5 obligation: 0 q 0.0s  | other: 0 q 0.0s 
-
+    z3   obligation: 0 q 0.0s  | other: 0 q 0.0s
+    cvc5 obligation: 0 q 0.0s  | other: 0 q 0.0s

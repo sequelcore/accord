@@ -81,7 +81,7 @@ for lane in sorted(p for p in out.iterdir() if p.name.startswith("lane-")):
             lines.append(f"    obligations: {' '.join(obls)}")
             for solver in ("z3", "cvc5"):
                 lines.append(f"    {solver:4} obligation: {agg(rows, solver, 'obligation')} | "
-                             f"other: {agg(rows, solver, 'other')}")
+                             f"other: {agg(rows, solver, 'other')}".rstrip())
         lines.append("")
-(out / "summary.txt").write_text("\n".join(lines) + "\n")
+(out / "summary.txt").write_text("\n".join(lines).rstrip() + "\n")
 print("\n".join(lines))
