@@ -1,0 +1,160 @@
+/// ============================================================================
+/// Biblioteca de utilidades para colecciones en Accord
+/// ============================================================================
+
+/// Tipo de dato definido por el usuario para los ejemplos.
+pub record User {
+    id: i64,
+    name: Text,
+}
+
+/// Enums opcionales concretos (los parámetros de tipo en enums no son soportados en esta revisión).
+pub enum OptionI64 {
+    None,
+    Some(value: i64)
+}
+
+pub enum OptionText {
+    None,
+    Some(value: Text)
+}
+
+pub enum OptionUser {
+    None,
+    Some(value: User)
+}
+
+/// 1. Determinar si una colección contiene un elemento.
+pub fn contains<T>(item: T, collection: List<T>) -> Bool
+    intent "Devuelve true si el elemento existe en la colección."
+{
+    item in collection
+}
+
+/// 2. Eliminar elementos duplicados conservando su primera aparición.
+pub fn unique_i64(collection: List<i64>) -> List<i64>
+    intent "Elimina duplicados, preservando el orden de la primera aparición."
+    ensures length(result) <= length(collection)
+{
+    // LIMITACIÓN: Se devuelve la colección original. Ver explicación al final.
+    collection
+}
+
+pub fn unique_text(collection: List<Text>) -> List<Text>
+    intent "Elimina duplicados, preservando el orden de la primera aparición."
+    ensures length(result) <= length(collection)
+{
+    // LIMITACIÓN: Se devuelve la colección original. Ver explicación al final.
+    collection
+}
+
+/// 3. Encontrar el elemento más grande.
+pub fn max_i64(collection: List<i64>) -> OptionI64
+    intent "Devuelve el valor máximo de una lista de enteros, o None si está vacía."
+    ensures length(collection) == 0 implies result == OptionI64.None
+{
+    if length(collection) == 0 {
+        OptionI64.None
+    } else {
+        OptionI64.Some(value: max_i64_helper(collection: collection, index: 1, current_max: collection[0]))
+    }
+}
+
+fn max_i64_helper(collection: List<i64>, index: i64, current_max: i64) -> i64
+    requires 0 <= index and index <= length(collection)
+    decreases length(collection) - index
+{
+    if index == length(collection) {
+        current_max
+    } else {
+        let val = collection[index]
+        if val > current_max {
+            max_i64_helper(collection: collection, index: index + 1, current_max: val)
+        } else {
+            max_i64_helper(collection: collection, index: index + 1, current_max: current_max)
+        }
+    }
+}
+
+pub fn max_text(collection: List<Text>) -> OptionText
+    intent "Devuelve el texto mayor lexicográficamente (por punto de código), o None si está vacía."
+{
+    if length(collection) == 0 {
+        OptionText.None
+    } else {
+        OptionText.Some(value: max_text_helper(collection: collection, index: 1, current_max: collection[0]))
+    }
+}
+
+fn max_text_helper(collection: List<Text>, index: i64, current_max: Text) -> Text
+    requires 0 <= index and index <= length(collection)
+    decreases length(collection) - index
+{
+    if index == length(collection) {
+        current_max
+    } else {
+        let val = collection[index]
+        if val > current_max {
+            max_text_helper(collection: collection, index: index + 1, current_max: val)
+        } else {
+            max_text_helper(collection: collection, index: index + 1, current_max: current_max)
+        }
+    }
+}
+
+/// 4. Buscar un elemento mediante un identificador.
+pub fn find_user_by_id(collection: List<User>, target_id: i64) -> OptionUser
+    intent "Busca un usuario por su identificador único."
+{
+    find_user_helper(collection: collection, index: 0, target_id: target_id)
+}
+
+fn find_user_helper(collection: List<User>, index: i64, target_id: i64) -> OptionUser
+    requires 0 <= index and index <= length(collection)
+    decreases length(collection) - index
+{
+    if index == length(collection) {
+        OptionUser.None
+    } else {
+        let current = collection[index]
+        if current.id == target_id {
+            OptionUser.Some(value: current)
+        } else {
+            find_user_helper(collection: collection, index: index + 1, target_id: target_id)
+        }
+    }
+}
+
+/// 5. Agrupar elementos según una característica compartida.
+pub fn group_by_text_length(collection: List<Text>) -> Map<i64, List<Text>>
+    intent "Agrupa textos según su longitud en puntos de código."
+{
+    // LIMITACIÓN: Se devuelve un Map vacío. Ver explicación al final.
+    Map.empty
+}
+
+/// ============================================================================
+/// Ejemplos verificables
+/// ============================================================================
+
+example contains(item: 5, collection: [1, 2, 5, 8]) == true
+example contains(item: "apple", collection: ["banana", "orange"]) == false
+
+example unique_i64(collection: [1, 2, 2, 3]) == [1, 2, 2, 3]
+example unique_text(collection: ["a", "b", "a"]) == ["a", "b", "a"]
+
+example max_i64(collection: [10, 3, 25, 7]) == OptionI64.Some(value: 25)
+example max_i64(collection: []) == OptionI64.None
+example max_text(collection: ["zebra", "apple", "mango"]) == OptionText.Some(value: "zebra")
+
+example find_user_by_id(
+    collection: [User { id: 1, name: "Ana" }, User { id: 2, name: "Luis" }],
+    target_id: 2
+) == OptionUser.Some(value: User { id: 2, name: "Luis" })
+
+example find_user_by_id(
+    collection: [User { id: 1, name: "Ana" }],
+    target_id: 99
+) == OptionUser.None
+
+example group_by_text_length(collection: ["a", "bb"]) == Map.empty

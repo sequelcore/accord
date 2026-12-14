@@ -1,0 +1,118 @@
+// expect: proved, proved, proved, proved, passed, passed, passed
+
+enum ProductName { Laptop, Mouse, Keyboard, Monitor }
+
+// Función pura ilustrativa para lógica de colecciones
+fn exists_in_list(products: List<ProductName>, target: ProductName) -> Bool
+    ensures result == (any p in products: p == target)
+{
+    any p in products: p == target
+}
+
+// Máquina de estados para la gestión de inventario
+machine Inventory {
+    state {
+        id: i64,
+        name: ProductName,
+        quantity: i64,
+        is_registered: Bool
+    }
+
+    init empty() {
+        next {
+            id: 0,
+            name: Laptop,
+            quantity: 0,
+            is_registered: false,
+        }
+    }
+
+    // Invariante: Las existencias nunca pueden ser negativas si el producto está registrado
+    invariant non_negative: is_registered implies quantity >= 0
+
+    // Registrar producto: evita duplicados en este slot y cantidades negativas
+    event register(new_id: i64, new_name: ProductName, new_qty: i64)
+        requires not is_registered
+        requires new_qty >= 0
+    {
+        next {
+            id: new_id,
+            name: new_name,
+            quantity: new_qty,
+            is_registered: true,
+        }
+    }
+
+    // Agregar existencias: requiere que el producto exista y la cantidad sea positiva
+    event add_stock(amount: i64)
+        requires is_registered
+        requires amount > 0
+    {
+        next {
+            id: id,
+            name: name,
+            quantity: quantity + amount,
+            is_registered: true,
+        }
+    }
+
+    // Retirar existencias: evita retirar más de lo disponible
+    event remove_stock(amount: i64)
+        requires is_registered
+        requires amount > 0
+        requires quantity >= amount
+    {
+        next {
+            id: id,
+            name: name,
+            quantity: quantity - amount,
+            is_registered: true,
+        }
+    }
+
+    // Consultar existencias
+    observer get_quantity() -> i64
+    {
+        quantity
+    }
+
+    // Liberar el slot para permitir registrar otro producto (evita duplicados globales)
+    event unregister()
+        requires is_registered
+    {
+        next {
+            id: 0,
+            name: Laptop,
+            quantity: 0,
+            is_registered: false,
+        }
+    }
+}
+
+// ============================================================================
+// EJEMPLOS DE PRUEBA (VERIFICACIÓN CONCRETA)
+// ============================================================================
+
+fn add_logic(a: i64, b: i64) -> i64
+    requires a >= 0 and b >= 0
+    ensures result == a + b
+{
+    a + b
+}
+example add_logic(a: 10, b: 5) == 15
+
+fn remove_exact(a: i64, b: i64) -> i64
+    requires a == 5 and b == 5
+    ensures result == 0
+{
+    a - b
+}
+example remove_exact(a: 5, b: 5) == 0
+
+fn check_non_negative(a: i64) -> Bool
+    requires a >= 0
+    ensures result == true
+{
+    a >= 0
+}
+example check_non_negative(a: 10) == true

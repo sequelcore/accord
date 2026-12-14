@@ -1,0 +1,28 @@
+/// Devuelve el mayor de dos números enteros.
+pub fn max(a: i64, b: i64) -> i64
+  intent "Retorna el valor más grande entre a y b."
+  ensures result >= a and result >= b
+  ensures result == a or result == b
+{
+  if a >= b { a } else { b }
+}
+
+example max(a: 2, b: 5) == 5
+example max(a: 10, b: 3) == 10
+example max(a: 7, b: 7) == 7
+
+// Declaración de la función de runtime para escribir en stdout
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn main(args: List) -> i32 / { stdout } {
+  let r = max(a: 8, b: 3)
+  if write_stdout(text: "El máximo es: ") {
+    if write_stdout(text: r) {
+      0
+    } else {
+      1
+    }
+  } else {
+    1
+  }
+}

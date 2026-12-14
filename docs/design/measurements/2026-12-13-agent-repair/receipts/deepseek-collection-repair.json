@@ -1,0 +1,20 @@
+{
+  "accord": "0.0.0",
+  "definitions": [],
+  "diagnostics": [
+    {
+      "action": "repair_source",
+      "authority": "compiler",
+      "code": "ACC0001",
+      "evidence": null,
+      "file": "deepseek-collection-repair.accord",
+      "line": 105,
+      "message": "`%` isn't supported yet",
+      "severity": "error"
+    }
+  ],
+  "file": "deepseek-collection-repair.accord",
+  "receipt": 15,
+  "standing": null,
+  "status": "rejected"
+}

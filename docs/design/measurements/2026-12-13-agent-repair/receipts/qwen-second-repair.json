@@ -1,0 +1,1225 @@
+{
+  "accord": "0.0.0",
+  "definitions": [
+    {
+      "examples": [],
+      "file": null,
+      "hash": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "intent": null,
+      "kind": "function",
+      "line": 14,
+      "name": "update_state",
+      "not_proved": [
+        {
+          "kind": "intent_alignment",
+          "message": "The compiler does not prove that the specification captures the intended requirement."
+        },
+        {
+          "kind": "integration",
+          "message": "Callers, external interpretation of inputs, and surrounding system behavior were not checked."
+        },
+        {
+          "kind": "trusted_components",
+          "message": "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here."
+        },
+        {
+          "kind": "no_examples",
+          "message": "No declared example was executed for this function."
+        },
+        {
+          "kind": "open_case",
+          "message": "The contract permits two results for an input outside declared freedoms."
+        },
+        {
+          "kind": "mutation_sample",
+          "message": "Only the reported finite sample of mutants was checked; contract adequacy is not proved."
+        },
+        {
+          "kind": "surviving_mutants",
+          "message": "The contract allows behavior-changing mutants; inspect their distinguishing inputs."
+        }
+      ],
+      "obligations": [
+        {
+          "clause": "ensures result.largest == s.largest or result.largest == Some(value: x)",
+          "key": "1dcdc3c617cec63f2994dea9e5df63005a651592ab44fe074b4f2a5d11a15aba",
+          "kind": "postcondition",
+          "line": 15,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "ensures result.second == s.second or result.second == Some(value: x) or result.second == s.largest",
+          "key": "22d293f28bb2b4ca983359c2c688e197a0edb968a103ea6f9dccd544e472f5fe",
+          "kind": "postcondition",
+          "line": 16,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        }
+      ],
+      "openness": {
+        "free": [],
+        "open": {
+          "implementation": {
+            "source": "State { largest: OptI64.Some(value: 1), second: OptI64.Some(value: 0) }",
+            "type": {
+              "kind": "record",
+              "name": "State"
+            },
+            "valid": true,
+            "value": {
+              "largest": {
+                "fields": {
+                  "value": "1"
+                },
+                "variant": "Some"
+              },
+              "second": {
+                "fields": {
+                  "value": "0"
+                },
+                "variant": "Some"
+              }
+            }
+          },
+          "inputs": [
+            {
+              "name": "s",
+              "source": "State { largest: OptI64.Some(value: 1), second: OptI64.None }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "1"
+                  },
+                  "variant": "Some"
+                },
+                "second": "None"
+              }
+            },
+            {
+              "name": "x",
+              "source": "0",
+              "type": {
+                "kind": "integer",
+                "width": "i64"
+              },
+              "valid": true,
+              "value": "0"
+            }
+          ],
+          "results": [
+            {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.None }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": "None"
+              }
+            },
+            {
+              "source": "State { largest: OptI64.Some(value: 1), second: OptI64.None }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "1"
+                  },
+                  "variant": "Some"
+                },
+                "second": "None"
+              }
+            }
+          ]
+        }
+      },
+      "parameters": [
+        {
+          "name": "s",
+          "type": {
+            "kind": "record",
+            "name": "State"
+          }
+        },
+        {
+          "name": "x",
+          "type": {
+            "kind": "integer",
+            "width": "i64"
+          }
+        }
+      ],
+      "result_type": {
+        "kind": "record",
+        "name": "State"
+      },
+      "review_hash": "0c881d7bbf4b7b5275f04963418571bf59d570d9245c414fe2779f6fda88063d",
+      "signature": "fn update_state(s: State, x: i64) -> State",
+      "specification": [
+        {
+          "line": 15,
+          "text": "ensures result.largest == s.largest or result.largest == Some(value: x)"
+        },
+        {
+          "line": 16,
+          "text": "ensures result.second == s.second or result.second == Some(value: x) or result.second == s.largest"
+        }
+      ],
+      "standing": "incomplete",
+      "strength": {
+        "caught": 0,
+        "equivalent": 1,
+        "not_tried": 0,
+        "rejected": 0,
+        "survivors": [
+          {
+            "change": "line 21: the condition negated",
+            "inputs": [
+              {
+                "name": "s",
+                "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: 11797) }",
+                "type": {
+                  "kind": "record",
+                  "name": "State"
+                },
+                "valid": true,
+                "value": {
+                  "largest": {
+                    "fields": {
+                      "value": "0"
+                    },
+                    "variant": "Some"
+                  },
+                  "second": {
+                    "fields": {
+                      "value": "11797"
+                    },
+                    "variant": "Some"
+                  }
+                }
+              },
+              {
+                "name": "x",
+                "source": "-9223372036854767443",
+                "type": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "valid": true,
+                "value": "-9223372036854767443"
+              }
+            ],
+            "mutant": {
+              "source": "State { largest: OptI64.Some(value: -9223372036854767443), second: OptI64.Some(value: 0) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "-9223372036854767443"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                }
+              }
+            },
+            "original": {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: 11797) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "11797"
+                  },
+                  "variant": "Some"
+                }
+              }
+            }
+          },
+          {
+            "change": "line 21: `>` became `>=`",
+            "inputs": [
+              {
+                "name": "s",
+                "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: -9223372036854764011) }",
+                "type": {
+                  "kind": "record",
+                  "name": "State"
+                },
+                "valid": true,
+                "value": {
+                  "largest": {
+                    "fields": {
+                      "value": "0"
+                    },
+                    "variant": "Some"
+                  },
+                  "second": {
+                    "fields": {
+                      "value": "-9223372036854764011"
+                    },
+                    "variant": "Some"
+                  }
+                }
+              },
+              {
+                "name": "x",
+                "source": "0",
+                "type": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "valid": true,
+                "value": "0"
+              }
+            ],
+            "mutant": {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: 0) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                }
+              }
+            },
+            "original": {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: -9223372036854764011) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "-9223372036854764011"
+                  },
+                  "variant": "Some"
+                }
+              }
+            }
+          },
+          {
+            "change": "line 23: the condition negated",
+            "inputs": [
+              {
+                "name": "s",
+                "source": "State { largest: OptI64.Some(value: 1), second: OptI64.Some(value: -1) }",
+                "type": {
+                  "kind": "record",
+                  "name": "State"
+                },
+                "valid": true,
+                "value": {
+                  "largest": {
+                    "fields": {
+                      "value": "1"
+                    },
+                    "variant": "Some"
+                  },
+                  "second": {
+                    "fields": {
+                      "value": "-1"
+                    },
+                    "variant": "Some"
+                  }
+                }
+              },
+              {
+                "name": "x",
+                "source": "0",
+                "type": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "valid": true,
+                "value": "0"
+              }
+            ],
+            "mutant": {
+              "source": "State { largest: OptI64.Some(value: 1), second: OptI64.Some(value: -1) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "1"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "-1"
+                  },
+                  "variant": "Some"
+                }
+              }
+            },
+            "original": {
+              "source": "State { largest: OptI64.Some(value: 1), second: OptI64.Some(value: 0) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "1"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                }
+              }
+            }
+          },
+          {
+            "change": "line 23: `<` became `<=`",
+            "inputs": [
+              {
+                "name": "s",
+                "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: -1) }",
+                "type": {
+                  "kind": "record",
+                  "name": "State"
+                },
+                "valid": true,
+                "value": {
+                  "largest": {
+                    "fields": {
+                      "value": "0"
+                    },
+                    "variant": "Some"
+                  },
+                  "second": {
+                    "fields": {
+                      "value": "-1"
+                    },
+                    "variant": "Some"
+                  }
+                }
+              },
+              {
+                "name": "x",
+                "source": "0",
+                "type": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "valid": true,
+                "value": "0"
+              }
+            ],
+            "mutant": {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: 0) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                }
+              }
+            },
+            "original": {
+              "source": "State { largest: OptI64.Some(value: 0), second: OptI64.Some(value: -1) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "-1"
+                  },
+                  "variant": "Some"
+                }
+              }
+            }
+          },
+          {
+            "change": "line 27: the condition negated",
+            "inputs": [
+              {
+                "name": "s",
+                "source": "State { largest: OptI64.Some(value: -9223372036854767442), second: OptI64.Some(value: 0) }",
+                "type": {
+                  "kind": "record",
+                  "name": "State"
+                },
+                "valid": true,
+                "value": {
+                  "largest": {
+                    "fields": {
+                      "value": "-9223372036854767442"
+                    },
+                    "variant": "Some"
+                  },
+                  "second": {
+                    "fields": {
+                      "value": "0"
+                    },
+                    "variant": "Some"
+                  }
+                }
+              },
+              {
+                "name": "x",
+                "source": "-9223372036854767443",
+                "type": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "valid": true,
+                "value": "-9223372036854767443"
+              }
+            ],
+            "mutant": {
+              "source": "State { largest: OptI64.Some(value: -9223372036854767442), second: OptI64.Some(value: -9223372036854767443) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "-9223372036854767442"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "-9223372036854767443"
+                  },
+                  "variant": "Some"
+                }
+              }
+            },
+            "original": {
+              "source": "State { largest: OptI64.Some(value: -9223372036854767442), second: OptI64.Some(value: 0) }",
+              "type": {
+                "kind": "record",
+                "name": "State"
+              },
+              "valid": true,
+              "value": {
+                "largest": {
+                  "fields": {
+                    "value": "-9223372036854767442"
+                  },
+                  "variant": "Some"
+                },
+                "second": {
+                  "fields": {
+                    "value": "0"
+                  },
+                  "variant": "Some"
+                }
+              }
+            }
+          }
+        ],
+        "tried": 6,
+        "undecided": 0
+      },
+      "support": [],
+      "types": [
+        {
+          "name": "OptI64",
+          "variants": [
+            "Some",
+            "None"
+          ]
+        }
+      ],
+      "unverified_callees": []
+    },
+    {
+      "examples": [],
+      "file": null,
+      "hash": "bca4a5b4694aacae3952b85d405dbcf0e473d11b6cc17358c94577e7eaf9e495",
+      "intent": null,
+      "kind": "function",
+      "line": 40,
+      "name": "find_second_largest_helper",
+      "not_proved": [
+        {
+          "kind": "intent_alignment",
+          "message": "The compiler does not prove that the specification captures the intended requirement."
+        },
+        {
+          "kind": "integration",
+          "message": "Callers, external interpretation of inputs, and surrounding system behavior were not checked."
+        },
+        {
+          "kind": "trusted_components",
+          "message": "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here."
+        },
+        {
+          "kind": "list_assumptions",
+          "message": "Every list is assumed to hold at most 4,294,967,295 elements, as a TypeScript array does, and `count` is known to the solvers only through trusted axioms: its bounds, when it is zero and when it is the length."
+        },
+        {
+          "kind": "unverified_callee",
+          "message": "It calls a function that isn't verified; its own proofs assume that function's contract."
+        },
+        {
+          "kind": "no_examples",
+          "message": "No declared example was executed for this function."
+        },
+        {
+          "kind": "admitted_domain",
+          "message": "Guarantees apply only to inputs meeting requires; no behavior is promised for excluded inputs."
+        },
+        {
+          "kind": "no_postcondition",
+          "message": "No ensures was declared; no postcondition or open-case search establishes the intended result."
+        },
+        {
+          "kind": "mutation_not_run",
+          "message": "Mutation analysis was not run for this function."
+        }
+      ],
+      "obligations": [
+        {
+          "clause": "`index + 1` stays within `i64`",
+          "key": "039efce51543f234dd1d9283d31cd4295f3363fcaf1bfca39421f5f46dae5632",
+          "kind": "overflow",
+          "line": 47,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`nums[index]` is within its list",
+          "key": "54cc14a1625607471324f90b5d38bc2e6064e87de1e6d2b03f89948bac1a58b1",
+          "kind": "bounds",
+          "line": 47,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`find_second_largest_helper(nums: nums, index: index + 1, s: update_state(s: s, x: nums[index]))` meets `find_second_largest_helper`'s requires",
+          "key": "37f926bd5bd4937835d2f92bb750e0a3514c2b051d522d7b11d6433e561d38e6",
+          "kind": "precondition",
+          "line": 47,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`find_second_largest_helper(nums: nums, index: index + 1, s: update_state(s: s, x: nums[index]))` meets `decreases length(nums) - index`",
+          "key": "ce1f579f5f7ef74f3611ba0aa6c93615d7910eb4f37cf34a349cd448ebeb08b4",
+          "kind": "termination",
+          "line": 47,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        }
+      ],
+      "openness": null,
+      "parameters": [
+        {
+          "name": "nums",
+          "type": {
+            "element": {
+              "kind": "integer",
+              "width": "i64"
+            },
+            "kind": "list"
+          }
+        },
+        {
+          "name": "index",
+          "type": {
+            "kind": "integer",
+            "width": "i64"
+          }
+        },
+        {
+          "name": "s",
+          "type": {
+            "kind": "record",
+            "name": "State"
+          }
+        }
+      ],
+      "result_type": {
+        "kind": "enum",
+        "name": "OptI64"
+      },
+      "review_hash": "73b15bd1f5dce3e8829237b3b1e7da1402b7fcbae14dc254b486f947fe5dead4",
+      "signature": "fn find_second_largest_helper(nums: List<i64>, index: i64, s: State) -> OptI64",
+      "specification": [
+        {
+          "line": 41,
+          "text": "requires index >= 0 and index <= length(nums)"
+        },
+        {
+          "line": 42,
+          "text": "decreases length(nums) - index"
+        }
+      ],
+      "standing": "incomplete",
+      "strength": null,
+      "support": [],
+      "types": [
+        {
+          "name": "OptI64",
+          "variants": [
+            "Some",
+            "None"
+          ]
+        }
+      ],
+      "unverified_callees": [
+        "update_state"
+      ]
+    },
+    {
+      "examples": [],
+      "file": null,
+      "hash": "d9fdfccefb19188dfcbf2cfaafd7c8b86043a480e92ae1882d586944ba7cf823",
+      "intent": null,
+      "kind": "function",
+      "line": 52,
+      "name": "all_elements_equal",
+      "not_proved": [
+        {
+          "kind": "intent_alignment",
+          "message": "The compiler does not prove that the specification captures the intended requirement."
+        },
+        {
+          "kind": "integration",
+          "message": "Callers, external interpretation of inputs, and surrounding system behavior were not checked."
+        },
+        {
+          "kind": "trusted_components",
+          "message": "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here."
+        },
+        {
+          "kind": "list_assumptions",
+          "message": "Every list is assumed to hold at most 4,294,967,295 elements, as a TypeScript array does, and `count` is known to the solvers only through trusted axioms: its bounds, when it is zero and when it is the length."
+        },
+        {
+          "kind": "no_examples",
+          "message": "No declared example was executed for this function."
+        },
+        {
+          "kind": "no_postcondition",
+          "message": "No ensures was declared; no postcondition or open-case search establishes the intended result."
+        },
+        {
+          "kind": "mutation_not_run",
+          "message": "Mutation analysis was not run for this function."
+        }
+      ],
+      "obligations": [
+        {
+          "clause": "`nums[i]` is within its list",
+          "key": "2d0cf9ec252746f8f4c783d8dfeab5064041c473bfbd5795f6a59ac941e647fe",
+          "kind": "bounds",
+          "line": 54,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`nums[j]` is within its list",
+          "key": "5939ed305f252c329ddbde013625b9e556d77ccef2263075bbb76dc8f665a6c3",
+          "kind": "bounds",
+          "line": 54,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        }
+      ],
+      "openness": null,
+      "parameters": [
+        {
+          "name": "nums",
+          "type": {
+            "element": {
+              "kind": "integer",
+              "width": "i64"
+            },
+            "kind": "list"
+          }
+        }
+      ],
+      "result_type": {
+        "kind": "bool"
+      },
+      "review_hash": "cfe7d60335a0db7fb7fe72d0bbb9a48dc4e7a5568c4d675ecd7238a38a3aa813",
+      "signature": "fn all_elements_equal(nums: List<i64>) -> Bool",
+      "specification": [],
+      "standing": "verified",
+      "strength": null,
+      "support": [],
+      "types": [],
+      "unverified_callees": []
+    },
+    {
+      "examples": [],
+      "file": null,
+      "hash": "623d4ad929a1724a96f7c85aeac5249779428b1bfd501a8862d99bd9eaf3b4ba",
+      "intent": null,
+      "kind": "function",
+      "line": 58,
+      "name": "is_second_largest",
+      "not_proved": [
+        {
+          "kind": "intent_alignment",
+          "message": "The compiler does not prove that the specification captures the intended requirement."
+        },
+        {
+          "kind": "integration",
+          "message": "Callers, external interpretation of inputs, and surrounding system behavior were not checked."
+        },
+        {
+          "kind": "trusted_components",
+          "message": "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here."
+        },
+        {
+          "kind": "list_assumptions",
+          "message": "Every list is assumed to hold at most 4,294,967,295 elements, as a TypeScript array does, and `count` is known to the solvers only through trusted axioms: its bounds, when it is zero and when it is the length."
+        },
+        {
+          "kind": "no_examples",
+          "message": "No declared example was executed for this function."
+        },
+        {
+          "kind": "no_postcondition",
+          "message": "No ensures was declared; no postcondition or open-case search establishes the intended result."
+        },
+        {
+          "kind": "mutation_not_run",
+          "message": "Mutation analysis was not run for this function."
+        }
+      ],
+      "obligations": [
+        {
+          "clause": "`nums[i]` is within its list",
+          "key": "95e1670b2ded5ec234ff26afdb2dde1a0524136abb57f6a5eb2ab055da827fa2",
+          "kind": "bounds",
+          "line": 60,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`nums[i]` is within its list",
+          "key": "95e1670b2ded5ec234ff26afdb2dde1a0524136abb57f6a5eb2ab055da827fa2",
+          "kind": "bounds",
+          "line": 61,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": true
+        },
+        {
+          "clause": "`nums[i]` is within its list",
+          "key": "95e1670b2ded5ec234ff26afdb2dde1a0524136abb57f6a5eb2ab055da827fa2",
+          "kind": "bounds",
+          "line": 62,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": true
+        },
+        {
+          "clause": "`nums[j]` is within its list",
+          "key": "d0e1911af78b702c66ac389184a4824779253f6b69bfeddb2d69fffae4193f3e",
+          "kind": "bounds",
+          "line": 62,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`nums[i]` is within its list",
+          "key": "bf935fe8d59a163b23031d6e3b269f45a8bf896ebde8d78d61cba1c70cd83179",
+          "kind": "bounds",
+          "line": 62,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        }
+      ],
+      "openness": null,
+      "parameters": [
+        {
+          "name": "nums",
+          "type": {
+            "element": {
+              "kind": "integer",
+              "width": "i64"
+            },
+            "kind": "list"
+          }
+        },
+        {
+          "name": "val",
+          "type": {
+            "kind": "integer",
+            "width": "i64"
+          }
+        }
+      ],
+      "result_type": {
+        "kind": "bool"
+      },
+      "review_hash": "54fae3b1a683661b5b3c6c48f6ec45be6047723e2083ab1d1184f760f007658f",
+      "signature": "fn is_second_largest(nums: List<i64>, val: i64) -> Bool",
+      "specification": [],
+      "standing": "verified",
+      "strength": null,
+      "support": [],
+      "types": [],
+      "unverified_callees": []
+    },
+    {
+      "examples": [
+        {
+          "line": 76,
+          "run": "passed",
+          "text": "example second_largest(nums: [4, 8, 2, 8, 6]) == Some(value: 6)"
+        },
+        {
+          "line": 77,
+          "run": "passed",
+          "text": "example second_largest(nums: [10, 10, 5, 3]) == Some(value: 5)"
+        },
+        {
+          "line": 78,
+          "run": "passed",
+          "text": "example second_largest(nums: [-5, -2, -8]) == Some(value: -5)"
+        },
+        {
+          "line": 79,
+          "run": "passed",
+          "text": "example second_largest(nums: []) == None"
+        },
+        {
+          "line": 80,
+          "run": "passed",
+          "text": "example second_largest(nums: [7]) == None"
+        },
+        {
+          "line": 81,
+          "run": "passed",
+          "text": "example second_largest(nums: [5, 5, 5]) == None"
+        }
+      ],
+      "file": null,
+      "hash": "757087780063106518022069632ccceaf66436aed679899a22e23bc9fc61d802",
+      "intent": null,
+      "kind": "function",
+      "line": 66,
+      "name": "second_largest",
+      "not_proved": [
+        {
+          "kind": "intent_alignment",
+          "message": "The compiler does not prove that the specification captures the intended requirement."
+        },
+        {
+          "kind": "integration",
+          "message": "Callers, external interpretation of inputs, and surrounding system behavior were not checked."
+        },
+        {
+          "kind": "trusted_components",
+          "message": "The parser, obligation generator, solvers, and interpreter are trusted, not proved correct here."
+        },
+        {
+          "kind": "list_assumptions",
+          "message": "Every list is assumed to hold at most 4,294,967,295 elements, as a TypeScript array does, and `count` is known to the solvers only through trusted axioms: its bounds, when it is zero and when it is the length."
+        },
+        {
+          "kind": "weak_callee_contract",
+          "message": "At least one obligation was not proved because a callee's contract allows results its body never gives."
+        },
+        {
+          "kind": "unverified_callee",
+          "message": "It calls a function that isn't verified; its own proofs assume that function's contract."
+        },
+        {
+          "kind": "mutation_not_run",
+          "message": "Mutation analysis was not run for this function."
+        }
+      ],
+      "obligations": [
+        {
+          "calls": [
+            {
+              "call": "find_second_largest_helper(nums: nums, index: 0, s: State { largest: None, second: None })",
+              "value": "OptI64.Some(value: -9223372036854766863)"
+            }
+          ],
+          "clause": "ensures match result {",
+          "counterexample": [
+            {
+              "name": "nums",
+              "source": "[9]",
+              "type": {
+                "element": {
+                  "kind": "integer",
+                  "width": "i64"
+                },
+                "kind": "list"
+              },
+              "valid": true,
+              "value": [
+                "9"
+              ]
+            }
+          ],
+          "key": "4c885d5eed8f21402130abefb9ecf40c383fe71f9466226c409bda9cb538eebd",
+          "kind": "postcondition",
+          "line": 67,
+          "outcome": "weak_callee",
+          "polarity": "universal",
+          "reused": false
+        },
+        {
+          "clause": "`find_second_largest_helper(nums: nums, index: 0, s: State { largest: None, second: None })` meets `find_second_largest_helper`'s requires",
+          "key": "471ce6771dccd160b853430a9e01e0d953b3ae45f2e60d09e79c106170644a8f",
+          "kind": "precondition",
+          "line": 72,
+          "outcome": "proved",
+          "polarity": "universal",
+          "reused": false
+        }
+      ],
+      "openness": {
+        "determined": true,
+        "free": []
+      },
+      "parameters": [
+        {
+          "name": "nums",
+          "type": {
+            "element": {
+              "kind": "integer",
+              "width": "i64"
+            },
+            "kind": "list"
+          }
+        }
+      ],
+      "result_type": {
+        "kind": "enum",
+        "name": "OptI64"
+      },
+      "review_hash": "b3e7532e15b46308b86315c1eba942c92bb1bfb42fd2ab088bb8ff5609ecf608",
+      "signature": "fn second_largest(nums: List<i64>) -> OptI64",
+      "specification": [
+        {
+          "line": 67,
+          "text": "ensures match result {"
+        }
+      ],
+      "standing": "incomplete",
+      "strength": null,
+      "support": [],
+      "types": [
+        {
+          "name": "OptI64",
+          "variants": [
+            "Some",
+            "None"
+          ]
+        }
+      ],
+      "unverified_callees": [
+        "update_state"
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0006",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/openness",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "error"
+    },
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0007",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/strength/survivors/0",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "warning"
+    },
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0007",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/strength/survivors/1",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "warning"
+    },
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0007",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/strength/survivors/2",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "warning"
+    },
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0007",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/strength/survivors/3",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "warning"
+    },
+    {
+      "action": "review_specification",
+      "authority": "compiler",
+      "code": "ACC0007",
+      "definition": "43a3400124610c155f175063068e89eb361ce5bf13ad0b8b26e0deb2b67fbf33",
+      "evidence": "/definitions/0/strength/survivors/4",
+      "file": null,
+      "function": "update_state",
+      "line": 14,
+      "severity": "warning"
+    },
+    {
+      "action": "verify_callee",
+      "authority": "compiler",
+      "code": "ACC0014",
+      "definition": "bca4a5b4694aacae3952b85d405dbcf0e473d11b6cc17358c94577e7eaf9e495",
+      "evidence": "/definitions/1/unverified_callees",
+      "file": null,
+      "function": "find_second_largest_helper",
+      "line": 40,
+      "severity": "error"
+    },
+    {
+      "action": "strengthen_callee_contract",
+      "authority": "compiler",
+      "code": "ACC0013",
+      "definition": "757087780063106518022069632ccceaf66436aed679899a22e23bc9fc61d802",
+      "evidence": "/definitions/4/obligations/0",
+      "file": null,
+      "function": "second_largest",
+      "line": 67,
+      "severity": "error"
+    },
+    {
+      "action": "verify_callee",
+      "authority": "compiler",
+      "code": "ACC0014",
+      "definition": "757087780063106518022069632ccceaf66436aed679899a22e23bc9fc61d802",
+      "evidence": "/definitions/4/unverified_callees",
+      "file": null,
+      "function": "second_largest",
+      "line": 66,
+      "severity": "error"
+    }
+  ],
+  "file": "qwen-second-repair.accord",
+  "receipt": 15,
+  "standing": "incomplete",
+  "status": "checked"
+}

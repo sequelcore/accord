@@ -1,0 +1,81 @@
+/// Representa la presencia o ausencia de un valor entero.
+pub enum OptI64 {
+    Some(value: i64),
+    None
+}
+
+/// Estado interno para rastrear el mayor y el segundo mayor valor único.
+pub record State {
+    largest: OptI64,
+    second: OptI64,
+}
+
+/// Actualiza el estado con un nuevo número `x`, ignorando duplicados del mayor.
+fn update_state(s: State, x: i64) -> State
+    ensures result.largest == s.largest or result.largest == Some(value: x)
+    ensures result.second == s.second or result.second == Some(value: x) or result.second == s.largest
+{
+    match s.largest {
+        | None => State { largest: Some(value: x), second: None }
+        | Some(v) =>
+            if x > v {
+                State { largest: Some(value: x), second: s.largest }
+            } else if x < v {
+                match s.second {
+                    | None => State { largest: s.largest, second: Some(value: x) }
+                    | Some(v2) =>
+                        if x > v2 {
+                            State { largest: s.largest, second: Some(value: x) }
+                        } else {
+                            s
+                        }
+                }
+            } else {
+                s
+            }
+    }
+}
+
+/// Función auxiliar recursiva que recorre la lista en O(N) con recursión de cola.
+fn find_second_largest_helper(nums: List<i64>, index: i64, s: State) -> OptI64
+    requires index >= 0 and index <= length(nums)
+    decreases length(nums) - index
+{
+    if index == length(nums) {
+        s.second
+    } else {
+        find_second_largest_helper(nums: nums, index: index + 1, s: update_state(s: s, x: nums[index]))
+    }
+}
+
+/// Especificación formal: todos los elementos de la lista son iguales (o está vacía).
+spec fn all_elements_equal(nums: List<i64>) -> Bool
+{
+    length(nums) == 0 or all i in indices(nums): all j in indices(nums): nums[i] == nums[j]
+}
+
+/// Especificación formal: `val` es el segundo número más grande único en `nums`.
+spec fn is_second_largest(nums: List<i64>, val: i64) -> Bool
+{
+    (any i in indices(nums): nums[i] == val) and
+    (any i in indices(nums): nums[i] > val) and
+    all i in indices(nums): nums[i] <= val or (all j in indices(nums): nums[j] <= nums[i])
+}
+
+/// Función principal que encuentra el segundo número más grande único.
+pub fn second_largest(nums: List<i64>) -> OptI64
+    ensures match result {
+        | None => all_elements_equal(nums: nums)
+        | Some(v) => is_second_largest(nums: nums, val: v)
+    }
+{
+    find_second_largest_helper(nums: nums, index: 0, s: State { largest: None, second: None })
+}
+
+// === Ejemplos de verificación ===
+example second_largest(nums: [4, 8, 2, 8, 6]) == Some(value: 6)
+example second_largest(nums: [10, 10, 5, 3]) == Some(value: 5)
+example second_largest(nums: [-5, -2, -8]) == Some(value: -5)
+example second_largest(nums: []) == None
+example second_largest(nums: [7]) == None
+example second_largest(nums: [5, 5, 5]) == None

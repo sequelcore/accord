@@ -1,0 +1,24 @@
+Crea un programa en este lenguaje de programación:
+
+https://github.com/sequelcore/accord
+
+Implementa un algoritmo que reciba una lista de números enteros
+y determine el segundo número más grande, ignorando valores
+duplicados.
+
+Por ejemplo:
+
+[4, 8, 2, 8, 6] debe devolver 6.
+[10, 10, 5, 3] debe devolver 5.
+[-5, -2, -8] debe devolver -5.
+
+Considera también las listas vacías, las listas con un solo
+elemento y aquellas donde todos los elementos son iguales.
+
+Quiero una implementación eficiente que aproveche las garantías
+que ofrece este lenguaje.
+
+Incluye el código completo, ejemplos, explicación e instrucciones
+para comprobarlo y ejecutarlo.
+
+Puedes consultar el repositorio y su documentación.
