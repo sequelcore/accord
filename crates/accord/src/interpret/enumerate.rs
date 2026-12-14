@@ -147,7 +147,8 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
                 .collect();
             lists(&elements, MAX_LIST)
         }
-        // An empty one, one of each of a few keys, and two of them.
+        // An empty one, one of each of a few keys, and two of them, holding
+        // one value or, in a map, two different ones.
         Type::Map(..) | Type::Set(_) => {
             let ordered = Ordered {
                 ty: ty.clone(),
@@ -157,11 +158,14 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
                     .map(|e| (e.name.clone(), e.variants.clone()))
                     .collect(),
             };
-            let (key, value) = match ty {
-                Type::Map(key, value) => (&**key, values(value, program).into_iter().next()),
-                Type::Set(element) => (&**element, None),
+            let (key, stored) = match ty {
+                Type::Map(key, value) => (&**key, values(value, program)),
+                Type::Set(element) => (&**element, Vec::new()),
                 _ => unreachable!("matched above"),
             };
+            let value = stored.first().cloned();
+            // A second value, so that two keys can hold different ones.
+            let other = stored.get(1).cloned();
             let (empty, absent) = match ty {
                 Type::Map(..) => (Value::Map(Arc::new(Vec::new())), value.is_none()),
                 _ => (Value::Set(Arc::new(Vec::new())), false),
@@ -180,6 +184,18 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
                 keys.windows(2)
                     .map(|pair| one(&one(&empty, &pair[0]), &pair[1])),
             );
+            // The same two keys holding different values: a read of the wrong
+            // key gives a different result only in such a map.
+            if let Some(other) = &other {
+                out.extend(keys.windows(2).map(|pair| {
+                    insert(
+                        &one(&empty, &pair[0]),
+                        pair[1].clone(),
+                        Some(other.clone()),
+                        &ordered,
+                    )
+                }));
+            }
             out
         }
         Type::Enum(name) => {
@@ -341,6 +357,24 @@ fn first(xs: List<Text>) -> Bool
             none.outcome("Z3: ran out of time", crate::obligation::Polarity::Universal),
             crate::Outcome::Undecided { reason } if reason.contains("met `requires` and none breaks it")
         ));
+    }
+
+    #[test]
+    fn a_map_holds_two_keys_with_different_values() {
+        let program = checked("");
+        let ty = Type::Map(
+            Box::new(Type::Int(syntax::Width::I64)),
+            Box::new(Type::Bool),
+        );
+        let tried = values(&ty, &program);
+        let differing = tried.iter().any(|m| {
+            let Value::Map(entries) = m else { return false };
+            entries.len() == 2 && entries[0].1 != entries[1].1
+        });
+        assert!(differing, "{tried:?}");
+        // A set has no values to vary.
+        let set = Type::Set(Box::new(Type::Int(syntax::Width::I64)));
+        assert_eq!(values(&set, &program).len(), 1 + 3 + 2);
     }
 
     #[test]
