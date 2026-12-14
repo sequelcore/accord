@@ -1,8 +1,13 @@
 name: CI
 
-# Linux runs on every pull request, in the merge queue and on main; it is the
-# required check. Windows and macOS run when a pull request gets the `full-ci`
-# label, or by hand: once before merging, rather than on every push.
+# Linux runs on every pull request, in the merge queue and on main; `linux`,
+# which passes only when every Linux job passed, is the required check.
+# Windows and macOS run when a pull request gets the `full-ci` label, or by
+# hand: once before merging, rather than on every push.
+#
+# The Linux tests run as three jobs at once. One job running every test
+# binary in turn took 15 to 23 minutes, depending on the runner, against its
+# 25-minute limit.
 
 on:
   push:
@@ -20,8 +25,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux:
+  lint:
     if: github.event.action != 'labeled'
+    name: linux (lint)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -31,11 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Install the pinned solvers
-        shell: bash
-        run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
-      - name: Install Node, which runs the generated TypeScript
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
       # Node strips types without checking them.
@@ -43,6 +45,38 @@ jobs:
         run: npm ci --prefix scripts/typecheck
       - name: Typecheck the expected TypeScript modules
         run: scripts/typecheck/node_modules/.bin/tsc -p scripts/typecheck
+
+  # Every test target runs in exactly one shard: the library's unit tests in
+  # `lib`, `tests/conformance.rs` in `conformance`, and every other target of
+  # the workspace in `integration`.
+  test:
+    if: github.event.action != 'labeled'
+    name: linux (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [lib, conformance, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
+      ACCORD_CLANG: /usr/bin/clang-23
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.shard }}
+      - name: Install the pinned solvers
+        shell: bash
+        run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
+      - name: Install Node, which runs the generated TypeScript
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the pinned TypeScript compiler
+        run: npm ci --prefix scripts/typecheck
       # Native code is tested with the lowest and highest LLVM major in its
       # range (`LLVM_MAJORS` in native.rs): the runner's clang 20, and clang
       # 23, the latest release, from LLVM's own apt repository, with the
@@ -56,29 +90,68 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-23 libclang-rt-23-dev libclang-rt-20-dev
           clang-20 --version
           clang-23 --version
-      - run: cargo test --workspace --locked
+
+      - name: Test the library
+        if: matrix.shard == 'lib'
+        run: cargo test --locked -p accord --lib
+      # Every construct native code builds, with the lowest LLVM. The
+      # differential test over every conformance program ran above with
+      # clang 23; its time is the interpreter's, which no clang changes.
+      - name: Build native code with the lowest LLVM in range (library)
+        if: matrix.shard == 'lib'
+        run: |
+          cargo test --locked -p accord --lib native:: -- --skip functions_and_machines_agree_with_the_interpreter
         env:
-          ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
-          ACCORD_CLANG: /usr/bin/clang-23
+          ACCORD_CLANG: /usr/bin/clang-20
+
+      - name: Test the conformance suite
+        if: matrix.shard == 'conformance'
+        run: cargo test --locked -p accord --test conformance
       - name: Check documentation links and the local playground
+        if: matrix.shard == 'conformance'
         run: |
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
-      # Every construct native code builds, with the lowest LLVM. The
-      # differential test over every conformance program ran above with
-      # clang 23; its time is the interpreter's, which no clang changes, and
-      # a second run would take the job past its time limit.
-      - name: Build native code with the lowest LLVM in range
-        run: |
-          cargo test --locked --test native
-          cargo test --locked --lib native:: -- --skip functions_and_machines_agree_with_the_interpreter
-        env:
-          ACCORD_CLANG: /usr/bin/clang-20
       - name: Validate the draft review materials and scorer
+        if: matrix.shard == 'conformance'
         run: |
           python3 docs/design/e2-human-review/score.py --self-test
           python3 docs/design/e2-human-review/materials.py target/debug/accord
+
+      # Every file in crates/accord/tests but conformance.rs, found here so a
+      # new test file can't be left out.
+      - name: Test everything else
+        if: matrix.shard == 'integration'
+        run: |
+          tests=()
+          for file in crates/accord/tests/*.rs; do
+            name="$(basename "$file" .rs)"
+            if [ "$name" != conformance ]; then tests+=(--test "$name"); fi
+          done
+          cargo test --locked -p accord --bins "${tests[@]}"
+          cargo test --locked -p accord --doc
+          cargo test --locked --workspace --exclude accord
+      - name: Build native code with the lowest LLVM in range (programs)
+        if: matrix.shard == 'integration'
+        run: cargo test --locked -p accord --test native
+        env:
+          ACCORD_CLANG: /usr/bin/clang-20
+
+  # The required check. A job that was skipped or cancelled fails it too.
+  linux:
+    if: always() && github.event.action != 'labeled'
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Linux job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Linux jobs: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
 
   platforms:
     if: >-
