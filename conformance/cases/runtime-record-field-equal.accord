@@ -1,0 +1,15 @@
+// expect: proved
+// A record that holds a runtime type's value can still compare its other
+// fields.
+runtime type Chunks
+
+record Labeled { stream: Chunks, label: Text }
+
+runtime fn open_labeled(path: Text) -> Labeled / { files }
+
+fn same_label(path: Text) -> Bool / { files }
+    ensures result
+{
+    let opened = open_labeled(path: path)
+    opened.label == opened.label
+}

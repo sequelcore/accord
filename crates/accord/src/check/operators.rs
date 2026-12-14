@@ -72,16 +72,19 @@ impl Scope<'_> {
                         line,
                         format!("`{name}` is a runtime type, whose values Accord can't compare"),
                     ))
-                } else if !ordered || matches!(l, Type::Int(_)) {
-                    Ok((Type::Bool, None))
                 } else if self.types.holds(&l, &|t| matches!(t, Type::Runtime(_))) {
+                    // Comparing a record or a variant compares its fields,
+                    // so one that holds a runtime type's value can't be
+                    // compared either.
                     Err(Diagnostic::new(
                         line,
                         format!(
-                            "`{}` can't be ordered: it holds a runtime type's value",
+                            "`{}` can't be compared: it holds a runtime type's value",
                             type_name(&l)
                         ),
                     ))
+                } else if !ordered || matches!(l, Type::Int(_)) {
+                    Ok((Type::Bool, None))
                 } else if self
                     .types
                     .holds(&l, &|t| matches!(t, Type::List(_) | Type::Bytes))

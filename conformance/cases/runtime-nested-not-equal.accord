@@ -1,0 +1,12 @@
+// expect: error
+// `!=` is rejected as `==` is, however deep the runtime type's value sits.
+runtime type Chunks
+
+record Wrapped { stream: Chunks }
+
+record Nested { inside: Wrapped }
+
+fn differ(a: Nested, b: Nested) -> Bool
+{
+    a != b
+}
