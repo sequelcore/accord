@@ -1,0 +1,118 @@
+// Módulo: CollectionOps
+// Operaciones sobre listas de enteros y textos.
+// En esta revisión no hay genéricos consolidados ni tipo Option ni Map.
+
+// ------------------------------------------------------------
+// 1. Determinar si una colección contiene un elemento.
+// ------------------------------------------------------------
+fn containsInt(collection: List<Int>, element: Int) -> Bool
+  intent "Devuelve true si `element` está presente en `collection`."
+  requires true
+  ensures result == (exists x in collection :: x == element)
+{
+  // Recorrido recursivo con igualdad de enteros.
+}
+
+fn containsText(collection: List<Text>, element: Text) -> Bool
+  intent "Devuelve true si `element` está presente en `collection`."
+  requires true
+  ensures result == (exists x in collection :: x == element)
+{
+  // Recorrido recursivo con igualdad de textos.
+}
+
+// ------------------------------------------------------------
+// 2. Eliminar duplicados conservando la primera aparición.
+// ------------------------------------------------------------
+fn distinctInt(collection: List<Int>) -> List<Int>
+  intent "Devuelve una lista sin duplicados, manteniendo el orden de la primera aparición."
+  requires true
+  ensures forall i, j :: (0 <= i < j < length(result) => result[i] != result[j])
+  ensures forall x :: containsInt(result, x) <=> containsInt(collection, x)
+{
+  // Acumula los elementos ya vistos.
+}
+
+fn distinctText(collection: List<Text>) -> List<Text>
+  intent "Devuelve una lista sin duplicados, manteniendo el orden de la primera aparición."
+  requires true
+  ensures forall i, j :: (0 <= i < j < length(result) => result[i] != result[j])
+  ensures forall x :: containsText(result, x) <=> containsText(collection, x)
+{
+  // Acumula los elementos ya vistos.
+}
+
+// ------------------------------------------------------------
+// 3. Encontrar el elemento más grande.
+//    La lista debe ser no vacía para que la operación sea total.
+// ------------------------------------------------------------
+fn maxInt(collection: List<Int>) -> Int
+  intent "Devuelve el elemento máximo de la lista no vacía."
+  requires length(collection) > 0
+  ensures containsInt(collection, result)
+  ensures forall x in collection :: result >= x
+{
+  // Reducción con el operador >=.
+}
+
+fn maxText(collection: List<Text>) -> Text
+  intent "Devuelve el elemento máximo de la lista no vacía (orden lexicográfico)."
+  requires length(collection) > 0
+  ensures containsText(collection, result)
+  ensures forall x in collection :: result >= x
+{
+  // Reducción con el operador >=.
+}
+
+// ------------------------------------------------------------
+// 4. Buscar un elemento mediante un identificador.
+//    Se implementa para listas de enteros y de textos donde el propio valor es el identificador.
+//    Para tipos definidos por el usuario no hay genéricos ni funciones de orden superior.
+// ------------------------------------------------------------
+fn findByIdInt(collection: List<Int>, id: Int) -> Int
+  intent "Devuelve el elemento cuyo valor coincide con `id`."
+  requires containsInt(collection, id)
+  ensures result == id
+{
+  // Búsqueda lineal.
+}
+
+fn findByIdText(collection: List<Text>, id: Text) -> Text
+  intent "Devuelve el elemento cuyo valor coincide con `id`."
+  requires containsText(collection, id)
+  ensures result == id
+{
+  // Búsqueda lineal.
+}
+
+// ------------------------------------------------------------
+// 5. Agrupar elementos según una característica compartida.
+//    Se usa un registro `Group` porque no hay un tipo Map incorporado.
+// ------------------------------------------------------------
+record GroupInt {
+  key: Int,
+  items: List<Int>
+}
+
+record GroupText {
+  key: Text,
+  items: List<Text>
+}
+
+fn groupByParity(collection: List<Int>) -> List<GroupInt>
+  intent "Agrupa los enteros según su paridad (0 = par, 1 = impar)."
+  requires true
+  ensures forall g in result :: forall x in g.items :: x % 2 == g.key
+  ensures forall x in collection :: exists g in result :: containsInt(g.items, x)
+{
+  // Se crean como máximo dos grupos: par e impar.
+}
+
+fn groupByLength(collection: List<Text>) -> List<GroupText>
+  intent "Agrupa los textos según su longitud."
+  requires true
+  ensures forall g in result :: forall x in g.items :: length(x) == g.key
+  ensures forall x in collection :: exists g in result :: containsText(g.items, x)
+{
+  // Se crea un grupo por cada longitud distinta.
+}

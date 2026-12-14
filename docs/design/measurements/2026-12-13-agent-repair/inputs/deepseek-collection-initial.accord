@@ -1,0 +1,84 @@
+// Módulo: CollectionOps
+// Proporciona operaciones genéricas sobre colecciones inmutables.
+
+// Tipo auxiliar para representar un valor opcional.
+type Option<T> =
+  | Some(T)
+  | None
+
+// ------------------------------------------------------------
+// 1. Determinar si una colección contiene un elemento.
+// ------------------------------------------------------------
+function contains<T>(collection: [T], element: T): Bool
+  intent "Devuelve true si `element` está presente en `collection`."
+  requires true
+  ensures result == (exists x in collection :: x == element)
+{
+  // Implementación recursiva o iterativa según el soporte del lenguaje.
+  // Se asume que la igualdad (==) está definida para T.
+  match collection with
+    | []          => false
+    | [head, ...] => if head == element then true else contains(rest, element)
+}
+
+// ------------------------------------------------------------
+// 2. Eliminar elementos duplicados conservando la primera aparición.
+// ------------------------------------------------------------
+function distinct<T>(collection: [T]): [T]
+  intent "Devuelve una nueva colección sin duplicados, manteniendo el orden de la primera aparición."
+  requires true
+  ensures forall i, j :: (0 <= i < j < length(result) => result[i] != result[j])
+  ensures forall x :: contains(result, x) <=> contains(collection, x)
+{
+  // Se recorre la colección acumulando los elementos ya vistos.
+  // Se utiliza una colección auxiliar (posiblemente un conjunto) para la pertenencia.
+  // La igualdad (==) debe estar definida para T.
+  // Implementación con recursión y acumulador.
+}
+
+// ------------------------------------------------------------
+// 3. Encontrar el elemento más grande.
+// ------------------------------------------------------------
+function max<T>(collection: [T]): Option<T>
+  intent "Devuelve el elemento máximo de la colección, o None si está vacía."
+  requires true
+  ensures match result with
+    | None   => length(collection) == 0
+    | Some(m) => contains(collection, m) &&
+                 forall x in collection :: m >= x
+{
+  // Se asume que T tiene una relación de orden total (>=).
+  // Si la colección está vacía, se devuelve None.
+  // En caso contrario, se reduce la colección usando el operador >=.
+}
+
+// ------------------------------------------------------------
+// 4. Buscar un elemento mediante un identificador.
+// ------------------------------------------------------------
+function findById<T, Id>(collection: [T], id: Id, getId: T -> Id): Option<T>
+  intent "Devuelve el primer elemento cuyo identificador coincida con `id`, o None si no se encuentra."
+  requires true
+  ensures match result with
+    | None   => forall x in collection :: getId(x) != id
+    | Some(x) => getId(x) == id && contains(collection, x)
+{
+  // Se recorre la colección aplicando `getId` a cada elemento.
+  // Se devuelve el primero que cumpla la igualdad.
+  // `getId` es una función de proyección que extrae el identificador.
+}
+
+// ------------------------------------------------------------
+// 5. Agrupar elementos según una característica compartida.
+// ------------------------------------------------------------
+function groupBy<T, K>(collection: [T], keyOf: T -> K): Map<K, [T]>
+  intent "Agrupa los elementos según el valor devuelto por `keyOf`, preservando el orden de aparición."
+  requires true
+  ensures forall k :: contains(keys(result), k) <=>
+                    (exists x in collection :: keyOf(x) == k)
+  ensures forall k, xs :: result[k] == xs =>
+                    forall x in xs :: keyOf(x) == k
+{
+  // Se utiliza un mapa (diccionario) donde la clave es el resultado de `keyOf`.
+  // Para cada elemento, se añade al grupo correspondiente.
+  // Si la clave no existe, se crea un nuevo grupo.
+}

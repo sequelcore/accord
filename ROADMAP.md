@@ -44,6 +44,12 @@ decision and expected outcomes. A topic on this list can end with an
 existing construct meeting the need. Changes to the language or targets
 require their own decision.
 
+For 13.2, use the [one-repair baseline](docs/design/measurements/2026-12-13-agent-repair/README.md)
+to compare generic lookup designs and diagnostics. Check both the original
+behavior and the guarantees a repair preserves. The [review investigation](https://github.com/sequelcore/accord/issues/183)
+and [stage 15 documentation work](https://github.com/sequelcore/accord/issues/184)
+can proceed independently.
+
 ### Earlier decisions
 
 Taken on 2026-12-04:

@@ -1,0 +1,25 @@
+Crea una pequeña biblioteca reutilizable en este lenguaje:
+
+https://github.com/sequelcore/accord
+
+La biblioteca debe permitir trabajar con colecciones de diferentes
+tipos de datos.
+
+Necesito las siguientes operaciones:
+
+- Determinar si una colección contiene un elemento.
+- Eliminar elementos duplicados conservando su primera aparición.
+- Encontrar el elemento más grande.
+- Buscar un elemento mediante un identificador.
+- Agrupar elementos según una característica compartida.
+
+La biblioteca debe funcionar, en la medida que el lenguaje lo
+permita, con números enteros, textos y tipos de datos definidos
+por el usuario.
+
+Prioriza la reutilización, la seguridad y la claridad del código.
+
+Incluye ejemplos de uso, explica tus decisiones de diseño e
+indica cualquier limitación real que encuentres en el lenguaje.
+
+Consulta el repositorio y su documentación antes de responder.

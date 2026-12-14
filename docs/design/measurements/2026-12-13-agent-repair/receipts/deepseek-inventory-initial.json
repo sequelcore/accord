@@ -1,0 +1,20 @@
+{
+  "accord": "0.0.0",
+  "definitions": [],
+  "diagnostics": [
+    {
+      "action": "repair_source",
+      "authority": "compiler",
+      "code": "ACC0001",
+      "evidence": null,
+      "file": "deepseek-inventory-initial.accord",
+      "line": 32,
+      "message": "unexpected character `&`",
+      "severity": "error"
+    }
+  ],
+  "file": "deepseek-inventory-initial.accord",
+  "receipt": 15,
+  "standing": null,
+  "status": "rejected"
+}

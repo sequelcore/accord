@@ -1,0 +1,20 @@
+{
+  "accord": "0.0.0",
+  "definitions": [],
+  "diagnostics": [
+    {
+      "action": "repair_source",
+      "authority": "compiler",
+      "code": "ACC0001",
+      "evidence": null,
+      "file": "deepseek-max-initial.accord",
+      "line": 17,
+      "message": "expected `<`",
+      "severity": "error"
+    }
+  ],
+  "file": "deepseek-max-initial.accord",
+  "receipt": 15,
+  "standing": null,
+  "status": "rejected"
+}

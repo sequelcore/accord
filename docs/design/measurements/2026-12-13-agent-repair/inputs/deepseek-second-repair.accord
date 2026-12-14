@@ -1,0 +1,72 @@
+/// Tipo opcional para representar la ausencia de segundo máximo.
+pub enum MaybeInt {
+    Nothing,
+    Just(value: i64),
+}
+
+/// Actualiza los dos máximos con un nuevo valor de la lista.
+fn update_max(
+    max1: MaybeInt,
+    max2: MaybeInt,
+    x: i64,
+) -> (MaybeInt, MaybeInt) {
+    match max1 {
+        | Nothing => (Just(x), Nothing)
+        | Just(m1) =>
+            if x > m1 {
+                (Just(x), Just(m1))
+            } else if x < m1 {
+                match max2 {
+                    | Nothing => (Just(m1), Just(x))
+                    | Just(m2) =>
+                        if x > m2 {
+                            (Just(m1), Just(x))
+                        } else {
+                            (Just(m1), Just(m2))
+                        }
+                }
+            } else {
+                // x == m1: duplicado del máximo actual, se ignora.
+                (Just(m1), max2)
+            }
+    }
+}
+
+/// Recorre la lista manteniendo el máximo y el segundo máximo.
+/// `decreases` asegura que la recursión termina.
+fn second_largest_aux(
+    xs: List<i64>,
+    i: i64,
+    max1: MaybeInt,
+    max2: MaybeInt,
+) -> (MaybeInt, MaybeInt)
+    requires 0 <= i and i <= length(xs)
+    decreases length(xs) - i
+{
+    if i == length(xs) {
+        (max1, max2)
+    } else {
+        let x = xs[i]
+        let (newMax1, newMax2) = update_max(max1, max2, x)
+        second_largest_aux(xs, i + 1, newMax1, newMax2)
+    }
+}
+
+/// Devuelve el segundo número más grande distinto, o Nothing si no existe.
+pub fn second_largest(xs: List<i64>) -> MaybeInt
+    intent "Devuelve el segundo número más grande distinto, o Nothing si no existe."
+{
+    let (_, max2) = second_largest_aux(xs, 0, Nothing, Nothing)
+    max2
+}
+
+// --- Ejemplos que el compilador verifica automáticamente ---
+example second_largest(xs: [4, 8, 2, 8, 6]) == Just(6)
+example second_largest(xs: [10, 10, 5, 3]) == Just(5)
+example second_largest(xs: [-5, -2, -8]) == Just(-5)
+
+// Casos límite
+example second_largest(xs: []) == Nothing
+example second_largest(xs: [1]) == Nothing
+example second_largest(xs: [7, 7]) == Nothing
+example second_largest(xs: [2, 1]) == Just(1)

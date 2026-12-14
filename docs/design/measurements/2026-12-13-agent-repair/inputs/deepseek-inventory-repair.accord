@@ -1,0 +1,135 @@
+// Tipo que representa un producto.
+// Se usa un enum con un único constructor para agrupar los campos.
+enum Product {
+    Product(id: i32, name: String, quantity: i64)
+}
+
+// Errores posibles en las operaciones del inventario.
+enum InventoryError {
+    DuplicateId,
+    ProductNotFound,
+    InsufficientStock,
+    NegativeStock
+}
+
+// Resultado de una operación que modifica el inventario.
+enum InventoryResult {
+    Ok(products: List),
+    Err(error: InventoryError)
+}
+
+// Resultado de una consulta de stock.
+enum StockResult {
+    Ok(qty: i64),
+    Err(error: InventoryError)
+}
+
+// ------------------------------------------------------------
+// Registrar un producto nuevo.
+// ------------------------------------------------------------
+fn registerProduct(
+    products: List,
+    id: i32,
+    name: String,
+    quantity: i64
+) -> InventoryResult
+    requires quantity >= 0
+    ensures match result {
+        | Ok(newProducts) => any p in newProducts: p.id == id and p.name == name and p.quantity == quantity
+        | Err(DuplicateId) => any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    if any p in products: p.id == id {
+        Err(DuplicateId)
+    } else {
+        Ok(products + [Product(id, name, quantity)])
+    }
+}
+
+// ------------------------------------------------------------
+// Agregar existencias a un producto existente.
+// ------------------------------------------------------------
+fn addStock(
+    products: List,
+    id: i32,
+    amount: i64
+) -> InventoryResult
+    requires amount > 0
+    ensures match result {
+        | Ok(newProducts) => any p in newProducts: p.id == id and p.quantity == oldQuantity + amount
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => {
+            let updated = Product(p.id, p.name, p.quantity + amount);
+            Ok(updateProduct(products, id, updated))
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Retirar existencias de un producto.
+// ------------------------------------------------------------
+fn removeStock(
+    products: List,
+    id: i32,
+    amount: i64
+) -> InventoryResult
+    requires amount > 0
+    ensures match result {
+        | Ok(newProducts) => any p in newProducts: p.id == id and p.quantity == oldQuantity - amount and p.quantity >= 0
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(InsufficientStock) => any p in products: p.id == id and p.quantity < amount
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => {
+            if p.quantity < amount {
+                Err(InsufficientStock)
+            } else {
+                let updated = Product(p.id, p.name, p.quantity - amount);
+                Ok(updateProduct(products, id, updated))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Consultar las existencias de un producto.
+// ------------------------------------------------------------
+fn getStock(
+    products: List,
+    id: i32
+) -> StockResult
+    ensures match result {
+        | Ok(qty) => any p in products: p.id == id and p.quantity == qty
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => Ok(p.quantity)
+    }
+}
+
+// ------------------------------------------------------------
+// Funciones auxiliares.
+// ------------------------------------------------------------
+fn findProduct(products: List, id: i32) -> Option<Product> {
+    // Se asume que `find` es una función de la librería estándar
+    // que devuelve `Some(p)` si existe un producto con ese `id`.
+    find p in products where p.id == id
+}
+
+fn updateProduct(products: List, id: i32, newProduct: Product) -> List {
+    // Se reemplaza el producto con el mismo `id` por `newProduct`.
+    map p in products:
+        if p.id == id then newProduct else p
+}

@@ -1,0 +1,169 @@
+// Tipo que representa un producto.
+// Se usa un enum con un único constructor para agrupar los campos.
+enum Product {
+    Product(id: i32, name: String, quantity: i64)
+}
+
+// Errores posibles en las operaciones del inventario.
+enum InventoryError {
+    DuplicateId,
+    ProductNotFound,
+    InsufficientStock,
+    NegativeStock
+}
+
+// Resultado de una operación que modifica el inventario.
+enum InventoryResult {
+    Ok(products: List),
+    Err(error: InventoryError)
+}
+
+// ------------------------------------------------------------
+// Registrar un producto nuevo.
+// ------------------------------------------------------------
+fn registerProduct(
+    products: List,
+    id: i32,
+    name: String,
+    quantity: i64
+) -> InventoryResult
+    requires quantity >= 0
+    ensures match result {
+        | Ok(newProducts) => any p in newProducts: p.id == id && p.name == name && p.quantity == quantity
+        | Err(DuplicateId) => any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    if any p in products: p.id == id {
+        Err(DuplicateId)
+    } else {
+        Ok(products + [Product(id, name, quantity)])
+    }
+}
+
+// ------------------------------------------------------------
+// Agregar existencias a un producto existente.
+// ------------------------------------------------------------
+fn addStock(
+    products: List,
+    id: i32,
+    amount: i64
+) -> InventoryResult
+    requires amount > 0
+    ensures match result {
+        | Ok(newProducts) => exists p in newProducts: p.id == id && p.quantity == oldQuantity + amount
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => {
+            let updated = Product(p.id, p.name, p.quantity + amount);
+            Ok(updateProduct(products, id, updated))
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Retirar existencias de un producto.
+// ------------------------------------------------------------
+fn removeStock(
+    products: List,
+    id: i32,
+    amount: i64
+) -> InventoryResult
+    requires amount > 0
+    ensures match result {
+        | Ok(newProducts) => exists p in newProducts: p.id == id && p.quantity == oldQuantity - amount && p.quantity >= 0
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(InsufficientStock) => exists p in products: p.id == id && p.quantity < amount
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => {
+            if p.quantity < amount {
+                Err(InsufficientStock)
+            } else {
+                let updated = Product(p.id, p.name, p.quantity - amount);
+                Ok(updateProduct(products, id, updated))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Consultar las existencias de un producto.
+// ------------------------------------------------------------
+fn getStock(
+    products: List,
+    id: i32
+) -> Result<i64, InventoryError>
+    ensures match result {
+        | Ok(qty) => exists p in products: p.id == id && p.quantity == qty
+        | Err(ProductNotFound) => not any p in products: p.id == id
+        | Err(_) => false
+    }
+{
+    match findProduct(products, id) {
+        | None => Err(ProductNotFound)
+        | Some(p) => Ok(p.quantity)
+    }
+}
+
+// ------------------------------------------------------------
+// Funciones auxiliares (no exportadas, pero necesarias).
+// ------------------------------------------------------------
+fn findProduct(products: List, id: i32) -> Option<Product> {
+    // Se recorre la lista hasta encontrar el producto.
+    // En Accord se puede usar `find` o una recursión simple.
+    // Aquí se asume que existe una función `find` en la librería estándar.
+    find p in products where p.id == id
+}
+
+fn updateProduct(products: List, id: i32, newProduct: Product) -> List {
+    // Reemplaza el producto con el mismo `id` por `newProduct`.
+    // Se usa `map` (asumiendo que la librería estándar lo provee).
+    map p in products:
+        if p.id == id then newProduct else p
+}
+// ---------- Casos exitosos ----------
+example registerProduct(products: [], id: 1, name: "Manzana", quantity: 10)
+    == Ok([Product(1, "Manzana", 10)])
+
+example addStock(products: [Product(1, "Manzana", 10)], id: 1, amount: 5)
+    == Ok([Product(1, "Manzana", 15)])
+
+example removeStock(products: [Product(1, "Manzana", 10)], id: 1, amount: 3)
+    == Ok([Product(1, "Manzana", 7)])
+
+example getStock(products: [Product(1, "Manzana", 10)], id: 1)
+    == Ok(10)
+
+// ---------- Fallos esperados ----------
+example registerProduct(products: [Product(1, "Manzana", 10)], id: 1, name: "Pera", quantity: 5)
+    == Err(DuplicateId)
+
+example addStock(products: [Product(1, "Manzana", 10)], id: 2, amount: 3)
+    == Err(ProductNotFound)
+
+example removeStock(products: [Product(1, "Manzana", 10)], id: 1, amount: 15)
+    == Err(InsufficientStock)
+
+example getStock(products: [Product(1, "Manzana", 10)], id: 99)
+    == Err(ProductNotFound)
+
+// ---------- Casos límite ----------
+// Cantidad inicial cero (permitido)
+example registerProduct(products: [], id: 2, name: "Vacío", quantity: 0)
+    == Ok([Product(2, "Vacío", 0)])
+
+// Retirar exactamente todo el stock (permitido, queda en 0)
+example removeStock(products: [Product(1, "Manzana", 10)], id: 1, amount: 10)
+    == Ok([Product(1, "Manzana", 0)])
+
+// Agregar cantidad muy grande (siempre que no desborde i64)
+example addStock(products: [Product(1, "Manzana", 10)], id: 1, amount: 9223372036854775807)
+    == Ok([Product(1, "Manzana", 9223372036854775817)])   // puede refutarse por overflow

@@ -1,0 +1,27 @@
+Crea un programa en este lenguaje de programación:
+
+https://github.com/sequelcore/accord
+
+Quiero un pequeño sistema de gestión de inventario para una tienda.
+
+El programa debe permitir:
+
+- Registrar productos con un identificador, nombre y cantidad disponible.
+- Agregar existencias a un producto.
+- Retirar existencias de un producto.
+- Consultar las existencias de un producto.
+- Detectar cuando un producto no existe.
+- Evitar que las existencias sean negativas.
+- Evitar retirar una cantidad superior a la disponible.
+- Evitar registrar dos productos con el mismo identificador.
+
+Utiliza las características propias del lenguaje para garantizar
+la corrección del programa.
+
+Incluye ejemplos de operaciones exitosas y fallidas, así como
+casos límite.
+
+Quiero el código completo, una explicación de cómo funciona y
+las instrucciones para comprobarlo y ejecutarlo.
+
+Puedes consultar el repositorio y su documentación.
