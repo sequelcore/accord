@@ -1,15 +1,18 @@
-# Syntax draft
+# Syntax reference
 
-**Status:** draft for stage 1 ([#2](https://github.com/sequelcore/accord/issues/2)).
-It covers what stage 2 compiles: enums, pure functions, `intent`,
-`requires`, `ensures`, decision tables and examples, over `Bool` and
-fixed-width integers. The decisions taken on it are listed at the end. The
-[concepts](../concepts.md) define the terms and the
-[influences](influences.md) state the design goals each choice serves.
+Start with [a runnable program](../run.md) or look up
+[declarations](#declarations), [types and values](#types-and-values),
+[expressions](#expressions) and [effects](#effects).
+The [concepts](../concepts.md) define the terms.
+
+The [design decisions](#decisions) include proposals. For example, you
+can use a built-in type such as `List<Text>`, but declaring a function
+with its own type parameter (`fn largest<T>`) is still a proposal.
 
 ## A complete example
 
-Tesota's `proof-outcome-rule`, as Accord:
+This decision table classifies a proof attempt. The first matching row
+determines the result.
 
 ```accord
 /// How one proof of a file ended.
@@ -45,26 +48,9 @@ example proof_outcome(
 ) == TimedOut
 ```
 
-The compiler proves that every input reaches a row, that no row is
-unreachable, and that both examples hold. The second example states the case
-the [probe](probes/2026-11-07-intent-and-decision-tables/README.md) planted
-as an error.
-
-The same function with a body and a contract, for rules that aren't
-decisions:
-
-```accord
-/// The larger of two counts.
-pub fn larger(a: i64, b: i64) -> i64
-    intent "Returns whichever count is larger."
-    ensures result >= a and result >= b
-    ensures result == a or result == b
-{
-    if a >= b { a } else { b }
-}
-
-example larger(a: 2, b: 5) == 5
-```
+The compiler proves that every input reaches a row and that each row is
+reachable. It runs both examples. For a function with a contract and a
+block body, see [Count seats](../run.md#count-seats).
 
 ## Declarations
 
@@ -85,7 +71,7 @@ a block `{ … }` or a decision table `decide { … }`.
 
 ## Decision tables
 
-```accord
+```text
 decide {
     | condition => result
     | otherwise => result
@@ -147,7 +133,7 @@ condition can never be the first to hold.
 
   ```accord
   fn steps(n: i32) -> i32
-      requires n >= 0
+      requires 0 <= n and n < 1000
       decreases n
       ensures result == n
   {
@@ -155,9 +141,9 @@ condition can never be the first to hold.
   }
   ```
 
-  The interpreter, which runs examples and replays counterexamples, runs at
-  most 1000 calls inside one another, not counting calls in tail position;
-  an example that needs more fails.
+  The addition happens after the recursive call, so the call is outside
+  tail position. Remove `n < 1000` and the compiler refutes the stack
+  depth obligation with `n = 1000`.
 
 - **Nesting.** An expression or a type may nest at most 128 levels deep,
   counting each expression inside another, each link of a chain such as
@@ -256,8 +242,9 @@ fn find(xs: List<Bool>, k: i64) -> i64
   holding a surrogate, which no program holds: that can leave an obligation
   undecided, never proved falsely, as a counterexample is replayed.
 - `List<T>`: a sequence of values of type `T`, written `["read", "grep"]`
-  or `[]`. `T` is any type but `u8`, whose list is `Bytes`, and a runtime
-  type: `List<i64>` and `List<List<Text>>` are lists. Each element is assumed
+  or `[]`. Always supply the element type, as in `List<i64>` or
+  `List<List<Text>>`. Use `Bytes` for a sequence of `u8` values. A runtime
+  type cannot be a list element. Each element is assumed
   to be a value of its type wherever a proof reads one: an integer within its
   width, an inner list within its length
   (`conformance/cases/list-of-integers*.accord`, `list-nested.accord`).
@@ -297,7 +284,8 @@ fn find(xs: List<Bool>, k: i64) -> i64
   join is for a text (`conformance/cases/map-*.accord`,
   `set-insert.accord`). A counterexample with a map or a set comes only
   from the small inputs tried, since the solvers' values for one can't be
-  read back. `accord build` doesn't write them as TypeScript yet.
+  read back. See the limits on maps and sets in
+  [TypeScript](../typescript.md#unsupported-programs) and [native code](../native.md).
 - `i32`, `i64`: signed integers of that width. Arithmetic that could leave the
   range is an obligation; the program can't overflow. The obligation holds
   under the conditions that make the operation run: only the branch of an
@@ -330,7 +318,7 @@ fn find(xs: List<Bool>, k: i64) -> i64
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
 | Comparison | `==`, `!=` on types that neither are nor contain runtime types. Ordering with `<`, `<=`, `>`, `>=` also excludes lists, bytes, maps, sets and types containing them. Use `in` for list elements, map keys and set members. |
-| Arithmetic | `+`, `-`, `*`, and `-` before a value; `+` also joins two texts, but never a text and an integer; `/` and `%` truncate toward zero (`-7 / 2 == -3`, `-7 % 2 == -1`), in code and in specifications, with a zero divisor and `MIN / -1` obligations. `/` and `%` aren't compiled yet |
+| Arithmetic | `+`, `-`, `*`, and `-` before a value. `+` also joins two texts. Use `decimal(n)` to format an integer before joining it to text. Division and remainder are unsupported. |
 | Choice | `if condition { a } else { b }`, always with `else`; `else if condition { … }` chains another condition, and an `else` block that holds only an `if` is an error |
 | Quantifier | `all x in list: condition`, `any x in list: condition` and `count x in list: condition`, by element; `all k in indices(list): condition` and the same for `any` and `count`, by index. `all` and `any` are `Bool`, `count` an `i64`. The condition extends as far as an expression does, so `(all x in xs: x) and ready` needs its parentheses. The name can't be a parameter's, and `count` can't be inside another quantifier yet |
 | Length and index | `length(list)`, `length(text)`, `list[k]`, `text[k]` |
@@ -388,9 +376,8 @@ fn spread(low: i32, high: i32) -> i32
 
 ## Effects
 
-A function that touches anything outside its own values lists what, after
-its result type; a function with no list is pure, as every function was
-before stage 12 (syntax decision 13):
+A function lists its effects after its result type. A function with no
+list is pure.
 
 ```accord
 fn status(ok: Bool) -> i32 / { stderr }
@@ -415,13 +402,11 @@ fn status(ok: Bool) -> i32 / { stderr }
   ([TypeScript output](../typescript.md#effects-and-the-runtime)).
 - A function's effects are part of its identity: listing one more changes
   its hash, and a pure function's hash is what it was.
-- `/` is a symbol for this list; as division it isn't supported yet.
 
 ## Runtime declarations
 
-What Accord can't write, the runtime provides (brief decision 5): reading
-input, writing output, opening files. Each operation is declared in Accord
-source, with its types and effects and nothing else:
+The runtime provides operations such as reading input and opening files.
+Declare each operation with its types and effects.
 
 ```accord
 runtime type Chunks
@@ -443,24 +428,20 @@ runtime fn open_file(path: Text) -> Opened / { files }
 - Nothing about the runtime is proved. The receipt lists each function that
   calls it, directly or not, as `runtime_trusted`, and doesn't count a
   runtime function as an unverified callee.
-- A spec function, a clause and an `example` can't call the runtime, which
-  only [`accord run`](../run.md) provides, with `main` as the one entry
-  point: `fn main(args: List<Text>) -> i32`, with any effects, whose result
-  is the exit code. `run` provides the declarations
-  [its reference](../run.md#what-the-runtime-provides) lists, and rejects
-  one it doesn't provide. A counterexample through a
+- A spec function, a clause and an `example` can't call the runtime.
+  [`accord run`](../run.md#what-the-runtime-provides) lists the available
+  declarations and rejects any it doesn't provide. A counterexample through a
   runtime call replays with the solver's value for it, since the runtime
   may give any value of its type.
 - `runtime` is a reserved word, and a runtime declaration can't be `pub`.
-  `accord build` provides the same declarations `accord run` does, in a
-  module it writes beside the program's, `accord-runtime.ts`.
+  See the runtime support for [TypeScript](../typescript.md#effects-and-the-runtime)
+  and [native code](../native.md).
 
 ## Records, variants with fields and `match`
 
-Accepted for stage 11 ([#83](https://github.com/sequelcore/accord/issues/83)),
-syntax decisions 8 to 10. `accord check` checks them; `accord build` doesn't
-write them as TypeScript yet, and refuses a program that declares a record or
-a variant with fields, or uses `match`.
+Use a record for named fields and an enum for alternatives. A `match`
+handles each alternative. See [TypeScript output](../typescript.md) for
+how the compiler represents these values.
 
 ```accord
 /// Where a count may fall.
@@ -509,12 +490,11 @@ example within(gauge: Gauge { bound: Below(limit: 5), level: 4 }) == true
 
 ## Machines
 
-Accepted for stage 10 ([#82](https://github.com/sequelcore/accord/issues/82)).
-`accord check` checks a machine, and `accord build` writes a `pub` machine
-as TypeScript once every obligation is proved. A machine is a state, the ways it starts, the events
-that move it, and what must hold in every state it reaches:
+A machine defines its state, how it starts, the events that change it and
+what must hold in every reachable state. This excerpt assumes a
+`RetryPhase` enum.
 
-```accord
+```accord excerpt
 /// A failed model call, retried within a budget and a time window.
 pub machine ProviderRetry {
     intent "Retry a failed model call at most three times within its window, and never call again after cancellation."
@@ -583,7 +563,7 @@ pub machine ProviderRetry {
   decision table is proved reachable.
 - A machine's example names it, its events one per line, and what holds after:
 
-  ```accord
+  ```accord excerpt
   example ProviderRetry
       start()
       schedule()
@@ -593,10 +573,10 @@ pub machine ProviderRetry {
 
 ## Feeding input to a machine: `fold`
 
-Accepted for stage 12 ([decision 14](#decisions)). The runtime reads an
-input one chunk at a time and gives each chunk to a machine's event:
+The runtime reads input one chunk at a time and gives each chunk to a
+machine's event. This excerpt assumes a `Counter` machine.
 
-```accord
+```accord excerpt
 runtime type Chunks
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
@@ -649,11 +629,11 @@ fn lines() -> i64 / { stdin }
 
 ### Threading a state through a step
 
-Accepted for stage 12 ([decision 17](#decisions)). The other form of `fold`
-hands each item of an input to a function with effects, the step, and
-threads a state, a record, from one call to the next:
+The other form of `fold` passes each item to a function with effects and
+carries a record from one call to the next. This excerpt uses `Chunks`
+and `stdin_chunks` from above and [`write_stdout`](../run.md#what-the-runtime-provides).
 
-```accord
+```accord excerpt
 runtime type Items
 
 runtime fn items(chunks: Chunks, separator: u8) -> Items
@@ -741,7 +721,9 @@ A package's name is lowercase letters, digits and `_`, starting with a
 letter. A dependency is listed under the name its own `accord.toml` gives
 it. Anything else in an `accord.toml` is an error.
 
-```accord
+This excerpt uses the `review` dependency declared above.
+
+```accord excerpt
 import review
 
 fn label(arm: review.Arm) -> Text
@@ -925,9 +907,9 @@ so are packages, as decision 20 states them; type parameters are not yet:
     separator a field and a qualified variant already use. **A map or set
     gains an entry through `insert(map, key, value)` and
     `insert(set, value)`,** which give a new value and leave their argument
-    unchanged. Type parameters follow the name, as `fn largest<T>(xs:
-    List<T>) -> T`. When this is implemented, the reference states four
-    things readers had to guess:
+    unchanged. The proposed syntax for generic functions is
+    `fn largest<T>(xs: List<T>) -> T`. The compiler does not yet accept it.
+    The collection reference covers four points readers had to guess:
     - `keys` and iteration give entries in the built-in order, not the
       order they were inserted;
     - the built-in order, with an enum and a record as examples;

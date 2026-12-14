@@ -48,6 +48,3 @@ feature that is merely good elsewhere doesn't qualify.
 | Python, Bend 2 | Significant indentation | Goal 4: braces survive copy, paste and generation without changing meaning |
 | Unison | Editing a codebase stored in a database | Files stay the source; identity by hash happens underneath |
 | Macro systems | `macro_rules`, templates | Goal 5: hidden code the reader can't see |
-
-blood, announced on 2026-11-07, has published nothing concrete yet; it is
-left out of this table until it does.

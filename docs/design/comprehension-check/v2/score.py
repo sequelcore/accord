@@ -18,6 +18,8 @@ import pathlib
 import re
 import sys
 
+from forms import render
+
 HERE = pathlib.Path(__file__).parent
 
 # Questions whose first named value decides: the key, in any spelling.
@@ -56,8 +58,7 @@ def extract() -> None:
         sheet.writerow(["form", "model", "repetition", "question", "answer", "correct"])
         for record in records:
             answers = answers_of(record["reply"])
-            questions = (HERE / "forms" / record["form"] / f"{record['snippet']}.txt").read_text(
-                encoding="utf-8").split("\n---\n")[1]
+            questions = render(record["form"], record["snippet"]).split("\n---\n")[1]
             for label in re.findall(r"(?m)^(S\d\.\d) ", questions):
                 answer = answers.get(label, "")
                 sheet.writerow([record["form"], record["model"], record["repetition"], label, answer,

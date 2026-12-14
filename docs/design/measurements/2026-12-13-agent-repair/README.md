@@ -24,7 +24,8 @@ No reference fix was supplied.
 
 The earlier DeepSeek warm-up used “crea un programa en este lenguaje
 https://github.com/sequelcore/accord”. Its maximum function closely follows
-the [syntax example](../../syntax.md). The caller omitted the argument
+the [maximum example at the time of the trial](https://github.com/sequelcore/accord/blob/4b24517c529a40993b784e3b12104405888b64d9/docs/design/syntax.md#L56-L67).
+The caller omitted the argument
 of `List<Text>` and passed an integer to `write_stdout`. Changing the
 parameter type and using `decimal(r)` produced the expected output in the
 interpreter and generated TypeScript. The warm-up and those manual changes

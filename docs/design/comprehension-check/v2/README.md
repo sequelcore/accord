@@ -1,6 +1,6 @@
 # Comprehension check, version 2
 
-**Status:** registered on 2026-11-07, before any run. Not run yet. It
+Registered on 2026-11-07 before the [run](#result-2026-11-07). It
 follows [version 1](../README.md), which failed, and compares three ways of
 writing enum variants instead of assuming one.
 
@@ -13,9 +13,9 @@ writing enum variants instead of assuming one.
 
 ## What changed from version 1
 
-- **Three forms of every snippet**, generated from one template by
-  [`forms.py`](forms.py), so the forms differ only in how variants are
-  spelled ([`templates/`](templates), [`forms/`](forms)).
+- **Three forms of every snippet.** The runner and scorer use [`forms.py`](forms.py)
+  to render each [template](templates) in memory. Only the spelling of
+  variants changes between forms.
 - **S4 has two enums that share a variant name** (`Light.Red` and
   `Alert.Red`), so a reader of the bare form has to work out which `Red` is
   which. That is the case where the forms should differ.
@@ -108,8 +108,12 @@ in [`answers.csv`](answers.csv) and the replies in
   reference and the receipt, and an unreachable row has to be reported
   where the person reads the code, since readers don't expect it.
 
-## Run
+## Reproduce the scores
 
-`OPENROUTER_API_KEY=... python run.py <models> 2`, then
-`python score.py extract`, mark the empty `correct` cells in `answers.csv`
-by hand, and `python score.py summarize`.
+Run `python score.py summarize` in this directory to read the published
+judgments. This needs no model calls.
+
+For a new study, use a separate copy with empty output files.
+`OPENROUTER_API_KEY=... python run.py <models> 2` appends to `replies.jsonl`.
+`python score.py extract` overwrites `answers.csv`. Mark the empty
+`correct` cells by hand, then run `python score.py summarize`.

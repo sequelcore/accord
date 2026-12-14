@@ -1,0 +1,101 @@
+//! Check the source readers copy. Fences marked `accord excerpt` need
+//! surrounding declarations or a package and are not standalone programs.
+use accord::{ObligationKind, Outcome, Run, Solvers, Standing, verify};
+use std::fs;
+use std::process::Command;
+
+const README: &str = include_str!("../../../README.md");
+const RUN: &str = include_str!("../../../docs/run.md");
+const NATIVE: &str = include_str!("../../../docs/native.md");
+const SYNTAX: &str = include_str!("../../../docs/design/syntax.md");
+
+fn programs(page: &str) -> Vec<String> {
+    let mut lines = page.lines();
+    let mut programs = Vec::new();
+    while let Some(line) = lines.next() {
+        if line.trim() == "```accord" {
+            let mut source = String::new();
+            loop {
+                let line = lines.next().expect("unclosed Accord fence");
+                if line.trim() == "```" {
+                    break;
+                }
+                source.push_str(line);
+                source.push('\n');
+            }
+            assert!(!source.trim().is_empty(), "empty Accord fence");
+            programs.push(source);
+        }
+    }
+    programs
+}
+
+fn program(page: &str) -> String {
+    let [source] = programs(page).try_into().expect("one complete program");
+    source
+}
+
+#[test]
+fn readme_proves_the_contract_and_overflow_check_and_runs_the_example() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(&program(README), &solvers).expect("README checks");
+    assert_eq!(report.standing, Standing::Verified);
+    let kinds: Vec<_> = report.verdicts.iter().map(|v| &v.kind).collect();
+    assert_eq!(
+        kinds,
+        [&ObligationKind::Postcondition, &ObligationKind::Overflow]
+    );
+    assert_eq!(report.examples.len(), 1);
+}
+
+#[test]
+fn run_guide_proves_the_maximum_and_the_output_length() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(&program(RUN), &solvers).expect("run guide checks");
+    assert_eq!(report.standing, Standing::Verified);
+    assert_eq!(report.examples.len(), 1);
+    assert_eq!(report.verdicts.len(), 3);
+}
+
+#[test]
+fn syntax_examples_meet_their_obligations_and_pass_their_examples() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let examples = programs(SYNTAX);
+    assert!(!examples.is_empty());
+    for source in examples {
+        let report = verify(&source, &solvers).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+        for verdict in report.verdicts {
+            assert!(
+                matches!(verdict.outcome, Outcome::Proved { .. }),
+                "{source}\n{verdict:?}"
+            );
+        }
+        for example in report.examples {
+            assert_eq!(example.run, Run::Passed, "{source}");
+        }
+    }
+}
+
+#[test]
+fn documented_programs_run_with_the_expected_output_and_exit_code() {
+    let dir = std::env::temp_dir().join(format!("accord-docs-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("temporary folder");
+    fs::write(dir.join("seats.accord"), program(RUN)).expect("run guide");
+    fs::write(dir.join("light.accord"), program(NATIVE)).expect("native guide");
+    for (file, args, code, stdout) in [
+        ("seats.accord", &["Ada", "Ben", "Cam"][..], 0, "3\n"),
+        ("seats.accord", &["Ada"][..], 0, "2\n"),
+        ("light.accord", &[][..], 4, ""),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+            .current_dir(&dir)
+            .args(["run", file])
+            .args(args)
+            .output()
+            .expect("accord run");
+        assert_eq!(output.status.code(), Some(code), "{file}: {output:?}");
+        assert!(output.stderr.is_empty(), "{file}: {output:?}");
+        assert_eq!(output.stdout, stdout.as_bytes(), "{file}");
+    }
+    fs::remove_dir_all(dir).expect("remove temporary programs and ledgers");
+}
