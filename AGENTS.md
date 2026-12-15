@@ -80,6 +80,14 @@ doesn't know (`validate_wire` and `KNOWN_CODES`) or when a generated card no
 longer matches what the compiler gives. After a receipt change, update `validate_wire`, then add
 `--write` to regenerate the cards and review their diff.
 
+For the browser playground, `npm run build --prefix site/wasm` builds the
+WebAssembly checker (the first cvc5 build runs in Docker and took about 40
+minutes locally). `npm test --prefix site/wasm` then compares Chromium's receipts with
+native ones, and `npm run export --prefix site/wasm` checks the static export
+and that the solver's licence materials match the shipped files. CI runs
+them in `browser` with the `full-ci` label, and `linux (lint)` compiles the
+WebAssembly target on every push.
+
 Run fmt, clippy, the tests and the review-material checks locally before
 every push. Push only a
 finished change. [CI](.github/workflows/ci.yml) runs the required Linux
