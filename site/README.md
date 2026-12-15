@@ -32,7 +32,12 @@ about that input. Applying
 the suggestion edits only the number and triggers a fresh check. Review
 the contract itself before relying on the result.
 
-Choose a guided example or **New program** for a blank editor. Switching
+On phones, the check summary stays above the code. Tap **Details** to
+read the result or **How this works** for the example hint. Challenge
+instructions stay visible. **More actions** (•••) holds **Copy link**
+and **Reset**.
+
+Choose a guided example or **New program** for a starter. Switching
 programs keeps each edit in memory until you reload or leave the page.
 **Reset** restores the selected program. **Check** verifies contracts and
 runs examples. To execute `main`, use [accord run](../docs/run.md).

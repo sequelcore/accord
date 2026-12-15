@@ -83,6 +83,52 @@ test('cursor help follows edits without checking shared code or starting solvers
   assert.equal(requests.some(url => /\/check$|\/wasm\/(z3|cvc5)/.test(url)), false)
 })
 
+test('phone playground keeps the verdict and the selected code in view', async t => {
+  const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const browser = await chromium.launch({ executablePath: process.env.ACCORD_BROWSER })
+  t.after(() => browser.close())
+  const tab = await browser.newPage({ hasTouch: true, viewport: { width: 375, height: 667 } })
+  await tab.goto('http://127.0.0.1:' + server.address().port + '/playground')
+  await tab.locator('#fix').waitFor({ timeout: 65000 })
+  const status = tab.locator('#status')
+  const source = tab.locator('#source')
+  for (const [width, height] of [[375, 667], [390, 844]]) {
+    await tab.setViewportSize({ width, height })
+    const box = await source.boundingBox()
+    assert.ok(box.y < height * .4 && box.height >= height * .4 && box.y + box.height <= height)
+    assert.ok((await status.boundingBox()).y < box.y)
+    assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await tab.locator('#details').tap()
+  await tab.locator('#show-code').tap()
+  await tab.waitForFunction(() => {
+    const mark = document.querySelector('.cm-target')
+    if (!mark || mark.textContent !== '600') return false
+    const box = mark.getBoundingClientRect()
+    return box.top >= document.querySelector('.verdict').getBoundingClientRect().bottom &&
+      box.bottom <= innerHeight && !document.activeElement.isContentEditable
+  })
+  await tab.locator('#fix').tap()
+  await tab.locator('#status[data-standing=verified]').waitFor()
+  await tab.locator('.more summary').tap()
+  await tab.locator('#reset').tap()
+  await tab.locator('#status[data-standing=failed]').waitFor()
+  await tab.locator('#program').selectOption({ label: 'Absolute value' })
+  assert.ok(await tab.locator('#guide').isVisible())
+  await tab.setViewportSize({ width: 1280, height: 720 })
+  await tab.locator('#reset').waitFor()
+  await tab.locator('.result #status').waitFor()
+  await tab.setViewportSize({ width: 375, height: 667 })
+  await tab.goto('http://127.0.0.1:' + server.address().port + '/playground#src=' + encodeURIComponent(programs[0]))
+  await tab.getByText('Review shared code before checking.').waitFor()
+  assert.ok(await tab.locator('#guide').isVisible())
+  assert.ok(await tab.locator('#details').isHidden())
+  await tab.locator('#check').tap()
+  await tab.locator('#status[data-standing=verified]').waitFor()
+})
+
 test('browser checks preserve native evidence without submitting the source', async t => {
   const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
   t.after(() => server.close())

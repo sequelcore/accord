@@ -24,6 +24,8 @@ function highlight(source) {
 const pages = {
   '/docs': ['Introduction', 'README.md',
     'Get started with Accord: build the compiler, install the solvers, and check or run your first program.'],
+  '/why': ['Why Accord?', 'docs/why.md',
+    'How a refund of zero can satisfy a contract, and why Accord puts the rules next to the code.'],
   '/learn': ['Write a contract', 'docs/learn.md',
     'Write your first Accord contract: describe the inputs, state what the result guarantees, and let Accord find the input that breaks it.'],
   '/run': ['First program', 'docs/run.md',
@@ -74,8 +76,7 @@ const attribute = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;'
 // Canonical and social links name the public site, wherever a copy runs.
 export const origin = 'https://accord.sequel.com.mx'
 const descriptions = {
-  '/': 'Accord is a programming language where each function states what it guarantees, ' +
-    'and the checker shows any input that breaks it.',
+  '/': 'Accord is a programming language that checks what your code promises for every allowed input and shows you the counterexamples it finds.',
   '/playground': 'Write Accord and check its contracts in your browser. ' +
     'The real checker runs on your code, with nothing precomputed and nothing sent anywhere.',
 }

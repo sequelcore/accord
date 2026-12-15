@@ -26,6 +26,57 @@ function evidence(receipt) {
   return rows.sort((a, b) => Number(!!b.severity) - Number(!!a.severity))
 }
 
+// Move the existing controls so the picker, live region and editor keep
+// their state when the viewport changes.
+function setupLayout(picker) {
+  const phone = matchMedia('(max-width: 560px)')
+  const more = $('.more')
+  const trigger = more.querySelector('summary')
+  const result = $('.result')
+  const guide = $('#guide')
+  function layout() {
+    more.open = false
+    const actions = [$('#share'), $('#reset')]
+    if (phone.matches) {
+      $('.more div').append(...actions)
+      $('.panes').prepend($('.verdict'))
+    } else {
+      $('#check').before(...actions)
+      result.prepend($('.verdict'))
+    }
+    placeGuide()
+  }
+  function placeGuide() {
+    const option = picker.selectedOptions[0]
+    if (phone.matches && !option.hasAttribute('data-challenge') && option.value !== 'shared') {
+      $('.howto summary').after(guide)
+    } else {
+      $('.toolbar').after(guide)
+    }
+  }
+  layout()
+  phone.addEventListener('change', layout)
+  more.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && more.open) {
+      more.open = false
+      trigger.focus()
+    }
+  })
+  document.addEventListener('click', event => {
+    if (!more.open || trigger.contains(event.target)) return
+    if (more.contains(event.target)) trigger.focus({ preventScroll: true })
+    more.open = false
+  })
+  more.addEventListener('focusout', event => {
+    if (event.relatedTarget && !more.contains(event.relatedTarget)) more.open = false
+  })
+  $('#details').onclick = () => {
+    result.focus({ preventScroll: true })
+    result.scrollIntoView({ block: 'start' })
+  }
+  return placeGuide
+}
+
 async function start() {
   window.addEventListener('hashchange', () => location.reload())
   const status = $('#status')
@@ -33,8 +84,10 @@ async function start() {
   const output = $('#output')
   const notice = $('#notice')
   const button = $('#check')
-  const shared = new URLSearchParams(location.hash.slice(1)).get('src')
   const picker = $('#program')
+  const details = $('#details')
+  const placeGuide = setupLayout(picker)
+  const shared = new URLSearchParams(location.hash.slice(1)).get('src')
   const id = new URLSearchParams(location.search).get('example') ?? picker.dataset.fault
   const examples = await (await fetch('/examples.json')).json()
   const sharedHash = location.hash
@@ -82,6 +135,7 @@ async function start() {
     notice.textContent = ''
     delete notice.dataset.tone
     $('#guide').textContent = picker.selectedOptions[0].dataset.hint
+    placeGuide()
     button.disabled = false
     // Check stands out only when a check is waiting on the reader.
     button.classList.toggle('primary', !trusted)
@@ -90,9 +144,10 @@ async function start() {
     if (trusted) check(true)
     else clear('Review shared code before checking.')
   }
-  function clear(message) {
+  function clear(message, busy = false) {
     findings = []
-    status.removeAttribute('aria-busy')
+    details.hidden = true
+    status.setAttribute('aria-busy', String(busy))
     status.textContent = message
     delete status.dataset.standing
     output.textContent = ''
@@ -107,14 +162,14 @@ async function start() {
     clearTimeout(timer)
     notice.textContent = ''
     delete notice.dataset.tone
-    clear(trusted ? 'Edited' : 'Review shared code before checking.')
+    clear(trusted ? 'Edited' : 'Review shared code before checking.', trusted)
     button.disabled = false
     const current = editor
     queueMicrotask(() => { if (current === editor) current.diagnostics([]) })
     if (trusted) timer = setTimeout(check, 650)
   }
   function show(receipt, reveal) {
-    status.removeAttribute('aria-busy')
+    details.hidden = false
     const standing = receipt.standing ?? receipt.status
     const source = editor.text()
     const { title, text, line, bound, counts, name, clause, inputs, trace, calls } = describe(receipt, source)
@@ -123,10 +178,11 @@ async function start() {
       repair.hidden = false
       $('#repair del').textContent = '− ' + bound.before
       $('#repair ins').textContent = '+ ' + bound.after
-      $('#show-code').onclick = () => editor.reveal(bound, true)
-      $('#fix').onclick = () => editor.reveal(bound, true, true)
+      $('#show-code').onclick = event => editor.reveal(bound, event)
+      $('#fix').onclick = event => editor.reveal(bound, event, true)
     }
     status.textContent = title
+    status.removeAttribute('aria-busy')
     function detail(tag, value) {
       const node = document.createElement(tag)
       node.textContent = value
@@ -152,7 +208,7 @@ async function start() {
     if (line && line > 0 && line <= editor.text().split('\n').length) {
       const jump = document.createElement('button')
       jump.textContent = (bound ? 'View contract on line ' : 'Go to line ') + line
-      jump.onclick = () => editor.jump(line)
+      jump.onclick = event => editor.jump(line, event)
       explanation.append(jump)
     }
     status.dataset.standing = standing
@@ -172,7 +228,7 @@ async function start() {
     })))
     for (const row of rows) {
       const item = document.createElement(row.line ? 'button' : 'div')
-      if (row.line) item.onclick = () => editor.jump(row.line)
+      if (row.line) item.onclick = event => editor.jump(row.line, event)
       const label = document.createElement('b')
       label.textContent = row.label
       if (row.code) label.title = row.code
@@ -199,8 +255,7 @@ async function start() {
     const source = editor.text()
     if (!source.trim()) return clear('Enter an Accord program to check.')
     button.disabled = true
-    clear('Checking…')
-    status.setAttribute('aria-busy', 'true')
+    clear('Checking…', true)
     try {
       const receipt = await verify(source, controller.signal)
       if (!controller.signal.aborted) show(receipt, reveal)
