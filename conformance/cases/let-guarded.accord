@@ -1,0 +1,8 @@
+// expect: proved
+// A `let`'s value runs once, where it is written: its guarded index carries
+// one obligation, however often and under whatever conditions its name is read.
+fn first_or_false(xs: List<Bool>) -> Bool
+{
+    let first = if length(xs) > 0 { xs[0] } else { false }
+    if first { first } else { first and length(xs) > 1 }
+}

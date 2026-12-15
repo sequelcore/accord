@@ -382,8 +382,10 @@ fn spread(low: i32, high: i32) -> i32
   `let`, a quantifier's or a pattern's), and is in scope only in the rest of
   its block. `let` is a reserved word.
 - A `let`'s value runs once, whether or not its name is read, and its
-  obligations hold where it is written. Proofs read the value wherever the
-  name is, so renaming a `let` changes no evidence.
+  obligations hold where it is written, once, however often the name is
+  read. The same operation written again after the `let` carries its own
+  obligations. Proofs read the value wherever the name is, so renaming a
+  `let` changes no evidence.
 - A line that starts with an operator continues the expression before it,
   so `let a = b` followed by a line `- c` binds `b - c`.
 - An `init` or an event opens with `let`s too, before its `next` and in

@@ -1,0 +1,9 @@
+// expect: proved, refuted
+// A copy of an earlier `let` read through a later one still carries no
+// obligation of its own, but the index written again after both does.
+fn first(xs: List<Bool>) -> Bool
+{
+    let head = if length(xs) > 0 { xs[0] } else { false }
+    let both = head and head
+    both or xs[0]
+}

@@ -1,0 +1,8 @@
+// expect: proved, refuted
+// The same index written again, outside the guard, carries its own
+// obligation: the guarded one in the `let` doesn't cover it.
+fn first(xs: List<Bool>) -> Bool
+{
+    let ignored = if length(xs) > 0 { xs[0] } else { false }
+    xs[0]
+}

@@ -1,0 +1,8 @@
+// expect: refuted, proved
+// The unguarded index in the `let` carries its own obligation, and so does
+// the guarded one written again after it.
+fn first(xs: List<Bool>) -> Bool
+{
+    let head = xs[0]
+    if length(xs) > 0 { xs[0] } else { head }
+}

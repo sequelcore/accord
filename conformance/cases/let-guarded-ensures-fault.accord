@@ -1,0 +1,7 @@
+// expect: refuted, proved, refuted
+// An `ensures` reads the index again outside the guard of its `let`.
+fn first(xs: List<Bool>) -> Bool
+    ensures { let ignored = if length(xs) > 0 { xs[0] } else { false } xs[0] == result }
+{
+    true
+}
