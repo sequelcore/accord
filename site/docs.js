@@ -20,16 +20,26 @@ function highlight(source) {
   return `<pre><code class="language-accord">${html}</code></pre>`
 }
 
+// Each page's description is what search results and link previews show.
 const pages = {
-  '/docs': ['Introduction', 'README.md'],
-  '/learn': ['Write a contract', 'docs/learn.md'],
-  '/run': ['First program', 'docs/run.md'],
-  '/receipt': ['Verification results', 'docs/receipt.md'],
-  '/concepts': ['Concepts', 'docs/concepts.md'],
-  '/syntax': ['Syntax', 'docs/syntax.md'],
-  '/diff': ['Compare contracts', 'docs/diff.md'],
-  '/typescript': ['TypeScript', 'docs/typescript.md'],
-  '/native': ['Native code', 'docs/native.md'],
+  '/docs': ['Introduction', 'README.md',
+    'Accord is a programming language whose compiler proves what the code promises. Build it, install the solvers and run the docs locally.'],
+  '/learn': ['Write a contract', 'docs/learn.md',
+    'Write your first Accord contract: describe the inputs, state what the result guarantees, and let Accord find the input that breaks it.'],
+  '/run': ['First program', 'docs/run.md',
+    'Run an Accord program with accord run: it checks the program first, then runs it with your arguments.'],
+  '/receipt': ['Verification results', 'docs/receipt.md',
+    'Read what accord check reports: proved, refuted and undecided obligations, examples, counterexamples and stable diagnostic codes.'],
+  '/concepts': ['Concepts', 'docs/concepts.md',
+    'The terms behind an Accord verification result: who stands behind each statement, what an obligation is, and what an open case means.'],
+  '/syntax': ['Syntax', 'docs/syntax.md',
+    'Accord syntax reference: functions, contract clauses, decision tables, types, expressions, examples and machines.'],
+  '/diff': ['Compare contracts', 'docs/diff.md',
+    'Compare two versions of an Accord program with accord diff and see whether each contract became stronger or weaker.'],
+  '/typescript': ['TypeScript', 'docs/typescript.md',
+    'Build a checked Accord program as TypeScript modules that a project imports with no dependency.'],
+  '/native': ['Native code', 'docs/native.md',
+    'Build a checked Accord program as native code. Experimental and unstable until the first release.'],
 }
 export const routes = Object.keys(pages)
 export const index = []
@@ -37,6 +47,16 @@ export const programs = []
 const articles = new Map()
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
   .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+const attribute = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+  .replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+// Canonical and social links name the public site, wherever a copy runs.
+export const origin = 'https://accord.sequel.com.mx'
+const descriptions = {
+  '/': 'Accord is a programming language where each function states what it guarantees, ' +
+    'and the checker shows any input that breaks it.',
+  '/playground': 'Write Accord and check its contracts in your browser. ' +
+    'The real checker runs on your code, with nothing precomputed and nothing sent anywhere.',
+}
 
 for (const route of routes) {
   const [name, path] = pages[route]
@@ -129,7 +149,11 @@ export function page(route, browser = false) {
   const nav = routes.map(key =>
     `<a href="${key}"${route === key ? ' aria-current="page"' : ''}>${pages[key][0]}</a>`).join('')
   const template = head + (article ? docs : route === '/' ? home : playground) + tail
-  return template.replace('{{title}}', name).replace('{{mode}}', article ? 'docs' : name.toLowerCase())
+  const title = route === '/' ? 'Accord · Prove what your code promises' : name + ' · Accord'
+  return template.replaceAll('{{title}}', attribute(title))
+    .replaceAll('{{description}}', attribute(descriptions[route] ?? pages[route][2]))
+    .replaceAll('{{url}}', origin + route).replaceAll('{{origin}}', origin)
+    .replace('{{mode}}', article ? 'docs' : name.toLowerCase())
     .replace('{{checker}}', browser ? 'browser' : 'local')
     .replace('{{where}}', browser ? ' in your browser' : '')
     .replace('{{help}}', browser ? 'a keyword or function' : 'a keyword')

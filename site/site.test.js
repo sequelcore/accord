@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { challenges, faultId, fixedId, index, lessons, page, programs, read, starterId } from './docs.js'
+import { challenges, faultId, fixedId, index, lessons, origin, page, programs, read, routes, starterId } from './docs.js'
 import { docsServer } from './server.js'
 import { describe, diagnosticText } from './verification.js'
 import { check } from './check.js'
@@ -20,6 +20,31 @@ test('the landing page leads from the introduction to real programs without an e
   assert.match(html, /class="intro"[\s\S]*class="studies"/)
   assert.doesNotMatch(html, /id="source"|id="check"|id="fix"/)
   assert.equal(html.match(/<h1>/g).length, 1)
+})
+
+test('every page has its own title, description and link preview', async t => {
+  const meta = (html, key) => html.match(new RegExp(`(?:name|property)="${key}" content="([^"]*)"`))?.[1]
+  const seen = new Set()
+  for (const route of ['/', '/playground', ...routes]) {
+    const html = page(route)
+    const title = html.match(/<title>([^<]+)<\/title>/)[1]
+    const description = meta(html, 'description')
+    assert.ok(description && description.length <= 160, route)
+    assert.ok(!seen.has(title) && !seen.has(description), route)
+    seen.add(title).add(description)
+    assert.equal(meta(html, 'og:title'), title, route)
+    assert.equal(meta(html, 'og:description'), description, route)
+    assert.equal(meta(html, 'og:url'), origin + route, route)
+    assert.ok(html.includes(`<link rel="canonical" href="${origin + route}">`), route)
+    assert.equal(meta(html, 'og:image'), origin + '/social-card.png', route)
+  }
+  const server = docsServer().listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const card = await fetch(`http://127.0.0.1:${server.address().port}/social-card.png`)
+  assert.equal(card.headers.get('content-type'), 'image/png')
+  const png = Buffer.from(await card.arrayBuffer())
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630])
 })
 
 test('the README knot stays out of the article and the introduction keeps its anchor', () => {
