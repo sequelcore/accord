@@ -1,10 +1,37 @@
 # How a check works
 
-Accord checks obligations with two solvers and an interpreter.
-[Concepts](concepts.md#what-the-compiler-checks) defines the outcomes, and
-[Receipt JSON](receipt-json.md) lists their fields.
+## What Accord can prove
+
+Use `accord check` to ask whether code meets its contract. Use
+[`accord diff`](diff.md) to ask whether an edit preserved the contract.
+Two functions can satisfy the same contract and return different results
+if the contract allows both.
+
+| Question | Example | What Accord can establish |
+| --- | --- | --- |
+| Does a guarantee hold for every allowed input? | [Add one](receipt.md#break-a-contract) to any `i32` below 100. | `check` can prove both the result and the absence of overflow. A passing example covers only its input. |
+| Does a helper promise enough? | A caller needs exactly `n + 1`, but the helper promises only `result > n`. | [Weak callee](#weak-callee) means the caller needs a stronger guarantee. The helper might already compute the right value. |
+| Can a machine ever break a rule? | After [cancellation](machines.md), the call count must stay fixed. | `check` can prove the rule initially and after each event. If it reports [not inductive](#not-inductive), a helper invariant may exclude unreachable states. |
+| Can I compare two machines? | An event now allows a fourth retry. | `diff` rejects files containing machines. Check each machine against its invariants and review the changed rule separately. |
+| Does a recursive spec explain a result? | [`find`](contracts.md#what-callers-can-assume) promises the result of `first_true`. | `check` unfolds the spec once per call. A claim that needs further induction can remain undecided. |
+| Did a contract get weaker? | An edit replaces `result == n + 1` with `result > n`. | `diff` can show a newly permitted result, such as 6 for input 4. It compares [promises](diff.md#weaker-and-stronger), even when the code stays the same. |
+| Do recursive specs agree? | A sum reverses the operands of `+` or takes two steps per call. | `diff` can match one step against two. Proving the base cases and steps agree covers every recursion depth. |
+| Does a running total preserve the answer? | A sum starts with 7 instead of adding 7 at the end. | With one recursive spec per side, `diff` can prove the sum or product rule for every value of one extra integer parameter, then check the actual starting value. |
+| Can a formula replace recursion? | Sum the first `n` positive even numbers with `n * (n + 1)` for positive `n`. | `diff` can prove a formula for a single recursive spec if it satisfies the entire equation, including the original cases for zero and negative inputs. |
+| Does the contract capture the intended rule? | A refund policy requires a full refund, but the contract allows half. | [Mutation](#mutation) can expose a gap. Only a [person](concepts.md#approval) can decide whether the promise is right. |
+| Does the executable always match the source? | A [native build](receipt-json.md#native-builds) passed its comparison tests. | Those tests cover the runs compared. The source proof does not establish equivalence of the compiled binary for every input. |
+
+An [undecided](#undecided) result leaves the question open. For example,
+rewriting a sum to carry both a running total and a count falls outside
+the single-parameter rule. The ordinary contract comparison may still
+settle it. See [what a verified result relies on](receipt.md#what-a-verified-result-relies-on)
+for assumptions and trusted components.
 
 ## Outcomes
+
+Accord checks [obligations](concepts.md#what-the-compiler-checks) with
+two solvers and an interpreter.
+[Receipt JSON](receipt-json.md) lists the fields for each outcome.
 
 | Outcome | How it is reached |
 | --- | --- |

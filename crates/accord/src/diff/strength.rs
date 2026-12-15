@@ -32,14 +32,6 @@ pub(super) fn at_least_as_strong(
 ) -> Result<Option<Loosening>, String> {
     let (s, unit) = stronger;
     let (w, weak_unit) = weaker;
-    // Each revision's spec functions are normalized apart, so one name may
-    // stand for two definitions.
-    if [unit, weak_unit]
-        .iter()
-        .any(|u| u.program.functions.iter().any(|f| f.spec))
-    {
-        return Err("a contract that calls a spec function isn't compared yet".to_string());
-    }
     let (s_functions, w_functions) = (&unit.program.functions, &weak_unit.program.functions);
     let mut prelude = format!("(set-option :produce-models true)\n(set-logic ALL)\n{definitions}");
     for (name, ty) in &s.params {
@@ -60,10 +52,10 @@ pub(super) fn at_least_as_strong(
         obligation::ending(&params)
     );
     let rejects = |inputs: &Inputs| -> Result<(), String> {
-        interpret::admitted(w, inputs, w_functions)?;
-        match interpret::admitted(s, inputs, s_functions) {
-            Err(_) => Ok(()),
-            Ok(_) => Err("the stronger contract accepts it too".to_string()),
+        let names = interpret::admitted(w, inputs, w_functions)?;
+        match interpret::broken_requires(s, &names, s_functions)? {
+            Some(_) => Ok(()),
+            None => Err("the stronger contract accepts it too".to_string()),
         }
     };
     match solvers

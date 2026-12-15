@@ -6,7 +6,7 @@ use super::{Change, Comparison, Loosening, Verdict};
 use crate::Inputs;
 
 /// The comparison schema's version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 fn values(inputs: &Inputs) -> String {
     if inputs.is_empty() {
@@ -77,7 +77,29 @@ pub fn text(comparison: &Comparison) -> String {
                 }
                 _ => String::new(),
             };
-            format!("{:<12} {}{detail}", f.change.name(), f.name)
+            let mut line = format!("{:<12} {}{detail}", f.change.name(), f.name);
+            if let Some(callers) = &f.changed_spec_callers {
+                let outcomes = callers
+                    .iter()
+                    .filter_map(|name| {
+                        comparison
+                            .functions
+                            .iter()
+                            .find(|c| {
+                                c.name == *name
+                                    || matches!(&c.change, Change::Renamed(old) if old == name)
+                            })
+                            .map(|c| format!("{} {}", c.name, c.change.name()))
+                    })
+                    .collect::<Vec<_>>();
+                let summary = if outcomes.is_empty() {
+                    "no local contract callers".to_string()
+                } else {
+                    outcomes.join(", ")
+                };
+                line += &format!("\n             spec body changed: {} ({summary})", f.name);
+            }
+            line
         })
         .collect();
     let weaker = comparison
@@ -112,6 +134,10 @@ pub fn json(comparison: &Comparison, old: &str, new: &str) -> String {
         .iter()
         .map(|f| {
             let mut entry = serde_json::json!({ "name": f.name, "change": f.change.name() });
+            if let Some(callers) = &f.changed_spec_callers {
+                entry["spec_body_changed"] = serde_json::json!(true);
+                entry["contract_callers"] = serde_json::json!(callers);
+            }
             match &f.change {
                 Change::Weaker(l) | Change::Incomparable(l) => {
                     entry["loosening"] = match l {

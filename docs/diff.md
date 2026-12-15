@@ -1,6 +1,6 @@
 # Comparing contracts: `accord diff`
 
-**Status:** version 1, unstable until Accord's first release, like
+**Status:** version 2, unstable until Accord's first release, like
 [the receipt](receipt-json.md).
 
 ```sh
@@ -44,6 +44,26 @@ file that uses declarations from its folder can't be compared yet. Only contract
 behaviour is the body, and a change to it changes the function's
 [identity](concepts.md), not its contract.
 
+## Spec functions
+
+Each contract uses its own revision's spec definitions, including calls
+through other spec functions. If either revision cannot establish that a
+needed definition is defined for every input, the comparison of that
+contract is `undecided`.
+
+For [recursive rewrites](checking.md#what-accord-can-prove), `diff` pairs
+functions by name, then by call order for unmatched names. If the
+[induction argument](design/recursive-contract-diff.md) does not succeed,
+`diff` compares the contracts with separate definitions. A helper can
+have `signature_changed` while its caller is `equivalent`. Keeping the
+original signature in a wrapper lets callers keep the same interface.
+
+A `spec body changed` notice identifies edits to the body as written,
+including equivalent rewrites. It lists local contracts that call the
+definition in either revision and their comparison results. A caller may
+also have changed independently. The notice alone does not change the exit
+code. An empty caller list says nothing about importers in other files.
+
 ## Exit code
 
 | Code | Meaning |
@@ -54,11 +74,11 @@ behaviour is the body, and a change to it changes the function's
 | 2 | A usage error, such as both files given as `-`, or a folder given instead of a file |
 | 4 | A file couldn't be read or was rejected (named with its line), or the solvers couldn't be found |
 
-## JSON, version 1
+## JSON, version 2
 
 ```json
 {
-  "comparison": 1,
+  "comparison": 2,
   "accord": "0.0.0",
   "old": "old.accord",
   "new": "new.accord",
@@ -82,3 +102,8 @@ behaviour is the body, and a change to it changes the function's
 function has `loosening`, with either `rejects` (an input array) or `allows`
 (`inputs` and `result`); `undecided` has `reason`; `renamed` has `was`, the
 old name. Object keys come in no fixed order; arrays keep source order.
+
+An edited spec function has `spec_body_changed: true` and
+`contract_callers`, an array of names. Look up each name in `functions`
+by `name` or, for an old name, `was` to read its `change` and any witness.
+Both fields are absent for an unchanged body.

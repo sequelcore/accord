@@ -84,18 +84,23 @@ fn adapt(expr: &mut Expr, renamed: &BTreeMap<String, String>, name: &str, call: 
 /// `f`'s body with its parameters renamed as `f.unfold` binds them and each
 /// call to itself taking the fuel `GIVEN`, as a term.
 fn unfolded(f: &Function, renamed: &BTreeMap<String, String>) -> String {
-    let mut f = f.clone();
     // `apply` writes the name as the head, so it may carry the fuel.
     let call = format!("{}.fuel {GIVEN}", f.name);
+    step(f, renamed, &call)
+}
+
+/// The body as a function of the interpretation supplied for self calls.
+pub(super) fn step(f: &Function, renamed: &BTreeMap<String, String>, call: &str) -> String {
+    let mut f = f.clone();
     match &mut f.body {
         Body::Runtime | Body::Fold(_) => {}
-        Body::Expr(body) => adapt(body, renamed, &f.name.clone(), &call),
+        Body::Expr(body) => adapt(body, renamed, &f.name, call),
         Body::Decide(rows, _) => {
             for row in rows {
                 if let Some(condition) = &mut row.condition {
-                    adapt(condition, renamed, &f.name, &call);
+                    adapt(condition, renamed, &f.name, call);
                 }
-                adapt(&mut row.result, renamed, &f.name, &call);
+                adapt(&mut row.result, renamed, &f.name, call);
             }
         }
     }
