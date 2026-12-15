@@ -1,0 +1,68 @@
+# Files and packages
+
+## Files and folders
+
+- A file is a program on its own.
+- A folder is one package: every `.accord` file directly in it sees every
+  other's declarations, and a name declared in two of them is an error. A
+  subfolder is a package of its own.
+- `accord check <file>` checks the file alone. A file that uses a
+  declaration from its folder is checked through its folder.
+- `accord check <folder>` checks the folder's package, with every package it
+  imports, and reports each definition with its file.
+
+## `accord.toml`
+
+A package has an `accord.toml` when it imports another package or another
+package imports it. The file names the package and lists the packages it
+imports, each with its folder relative to the folder that holds the
+`accord.toml`:
+
+```toml
+[package]
+name = "main"
+
+[dependencies]
+review = { path = "../review" }
+```
+
+- A package's name is lowercase letters, digits and `_`, starting with a
+  letter.
+- A dependency is listed under the name its own `accord.toml` gives it.
+- Anything else in an `accord.toml` is an error.
+
+## `import`
+
+This excerpt uses the `review` dependency declared above.
+
+```accord excerpt
+import review
+
+fn label(arm: review.Arm) -> Text
+{
+    review.name(arm)
+}
+```
+
+- `import name` lines begin a file. They reach a listed package's `pub`
+  declarations as `name.declaration`: a function `review.name(arm)`, a type
+  `review.Arm`, a variant `review.Arm.Code`, a record `review.Pair { … }`. A
+  variant is still written bare where its type is known.
+- Only a `pub` declaration is reached from another package. A `pub`
+  declaration names only types other packages can name too: a `pub`
+  function's parameters and result, a `pub` record's fields and a `pub`
+  enum's variants' fields name no type that isn't `pub`.
+- An importer knows a `pub fn` by its contract and a `pub spec fn` by its
+  body, as a caller in the same package does. Changing a `pub spec fn`'s
+  body can break an importer's proof.
+- A dependency's name is written only as `name.declaration`, and only in a
+  file that imports it. It names no value, field or declaration in its
+  package.
+- A package imports only what its own `accord.toml` lists. Packages that
+  import each other are an error, and so are two folders that hold packages
+  of one name.
+- A runtime declaration belongs to the program's root package: an imported
+  package declares none.
+- Checking a package checks every package it imports, in one receipt. An
+  imported declaration is named after its package, as `review.name`, and
+  its file is named after its package, as `review/review.accord`.

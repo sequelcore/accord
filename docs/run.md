@@ -45,7 +45,7 @@ is trusted, so the proof cannot guarantee that the write succeeds.
 
 The second command prints `3` and exits with code 0 on a successful
 write. Each argument is a `Text`, so `main` takes `List<Text>`.
-`write_stdout` requires text. [`decimal`](syntax.md#types-and-values)
+`write_stdout` requires text. [`decimal`](types.md#text)
 formats the integer, and `/ { stdout }` declares the effect.
 
 ## When it runs
@@ -63,7 +63,7 @@ without one, or with another signature, the source is rejected.
 ## What the runtime provides
 
 A program declares each runtime function it calls
-([runtime declarations](syntax.md#runtime-declarations)), and
+([runtime declarations](effects.md#runtime-declarations)), and
 `accord run` provides these, each exactly as declared here, parameter name
 included:
 
@@ -71,9 +71,9 @@ included:
 | --- | --- |
 | `runtime fn write_stdout(text: Text) -> Bool / { stdout }` | Writes `text` to standard output, as UTF-8, and gives whether it was written |
 | `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
-| `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](syntax.md#feeding-input-to-a-machine-fold) |
+| `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](effects.md#feeding-chunks-to-a-machine) |
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
-| `runtime type Items` | An input split into items, read one item at a time by a [`fold` that threads a state](syntax.md#threading-a-state-through-a-step) |
+| `runtime type Items` | An input split into items, read one item at a time by a [`fold` that threads a state](effects.md#passing-items-to-a-step-function) |
 | `runtime fn items(chunks: Chunks, separator: u8) -> Items` | The items of `chunks`, split at each `separator` byte, which is dropped; a separator at the end starts no empty item. Each item is a `Text`; a read that fails ends the `fold` as `Interrupted`, as for chunks |
 | `runtime fn open_file(path: Text) -> Opened / { files }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
 | `runtime fn file_size(path: Text) -> FileSize / { files }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
@@ -93,7 +93,7 @@ or directory`, `Permission denied` or `Is a directory` for those reasons,
 the words C's `strerror` gives them, as `wc` and the other Unix tools print
 them, on every system; and the operating system's reason for any other. Reading a file's chunks needs no effect: the
 effect was checked when it was opened
-([`fold`](syntax.md#feeding-input-to-a-machine-fold)).
+([`fold`](effects.md#feeding-chunks-to-a-machine)).
 
 Each write reaches its stream before the call returns, so the two streams
 interleave in the order the program writes them. A runtime function or a

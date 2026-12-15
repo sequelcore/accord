@@ -1,16 +1,17 @@
+import { existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { challenges, faultId, fixedId, index, lessons, origin, page, programs, read, routes, starterId } from './docs.js'
+import { challenges, faultId, fixedId, index, lessons, origin, page, programs, read, repositoryLinks, routes, starterId } from './docs.js'
 import { docsServer } from './server.js'
 import { describe, diagnosticText } from './verification.js'
 import { check } from './check.js'
 import { glossary } from './help.js'
 
-test('cursor help links to real sections of the syntax reference', () => {
-  const reference = page('/syntax')
-  for (const [word, [section, explanation]] of glossary) {
-    assert.ok(reference.includes(`id="${section}"`), word)
+test('cursor help links to real sections of the language reference', () => {
+  for (const [word, [reference, explanation]] of glossary) {
+    const [route, id] = reference.split('#')
+    assert.ok(page(route)?.includes(`id="${id}"`), word)
     assert.ok(explanation.length, word)
   }
 })
@@ -65,8 +66,15 @@ test('highlighted examples preserve the source sent to the playground', () => {
   assert.equal(source, programs[0])
 })
 
+test('documentation links to repository files name files that exist', () => {
+  assert.ok(repositoryLinks.length)
+  for (const [page, dest] of repositoryLinks) {
+    assert.ok(existsSync(new URL('../' + dest.replace(/\/$/, ''), import.meta.url)), page + ' links to ' + dest)
+  }
+})
+
 test('search and documentation links resolve to rendered headings', () => {
-  assert.ok(index.some(entry => entry.href === '/syntax#decision-tables'))
+  assert.ok(index.some(entry => entry.href === '/contracts#decision-tables'))
   const routes = new Set(index.map(entry => entry.href.split('#')[0]))
   for (const route of routes) {
     const html = page(route)

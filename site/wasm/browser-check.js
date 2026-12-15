@@ -76,7 +76,7 @@ test('cursor help follows edits without checking shared code or starting solvers
   await tab.locator('#theme').click()
   await keyword.tap()
   assert.match(await help.innerText(), /must satisfy/)
-  assert.equal(await help.locator('a').getAttribute('href'), '/syntax#clauses')
+  assert.equal(await help.locator('a').getAttribute('href'), '/contracts#clauses')
   await editor.press('ArrowRight')
   assert.equal(await help.isVisible(), true)
   assert.equal(await tab.locator('#output').textContent(), '')

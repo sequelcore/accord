@@ -37,7 +37,7 @@ change. Link to it from other pages instead of repeating the rule.
 | --- | --- |
 | First example or local setup | [README](README.md) |
 | Learning path | [Write a contract](docs/learn.md) |
-| Accepted syntax or semantics | [Syntax reference](docs/syntax.md) |
+| Accepted syntax or semantics | [Syntax](docs/syntax.md) and the reference pages it lists |
 | Terminology or verification outcomes | [Concepts](docs/concepts.md) and [receipts](docs/receipt.md) |
 | Commands | [Check](docs/receipt.md), [run](docs/run.md), [build TypeScript](docs/typescript.md), [build native](docs/native.md) or [diff](docs/diff.md) |
 | Design rationale or stage targets | [Design records](docs/design/) or [roadmap](ROADMAP.md) |
