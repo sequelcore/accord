@@ -56,7 +56,9 @@ for (const route of routes) {
         return `<h${depth} id="${id}">${title}</h${depth}>`
       },
       link(token) {
-        if (!/^(https?:|#|mailto:)/.test(token.href)) {
+        // Links to the public site stay on whichever copy of the site is open.
+        token.href = token.href.replace(/^https:\/\/accord\.sequel\.com\.mx(?=\/)/, '')
+        if (!/^(https?:|#|mailto:|\/)/.test(token.href)) {
           const [file, hash] = token.href.split('#')
           const dest = posix.join(posix.dirname(path), file)
           const local = routes.find(key => pages[key][1] === dest)
@@ -131,7 +133,8 @@ export function page(route, browser = false) {
     .replace('{{checker}}', browser ? 'browser' : 'local')
     .replace('{{where}}', browser ? ' in your browser' : '')
     .replace('{{help}}', browser ? 'a keyword or function' : 'a keyword')
-    .replace('{{privacy}}', browser ? 'Everything runs in your browser: your code is not sent anywhere.'
+    .replace('{{privacy}}', browser ? 'This is the Accord checker itself, compiled to WebAssembly with the Z3 and cvc5 solvers. ' +
+      'It runs in your browser on the code you write: no result is precomputed, and your code is not sent anywhere.'
       : 'This local site checks your code with the Accord on your machine.')
     .replace('{{nav}}', nav).replace('{{outline}}', article?.outline.join('') ?? '')
     .replace('{{article}}', () => article?.html ?? '')
