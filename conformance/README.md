@@ -18,11 +18,11 @@ it imports, and each of its files against its own `// expect:` line; when the
 program is rejected, every one of its files expects `error`.
 
 A case may add an `// open:` line as its second line: the openness of each
-function with an `ensures`, in source order, as `determined`, `open` or
-`undecided`. Without it, openness isn't compared.
+function with an `ensures`, in source order, as `determined`, `open`,
+`undecided` or `blocked`. Without it, openness isn't compared.
 
-`proved`, `refuted`, `undecided` and `unsupported` are obligation outcomes
-([concepts](../docs/concepts.md)); `passed` and `failed` are example runs,
+`proved`, `refuted`, `undecided`, `unsupported` and `blocked` are obligation
+outcomes ([concepts](../docs/concepts.md)); `passed` and `failed` are example runs,
 listed after every obligation, in source order; `error` means the file must
 be rejected before any obligation is generated. A case named `x-fault` or `x-<what>-fault`
 plants a fault in the correct case `x`, and must be refuted or fail.

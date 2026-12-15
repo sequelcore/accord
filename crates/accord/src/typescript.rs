@@ -437,7 +437,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
                     camel(&function.name)
                 )
             }
-            _ => {}
+            None | Some(Openness::Determined | Openness::Blocked) => {}
         }
     }
     let mut items = Vec::new();

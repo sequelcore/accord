@@ -439,7 +439,7 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
         println!("{}", receipt::json(&report, path));
     } else {
         // A function is named only when both solvers found no input.
-        match accord::empty_domains(&sources, None, &solvers) {
+        match accord::empty_domains(&sources, None, &report, &solvers) {
             Ok(names) => {
                 for name in names {
                     println!(

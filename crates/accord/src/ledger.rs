@@ -121,6 +121,7 @@ fn to_json(outcome: &Outcome) -> Option<Value> {
         Outcome::Undecided { .. }
         | Outcome::Unsupported { .. }
         | Outcome::NotInductive { .. }
+        | Outcome::Blocked
         | Outcome::Refuted {
             evidence: Refutation::Trace(_),
         } => return None,

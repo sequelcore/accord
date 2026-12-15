@@ -60,6 +60,26 @@ pub(crate) enum Claim<'a> {
         ensures: bool,
     },
 }
+
+impl Claim<'_> {
+    /// Whether it is about a limit only running code has: a width, a text's
+    /// length, a map's or set's capacity or how deep calls nest, rather than
+    /// whether a value is defined at all.
+    pub(super) fn is_runtime_limit(&self) -> bool {
+        match self {
+            Claim::InRange { .. } | Claim::Fits { .. } | Claim::Depth { .. } => true,
+            Claim::Ensures(_)
+            | Claim::Invariants
+            | Claim::Allowed
+            | Claim::Covered
+            | Claim::Reaches(_)
+            | Claim::Requires { .. }
+            | Claim::Decreases { .. }
+            | Claim::InBounds { .. } => false,
+        }
+    }
+}
+
 /// What a call `function` makes to itself claims of its `decreases`
 /// measure, with its clause and line, and the claim's negation; `None` for
 /// any other operation.
@@ -226,6 +246,34 @@ pub(super) fn claim_of<'a>(
             },
             format!("(not {})", slice_in_bounds(text, from, to.as_deref())),
         ),
-        _ => return None,
+        // Defined for every value of their operands. A call without a
+        // `requires` claims nothing here; a call to itself claims its
+        // measure decreases, in `termination_of`. A variant's field is read
+        // only where the arm's variant is the value's.
+        Expr::Bool(_)
+        | Expr::Int(..)
+        | Expr::Text(..)
+        | Expr::List(..)
+        | Expr::Name(..)
+        | Expr::Variant(..)
+        | Expr::Not(_)
+        | Expr::Binary(..)
+        | Expr::If(..)
+        | Expr::Call(..)
+        | Expr::Quantified(..)
+        | Expr::Length(..)
+        | Expr::Next(..)
+        | Expr::Construct(..)
+        | Expr::Record(..)
+        | Expr::Field(..)
+        | Expr::Match(..)
+        | Expr::Let(..)
+        | Expr::Is(..)
+        | Expr::TextLength(..)
+        | Expr::Order(..)
+        | Expr::Decimal(..)
+        | Expr::StartsWith(..)
+        | Expr::Keyed(Keyed::Empty | Keyed::Has | Keyed::Keys | Keyed::Size, ..) => return None,
+        Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
     })
 }

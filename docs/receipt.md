@@ -1,6 +1,6 @@
 # The receipt and review view
 
-**Status: version 15, unstable until the first release.** `accord check <file or
+**Status: version 16, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes, and
 `--cross-check` to also run each machine against what the solvers proved. Both report
@@ -69,9 +69,10 @@ input satisfies together: `warning      f: no input satisfies all its
 `requires` clauses`, then `The proof covers no calls. Check the requirements.`
 Both solvers must find no input of the parameters' types; an unknown answer,
 a disagreement or a missing solver gives no warning, and nothing is inferred
-from examples. The warning asks the solvers once more for each function with a
-`requires`, in text mode only. It changes no standing, exit code, JSON receipt,
-build or run. A machine's members are not covered: an init's `requires` and
+from examples. Like a [blocked](#json-version-16) outcome, it is withheld for a
+function whose `unverified_specs` isn't empty. The warning asks the solvers
+once more for each function with a `requires`, in text mode only. It changes
+no standing, exit code, JSON receipt, build or run. A machine's members are not covered: an init's `requires` and
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
@@ -91,16 +92,17 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
-## JSON version 15
+## JSON version 16
 
 Object keys have no fixed order; arrays keep source order. This replaces receipt
-version 14, which had no `native` record and no ACC0017 or ACC0018; there
-is no legacy-format switch. `accord diff` retains its separately
+version 15, in which a spec function was a `function` with no evidence, and so
+unverified, there was no `unverified_specs`, and no obligation was blocked;
+there is no legacy-format switch. `accord diff` retains its separately
 versioned [comparison format](diff.md).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 15 |
+| `receipt` | Schema version, now 16 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -123,19 +125,20 @@ Each definition has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `name`, `kind` | Name, and `function` or `machine`; an imported package's is named after its package, as `review.name` |
+| `name`, `kind` | Name, and `function`, `spec_function` or `machine`; an imported package's is named after its package, as `review.name` |
 | `file`, `line` | Source file within a folder, or null for a single file, and an imported package's after its package, as `review/review.accord`; 1-based declaration line |
-| `signature` | Function name, labeled parameters, and result type; no body |
+| `signature` | Function name, labeled parameters, and result type, as `spec fn …` for a spec function; no body |
 | `parameters[]` | Parameter name and structured type; a machine's are its state's fields |
 | `result_type` | Structured result type; null for a machine |
 | `types[]` | Used enums, each with name and source variants |
 | `intent` | Unchecked declared purpose, or null |
-| `specification[]` | Each source clause, with text and 1-based line; a machine's are its invariants |
+| `specification[]` | Each source clause, with text and 1-based line; a machine's are its invariants; a spec function's end with its body as written, the definition its callers rely on |
 | `support[]` | A machine's helper invariants, each with text and line: support for proving its invariants, not claims. Both are assumed and proved alike; empty for a function |
 | `hash` | SHA-256 of normalized checked semantics; names and intent do not affect it |
 | `review_hash` | SHA-256 of this definition's review facts, excluding cache-use markers |
-| `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too |
+| `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
 | `unverified_callees[]` | Functions it calls, directly or not, that aren't verified; its own proofs assume their contracts |
+| `unverified_specs[]` | Spec functions it calls, directly or not, whose own obligations don't prove them defined for every input; its own proofs rest on their definitions. One whose own obligations are proved isn't listed, even when they are proved through one that is: the caller reaches that one too, and it is listed |
 | `obligations[]` | Every proof obligation with its outcome |
 | `examples[]` | Every declared example with its execution result |
 | `openness` | Open-case search result and all declared freedoms; null if no ensures |
@@ -153,7 +156,7 @@ that meets every invariant and helper invariant, or allowed), `polarity`
 (existential for row reachability and allowed, otherwise universal), `clause`,
 `line`, `key`, `reused`, and `outcome`. Its key hashes the exact normalized
 SMT-LIB script. Outcomes are proved, refuted, undecided, unsupported,
-weak_callee, or not_inductive.
+weak_callee, not_inductive, or blocked.
 Proved existential checks carry `witness`; refuted universal checks carry
 `counterexample`; refuted existential checks carry `no_such_input: true`.
 Undecided and unsupported outcomes carry a human explanation in `reason`.
@@ -163,6 +166,19 @@ each call in `calls[]` (the call as written, and the `value` the counterexample
 gives it) takes a result its callee's contract allows and its body never gives.
 Strengthening that contract can settle it; it makes standing incomplete, not
 failed.
+A blocked outcome is what the solvers alone concluded, a proof or a proof that
+no input exists (`no_such_input`), withheld because its definition's
+`unverified_specs` isn't empty: every script of a definition holds the
+definition of each spec function it reaches, and one that isn't defined for
+some input, or doesn't end, can make a contradiction follow. The policy is
+conservative: every such conclusion of the definition is withheld, whether or
+not its script needs the spec function, until each is proved defined. It
+carries no other field, is neither proved nor refuted, has no finding of its
+own (the definition's ACC0014 points at `unverified_specs`), and makes
+standing incomplete, not failed. What the interpreter replays stands: a
+counterexample, a witness, a machine's trace. The open-case search proves by
+the same definitions, so for such a definition its finding none is `blocked`
+too, never `determined`.
 
 ### Machines
 
@@ -267,9 +283,13 @@ have been replayed by the interpreter before they are reported.
 - `{"open":{"inputs":[...],"results":[..., ...],"implementation":...},"free":[...]}`:
   one admitted input and two permitted results, plus the implementation's result.
 - `{"undecided":"explanation","free":[...]}`: the search did not settle.
+- `{"blocked":true,"free":[...]}`: the search found no ambiguity, but that is
+  withheld, as a blocked obligation is, because the definition's
+  `unverified_specs` isn't empty. It is reported through `unverified_specs`
+  and ACC0014, not as `openness_undecided` or ACC0010.
 
-Every free entry is an exact `open when` clause. Open cases and undecided searches
-make standing incomplete. No ensures means null, not determined. A domain enum
+Every free entry is an exact `open when` clause. Open cases, undecided searches
+and blocked ones make standing incomplete. No ensures means null, not determined. A domain enum
 variant named Unknown is unrelated to an undecided solver outcome.
 
 ### Mutation and unproved claims
@@ -295,13 +315,21 @@ only the finite reported mutation sample was checked.
 and trusted compiler components as outside this proof. It also lists applicable
 limits such as excluded inputs, absent examples, missing postconditions,
 refuted/undecided/unsupported obligations, obligations blocked by a weak callee
-contract, unverified callees, the assumptions about lists (their greatest
+contract, unverified callees, spec functions not proved defined
+(`unverified_spec`), the assumptions about lists (their greatest
 length and `count`'s axioms) and about texts (their greatest length, where
 a proof takes one), calls to the runtime (`runtime_trusted`) and the rule a
 `fold` rests on, that the state it gives meets the machine's invariants
 (`fold_trusted`), failed examples, open cases, declared
 freedoms, unrun or incomplete mutation analysis, and surviving mutants. These
 are scope statements, not additional solver proofs or approvals.
+
+A spec function has no examples, `ensures` or mutants: it is a definition, not
+a contract. Its `not_proved` lists none of them missing, and its text view
+shows instead whether it is `defined` for every input, with how many of its
+obligations were proved, saying so when it has none. In their place it lists
+`spec_unfolding`: a caller's proof knows it by one step of its definition at
+each call, so a fact about it that needs induction isn't proved.
 
 ## Stable diagnostics
 
@@ -327,7 +355,7 @@ there is no source location. Lines are 1-based; columns are not invented.
 | ACC0011 | Input cannot be read | repair_environment |
 | ACC0012 | No checked evidence for a function or program | add_checks |
 | ACC0013 | Obligation not proved because a callee's contract allows results its body never gives | strengthen_callee_contract |
-| ACC0014 | A function calls one that isn't verified | verify_callee |
+| ACC0014 | A function calls one that isn't verified, or a spec function not proved defined; the evidence is `unverified_callees` or `unverified_specs` | verify_callee |
 | ACC0015 | A machine's obligation fails from a state no run from an init was found to reach | add_helper_invariant |
 | ACC0016 | A machine's obligation isn't proved, and no run tried its step, because the step has a parameter the explorer can't enumerate | bound_parameter |
 | ACC0017 | No clang found, or one outside the LLVM versions native code is tested with | repair_environment |
@@ -350,7 +378,9 @@ is not proof of anything. Human acceptance remains a separate decision.
 
 The ledger in `.accord/` caches only proved, refuted and weak_callee outcomes
 (a machine's trace and not_inductive outcomes are made again from the solvers'
-answer and the exploration),
+answer and the exploration, and a blocked one is the solvers' conclusion it
+caches, withheld again by each check while a spec function it rests on isn't
+proved defined),
 keyed by the normalized script, whether the claim is universal or existential,
 and the compiler and solver builds. The same input can show that a row is
 reachable in one table and that another table misses a case. A script holds a

@@ -162,8 +162,11 @@ condition can never be the first to hold.
 `spec fn` declares a function that a specification calls: a `requires`, an
 `ensures`, a `decreases` measure or another spec function's body. Code never
 calls one, it has no examples, and it is absent from the generated
-TypeScript. Its integers are mathematical, as in every specification, so its
-arithmetic carries no range obligation.
+TypeScript. Its values are mathematical, as in every specification: it
+never runs, so it meets none of the limits that only running code has. Its
+arithmetic carries no range obligation, its joins of texts no length
+obligation (`conformance/cases/spec-fn-text.accord`) and its `insert` into a
+map or set no capacity obligation (`conformance/cases/spec-fn-insert.accord`).
 
 ```accord
 spec fn first_true(xs: List<Bool>, k: i64) -> i64
@@ -183,9 +186,13 @@ fn find(xs: List<Bool>, k: i64) -> i64
 
 - **It is its own definition:** it has no `requires`, `ensures` or
   `open when`, and its body must be defined for every input. Its obligations,
-  that each index is in range and that each call to itself has a smaller,
-  non-negative measure, hold for every value of its parameters, with nothing
-  assumed of them. `first_true` checks `k < 0` itself for that reason.
+  that each index, slice and lookup is in range, that each call to itself has
+  a smaller, non-negative measure and that a decision table has a row for
+  every input and no row out of reach, hold for every value of its
+  parameters, with nothing assumed of them. `first_true` checks `k < 0`
+  itself for that reason. Being defined for every input is all it claims, so
+  it is verified once they are proved, and when it has none
+  ([standing](../concepts.md#standing)).
 - **It calls only spec functions and built-ins.** It may call itself, with
   `decreases`; spec functions that call each other are rejected. A call it
   makes to itself passes each parameter that holds a list unchanged, and it
@@ -195,7 +202,10 @@ fn find(xs: List<Bool>, k: i64) -> i64
   `ensures` follows from one unfolding of `first_true` and the contract of
   `find`'s own recursive call. A fact that needs induction over the
   definition isn't proved. A caller's evidence covers every spec function its
-  contracts reach, body included, and its standing waits on theirs.
+  contracts reach, body included, and its standing waits on theirs: while one
+  isn't proved defined, what the solvers alone conclude of the caller is
+  [blocked](../concepts.md#what-the-compiler-checks), neither proved nor
+  refuted.
 - **A machine's clauses can't call one yet**, nor can `accord build` write a
   `requires` that calls one: the module would have to run it.
 

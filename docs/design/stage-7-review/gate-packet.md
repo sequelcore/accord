@@ -17,7 +17,7 @@ program. Interaction: run the check and read its output.
 
 ```text
 function     fn verification_required(changed: Bool, selected: Bool) -> Bool (gate-rule.accord)
-review_hash  c3c427e3d51b7545c90eb6f74c2413f6cbe90b397a95c044109ee7a6b2847469
+review_hash  993aa4c86a07724665b236cccf4b42ee0658325451ef8d4e0b582a75bd62ca36
 intent       verification_required (gate-rule.accord) (unchecked): Require verification after changed files or a selected design check.
 specification line 15: ensures result implies changed or selected
 specification line 16: ensures changed or selected implies result
@@ -35,7 +35,7 @@ not_proved   trusted_components: The parser, obligation generator, solvers, and 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     verification_required (gate-rule.accord): verified
 function     fn tool_may_change_files(tool_name: Text, native_question: Bool, read_only: Bool) -> Bool (gate-rule.accord)
-review_hash  fa43b0657f245ffc81ec117b2e6ca5aa62f518027dfa24cca2f9f0cbfae33713
+review_hash  5a2b7b7682bb1d7fd16ca6494eca220c1dfc96088976a4288945d726b3cf6b3d
 intent       tool_may_change_files (gate-rule.accord) (unchecked): A started tool may change files unless it asks a native question, runs read-only, or is a trusted reader.
 specification line 24: ensures result implies not native_question and not read_only and not tool_name in ["read", "grep", "find", "ls", "update_tasks"]
 specification line 25: ensures not native_question and not read_only and not tool_name in ["read", "grep", "find", "ls", "update_tasks"] implies result
@@ -52,7 +52,7 @@ not_proved   trusted_components: The parser, obligation generator, solvers, and 
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     tool_may_change_files (gate-rule.accord): verified
 function     fn gate_verdict(outcome: ProofOutcome, failure: Text, sent: List<Text>) -> GateVerdict (gate-rule.accord)
-review_hash  451358105175d29a5f16ed2597a00c795a74a1f0d1c2f5fdc300c694e87fe067
+review_hash  e0b69d59bc5baa64d05697244079b4932b5ca002164e98f9fff858e2de600db0
 type         enum ProofOutcome { Passed, Failed, Vacuous, TimedOut, Cancelled, NotStarted }
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       gate_verdict (gate-rule.accord) (unchecked): Accept a passed proof; send a failed or vacuous proof back once per failure; identify repetition as no progress; ask the operator about interrupted or unstarted work.
@@ -97,7 +97,7 @@ not_proved   list_assumptions: Every list is assumed to hold at most 4,294,967,2
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     gate_verdict (gate-rule.accord): verified
 function     fn command_verdict(outcome: ProofOutcome, failure: Text, sent: List<Text>, preexisting: Bool) -> GateVerdict (gate-rule.accord)
-review_hash  125016ccc83193874e2d14d258c12d74cc6b3aca3bcdd7aad460ba34290789ca
+review_hash  fbf913d9e91dac5bced7d96c544a7a063401c22ec1edfbba84fa959384afc937
 type         enum ProofOutcome { Passed, Failed, Vacuous, TimedOut, Cancelled, NotStarted }
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       command_verdict (gate-rule.accord) (unchecked): Treat an already present command failure as the operator's; otherwise accept passed proofs, send failures back once, and identify interrupted work or repetition.
@@ -130,7 +130,7 @@ not_proved   list_assumptions: Every list is assumed to hold at most 4,294,967,2
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     command_verdict (gate-rule.accord): verified
 function     fn keeps_working(verdicts: List<GateVerdict>) -> Bool (gate-rule.accord)
-review_hash  e33a2ea203bb87d4976359b9c27453aec65a9ac0c605821622fa08a88d3814d7
+review_hash  4f90dba5ed7928d03e4fbdb6fa7f3e79308d052ae043d75e4f8d8f554dc47fde
 type         enum GateVerdict { Proved, SendBack, NoProgress, Operator }
 intent       keeps_working (gate-rule.accord) (unchecked): Continue while at least one verdict requests another attempt.
 specification line 65: ensures result implies SendBack in verdicts

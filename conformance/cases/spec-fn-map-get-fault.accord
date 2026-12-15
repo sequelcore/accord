@@ -1,0 +1,7 @@
+// expect: refuted
+// A spec function's lookup must find its key for every input: an empty map
+// has no `m[k]`.
+spec fn value_at(m: Map<i64, Bool>, k: i64) -> Bool
+{
+    m[k]
+}

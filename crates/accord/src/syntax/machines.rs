@@ -40,7 +40,7 @@ impl Parser<'_> {
             } else if self.at_word("event") {
                 machine.events.push(self.transition(Role::Event)?);
             } else if self.at_word("fn") {
-                let mut observer = self.function()?;
+                let mut observer = self.function(false)?;
                 observer.machine = Some(Member {
                     role: Role::Observer,
                     state: 0,
@@ -111,6 +111,7 @@ impl Parser<'_> {
             clauses,
             body,
             effects: Vec::new(),
+            written: None,
             machine: Some(Member { role, state: 0 }),
         })
     }

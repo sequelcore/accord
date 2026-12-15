@@ -1,0 +1,16 @@
+// expect: proved, proved
+// A spec function's maps and sets are mathematical, as its integers and
+// texts are: its `insert` carries no capacity obligation, since it never
+// runs. `add`'s `insert` runs, so it carries one, which its `requires`
+// settles.
+spec fn with_key(m: Map<i64, Bool>, k: i64) -> Map<i64, Bool>
+{
+    insert(m, k, true)
+}
+
+fn add(m: Map<i64, Bool>, k: i64) -> Map<i64, Bool>
+    requires length(m) < 100
+    ensures result == with_key(m: m, k: k)
+{
+    insert(m, k, true)
+}

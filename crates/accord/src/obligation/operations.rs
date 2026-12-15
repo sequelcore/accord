@@ -40,17 +40,39 @@ fn arm_guards<'a>(guards: &[Guard<'a>], arm: &'a Arm) -> Vec<Guard<'a>> {
 /// Whether an operation is an arithmetic operation, a join of texts, a
 /// `decimal`, a call, an index or a slice.
 fn carries_obligation(expr: &Expr) -> bool {
-    matches!(
-        expr,
+    match expr {
         Expr::Arith(..)
-            | Expr::Concat(..)
-            | Expr::Decimal(..)
-            | Expr::Neg(..)
-            | Expr::Call(..)
-            | Expr::Index(..)
-            | Expr::Slice(..)
-            | Expr::Keyed(Keyed::Insert | Keyed::Get, ..)
-    )
+        | Expr::Concat(..)
+        | Expr::Decimal(..)
+        | Expr::Neg(..)
+        | Expr::Call(..)
+        | Expr::Index(..)
+        | Expr::Slice(..)
+        | Expr::Keyed(Keyed::Insert | Keyed::Get, ..) => true,
+        Expr::Bool(_)
+        | Expr::Int(..)
+        | Expr::Text(..)
+        | Expr::List(..)
+        | Expr::Name(..)
+        | Expr::Variant(..)
+        | Expr::Not(_)
+        | Expr::Binary(..)
+        | Expr::If(..)
+        | Expr::Quantified(..)
+        | Expr::Length(..)
+        | Expr::Next(..)
+        | Expr::Construct(..)
+        | Expr::Record(..)
+        | Expr::Field(..)
+        | Expr::Match(..)
+        | Expr::Let(..)
+        | Expr::Is(..)
+        | Expr::TextLength(..)
+        | Expr::Order(..)
+        | Expr::StartsWith(..)
+        | Expr::Keyed(Keyed::Empty | Keyed::Has | Keyed::Keys | Keyed::Size, ..)
+        | Expr::Fold(_) => false,
+    }
 }
 /// `ops`, the operations of a `let`'s `rest`, but those in a copy of its
 /// `value`. The value's operations run once, where it is written; the
@@ -181,34 +203,45 @@ pub(super) fn spec_indexes<'a>(
         ]
         .concat()
     };
-    match expr {
+    // Whether `expr` is itself an index, which must be in range.
+    let index = match expr {
         Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         Expr::Let(_, _, value, rest, _) => {
             spec_indexes(value, guards, bound, out);
             let mut inner = Vec::new();
             spec_indexes(rest, guards, bound, &mut inner);
             out.extend(outside_copies(value, rest, inner));
+            false
         }
         Expr::Binary(op @ (Op::Implies | Op::And | Op::Or), left, right) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, &after(left, *op != Op::Or), bound, out);
+            false
         }
         Expr::If(condition, then, otherwise) => {
             spec_indexes(condition, guards, bound, out);
             spec_indexes(then, &after(condition, true), bound, out);
             spec_indexes(otherwise, &after(condition, false), bound, out);
+            false
         }
         Expr::Quantified(_, _, range, condition, _) => {
             spec_indexes(range.list(), guards, bound, out);
             spec_indexes(condition, guards, &[bound, &[expr]].concat(), out);
+            false
+        }
+        Expr::Index(list, at, _) => {
+            spec_indexes(list, guards, bound, out);
+            spec_indexes(at, guards, bound, out);
+            true
         }
         Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _)
         | Expr::Binary(_, left, right)
         | Expr::Order(_, left, right, _)
-        | Expr::Index(left, right, _) => {
+        | Expr::StartsWith(left, right, _) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, guards, bound, out);
+            false
         }
         Expr::Neg(inner, _)
         | Expr::Not(inner)
@@ -216,26 +249,51 @@ pub(super) fn spec_indexes<'a>(
         | Expr::TextLength(inner, _)
         | Expr::Decimal(inner, _) => {
             spec_indexes(inner, guards, bound, out);
+            false
         }
-        Expr::Slice(..) | Expr::StartsWith(..) => expr
-            .children()
-            .into_iter()
-            .for_each(|child| spec_indexes(child, guards, bound, out)),
-        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items
-            .iter()
-            .for_each(|i| spec_indexes(i, guards, bound, out)),
-        Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => args
-            .iter()
-            .for_each(|(_, a)| spec_indexes(a, guards, bound, out)),
-        Expr::Record(_, fields, _) => fields
-            .iter()
-            .for_each(|(_, value)| spec_indexes(value, guards, bound, out)),
-        Expr::Field(value, Some(Owner::Record(_)), ..) => spec_indexes(value, guards, bound, out),
+        Expr::Slice(..) => {
+            for child in expr.children() {
+                spec_indexes(child, guards, bound, out);
+            }
+            true
+        }
+        Expr::List(items, ..) => {
+            for item in items {
+                spec_indexes(item, guards, bound, out);
+            }
+            false
+        }
+        Expr::Keyed(keyed, items, ..) => {
+            for item in items {
+                spec_indexes(item, guards, bound, out);
+            }
+            match keyed {
+                Keyed::Get => true,
+                Keyed::Empty | Keyed::Insert | Keyed::Has | Keyed::Keys | Keyed::Size => false,
+            }
+        }
+        Expr::Call(_, args, _) | Expr::Construct(_, _, args, _) => {
+            for (_, arg) in args {
+                spec_indexes(arg, guards, bound, out);
+            }
+            false
+        }
+        Expr::Record(_, fields, _) => {
+            for (_, value) in fields {
+                spec_indexes(value, guards, bound, out);
+            }
+            false
+        }
+        Expr::Field(value, Some(Owner::Record(_)), ..) => {
+            spec_indexes(value, guards, bound, out);
+            false
+        }
         Expr::Match(value, arms, _) => {
             spec_indexes(value, guards, bound, out);
             for arm in arms {
                 spec_indexes(&arm.result, &arm_guards(guards, arm), bound, out);
             }
+            false
         }
         Expr::Field(..)
         | Expr::Is(..)
@@ -244,12 +302,9 @@ pub(super) fn spec_indexes<'a>(
         | Expr::Text(..)
         | Expr::Name(..)
         | Expr::Variant(..)
-        | Expr::Next(..) => {}
-    }
-    if matches!(
-        expr,
-        Expr::Index(..) | Expr::Slice(..) | Expr::Keyed(Keyed::Get, ..)
-    ) {
+        | Expr::Next(..) => false,
+    };
+    if index {
         out.push(Operation {
             expr,
             guards: guards.to_vec(),

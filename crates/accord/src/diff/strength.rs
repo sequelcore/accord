@@ -75,7 +75,10 @@ pub(super) fn at_least_as_strong(
             evidence: crate::Refutation::Counterexample(inputs),
         } => return Ok(Some(Loosening::Rejects(names_from.source_inputs(&inputs)))),
         Outcome::Undecided { reason } | Outcome::Unsupported { reason } => return Err(reason),
-        Outcome::Refuted { .. } | Outcome::WeakCallee { .. } | Outcome::NotInductive { .. } => {
+        Outcome::Refuted { .. }
+        | Outcome::WeakCallee { .. }
+        | Outcome::NotInductive { .. }
+        | Outcome::Blocked => {
             return Err("no counterexample".to_string());
         }
     }
@@ -130,8 +133,9 @@ pub(super) fn at_least_as_strong(
             )))
         }
         Outcome::Undecided { reason } | Outcome::Unsupported { reason } => Err(reason),
-        Outcome::Refuted { .. } | Outcome::WeakCallee { .. } | Outcome::NotInductive { .. } => {
-            Err("no counterexample".to_string())
-        }
+        Outcome::Refuted { .. }
+        | Outcome::WeakCallee { .. }
+        | Outcome::NotInductive { .. }
+        | Outcome::Blocked => Err("no counterexample".to_string()),
     }
 }

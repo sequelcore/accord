@@ -30,6 +30,11 @@ pub enum Openness {
         /// Why.
         reason: String,
     },
+    /// The solvers found no open case, but that is withheld: the function
+    /// rests on a spec function not proved defined, whose definition can make
+    /// them find none where there is one. Its definition's `unverified_specs`
+    /// names the spec functions.
+    Blocked,
 }
 
 /// One function's openness.
@@ -121,7 +126,8 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
         Outcome::Proved { witness: None }
         | Outcome::Refuted { .. }
         | Outcome::WeakCallee { .. }
-        | Outcome::NotInductive { .. } => Openness::Undecided {
+        | Outcome::NotInductive { .. }
+        | Outcome::Blocked => Openness::Undecided {
             reason: "the search gave no witness".to_string(),
         },
     };

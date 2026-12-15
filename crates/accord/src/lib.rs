@@ -98,6 +98,13 @@ pub enum Outcome {
         /// What isn't supported.
         reason: String,
     },
+    /// What the solvers alone concluded, a proof or a proof that no input
+    /// exists, withheld because its definition reaches a spec function not
+    /// proved defined for every input: one that isn't defined, or doesn't
+    /// end, can make a contradiction follow. Every such conclusion of the
+    /// definition is withheld, whether or not its script needs the spec
+    /// function. The definition's `unverified_specs` names them.
+    Blocked,
     /// Not proved from the contracts of the functions it calls, though the
     /// code may be right: the solvers' counterexample fails only when a call
     /// takes a result its callee's contract allows and its body never gives.
@@ -285,15 +292,17 @@ pub struct ExampleRun {
 /// What a definition's evidence, or a file's, adds up to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Standing {
-    /// Every obligation proved and every example passed.
+    /// Every obligation proved and every example passed; for a spec
+    /// function, which claims only that it is defined for every input, every
+    /// obligation it has proved, if it has any.
     Verified,
     /// Nothing failed, but something keeps it from verified: an undecided or
-    /// unsupported obligation, an open case, or, for a file, a definition
-    /// with no evidence.
+    /// unsupported obligation, an open case, a callee or spec function that
+    /// isn't verified, or, for a file, a definition with no evidence.
     Incomplete,
     /// An obligation was refuted or an example failed.
     Failed,
-    /// There is no evidence: nothing was checked.
+    /// There is no evidence: nothing was checked. Never a spec function's.
     Unverified,
 }
 
@@ -302,6 +311,10 @@ pub enum Standing {
 pub enum DefinitionKind {
     /// A function.
     Function,
+    /// A spec function: a definition that specifications call, with no
+    /// contract of its own. All it claims is that its body is defined for
+    /// every input.
+    SpecFunction,
     /// A machine.
     Machine,
 }
@@ -311,6 +324,7 @@ impl DefinitionKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Function => "function",
+            Self::SpecFunction => "spec_function",
             Self::Machine => "machine",
         }
     }
@@ -353,6 +367,9 @@ pub struct Definition {
     /// The functions it calls, directly or not, that aren't verified; its
     /// own proofs assume their contracts.
     pub unverified_callees: Vec<String>,
+    /// The spec functions it calls, directly or not, that aren't proved
+    /// defined for every input; its own proofs rest on their definitions.
+    pub unverified_specs: Vec<String>,
     /// The runtime's functions it calls, directly or not, which are trusted:
     /// its proofs know only their results' types.
     pub runtime_callees: Vec<String>,
@@ -427,11 +444,15 @@ pub fn verify_program(
 /// The functions among those [`verify_program`] decides whose `requires`,
 /// taken together, no input meets: a proof about one covers no call. A
 /// function is named only when both solvers find no input; an unknown, a
-/// disagreement or a solver that didn't answer names none. It asks the
-/// solvers once for each function with a `requires`, and changes no report.
+/// disagreement or a solver that didn't answer names none, nor does a
+/// function whose definition in `report`, the check of the same `sources`,
+/// rests on a spec function not proved defined: its finding is withheld, as
+/// the report's are. It asks the solvers once for each function with a
+/// `requires`, and changes no report.
 pub fn empty_domains(
     sources: &Sources,
     only: Option<&str>,
+    report: &Report,
     solvers: &Solvers,
 ) -> Result<Vec<String>, Diagnostic> {
     let (program, names) = package::program_of(sources)?;
@@ -439,5 +460,10 @@ pub fn empty_domains(
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
-    Ok(evidence::empty_domains(&program, target, solvers))
+    Ok(evidence::empty_domains(
+        &program,
+        target,
+        &report.definitions,
+        solvers,
+    ))
 }

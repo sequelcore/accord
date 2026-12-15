@@ -1,0 +1,16 @@
+// expect: refuted, blocked
+// `loop_all` calls itself inside a quantifier without making its measure
+// smaller, so it isn't defined, and a contradiction about it follows from its
+// definition: `lie`'s `ensures` is blocked, not proved.
+spec fn loop_all(xs: List<i64>, k: i64) -> Bool
+    decreases k
+{
+    all x in xs: not loop_all(xs: xs, k: k)
+}
+
+fn lie(xs: List<i64>) -> Bool
+    requires length(xs) == 1
+    ensures loop_all(xs: xs, k: 0) == (not loop_all(xs: xs, k: 0))
+{
+    true
+}

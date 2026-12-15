@@ -291,10 +291,10 @@ fn obligations_of<'a>(
         let bound = op.bound.clone();
         let guards: Vec<String> = op.guards.iter().map(guard_term).collect();
         let termination = termination_of(function, &op);
-        // A spec function's integers are mathematical: its arithmetic
-        // carries no range obligation.
+        // A spec function's values are mathematical, since it never runs:
+        // only a claim that its body is defined applies to it.
         let claim = claim_of(program, op, false)
-            .filter(|(_, _, claim, _)| !(function.spec && matches!(claim, Claim::InRange { .. })));
+            .filter(|(_, _, claim, _)| !(function.spec && claim.is_runtime_limit()));
         for (text, line, claim, negation) in claim.into_iter().chain(termination) {
             let mut negated = guards.clone();
             negated.push(negation);

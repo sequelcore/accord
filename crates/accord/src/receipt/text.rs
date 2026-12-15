@@ -3,8 +3,8 @@
 
 use super::{diagnostics, json, review};
 use crate::{
-    Determinacy, ExampleRun, Inputs, Openness, Outcome, Refutation, Report, Run, Stopped, Strength,
-    TraceStep, Verdict,
+    Definition, DefinitionKind, Determinacy, ExampleRun, Inputs, Openness, Outcome, Refutation,
+    Report, Run, Standing, Stopped, Strength, TraceStep, Verdict,
 };
 
 fn values(inputs: &Inputs) -> String {
@@ -117,6 +117,7 @@ fn outcome_text(verdict: &Verdict) -> String {
         Outcome::Unsupported { reason } => {
             format!("unsupported  {place}\n             {reason}")
         }
+        Outcome::Blocked => format!("blocked      {place}\n             {}", review::WITHHELD),
         Outcome::WeakCallee { inputs, calls } => format!(
             "weak callee  {place}\n             not proved from the contracts it calls: fails with {} only when {}, which the callee's contract allows and its body doesn't give",
             values(inputs),
@@ -207,8 +208,82 @@ fn openness_text(d: &Determinacy) -> Vec<String> {
             "undecided    {}: whether the contract determines the result\n             {reason}",
             d.function
         )),
+        Openness::Blocked => Some(format!(
+            "blocked      {}: whether the contract determines the result\n             {}",
+            d.function,
+            review::WITHHELD
+        )),
     });
     lines
+}
+
+/// A function's examples, open cases and contract strength.
+fn contract_text(report: &Report, definition: &Definition) -> Vec<String> {
+    let mut lines = Vec::new();
+    let examples: Vec<_> = report
+        .examples
+        .iter()
+        .filter(|e| e.function == definition.name)
+        .collect();
+    if examples.is_empty() {
+        lines.push("examples     none declared".to_string());
+    }
+    lines.extend(examples.into_iter().map(example_text));
+    match report
+        .openness
+        .iter()
+        .find(|o| o.function == definition.name)
+    {
+        Some(o) => {
+            lines.extend(openness_text(o));
+            if matches!(o.openness, Openness::Determined) {
+                lines.push(
+                    "open_cases   none outside declared freedoms (search settled)".to_string(),
+                );
+            }
+            if o.free.is_empty() {
+                lines.push("freedoms     none declared".to_string());
+            }
+        }
+        None => lines.push("open_cases   not searched (no ensures)".to_string()),
+    }
+    match report
+        .strength
+        .iter()
+        .find(|s| s.function == definition.name)
+    {
+        Some(s) => lines.extend(strength_text(s)),
+        None => lines.push("strength     not run".to_string()),
+    }
+    lines
+}
+
+/// What a spec function claims, that it is defined for every input, and
+/// whether its obligations, `verdicts`, settle it.
+fn definedness_text(definition: &Definition, verdicts: &[&Verdict]) -> String {
+    let total = verdicts.len();
+    let proved = verdicts
+        .iter()
+        .filter(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        .count();
+    let claim = match (definition.standing, total) {
+        (Standing::Verified, 0) => {
+            "for every input (0 obligations: none of its operations can fail)".to_string()
+        }
+        (Standing::Verified, _) => {
+            format!("for every input ({proved} of {total} obligations proved)")
+        }
+        // A spec function calls only spec functions, so with no obligation
+        // of its own, one of those is what isn't proved defined.
+        (Standing::Incomplete | Standing::Failed | Standing::Unverified, 0) => {
+            "not proved (0 obligations of its own; it calls a spec function not proved defined)"
+                .to_string()
+        }
+        (Standing::Incomplete | Standing::Failed | Standing::Unverified, _) => {
+            format!("not proved ({proved} of {total} obligations proved)")
+        }
+    };
+    format!("defined      {}: {claim}", definition.name)
 }
 
 /// The receipt as text: each obligation and example, each open case, each
@@ -221,9 +296,15 @@ pub fn text(report: &Report) -> String {
             .file
             .as_ref()
             .map_or(String::new(), |f| format!(" ({f})"));
+        let spec = definition.kind == DefinitionKind::SpecFunction;
+        // The signature says `spec fn`, so the label needn't.
+        let label = if spec {
+            DefinitionKind::Function.name()
+        } else {
+            definition.kind.name()
+        };
         lines.push(format!(
-            "{:<13}{}{file}",
-            definition.kind.name(),
+            "{label:<13}{}{file}",
             review::signature(definition)
         ));
         let metadata = json::definition_json(report, definition);
@@ -265,56 +346,38 @@ pub fn text(report: &Report) -> String {
         {
             lines.push("counterexamples none reported (this alone is not a proof)".to_string());
         }
-        let examples: Vec<_> = report
-            .examples
-            .iter()
-            .filter(|e| e.function == definition.name)
-            .collect();
-        if examples.is_empty() {
-            lines.push("examples     none declared".to_string());
-        }
-        lines.extend(examples.into_iter().map(example_text));
-        match report
-            .openness
-            .iter()
-            .find(|o| o.function == definition.name)
-        {
-            Some(o) => {
-                lines.extend(openness_text(o));
-                if matches!(o.openness, Openness::Determined) {
-                    lines.push(
-                        "open_cases   none outside declared freedoms (search settled)".to_string(),
-                    );
-                }
-                if o.free.is_empty() {
-                    lines.push("freedoms     none declared".to_string());
-                }
-            }
-            None => lines.push("open_cases   not searched (no ensures)".to_string()),
-        }
-        match report
-            .strength
-            .iter()
-            .find(|s| s.function == definition.name)
-        {
-            Some(s) => lines.extend(strength_text(s)),
-            None => lines.push("strength     not run".to_string()),
+        if spec {
+            lines.push(definedness_text(definition, &verdicts));
+        } else {
+            lines.extend(contract_text(report, definition));
         }
         for (kind, message) in review::limits(report, definition) {
             lines.push(format!("not_proved   {kind}: {message}"));
         }
-        let callees = if definition.unverified_callees.is_empty() {
+        let named = |names: &[String]| {
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut waits = Vec::new();
+        if !definition.unverified_callees.is_empty() {
+            waits.push(format!(
+                "calls {}, not verified",
+                named(&definition.unverified_callees)
+            ));
+        }
+        if !definition.unverified_specs.is_empty() {
+            waits.push(format!(
+                "rests on spec fn {}, not proved defined",
+                named(&definition.unverified_specs)
+            ));
+        }
+        let callees = if waits.is_empty() {
             String::new()
         } else {
-            format!(
-                " (calls {}, not verified)",
-                definition
-                    .unverified_callees
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            format!(" ({})", waits.join("; "))
         };
         lines.push(format!(
             "standing     {}{file}: {}{callees}",

@@ -1,0 +1,16 @@
+// expect: refuted, blocked
+// open: blocked
+// `bad` never ends, so the search for an open case, which proves by `bad`'s
+// definition too, can't be trusted to find none: `anything`'s contract is
+// not reported as determined while `bad` isn't proved defined.
+spec fn bad(n: i64) -> i64
+    decreases n
+{
+    bad(n: n) + 1
+}
+
+fn anything(n: i64) -> i64
+    ensures result >= 0 or bad(n: n) == bad(n: n)
+{
+    0
+}

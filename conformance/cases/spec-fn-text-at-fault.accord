@@ -1,0 +1,7 @@
+// expect: refuted
+// A spec function has no `requires`: its body must be defined for every
+// input. `t[0]` is outside the empty text.
+spec fn first_character(t: Text) -> Text
+{
+    t[0]
+}

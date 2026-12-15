@@ -147,6 +147,7 @@ fn verdict_json(verdict: &Verdict, definition: &Definition) -> Value {
         }),
         Outcome::Undecided { reason } => json!({ "outcome": "undecided", "reason": reason }),
         Outcome::Unsupported { reason } => json!({ "outcome": "unsupported", "reason": reason }),
+        Outcome::Blocked => json!({ "outcome": "blocked" }),
         Outcome::WeakCallee { inputs, calls } => json!({
             "outcome": "weak_callee",
             "counterexample": inputs_json(inputs, params),
@@ -214,6 +215,7 @@ fn openness_json(openness: &Openness, definition: &Definition) -> Value {
             }
         }),
         Openness::Undecided { reason } => json!({ "undecided": reason }),
+        Openness::Blocked => json!({ "blocked": true }),
     }
 }
 
@@ -302,6 +304,7 @@ pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value
         "hash": definition.hash,
         "standing": definition.standing.name(),
         "unverified_callees": definition.unverified_callees,
+        "unverified_specs": definition.unverified_specs,
         "obligations": report
             .verdicts
             .iter()

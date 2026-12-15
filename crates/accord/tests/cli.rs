@@ -86,7 +86,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 15);
+    assert_eq!(receipt["receipt"], 16);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -208,6 +208,21 @@ fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
     );
     assert_eq!(control.0, Some(0));
     assert!(!control.1.contains("warning"), "{}", control.1);
+}
+
+/// Both solvers find no input meets `choose`'s `requires` only through a spec
+/// function that contradicts itself, so the warning is withheld, as the
+/// receipt's conclusions are.
+#[test]
+fn check_withholds_the_warning_when_the_requires_rest_on_an_undefined_spec_function() {
+    let output = accord(&["check", &case("spec-fn-row-blocked-fault")]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "`bad` fails:\n{stdout}");
+    assert!(!stdout.contains("warning"), "{stdout}");
+    assert!(
+        stdout.contains("standing     choose: incomplete"),
+        "{stdout}"
+    );
 }
 
 #[test]
