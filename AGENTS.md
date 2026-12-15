@@ -40,6 +40,7 @@ change. Link to it from other pages instead of repeating the rule.
 | Accepted syntax or semantics | [Syntax](docs/syntax.md) and the reference pages it lists |
 | Terminology or verification outcomes | [Concepts](docs/concepts.md), [verification results](docs/receipt.md) and [receipt JSON](docs/receipt-json.md) |
 | Commands | [Check](docs/receipt.md), [run](docs/run.md), [build TypeScript](docs/typescript.md), [build native](docs/native.md) or [diff](docs/diff.md) |
+| Shared checker or platform boundaries | [Verification architecture](docs/design/architecture.md) |
 | Design rationale or stage targets | [Design records](docs/design/) or [roadmap](ROADMAP.md) |
 
 Label proposals explicitly. Use `accord` fences for standalone programs

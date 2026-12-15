@@ -8,9 +8,12 @@ pub(crate) fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// Half the machine's threads, for work that runs both solvers at once.
-pub(crate) fn half_the_threads() -> usize {
-    (threads() / 2).max(1)
+/// Keep input order and budget two native threads per solver pair.
+pub(crate) fn with_solver_pairs<T: Sync, R: Send>(
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    in_parallel(items, (threads() / 2).max(1), work)
 }
 
 #[cfg(target_arch = "wasm32")]

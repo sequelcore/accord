@@ -1,4 +1,4 @@
-//! Runs Z3 and cvc5 as separate programs and combines their answers.
+//! Runs Z3 and cvc5 and combines their answers.
 
 #[cfg(target_arch = "wasm32")]
 mod browser;
@@ -21,7 +21,7 @@ use reply::{Answer, parse_answer};
 use crate::interpret::{Enumeration, Replay};
 use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
-use crate::{Inputs, Outcome, Refutation};
+use crate::{Inputs, Outcome, Refutation, Standing};
 
 /// Z3's resource limit per query (its `rlimit`), in its resource units:
 /// about 3 times the most any query of the conformance suite settles in, and
@@ -52,23 +52,33 @@ pub struct Solvers {
     cvc5_units: u64,
     ledger: Option<Ledger>,
     mutate: bool,
+    /// Called once per check, just before judging the first mutant.
+    pub(crate) on_strength: Option<fn(Standing)>,
     cross_check: bool,
 }
 
 impl Solvers {
-    /// Finds Z3 and cvc5 from `ACCORD_Z3` and `ACCORD_CVC5`, or as `z3` and
-    /// `cvc5` on the `PATH`.
-    pub fn from_env() -> Result<Solvers, String> {
-        Ok(Solvers {
-            z3: locate("ACCORD_Z3", "z3")?,
-            cvc5: locate("ACCORD_CVC5", "cvc5")?,
+    fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
+        Self {
+            z3,
+            cvc5,
             timeout: TIME_LIMIT,
             z3_units: Z3_UNITS,
             cvc5_units: CVC5_UNITS,
             ledger: None,
             mutate: false,
+            on_strength: None,
             cross_check: false,
-        })
+        }
+    }
+
+    /// Finds Z3 and cvc5 from `ACCORD_Z3` and `ACCORD_CVC5`, or as `z3` and
+    /// `cvc5` on the `PATH`.
+    pub fn from_env() -> Result<Solvers, String> {
+        Ok(Self::new(
+            locate("ACCORD_Z3", "z3")?,
+            locate("ACCORD_CVC5", "cvc5")?,
+        ))
     }
 
     /// The same solvers with a different time limit per query.
@@ -374,6 +384,7 @@ mod tests {
     use super::{Answer, Solvers};
     use crate::Outcome;
     use crate::obligation::Polarity::{Existential, Universal};
+    #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -491,16 +502,8 @@ mod tests {
 
     #[test]
     fn a_missing_solver_never_decides() {
-        let solvers = Solvers {
-            z3: PathBuf::from("no-such-solver-z3"),
-            cvc5: PathBuf::from("no-such-solver-cvc5"),
-            timeout: Duration::from_secs(1),
-            z3_units: super::Z3_UNITS,
-            cvc5_units: super::CVC5_UNITS,
-            ledger: None,
-            mutate: false,
-            cross_check: false,
-        };
+        let solvers = Solvers::new("no-such-solver-z3".into(), "no-such-solver-cvc5".into())
+            .with_timeout(Duration::from_secs(1));
         let script = "(set-logic QF_UF)\n(assert false)\n(check-sat)\n";
         for polarity in [Universal, Existential] {
             assert!(matches!(

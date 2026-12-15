@@ -11,6 +11,9 @@ self.onmessage = async ({ data: { source, module, pipe } }) => {
         read_source(pointer, size) {
           view(pointer, size).set(source)
         },
+        write_standing(pointer, size) {
+          postMessage({ standing: decoder.decode(view(pointer, size)) })
+        },
         write_output(pointer, size) {
           if (size > 2 ** 20) throw new Error('Compiler output exceeds 1 MiB.')
           const result = JSON.parse(decoder.decode(view(pointer, size)))

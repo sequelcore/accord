@@ -1,4 +1,5 @@
 const encoder = new TextEncoder()
+const standings = new Set(['verified', 'failed', 'incomplete', 'unverified'])
 let assets
 let compiled
 
@@ -38,7 +39,7 @@ async function binary(name) {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-export async function check(source, signal) {
+export async function check(source, signal, onStanding) {
   const file = encoder.encode(source)
   if (!file.length || file.length > 16384) throw new Error('Enter a program up to 16 KiB.')
   if (!crossOriginIsolated) throw new Error('Browser verification requires cross-origin isolation.')
@@ -60,6 +61,7 @@ export async function check(source, signal) {
   const pipe = new SharedArrayBuffer(4 + 2 ** 20)
   const length = new Int32Array(pipe, 0, 1)
   const compiler = new Worker('/wasm/checker.js')
+  let standing
   const solvers = new Map()
   const { promise, resolve, reject } = Promise.withResolvers()
   const abort = () => reject(signal.reason)
@@ -76,9 +78,26 @@ export async function check(source, signal) {
     compiler.onerror = failure
     compiler.onmessage = ({ data }) => {
       try {
+        signal.throwIfAborted()
+        if (!data || typeof data !== 'object') throw new DOMException('Invalid checker message.', 'DataError')
         if (data.error) throw new Error(data.error)
-        if (data.receipt) {
-          resolve(data.receipt)
+        if ('standing' in data) {
+          if (standing || !standings.has(data.standing) || Object.keys(data).length !== 1) {
+            throw new DOMException('Invalid verification standing.', 'DataError')
+          }
+          standing = data.standing
+          onStanding?.(standing)
+        } else if (data.receipt) {
+          const receipt = data.receipt
+          if (standing && receipt.standing !== standing) {
+            throw new DOMException('Inconsistent verification standing.', 'DataError')
+          }
+          const valid = receipt.status === 'checked' ? standings.has(receipt.standing)
+            : receipt.status === 'rejected' && receipt.standing === null
+          if (!valid || !Array.isArray(receipt.definitions) || !Array.isArray(receipt.diagnostics)) {
+            throw new DOMException('Invalid receipt.', 'DataError')
+          }
+          resolve(receipt)
         } else if (data.solver === 0 || data.solver === 1) {
           let solver = solvers.get(data.solver)
           if (!solver) {
@@ -95,7 +114,7 @@ export async function check(source, signal) {
             data.binary = data.solver === 0 ? z3 : cvc
           }
           solver.postMessage(data)
-        } else throw new Error('Invalid checker message.')
+        } else throw new DOMException('Invalid checker message.', 'DataError')
       } catch (error) { reject(error) }
     }
     compiler.postMessage({ module, source: file, pipe })

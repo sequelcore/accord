@@ -1,8 +1,19 @@
-export async function verify(source, signal) {
+export async function verify(source, signal, onStrength) {
   if (document.querySelector('[data-checker="browser"]')) {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(60000)])
-    const { check } = await import('./wasm/verify.js')
-    return check(source, deadline)
+    // Continue removes only the first deadline. The total includes time
+    // already spent on proofs, and each solver retains its own limits.
+    const budget = new AbortController()
+    const deadline = AbortSignal.any([signal, budget.signal])
+    const expire = () => budget.abort(new DOMException('Check timed out.', 'TimeoutError'))
+    const timer = setTimeout(expire, 60000)
+    const limit = setTimeout(expire, 300000)
+    try {
+      const { check } = await import('./wasm/verify.js')
+      return await check(source, deadline, standing => onStrength?.(labels[standing], () => clearTimeout(timer)))
+    } finally {
+      clearTimeout(timer)
+      clearTimeout(limit)
+    }
   }
   const response = await fetch('/check', {
     method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: source, signal,

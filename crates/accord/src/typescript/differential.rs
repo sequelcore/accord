@@ -32,7 +32,7 @@ pub(crate) mod inputs;
 use super::expr::camel;
 use crate::Solvers;
 use crate::interpret::{self, Value};
-use crate::parallel::{half_the_threads, in_parallel, threads};
+use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 use inputs::{SAFE, Seeded, inputs, member_inputs};
 
@@ -389,14 +389,13 @@ pub(crate) fn sampled_in_node(function: &Function) -> bool {
 }
 
 /// Each program `programs` finds, checked, or its name when it doesn't
-/// check. The checks run once per test process, on half the machine's
-/// threads, since each runs both solvers at once.
+/// check. The checks run once per test process.
 pub(crate) fn checked() -> &'static [Result<Checked, String>] {
     static CHECKED: OnceLock<Vec<Result<Checked, String>>> = OnceLock::new();
     CHECKED.get_or_init(|| {
         let solvers =
             Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-        in_parallel(&programs(), half_the_threads(), |(name, files)| {
+        with_solver_pairs(&programs(), |(name, files)| {
             // A solver timeout must not quietly remove a positive case
             // from both backends. Use the fixture's independent expectation.
             let expected = (Path::new(name).is_absolute() && Path::new(name).join("out").is_dir())
