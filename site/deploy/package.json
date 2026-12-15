@@ -1,0 +1,12 @@
+{
+  "name": "accord-site-deploy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "node deploy.js",
+    "check": "node deploy.js --dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

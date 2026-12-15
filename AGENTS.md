@@ -88,6 +88,13 @@ and that the solver's licence materials match the shipped files. CI runs
 them in `browser` with the `full-ci` label, and `linux (lint)` compiles the
 WebAssembly target on every push.
 
+`site/deploy` publishes that export to `accord.sequel.com.mx` as a
+static-assets Cloudflare Worker with the Wrangler version its lockfile pins.
+After `npm ci --prefix site/deploy`, `npm run check --prefix site/deploy`
+exports into a fresh directory and validates the upload without publishing;
+`npm run deploy --prefix site/deploy` publishes it. A deploy is public, so it
+needs the maintainer's approval, and it runs from merged `main`.
+
 Run fmt, clippy, the tests and the review-material checks locally before
 every push. Push only a
 finished change. [CI](.github/workflows/ci.yml) runs the required Linux

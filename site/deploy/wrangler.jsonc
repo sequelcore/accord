@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Static assets only: no script runs, so requests stay free on the
+  // Workers Free plan.
+  "name": "accord-playground",
+  "compatibility_date": "2026-12-15",
+  // The site is served only at its own domain: no workers.dev address and
+  // no preview URLs.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "accord.sequel.com.mx", "custom_domain": true }],
+  // deploy.js exports into a fresh directory and passes it with --assets.
+  "assets": {
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "none"
+  }
+}
