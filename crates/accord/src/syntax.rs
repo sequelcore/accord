@@ -4,6 +4,8 @@
 //! `ensures` and a body that is an expression or a decision table, which may
 //! call other functions.
 
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) mod analysis;
 mod declarations;
 mod expr;
 mod machines;

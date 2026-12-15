@@ -31,7 +31,7 @@ const pages = {
   '/typescript': ['TypeScript', 'docs/typescript.md'],
   '/native': ['Native code', 'docs/native.md'],
 }
-const routes = Object.keys(pages)
+export const routes = Object.keys(pages)
 export const index = []
 export const programs = []
 const articles = new Map()
@@ -88,12 +88,29 @@ function retryVariant(folder) {
     .replace(/^\/\/ (expect|open):.*\r?\n/gm, '')
   return programs.push(source.replaceAll('\r\n', '\n')) - 1
 }
+// Append the gallery after the documentation programs and the original
+// retry pair so existing numbered links still refer to the same source.
+export const faultId = retryVariant('axios-retry-status-fault')
+export const fixedId = retryVariant('axios-retry')
+function sample(name) {
+  return programs.push(read('examples/' + name + '.accord').replaceAll('\r\n', '\n')) - 1
+}
+export const lessons = [
+  [0, 'Safe increment', 'Remove the requires line. Can a number get too large to add one?'],
+  [sample('bank-transfer'), 'Bank transfer', 'Send 10 between accounts. Try crediting 11 instead and check the total balance.'],
+  [faultId, 'HTTP retry policy', 'Each example checks one input. Accord checks the contract for every allowed input. Try changing the retry limit.'],
+  [sample('discount'), 'Discount calculator', 'The first matching row wins. Swap the two price thresholds and see which orders change.'],
+  [sample('order'), 'Order lifecycle', 'An order needs payment before shipping. Try removing the guard on ship.'],
+  [sample('agent'), 'AI agent permissions', 'An agent may read freely. Can you allow a write without approval and still satisfy the contract?'],
+]
+const options = lessons.map(([id, title, hint]) =>
+  `<option value="${id}" data-hint="${hint}">${title}</option>`).join('')
 const [head, home, playground, docs, tail] = read('index.html')
-  .replace('{{fault}}', retryVariant('axios-retry-status-fault'))
-  .replace('{{fixed}}', retryVariant('axios-retry'))
+  .replace('{{fault}}', faultId)
+  .replace('{{options}}', options)
   .split(/<!-- (?:home|playground|docs|end) -->/)
 
-export function page(route) {
+export function page(route, browser = false) {
   const article = articles.get(route)
   if (!article && route !== '/' && route !== '/playground') return
   const name = pages[route]?.[0] ?? (route === '/' ? 'Home' : 'Playground')
@@ -101,6 +118,9 @@ export function page(route) {
     `<a href="${key}"${route === key ? ' aria-current="page"' : ''}>${pages[key][0]}</a>`).join('')
   const template = head + (article ? docs : route === '/' ? home : playground) + tail
   return template.replace('{{title}}', name).replace('{{mode}}', article ? 'docs' : name.toLowerCase())
+    .replace('{{checker}}', browser ? 'browser' : 'local')
+    .replace('{{where}}', browser ? ' in your browser' : '')
+    .replace('{{help}}', browser ? 'a keyword or function' : 'a keyword')
     .replace('{{nav}}', nav).replace('{{outline}}', article?.outline.join('') ?? '')
     .replace('{{article}}', () => article?.html ?? '')
 }

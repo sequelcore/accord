@@ -77,22 +77,32 @@
   </div>
   <!-- playground -->
   <div class="workspace">
-    <section class="lab" aria-label="Check a contract">
+    <section class="lab" data-checker="{{checker}}" aria-label="Check a contract">
       <div class="lab-heading"><h1>Playground</h1>
-        <p>Edit a single file. Accord checks its contracts and examples as you type.
-          <a id="retry" href="/playground?example={{fault}}" data-fixed="{{fixed}}">Try a retry policy with a planted fault</a></p></div>
+        <p>Accord checks contracts and examples{{where}} as you type.
+          Hover over {{help}}, tap it or press F1 at the cursor for help.</p></div>
       <div class="editor">
-        <div class="toolbar"><span class="filename">play.accord</span>
+        <div class="toolbar">
+          <select id="program" aria-label="Choose a program" aria-describedby="guide" data-fault="{{fault}}" disabled>
+            <option value="new" data-hint="Start with an empty file. Your edits stay here while you switch examples in this tab.">New program</option>
+            <optgroup label="Examples">{{options}}</optgroup>
+          </select>
           <button id="share">Copy link</button>
           <button id="reset">Reset</button>
           <button class="primary" id="check">Check</button>
         </div>
+        <div id="guide"></div>
         <div id="notice" role="status"></div>
         <div class="panes">
           <div id="source"></div>
           <div class="result"><strong role="status" id="status">Loading example…</strong>
-            <p id="explanation"></p>
-            <button id="fix" hidden>Apply fix</button>
+            <div id="explanation"></div>
+            <div id="repair" hidden>
+              <strong>Suggested change</strong>
+              <code><del></del><ins></ins></code>
+              <button id="show-code">Show in code</button>
+              <button id="fix" class="primary">Apply fix</button>
+            </div>
             <details id="proof" hidden>
               <summary>Proof details</summary>
               <div id="summary"></div>

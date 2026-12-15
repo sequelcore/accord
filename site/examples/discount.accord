@@ -1,0 +1,15 @@
+fn discount(total: i32) -> i32
+    intent "Return the discount percentage for an order."
+    requires total >= 0
+    ensures total < 50 implies result == 0
+    ensures total >= 50 and total < 100 implies result == 10
+    ensures total >= 100 implies result == 20
+decide {
+    | total >= 100 => 20
+    | total >= 50  => 10
+    | otherwise    => 0
+}
+
+example discount(total: 49) == 0
+example discount(total: 50) == 10
+example discount(total: 100) == 20

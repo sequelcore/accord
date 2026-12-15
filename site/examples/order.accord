@@ -1,0 +1,32 @@
+enum Stage { Pending, Paid, Shipped }
+
+machine Order {
+    state {
+        stage: Stage,
+        payment_received: Bool,
+    }
+
+    init place() {
+        next { stage: Pending, payment_received: false }
+    }
+
+    event pay()
+        requires stage == Pending
+    {
+        next { stage: Paid, payment_received: true }
+    }
+
+    event ship()
+        requires stage == Paid
+    {
+        next { stage: Shipped, payment_received: payment_received }
+    }
+
+    invariant paid_first: stage != Pending implies payment_received
+}
+
+example Order
+    place()
+    pay()
+    ship()
+    gives stage == Shipped

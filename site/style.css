@@ -23,6 +23,9 @@
   --keyword: #913b20; --type: #534b90; --literal: #854813; --error: #a33221;
 }
 body, h1, pre { margin: 0 }
+.licenses { padding: 1.5rem var(--gutter); font-size: .9rem; color: var(--muted) }
+.license-page { margin: auto; max-width: 76ch; padding: 2rem var(--gutter); overflow-wrap: anywhere }
+.license-page pre { white-space: pre-wrap; font: .875rem/1.6 var(--mono); padding: 1rem; background: var(--surface) }
 a { color: inherit; text-underline-offset: .22em; text-decoration-color: var(--muted) }
 button, input { font: inherit; color: inherit; background: transparent; border: 0 }
 button, summary { cursor: pointer }
@@ -88,10 +91,27 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 .tok-number, .tok-string { color: var(--literal) }
 .tok-comment { color: var(--muted); font-style: italic }
 #explanation { color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; margin: .7rem 0 1rem; max-width: 40ch }
-#fix, #explanation button { padding: .55rem 0; text-decoration: underline; text-underline-offset: .35em; color: var(--ink) }
+#show-code, #explanation button { padding: .55rem 0; text-decoration: underline; text-underline-offset: .35em; color: var(--ink) }
+#explanation :is(small,strong,code) { display: block; margin-block: .45rem }
+#explanation :is(strong,code,dl) { color: var(--ink); font: .85rem/1.6 var(--mono) }
+#explanation dl { display: grid; grid-template-columns: 1fr 1fr; gap: .2rem .75rem; margin: .7rem 0 0; padding-block: .6rem; border-block: 1px solid var(--line) }
+#explanation dd { text-align: right; margin: 0; color: var(--literal) }
+#repair { margin-bottom: 1rem; overflow-wrap: anywhere }
+#repair code { display: block; font: .9rem/1.65 var(--mono); margin-bottom: .6rem }
+#repair del, #repair ins { display: block; text-decoration: none; color: var(--error) }
+#repair ins { color: var(--signal) }
+#repair button, #explanation button { min-height: 44px }
+#fix { margin-left: 1rem }
 #explanation button { display: block }
 .toolbar { gap: .35rem; padding: .65rem 1rem .65rem 1.55rem; font-size: .84rem; border-bottom: 1px solid var(--line) }
-.filename { margin-right: auto; font: 500 .83rem var(--mono) }
+#program {
+  margin-right: auto; min-height: 44px; min-width: 0; max-width: 100%;
+  padding: .45rem .75rem; color: var(--ink); background: var(--inset);
+  border: 1px solid var(--line); border-radius: 6px;
+  font: 500 .9rem Geist, system-ui, sans-serif; cursor: pointer;
+}
+#guide { padding: .65rem 1.55rem; color: var(--muted); font-size: .87rem; border-bottom: 1px solid var(--line) }
+#source .cm-placeholder { color: var(--muted); white-space: pre-wrap }
 .toolbar button:not(.primary) { color: var(--muted) }
 #check { padding-inline: 1.15rem; margin-left: .35rem }
 #notice:not(:empty) { padding: .55rem 1.45rem; font-size: .87rem; background: var(--inset) }
@@ -107,8 +127,21 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 #source .cm-focused :is(.cm-activeLine,.cm-activeLineGutter) { background: var(--hover) }
 #source .cm-focused { outline: 2px solid var(--signal); outline-offset: -2px }
 #source .cm-tooltip-autocomplete [aria-selected=true] { background: var(--ink); color: var(--surface) }
+#source .word-help {
+  width: min(22rem, 76vw); padding: .85rem 1rem .45rem;
+  font: .9rem/1.5 Geist, system-ui, sans-serif; overflow-wrap: anywhere;
+  max-height: 42svh; overflow: auto; white-space: normal;
+}
+#source .word-help code { display: block; font: 500 .88rem/1.5 var(--mono); color: var(--keyword) }
+#source .word-help p { margin: .45rem 0 0; color: var(--ink) }
+#source .word-help strong { display: block; color: var(--muted); font-size: .8rem; font-weight: 500 }
+#source .word-help strong.refuted { color: var(--error) }
+#source .word-help :is(button,a) {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0;
+  font-size: .84rem; color: var(--signal); text-decoration: underline; text-underline-offset: .25em;
+}
 .result { background: var(--inset); border-left: 1px solid var(--line); padding: 1.55rem 1.65rem; font-size: .92rem }
-#status { display: flex; align-items: center; gap: .55rem; font-weight: 550; min-height: 1.65rem }
+#status { display: flex; white-space: pre-line; align-items: center; gap: .55rem; font-weight: 550; min-height: 1.65rem }
 #status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
 #status:not([data-standing]) { color: var(--muted) }
 #summary { max-height: 42svh; overflow: auto; margin-block: .7rem }
@@ -157,7 +190,7 @@ input { flex: 1; min-width: 0; padding: .4em }
 @media (hover: hover) {
   header a:hover, nav a:hover, .toolbar button:not(.primary):hover, summary:hover { color: var(--ink) }
   .tools > :hover { color: var(--ink); background: var(--hover) }
-  article a:hover, #fix:hover, #explanation button:hover { color: var(--signal) }
+  article a:hover, #show-code:hover, #explanation button:hover { color: var(--signal) }
   button:not(.primary,#fix,#explanation button,.choices button):hover, #matches a:hover { background: var(--hover) }
   .choices button:hover { color: var(--ink) }
   .primary:hover { opacity: .85 }
@@ -191,7 +224,7 @@ input { flex: 1; min-width: 0; padding: .4em }
   #summary small { text-align: left }
   .intro p { font-size: 1rem }
   .actions { font-size: .89rem }
-  .playground #source .cm-scroller { min-height: 36svh }
+  .playground #source, .playground #source .cm-scroller { min-height: 0; height: clamp(12rem, 28svh, 18rem) }
   header { gap: 1.4rem }
 }
 @media (max-width: 740px) {
@@ -217,6 +250,13 @@ input { flex: 1; min-width: 0; padding: .4em }
   .playground .workspace { padding-top: 2rem }
   #matches small { max-width: 35% }
 }
+@media (max-width: 560px) {
+  .toolbar { font-size: .82rem; row-gap: .35rem }
+  #program { width: 100%; font-size: 1rem }
+  #guide { padding: .65rem 1rem }
+  .toolbar button { min-height: 44px }
+  #check { margin-left: auto }
+}
 @media (max-width: 470px) {
   header { gap: .5rem }
   header nav { gap: .7rem }
@@ -227,9 +267,7 @@ input { flex: 1; min-width: 0; padding: .4em }
   #summary small { text-align: right }
   #summary span, #summary mark { grid-column: 1 / -1 }
   .playground .editor { margin-inline: -.5rem }
-  .toolbar, .filename { font-size: .78rem }
   #check { padding-inline: .8rem }
-  #fix { min-height: 44px }
 }
 @media (max-width: 405px) {
   .brand span { display: none }
@@ -237,6 +275,4 @@ input { flex: 1; min-width: 0; padding: .4em }
   header { gap: .55rem; padding-inline: .5rem }
   header nav { gap: .4rem }
   .actions { font-size: .81rem; gap: .9rem }
-  .filename { display: none }
-  #check { margin-left: auto }
 }

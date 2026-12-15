@@ -657,6 +657,7 @@ pub(super) fn first_row(function: &Function, env: &Env) -> Result<Option<usize>,
 /// The stack a run that may recurse gets: room for `MAX_DEPTH` calls in a
 /// debug build, which takes tens of kilobytes for each, whatever stack the
 /// caller's thread has.
+#[cfg(not(target_arch = "wasm32"))]
 const DEEP_STACK: usize = 256 << 20;
 
 /// Whether `function` may call itself.
@@ -667,7 +668,14 @@ fn measured(function: &Function) -> bool {
         .any(|c| c.kind == ClauseKind::Decreases)
 }
 
+// The browser's whole check already runs in a disposable worker.
+#[cfg(target_arch = "wasm32")]
+fn deep<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    run()
+}
+
 /// `run` on a thread of its own with `DEEP_STACK`.
+#[cfg(not(target_arch = "wasm32"))]
 fn deep<T: Send>(run: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()

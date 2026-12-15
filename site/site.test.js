@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { index, page, programs, read } from './docs.js'
+import { faultId, fixedId, index, lessons, page, programs, read } from './docs.js'
 import { docsServer } from './server.js'
-import { describe, retryResult } from './verification.js'
+import { describe } from './verification.js'
 import { check } from './check.js'
+import { glossary } from './help.js'
+
+test('cursor help links to real sections of the syntax reference', () => {
+  const reference = page('/syntax')
+  for (const [word, [section, explanation]] of glossary) {
+    assert.ok(reference.includes(`id="${section}"`), word)
+    assert.ok(explanation.length, word)
+  }
+})
 
 test('the landing page leads from the introduction to real programs without an editor', () => {
   const html = page('/')
@@ -51,6 +60,29 @@ test('search and documentation links resolve to rendered headings', () => {
   }
 })
 
+test('every guided program checks as described', async t => {
+  assert.equal(new Set(lessons.map(([id]) => id)).size, 6)
+  for (const [id, title] of lessons) {
+    const receipt = await check(programs[id], t.signal)
+    assert.equal(receipt.standing, id === faultId ? 'failed' : 'verified', title)
+    const examples = receipt.definitions.flatMap(def => def.examples ?? [])
+    assert.ok(examples.length && examples.every(item => item.run === 'passed'), title)
+  }
+})
+
+test('guidance distinguishes incomplete proofs, failures and traces', async t => {
+  const incomplete = await check(read('../conformance/cases/machine-unhelped.accord'), t.signal)
+  const pending = describe(incomplete)
+  assert.equal(pending.title, 'Incomplete')
+  assert.match(pending.text, /not shown to be reachable/)
+  assert.equal(pending.bound, undefined)
+  const machine = read('examples/bank-transfer.accord').replace('receiver + 10', 'receiver + 11')
+  const broken = describe(await check(machine, t.signal))
+  assert.equal(broken.title, 'Check failed')
+  assert.match(broken.text, /invariant/)
+  assert.deepEqual(broken.trace.map(step => step.call), ['start()', 'send_ten()'])
+})
+
 test('the local playground checks edits and rejects cross-origin or oversized submissions', async t => {
   const server = docsServer().listen(0, '127.0.0.1')
   t.after(() => server.close())
@@ -80,16 +112,44 @@ test('the local playground checks edits and rejects cross-origin or oversized su
   assert.equal(describe(broken).title, 'Overflow on line 4')
   assert.equal(describe(broken).line, 4)
   assert.equal(broken.definitions[0].examples[0].run, 'passed')
-  const [, faultId, fixedId] = page('/playground').match(/example=(\d+)" data-fixed="(\d+)"/)
   const fault = programs[faultId]
   const fixed = programs[fixedId]
   assert.equal(fault.replace('status <= 600', 'status <= 599'), fixed)
   const failure = await (await submit(fault)).json()
   assert.equal(failure.standing, 'failed')
-  assert.deepEqual(retryResult(failure), { title: '9 examples passed\n1 contract refuted', text: 'status = 600' })
+  const result = describe(failure, fault)
+  assert.equal(result.title, '9 examples passed\n1 contract failed')
+  assert.match(result.text, /status is at most 600.*599/)
+  assert.deepEqual(result.inputs.map(i => i.source), ['""', 'true', '600'])
+  assert.equal(result.line, 17)
+  assert.equal(result.bound.line, 20)
+  assert.equal(fault.split('\n')[19].slice(result.bound.column, result.bound.column + 3), '600')
+  const edited = fault.replace('status <= 600', 'status <= 601')
+  const other = describe(await (await submit(edited)).json(), edited)
+  assert.equal(other.title, result.title)
+  assert.equal(other.bound.old, '601')
+  assert.equal(other.bound.replacement, '599')
+  const different = fault.replace('status <= 600', 'status < 601')
+  const ambiguous = describe(await (await submit(different)).json(), different)
+  assert.equal(ambiguous.bound, undefined)
+  assert.match(ambiguous.clause, /^ensures/)
+  // Rewriting the literal would break the other guarantee about n.
+  const guarded = 'fn above(n: i32) -> Bool\n    ensures result implies n > 10\n' +
+    '    ensures n > 5 implies result\n{\n    n > 5\n}\n'
+  const conflict = describe(await (await submit(guarded)).json(), guarded)
+  assert.equal(conflict.title, '1 contract failed')
+  assert.equal(conflict.bound, undefined)
+  // The comparison is on k + n, not on n.
+  const sum = 'fn above(k: i32, n: i32) -> Bool\n    requires k > 0 and k < 10 and n > 0 and n < 10\n' +
+    '    ensures result implies k + n > 10\n{\n    k + n > 5\n}\n'
+  const shifted = describe(await (await submit(sum)).json(), sum)
+  assert.equal(shifted.title, '1 contract failed')
+  assert.equal(shifted.bound, undefined)
   const success = await (await submit(fixed)).json()
   assert.equal(success.standing, 'verified')
-  assert.deepEqual(retryResult(success), { title: '9 examples passed\n6 obligations proved', text: '' })
+  const verified = describe(success, fixed)
+  assert.equal(verified.title, 'Verified')
+  assert.equal(verified.text, '9 examples passed · 6 obligations proved')
   const rejected = await (await submit('fn')).json()
   assert.equal(rejected.status, 'rejected')
   assert.equal(describe(rejected).title, 'Does not compile')

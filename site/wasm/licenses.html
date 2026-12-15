@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Licenses and solver source · Accord</title>
+<link rel="stylesheet" href="/style.css">
+<main class="license-page">
+  <a href="/">Accord</a>
+  <button id="theme" type="button">Switch theme</button>
+  <script src="/theme.js"></script>
+  <h1>Licenses and solver source</h1>
+  <p><a href="/licenses/notices.txt">Accord, examples, libraries, editor, fonts and Z3 notices</a>
+    · <a href="/licenses/rust">Rust standard library notices</a></p>
+  <h2>cvc5 for WebAssembly</h2>
+  <p>The playground uses cvc5 1.4.2, linked statically with GMP 6.3.0,
+    MPFR 4.2.2 and LibPoly 0.2.1. These three libraries are distributed
+    under the GNU Lesser General Public License version 3. You may modify
+    them and relink the solver, including reverse engineering for debugging
+    those modifications.</p>
+  <p><a href="/licenses/cvc5-notices.txt">cvc5 and dependency notices, including the LGPL and the GPL text it builds on</a></p>
+  <ul>
+    <li><a download href="/licenses/cvc5-source.tar.gz">Source and Dockerfile</a> for cvc5 and its five library dependencies, including CaDiCaL and SymFPU</li>
+    <li><a download href="/licenses/cvc5-relink.tar.xz">Object files, static libraries and link command</a></li>
+    <li><a href="/licenses/SHA256SUMS.txt">SHA-256 checksums</a> for both archives, notices, <a download href="/wasm/cvc5.js">JavaScript</a> and <a download href="/wasm/cvc5.gz">WebAssembly module</a>. The module downloads gzip-compressed; its checksum is for the uncompressed <code>cvc5.wasm</code>.</li>
+  </ul>
+  <h2>Rebuild from source</h2>
+  <p>In an empty directory, extract the source archive and run Docker with Linux containers.
+    The build uses a pinned Emscripten image and installs build tools with apt.</p>
+  <pre>tar -xzf cvc5-source.tar.gz
+docker build --output type=local,dest=out .</pre>
+  <p>To modify a dependency, unpack its archive in <code>deps/</code>, edit it and
+    repack with the original name and directory layout. In <code>src.tar.gz</code>,
+    update the checksum in the corresponding <code>cmake/Find*.cmake</code>
+    file to match the new archive and repack before building.</p>
+  <h2>Relink with a replacement library</h2>
+  <p>Extract the relink archive in a separate empty directory. Replace the
+    corresponding archive in <code>deps/lib/</code> with an ABI-compatible
+    Emscripten build. For LibPoly replace both <code>libpicpoly.a</code> and
+    <code>libpicpolyxx.a</code>. Run the following from that directory.</p>
+  <pre>docker run --rm --network none -v "$PWD:/work" -w /work \
+  emscripten/emsdk:6.0.8@sha256:f174124ff798a3ead1abef247d9a849c270b642d552fea500a42565ff210f765 \
+  sh relink.sh</pre>
+  <p>The relinked files are in <code>bin/</code>. Compress <code>cvc5.wasm</code>
+    with gzip and name it <code>cvc5.gz</code>. In a saved copy of this site,
+    replace <code>wasm/cvc5.js</code> and <code>wasm/cvc5.gz</code> with your
+    files. In a checkout of the Accord repository, put them in
+    <code>target/playground/</code> and run the local server; the static export
+    accepts only the published solver, so it refuses a relinked one.</p>
+</main>
+</html>

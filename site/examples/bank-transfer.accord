@@ -1,0 +1,27 @@
+machine Transfer {
+    state {
+        sender: i32,
+        receiver: i32,
+    }
+
+    init start() {
+        next { sender: 100, receiver: 0 }
+    }
+
+    event send_ten()
+        requires sender >= 10
+    {
+        next {
+            sender: sender - 10,
+            receiver: receiver + 10,
+        }
+    }
+
+    invariant funded: sender >= 0 and receiver >= 0
+    invariant conserved: sender + receiver == 100
+}
+
+example Transfer
+    start()
+    send_ten()
+    gives sender == 90 and receiver == 10

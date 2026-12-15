@@ -1,4 +1,4 @@
-import { verify, describe, retryResult } from './verification.js'
+import { verify, describe } from './verification.js'
 import { createEditor } from './editor.js'
 
 const $ = selector => document.querySelector(selector)
@@ -9,6 +9,7 @@ function evidence(receipt) {
       const witness = Array.isArray(item.counterexample) ? item.counterexample
         .map(input => input.name + ' = ' + (input.source ?? JSON.stringify(input.value))).join(', ') : ''
       rows.push({ line: item.line, label: item.outcome, message: item.clause, witness,
+        definition: definition.name, declarationLine: definition.line, kind: item.kind,
         severity: item.outcome === 'proved' ? null : 'error' })
     }
     for (const item of definition.examples ?? []) {
@@ -32,27 +33,61 @@ async function start() {
   const notice = $('#notice')
   const button = $('#check')
   const shared = new URLSearchParams(location.hash.slice(1)).get('src')
-  const id = new URLSearchParams(location.search).get('example') ?? '0'
+  const picker = $('#program')
+  const id = new URLSearchParams(location.search).get('example') ?? picker.dataset.fault
   const examples = await (await fetch('/examples.json')).json()
-  const initial = shared ?? (/^\d+$/.test(id) && examples[id])
-  if (!initial || new TextEncoder().encode(initial).length > 16384) {
-    status.textContent = 'Invalid program. Open an example from the reference.'
-    return
+  const sharedHash = location.hash
+  const sources = new Map([['new', '']])
+  for (const option of picker.options) {
+    if (option.value !== 'new') sources.set(option.value, examples[option.value])
   }
-  const editor = createEditor($('#source'), initial, edited)
-  const retry = $('#retry')
-  const fault = examples[new URL(retry.href).searchParams.get('example')]
-  const fixed = examples[retry.dataset.fixed]
-  const demo = shared === null && (initial === fault || initial === fixed)
-  if (demo) retry.replaceWith('The original axios-retry policy retries server errors from 500 through 599.')
-  else retry.hidden = shared !== null
-  const fix = $('#fix')
-  fix.onclick = () => editor.replace(fixed)
+  let selected = shared === null ? id : 'shared'
+  if (!sources.has(selected)) {
+    const source = shared ?? (/^\d+$/.test(id) && examples[id])
+    if (!source || new TextEncoder().encode(source).length > 16384) {
+      status.textContent = 'Invalid program. Open an example from the reference.'
+      return
+    }
+    const option = new Option(shared !== null ? 'Shared program' : 'Reference example', selected)
+    option.dataset.hint = shared !== null ? 'Review this program before selecting Check.' : 'Edit this example from the Accord reference.'
+    picker.add(option)
+    sources.set(selected, source)
+  }
+  const analyze = $('[data-checker="browser"]') && (async (source, signal) => {
+    const { declarations } = await import('./wasm/verify.js')
+    return declarations(source, signal)
+  })
+  let findings = []
+  const help = { analyze,
+    refutation: (name, line) => findings.find(row => row.definition === name &&
+      row.declarationLine === line && row.kind === 'postcondition' && row.label === 'refuted' && row.witness),
+  }
+  const drafts = new Map()
+  let editor, trusted
+  const repair = $('#repair')
   const explanation = $('#explanation')
   const proof = $('#proof')
   let timer, active
-  let trusted = shared === null
+  function openProgram(key) {
+    clearTimeout(timer)
+    active?.abort()
+    if (editor) {
+      drafts.set(selected, editor.text())
+      editor.destroy()
+    }
+    selected = picker.value = key
+    const initial = sources.get(key)
+    trusted = key !== 'shared'
+    notice.textContent = ''
+    $('#guide').textContent = picker.selectedOptions[0].dataset.hint
+    button.disabled = false
+    proof.open = false
+    editor = createEditor($('#source'), drafts.get(key) ?? initial, edited, help)
+    if (trusted) check(true)
+    else clear('Review shared code before checking.')
+  }
   function clear(message) {
+    findings = []
     status.removeAttribute('aria-busy')
     status.textContent = message
     delete status.dataset.standing
@@ -60,30 +95,58 @@ async function start() {
     summary.replaceChildren()
     explanation.replaceChildren()
     proof.hidden = true
-    fix.hidden = true
+    repair.hidden = true
+    $('#show-code').onclick = $('#fix').onclick = null
   }
   function edited() {
-    retry.hidden = true
     active?.abort()
     clearTimeout(timer)
     notice.textContent = ''
     clear(trusted ? 'Edited' : 'Review shared code before checking.')
     button.disabled = false
-    queueMicrotask(() => editor.diagnostics([]))
+    const current = editor
+    queueMicrotask(() => { if (current === editor) current.diagnostics([]) })
     if (trusted) timer = setTimeout(check, 650)
   }
-  function show(receipt) {
+  function show(receipt, reveal) {
     status.removeAttribute('aria-busy')
     const standing = receipt.standing ?? receipt.status
     const source = editor.text()
-    const { title, text, line } = demo && (source === fault || source === fixed)
-      ? retryResult(receipt) : describe(receipt)
-    fix.hidden = !(demo && source === fault && standing === 'failed')
+    const { title, text, line, bound, counts, name, clause, inputs, trace, calls } = describe(receipt, source)
+    if (bound) {
+      if (reveal) editor.reveal(bound)
+      repair.hidden = false
+      $('#repair del').textContent = '− ' + bound.before
+      $('#repair ins').textContent = '+ ' + bound.after
+      $('#show-code').onclick = () => editor.reveal(bound, true)
+      $('#fix').onclick = () => editor.reveal(bound, true, true)
+    }
     status.textContent = title
-    explanation.textContent = text
+    function detail(tag, value) {
+      const node = document.createElement(tag)
+      node.textContent = value
+      explanation.append(node)
+    }
+    if (counts && !bound) detail('small', counts)
+    if (name) detail('strong', name)
+    detail('div', text)
+    if (inputs?.length) {
+      const list = document.createElement('dl')
+      for (const input of inputs) {
+        const key = document.createElement('dt')
+        const value = document.createElement('dd')
+        key.textContent = input.name
+        value.textContent = input.source ?? JSON.stringify(input.value)
+        list.append(key, value)
+      }
+      explanation.append(list)
+    }
+    if (calls?.length) detail('code', calls.map(c => c.call + ' → ' + c.value).join('\n'))
+    if (trace?.length) detail('code', trace.map(step => step.call).join(' → '))
+    if (clause && !bound) detail('code', clause)
     if (line && line > 0 && line <= editor.text().split('\n').length) {
       const jump = document.createElement('button')
-      jump.textContent = 'Go to line ' + line
+      jump.textContent = (bound ? 'View contract on line ' : 'Go to line ') + line
       jump.onclick = () => editor.jump(line)
       explanation.append(jump)
     }
@@ -91,6 +154,7 @@ async function start() {
     output.textContent = JSON.stringify(receipt, null, 2)
     proof.hidden = false
     const rows = evidence(receipt)
+    findings = rows
     editor.diagnostics(rows.filter(row => row.severity).map(row => ({
       ...row, message: [row.message, row.witness].filter(Boolean).join(' · '),
     })))
@@ -113,7 +177,7 @@ async function start() {
       summary.append(item)
     }
   }
-  async function check() {
+  async function check(reveal = false) {
     trusted = true
     clearTimeout(timer)
     active?.abort()
@@ -125,15 +189,23 @@ async function start() {
     status.setAttribute('aria-busy', 'true')
     try {
       const receipt = await verify(source, controller.signal)
-      if (!controller.signal.aborted) show(receipt)
+      if (!controller.signal.aborted) show(receipt, reveal)
     } catch (error) {
       if (!controller.signal.aborted) clear('Check unavailable. ' + error.message)
     } finally {
       if (active === controller) button.disabled = false
     }
   }
-  button.onclick = check
-  $('#reset').onclick = () => { editor.replace(initial); if (trusted) check() }
+  button.onclick = () => check(true)
+  $('#reset').onclick = () => { editor.replace(sources.get(selected)); if (trusted) check(true) }
+  picker.onchange = () => {
+    const key = picker.value
+    const url = new URL('/playground', location.origin)
+    if (key === 'shared') url.hash = sharedHash
+    else url.searchParams.set('example', key)
+    history.replaceState(null, '', url)
+    openProgram(key)
+  }
   $('#share').onclick = async () => {
     const source = editor.text()
     if (!source.trim() || new TextEncoder().encode(source).length > 16384) {
@@ -150,7 +222,7 @@ async function start() {
       history.replaceState(null, '', url)
     }
   }
-  if (trusted) check()
-  else clear('Review shared code before checking.')
+  openProgram(selected)
+  picker.disabled = false
 }
 start().catch(() => { $('#status').textContent = 'Could not open the editor. Reload to retry.' })

@@ -1,5 +1,6 @@
 //! Work spread over threads, each result kept in its item's place.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The machine's threads.
@@ -12,8 +13,14 @@ pub(crate) fn half_the_threads() -> usize {
     (threads() / 2).max(1)
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn in_parallel<T, R>(items: &[T], _: usize, work: impl Fn(&T) -> R) -> Vec<R> {
+    items.iter().map(work).collect()
+}
+
 /// `work` of each item, in the items' order, on up to `workers` threads.
 /// A panic in one is raised again here once every thread has stopped.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn in_parallel<T: Sync, R: Send>(
     items: &[T],
     workers: usize,
