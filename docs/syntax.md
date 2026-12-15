@@ -352,6 +352,13 @@ rejects functions that declare their own type parameters (`fn largest<T>`).
 | Records and variants | `Name { field: value, … }`, `value.field`, `Variant(field: value, …)`, `match value { \| Pattern => result … }` |
 | Call | `name(label: value, …)`; labels are required when the function has more than one parameter. A body or a decision table can call any function of its program; a specification and an example's arguments can't yet. A function calls itself only with a `decreases` measure, and functions that call each other are rejected |
 
+Operators group from the loosest to the tightest: `implies`, `or`, `and`,
+`not`, a comparison or `in`, `+` and `-`, `*`, then `-` before a value. So
+`not ready or retries > 3 and stopped` reads as
+`(not ready) or ((retries > 3) and stopped)`. `implies` groups to the right:
+`a implies b implies c` is `a implies (b implies c)`. A comparison takes one
+operator, so `a < b < c` is an error; write `a < b and b < c`.
+
 A call is proved through the callee's contract, never its body: the caller
 must meet the callee's `requires` wherever the call runs, and knows of the
 result only what the callee's `ensures` say. Changing a callee's body alone
