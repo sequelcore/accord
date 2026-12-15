@@ -127,6 +127,9 @@ async function start() {
       $('#fix').onclick = () => editor.reveal(bound, true, true)
     }
     status.textContent = title
+    if (receipt.diagnostics.some(d => d.code === 'ACC0007' || d.code === 'ACC0008')) {
+      status.textContent += ' · Review contract strength in Proof details.'
+    }
     function detail(tag, value) {
       const node = document.createElement(tag)
       node.textContent = value
@@ -200,16 +203,57 @@ async function start() {
     if (!source.trim()) return clear('Enter an Accord program to check.')
     button.disabled = true
     clear('Checking…')
+    notice.textContent = ''
+    delete notice.dataset.tone
     status.setAttribute('aria-busy', 'true')
+    const started = performance.now()
+    let standing, offer
+    const current = () => active === controller && !controller.signal.aborted
+    function strength(title, extend) {
+      if (!current()) return
+      standing = title
+      status.removeAttribute('aria-busy')
+      status.textContent = title + '. Checking contract strength…'
+      const stop = document.createElement('button')
+      stop.textContent = 'Stop'
+      stop.onclick = () => {
+        if (!current()) return
+        controller.abort()
+        clear(title + '. Contract strength check stopped. No receipt.')
+        button.disabled = false
+        button.focus()
+      }
+      explanation.append(stop)
+      offer = setTimeout(() => {
+        if (!current()) return
+        const more = document.createElement('button')
+        more.textContent = 'Continue for up to 5 minutes total'
+        more.onclick = () => {
+          if (!current()) return
+          extend()
+          more.remove()
+          stop.focus()
+          status.textContent = title + '. Checking contract strength for up to 5 minutes total.'
+        }
+        explanation.append(more)
+      }, Math.max(0, 5000 - (performance.now() - started)))
+    }
     try {
-      const receipt = await verify(source, controller.signal)
-      if (!controller.signal.aborted) show(receipt, reveal)
+      const receipt = await verify(source, controller.signal, strength)
+      if (current()) {
+        explanation.replaceChildren()
+        show(receipt, reveal)
+      }
     } catch (error) {
-      if (!controller.signal.aborted) {
-        clear('Check unavailable. ' + error.message)
+      if (current()) {
+        if (standing && error.name !== 'DataError') {
+          const reason = error.name === 'TimeoutError' ? 'timed out' : 'unavailable'
+          clear(standing + '. Contract strength check ' + reason + '. No receipt.')
+        } else clear('Check unavailable. ' + error.message)
         button.classList.add('primary')
       }
     } finally {
+      clearTimeout(offer)
       if (active === controller) button.disabled = false
     }
   }

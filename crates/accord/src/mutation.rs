@@ -21,7 +21,7 @@ use mutants::{Change, count, describe, mutate};
 use crate::identity::Unit;
 use crate::interpret::{self, Replay};
 use crate::obligation::{self, Polarity};
-use crate::parallel::{half_the_threads, in_parallel};
+use crate::parallel::with_solver_pairs;
 use crate::syntax::{ClauseKind, Function};
 use crate::{Inputs, Outcome, Refutation, Solvers};
 
@@ -65,7 +65,7 @@ pub struct Strength {
 }
 
 /// Runs every mutant of one normalized function, up to the cap.
-fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
+fn judge(unit: &Unit, solvers: &Solvers, start: &mut Option<impl FnOnce()>) -> Option<Strength> {
     let original = unit.program.functions.first()?;
     if !original
         .clauses
@@ -96,12 +96,15 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         mutants.push((change, mutant));
     }
     strength.tried = mutants.len();
+    if !mutants.is_empty()
+        && let Some(notify) = start.take()
+    {
+        notify();
+    }
     if strength.tried == CAP {
         strength.not_tried = count(original, &unit.program) - CAP;
     }
-    // Each judgment runs both solvers at once, so half the machine's
-    // threads judge at a time.
-    let judged = in_parallel(&mutants, half_the_threads(), |(change, mutant)| {
+    let judged = with_solver_pairs(&mutants, |(change, mutant)| {
         judge_one(original, mutant, change, unit, solvers, &datatypes)
     });
     for verdict in judged {
@@ -246,9 +249,13 @@ fn rejected(mutant: &Function, unit: &Unit, datatypes: &str, solvers: &Solvers) 
 }
 
 /// The strength of every function with an `ensures`, in source order.
-pub(crate) fn strengths(units: &[Unit], solvers: &Solvers) -> Vec<Strength> {
+pub(crate) fn strengths(
+    units: &[Unit],
+    solvers: &Solvers,
+    mut start: Option<impl FnOnce()>,
+) -> Vec<Strength> {
     units
         .iter()
-        .filter_map(|unit| judge(unit, solvers))
+        .filter_map(|unit| judge(unit, solvers, &mut start))
         .collect()
 }

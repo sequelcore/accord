@@ -393,7 +393,8 @@ pub(crate) fn report(
                     .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
             })
             .collect();
-        mutation::strengths(&proved_units, solvers)
+        let start = solvers.on_strength.map(|notify| move || notify(standing));
+        mutation::strengths(&proved_units, solvers, start)
     } else {
         Vec::new()
     };
@@ -469,6 +470,26 @@ mod tests {
 
     fn solvers() -> Solvers {
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)")
+    }
+
+    #[test]
+    fn standing_is_reported_once_per_check_with_mutants() {
+        use crate::{Standing, verify};
+        use std::sync::Mutex;
+
+        static UPDATES: Mutex<Vec<Standing>> = Mutex::new(Vec::new());
+        let mut solvers = solvers().with_mutation();
+        solvers.on_strength = Some(|standing| UPDATES.lock().unwrap().push(standing));
+        let source = "fn positive(n: i32) -> Bool ensures result == (n > 0) { n > 0 }";
+        for example in ["true", "false"] {
+            let program = format!("{source}\nexample positive(n: 1) == {example}");
+            let report = verify(&program, &solvers).unwrap();
+            assert!(report.strength[0].tried > 0);
+            let updates = std::mem::take(&mut *UPDATES.lock().unwrap());
+            assert_eq!(updates, [report.standing]);
+        }
+        verify("fn one() -> i64 { 1 }", &solvers).unwrap();
+        assert!(UPDATES.lock().unwrap().is_empty());
     }
 
     const CONTRADICTORY: &str = "fn identity(x: i32) -> i32

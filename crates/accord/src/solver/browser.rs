@@ -1,13 +1,14 @@
 //! Private interface to the playground worker. One fresh instance per file.
 //! Only solver transport changes. Parsing replies, settling disagreements,
 //! replaying witnesses and emitting the receipt stay in Accord.
-use super::{Answer, CVC5_UNITS, Solvers, TIME_LIMIT, Z3_UNITS, parse_answer};
+use super::{Answer, Solvers, parse_answer};
 use crate::{receipt, verify};
 
 #[link(wasm_import_module = "playground")]
 unsafe extern "C" {
     fn read_source(dest: *mut u8, size: usize);
     fn write_output(data: *const u8, size: usize);
+    fn write_standing(data: *const u8, size: usize);
     fn solve(
         solver: u32,
         script: *const u8,
@@ -17,6 +18,12 @@ unsafe extern "C" {
         milliseconds: u32,
         units: u32,
     ) -> usize;
+}
+
+fn report_standing(standing: crate::Standing) {
+    let name = standing.name();
+    // SAFETY: the worker reads this static string synchronously.
+    unsafe { write_standing(name.as_ptr(), name.len()) };
 }
 
 fn with_source(size: usize, run: impl FnOnce(&str) -> String) {
@@ -54,16 +61,8 @@ extern "C" fn analyze_file(size: usize) {
 #[unsafe(no_mangle)]
 extern "C" fn check_file(size: usize) {
     with_source(size, |source| {
-        let solvers = Solvers {
-            z3: "z3".into(),
-            cvc5: "cvc5".into(),
-            timeout: TIME_LIMIT,
-            z3_units: Z3_UNITS,
-            cvc5_units: CVC5_UNITS,
-            ledger: None,
-            mutate: true,
-            cross_check: false,
-        };
+        let mut solvers = Solvers::new("z3".into(), "cvc5".into()).with_mutation();
+        solvers.on_strength = Some(report_standing);
         match verify(source, &solvers) {
             Ok(report) => receipt::json(&report, "play.accord"),
             Err(error) => receipt::rejection(&error, "play.accord"),
