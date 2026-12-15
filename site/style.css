@@ -177,6 +177,7 @@ summary { width: fit-content; padding: .4rem 0 }
 .reader nav a[aria-current] { border-color: var(--ink); font-weight: 560 }
 .reader nav a:focus-visible { outline-offset: -2px }
 .reader nav strong { display: block; margin-bottom: .85rem; font-weight: 580 }
+.reader .chapters a + strong { margin-top: 1.75rem }
 h1, h2, h3 { line-height: 1.17; font-weight: 530; letter-spacing: -.035em; text-wrap: balance }
 h1 { font-size: clamp(2.2rem, 4vw, 3.2rem) }
 h2 { margin: 2em 0 .7em; font-size: 1.8rem }

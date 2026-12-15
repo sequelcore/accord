@@ -3,26 +3,26 @@ import { syntaxTree } from '@codemirror/language'
 
 // Short readings of the reference, independent of the current proof state.
 export const glossary = new Map([
-  ['fn', ['declarations', 'Defines a function. The type after the arrow tells you what it returns.']],
-  ['pub', ['declarations', 'Makes this declaration available to other packages.']],
-  ['example', ['declarations', 'Runs one concrete case and compares its result with the expected value.']],
-  ['intent', ['clauses', 'The author describes the goal in words. Accord checks the written contract, not this description.']],
-  ['requires', ['clauses', 'A condition the caller must meet before calling the function.']],
-  ['ensures', ['clauses', 'A condition the function must satisfy whenever it returns for permitted inputs.']],
-  ['result', ['clauses', 'The value returned by this function.']],
-  ['implies', ['expressions', 'If the left side is true, the right side must also be true. If the left side is false, the condition holds either way.']],
-  ['and', ['expressions', 'Both conditions must be true.']],
-  ['or', ['expressions', 'At least one condition must be true.']],
-  ['not', ['expressions', 'Reverses a condition. True becomes false and false becomes true.']],
-  ['Bool', ['types-and-values', 'A value that is either true or false.']],
-  ['Text', ['types-and-values', 'A sequence of characters.']],
-  ['i32', ['types-and-values', 'A signed 32-bit integer. It can represent values from −2,147,483,648 to 2,147,483,647.']],
-  ['i64', ['types-and-values', 'A signed 64-bit integer.']],
-  ['u8', ['types-and-values', 'An integer from 0 to 255.']],
-  ['List', ['types-and-values', 'An ordered collection of values of the same type.']],
-  ['Set', ['types-and-values', 'A collection of distinct values of the same type.']],
-  ['Map', ['types-and-values', 'A collection that associates keys with values.']],
-  ['Bytes', ['types-and-values', 'A sequence of bytes.']],
+  ['fn', ['/syntax#declarations', 'Defines a function. The type after the arrow tells you what it returns.']],
+  ['pub', ['/syntax#declarations', 'Makes this declaration available to other packages.']],
+  ['example', ['/syntax#declarations', 'Runs one concrete case and compares its result with the expected value.']],
+  ['intent', ['/contracts#clauses', 'The author describes the goal in words. Accord checks the written contract, not this description.']],
+  ['requires', ['/contracts#clauses', 'A condition the caller must meet before calling the function.']],
+  ['ensures', ['/contracts#clauses', 'A condition the function must satisfy whenever it returns for permitted inputs.']],
+  ['result', ['/contracts#clauses', 'The value returned by this function.']],
+  ['implies', ['/expressions#how-operators-group', 'If the left side is true, the right side must also be true. If the left side is false, the condition holds either way.']],
+  ['and', ['/expressions#how-operators-group', 'Both conditions must be true.']],
+  ['or', ['/expressions#how-operators-group', 'At least one condition must be true.']],
+  ['not', ['/expressions#how-operators-group', 'Reverses a condition. True becomes false and false becomes true.']],
+  ['Bool', ['/types#types-and-values', 'A value that is either true or false.']],
+  ['Text', ['/types#text', 'A sequence of characters.']],
+  ['i32', ['/types#integers', 'A signed 32-bit integer. It can represent values from −2,147,483,648 to 2,147,483,647.']],
+  ['i64', ['/types#integers', 'A signed 64-bit integer.']],
+  ['u8', ['/types#integers', 'An integer from 0 to 255.']],
+  ['List', ['/types#lists', 'An ordered collection of values of the same type.']],
+  ['Set', ['/types#maps-and-sets', 'A collection of distinct values of the same type.']],
+  ['Map', ['/types#maps-and-sets', 'A collection that associates keys with values.']],
+  ['Bytes', ['/types#bytes', 'A sequence of bytes.']],
 ])
 
 function close(view) {
@@ -65,8 +65,8 @@ function card(view, word, entry, focus, failure) {
       view.focus()
     }
   } else {
-    action.textContent = 'Syntax reference ↗'
-    action.href = '/syntax#' + entry.section
+    action.textContent = 'Reference ↗'
+    action.href = entry.reference
     action.target = '_blank'
     action.rel = 'noopener'
   }
@@ -90,8 +90,8 @@ export function cursorHelp({ analyze, refutation }) {
     const word = state.sliceDoc(from, to)
     let entry
     if (glossary.has(word)) {
-      const [section, meaning] = glossary.get(word)
-      entry = { section, meaning }
+      const [reference, meaning] = glossary.get(word)
+      entry = { reference, meaning }
     } else if (analyze) {
       if (!pending) {
         controller = new AbortController()

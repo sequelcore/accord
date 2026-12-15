@@ -33,7 +33,21 @@ const pages = {
   '/concepts': ['Concepts', 'docs/concepts.md',
     'The terms behind an Accord verification result: who stands behind each statement, what an obligation is, and what an open case means.'],
   '/syntax': ['Syntax', 'docs/syntax.md',
-    'Accord syntax reference: functions, contract clauses, decision tables, types, expressions, examples and machines.'],
+    'Accord syntax at a glance: a complete example, every kind of declaration, naming and layout, and a map of the language reference.'],
+  '/contracts': ['Functions and contracts', 'docs/contracts.md',
+    'Accord contract clauses: intent, requires, ensures and open when, decision tables, recursion with decreases, and spec functions.'],
+  '/types': ['Types and values', 'docs/types.md',
+    'Accord types and values: integers, text, lists, bytes, maps, sets, records, enums, match and the built-in order.'],
+  '/expressions': ['Expressions', 'docs/expressions.md',
+    'Accord expressions: operators and how they group, if, quantifiers, calls checked through contracts, blocks and let.'],
+  '/effects': ['Effects and input', 'docs/effects.md',
+    'Accord effects: effect lists, runtime declarations, and reading input with fold, through a machine or a step function.'],
+  '/machines': ['Machines', 'docs/machines.md',
+    'Accord machines: state, init, events, observers, invariants proved inductive, and machine examples.'],
+  '/packages': ['Files and packages', 'docs/packages.md',
+    'Accord files, folders and packages: what a package sees, accord.toml dependencies, and import.'],
+  '/semantics': ['Semantics and limits', 'docs/semantics.md',
+    'What an Accord proof relies on: size limits, what the solvers assume, where an obligation can stay undecided, and nesting limits.'],
   '/diff': ['Compare contracts', 'docs/diff.md',
     'Compare two versions of an Accord program with accord diff and see whether each contract became stronger or weaker.'],
   '/typescript': ['TypeScript', 'docs/typescript.md',
@@ -42,8 +56,12 @@ const pages = {
     'Build a checked Accord program as native code. Experimental and unstable until the first release.'],
 }
 export const routes = Object.keys(pages)
+// The sidebar labels the group that starts at each of these pages.
+const groups = { '/docs': 'Learn', '/syntax': 'Language reference', '/diff': 'Tools' }
 export const index = []
 export const programs = []
+// Links to repository files that no page renders, checked by the site tests.
+export const repositoryLinks = []
 const articles = new Map()
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
   .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
@@ -83,6 +101,7 @@ for (const route of routes) {
           const dest = posix.join(posix.dirname(path), file)
           const local = routes.find(key => pages[key][1] === dest)
           const github = 'https://github.com/sequelcore/accord/blob/main/'
+          if (!local) repositoryLinks.push([path, dest])
           token.href = (local ?? github + dest) + (hash ? '#' + hash : '')
         }
         return false
@@ -146,7 +165,7 @@ export function page(route, browser = false) {
   const article = articles.get(route)
   if (!article && route !== '/' && route !== '/playground') return
   const name = pages[route]?.[0] ?? (route === '/' ? 'Home' : 'Playground')
-  const nav = routes.map(key =>
+  const nav = routes.map(key => (groups[key] ? `<strong>${groups[key]}</strong>` : '') +
     `<a href="${key}"${route === key ? ' aria-current="page"' : ''}>${pages[key][0]}</a>`).join('')
   const template = head + (article ? docs : route === '/' ? home : playground) + tail
   const title = route === '/' ? 'Accord · Prove what your code promises' : name + ' · Accord'

@@ -13,12 +13,12 @@ native backend later. Terms are defined in the [concepts](../concepts.md).
 
 | Area | Decision | Source | What a backend may do with it |
 | --- | --- | --- | --- |
-| Integers | `i32` and `i64` in code that runs. Overflow is an obligation, so a verified definition never overflows | [syntax](../syntax.md), `obligation.rs` | Emit unchecked arithmetic, under the [conditions](#use-a-proved-fact-only-under-six-conditions) below |
+| Integers | `i32` and `i64` in code that runs. Overflow is an obligation, so a verified definition never overflows | [types](../types.md#integers), `obligation.rs` | Emit unchecked arithmetic, under the [conditions](#use-a-proved-fact-only-under-six-conditions) below |
 | Integers | Mathematical integers in `requires` and `ensures` only | [roadmap](../../ROADMAP.md#decisions) | Erase specifications. They never run |
-| Evaluation | An overflow obligation holds only where its operation runs: the branch of an `if` that runs, the row that decides | [syntax](../syntax.md) | Evaluate a branch that doesn't run only with arithmetic that can't trap and relies on no proof, since its obligation doesn't hold there |
-| Evaluation | Both operands of `and` and `or` must stay in range, whatever the other's value | [syntax](../syntax.md) | Choose short-circuit or eager evaluation |
+| Evaluation | An overflow obligation holds only where its operation runs: the branch of an `if` that runs, the row that decides | [types](../types.md#integers) | Evaluate a branch that doesn't run only with arithmetic that can't trap and relies on no proof, since its obligation doesn't hold there |
+| Evaluation | Both operands of `and` and `or` must stay in range, whatever the other's value | [types](../types.md#integers) | Choose short-circuit or eager evaluation |
 | Functions | Pure and total. No exceptions, null or hidden control flow | [influences](influences.md) goal 5 | Reorder, share or skip repeated work |
-| Decision tables | The first row whose condition holds decides. Coverage and reachability are proved | [syntax](../syntax.md) | Drop the path where no row matches |
+| Decision tables | The first row whose condition holds decides. Coverage and reachability are proved | [contracts](../contracts.md#decision-tables) | Drop the path where no row matches |
 | Identity | A hash identifies a definition's normalized representation | `identity.rs` | Reuse output on a hash match ([below](#a-hash-identifies-a-representation-not-a-meaning)) |
 | Trust | Two solvers must agree. The interpreter replays every model. The receipt lists the trusted components | `solver.rs`, [receipt](../receipt.md) | Use the interpreter as the reference for generated code |
 

@@ -9,7 +9,14 @@ const LEARN: &str = include_str!("../../../docs/learn.md");
 const RECEIPT: &str = include_str!("../../../docs/receipt.md");
 const RUN: &str = include_str!("../../../docs/run.md");
 const NATIVE: &str = include_str!("../../../docs/native.md");
-const SYNTAX: &str = include_str!("../../../docs/syntax.md");
+const REFERENCE: [&str; 6] = [
+    include_str!("../../../docs/syntax.md"),
+    include_str!("../../../docs/contracts.md"),
+    include_str!("../../../docs/types.md"),
+    include_str!("../../../docs/expressions.md"),
+    include_str!("../../../docs/effects.md"),
+    include_str!("../../../docs/machines.md"),
+];
 
 fn programs(page: &str) -> Vec<String> {
     let mut lines = page.lines();
@@ -128,10 +135,10 @@ fn run_guide_proves_the_maximum_and_the_output_length() {
 }
 
 #[test]
-fn syntax_examples_meet_their_obligations_and_pass_their_examples() {
+fn reference_examples_meet_their_obligations_and_pass_their_examples() {
     let solvers = Solvers::from_env().expect("solvers");
-    let examples = programs(SYNTAX);
-    assert!(!examples.is_empty());
+    let examples: Vec<_> = REFERENCE.iter().flat_map(|page| programs(page)).collect();
+    assert_eq!(examples.len(), 9);
     for source in examples {
         let report = verify(&source, &solvers).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
         for verdict in report.verdicts {

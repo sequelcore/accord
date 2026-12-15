@@ -96,7 +96,7 @@ never records acceptance; that stays with the person.
     step's parameters, never as a failure;
   - **blocked:** the solvers alone concluded it, proving it or proving that
     no input exists, but the definition it belongs to reaches a
-    [spec function](design/syntax.md#spec-functions) that isn't proved defined
+    [spec function](contracts.md#spec-functions) that isn't proved defined
     for every input. Every script of that definition holds the spec
     function's definition, and one that is undefined for some input, or
     doesn't end, can make a contradiction follow, from which either
@@ -188,7 +188,7 @@ A call is proved through its callee's contract, never its body, so a
 caller's proofs hold only if its callees keep their contracts: a definition is
 verified only when every function it calls, directly or not, is verified too.
 
-A [spec function](design/syntax.md#spec-functions) is the exception: it has no
+A [spec function](contracts.md#spec-functions) is the exception: it has no
 contract, and a caller's proof reads its body. All it claims is that the body
 is defined for every input, which its own obligations settle: each index,
 slice and lookup in range, each call to itself with a smaller measure and, in

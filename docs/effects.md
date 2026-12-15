@@ -1,0 +1,207 @@
+# Effects and input
+
+## Effects
+
+A function lists its effects after its result type. A function with no
+list is pure.
+
+```accord
+fn status(ok: Bool) -> i32 / { stderr }
+    ensures result == 0 or result == 1
+{
+    if ok { 0 } else { 1 }
+}
+```
+
+- An effect is one of `stdin`, `stdout`, `stderr`, `files`, `env` and
+  `exit`, each listed once. Nothing is inferred, and there are no handlers.
+- A function calls only functions whose effects are within its own list. A
+  pure function is within every list. A call outside that is an error that
+  names the missing effect, in a body, a decision table or a clause.
+- A spec function, a machine's `init`, event or observer, and an `example`
+  touch nothing. A spec function or a machine member can't have a list, and
+  an example can't call a function that has one.
+- A function with effects has a contract about the values it returns,
+  proved as any other's. The operations that reach outside Accord are the
+  [runtime's](#runtime-declarations).
+- `accord build` writes a function with effects as an `async` TypeScript
+  function ([TypeScript output](typescript.md#effects-and-the-runtime)).
+- A function's effects are part of its identity: listing one more changes
+  its hash, and a pure function's hash is what it was.
+
+## Runtime declarations
+
+The runtime provides operations such as reading input and opening files.
+Declare each operation with its types and effects.
+
+```accord
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+```
+
+- `runtime type Name` is a type whose values only the runtime makes. Accord
+  passes them along, in parameters, fields and variants, and can't compare
+  them or hold them in a list yet.
+- A record or enum that can hold a runtime value, even in a nested field or
+  a single variant, can't be compared as a whole. Its other fields can still
+  be compared when their types allow it.
+- `runtime fn` has a signature and effects, an `intent` if wanted, and no
+  contract and no body. A caller knows only its result's type. Each call is
+  a value of its own, so two reads of a byte may differ, while the copies a
+  `let` makes of one call are that call's value.
+- Nothing about the runtime is proved. The receipt lists each function that
+  calls it, directly or not, as `runtime_trusted`, and doesn't count a
+  runtime function as an unverified callee.
+- A spec function, a clause and an `example` can't call the runtime.
+- [`accord run`](run.md#what-the-runtime-provides) lists the available
+  declarations and rejects any it doesn't provide.
+- A counterexample through a runtime call replays with the solver's value
+  for it, since the runtime may give any value of its type.
+- `runtime` is a reserved word, and a runtime declaration can't be `pub`.
+  See the runtime support for
+  [TypeScript](typescript.md#effects-and-the-runtime) and
+  [native code](native.md).
+
+## Reading input with `fold`
+
+The runtime reads input one piece at a time and hands each piece to Accord.
+The two forms of `fold` differ in what takes each piece: a machine's event,
+which takes a chunk, or a function given the state named after `from`, which
+takes an item.
+
+- A `fold` reads input, so only an ordinary function with effects can hold
+  one: not a spec function, a clause, a machine's member or an example.
+- A `match` on a value that may touch the world, a `fold` or a call to a
+  function with effects, evaluates it once, as a `let` would.
+- `fold` is a reserved word; `from` isn't.
+
+### Feeding chunks to a machine
+
+The runtime gives each chunk to a [machine](machines.md)'s event. This
+excerpt assumes a `Counter` machine.
+
+```accord excerpt
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+fn lines() -> i64 / { stdin }
+    ensures result >= 0
+{
+    match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {
+        | Ended(counts)                          => counts.lines
+        | Interrupted(state: counts, message: _) => counts.lines
+    }
+}
+```
+
+`fold chunk in chunks from M.init(…): event(chunk: chunk)` starts the
+machine `M` with the init, its arguments given as a call's. It then applies
+the event to each chunk in order until the input ends.
+
+- `chunks` is a value of a runtime type, and each chunk is `Bytes`. The
+  event takes one parameter, a `Bytes`, and is given the chunk itself.
+- It gives a `Fed<M>`: `Ended(state: M)` when the input ended, or
+  `Interrupted(state: M, message: Text)`, with the state after the last
+  chunk, when a read failed. Inside `Fed<M>`, `M` is a record of the
+  machine's fields; a machine's state is a type nowhere else.
+- The repetition is the runtime's, not a loop in Accord, so it needs no
+  `decreases`. The init's `requires` must hold of its arguments, an
+  obligation of the function the `fold` is in, as a call's is.
+- A proof knows of the state a `fold` gives only that it meets every
+  invariant and helper invariant, whichever way the input ended.
+- That rule is trusted, not proved. It rests on the machine's own
+  obligations and on the runtime checking each chunk against the event's
+  `requires` before applying it; a chunk that breaks it stops the run. The
+  receipt lists each function that holds a `fold`, directly or not, as
+  `fold_trusted`.
+- `accord build` writes this `fold` as a loop that waits on each chunk.
+
+### Passing items to a step function
+
+The other form of `fold` passes each item to a function with effects and
+carries a record from one call to the next. This excerpt uses `Chunks`
+and `stdin_chunks` from above and
+[`write_stdout`](run.md#what-the-runtime-provides).
+
+```accord excerpt
+runtime type Items
+
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Tally {
+    names: i64,
+    stopped: Bool,
+}
+
+fn counted(r: Tally, name: Text) -> Tally / { stdout }
+    requires 0 <= r.names and r.names < 1000
+    ensures r.names <= result.names and result.names < 1000
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Tally { names: if r.names < 999 { r.names + 1 } else { r.names }, stopped: not written }
+}
+
+fn names() -> i64 / { stdin, stdout }
+    ensures 0 <= result and result < 1000
+{
+    let first = Tally { names: 0, stopped: false }
+    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) until r.stopped {
+        | Ended(last)                         => last.names
+        | Interrupted(state: last, message: _) => last.names
+    }
+}
+```
+
+`fold name in items from r = first: step(r: r, name: name, …) until
+condition` names the state `r` and starts it at `first`. It calls the step
+once per item, in order, giving it the state and the item, and gives the
+state the call returns to the next call.
+
+- `items(chunks, separator)` splits an input at each `separator` byte,
+  which it drops. A separator at the end of the input ends the last item
+  and starts no empty one; one at the start gives an empty first item.
+- Each item is a `Text`. One that isn't UTF-8, or holds a character beyond
+  U+2FFFF, stops the run with exit 4, as such an argument does.
+- Each item is handed to the step as its separator arrives, not once the
+  input ends. Each write the step makes reaches its stream before the call
+  returns.
+- `until`, which may be left out, is checked after each step, and a
+  traversal it stops gives `Ended` with that state. It reads only the
+  state, so it can't touch the world.
+- It gives a `Fed<R>`, `R` the record the step returns: `Ended(state: R)`
+  when the input ended or `until` held, or
+  `Interrupted(state: R, message: Text)` when a read failed.
+- The step is an ordinary function that returns a record. It takes the
+  state once, by its name, and the item once, as a `Text`. Its other
+  arguments are computed once, before the first item, so none may read the
+  state or the item. The source must be `Items`.
+- The step's `requires` on the state must hold of `first`, an obligation of
+  the function the `fold` is in. Its `ensures` must give them again, an
+  obligation of the step. That is all a proof knows of the state the `fold`
+  gives.
+- The rule is trusted, not proved. It rests on those obligations and on the
+  runtime checking each item against the step's `requires` before the step
+  takes it; an item that breaks it stops the run. The receipt lists each
+  function that holds such a `fold` as `fold_trusted`, as it lists a
+  machine's.
+
+### Reading a file
+
+- Holding the chunks is the permission to read them. The effect is checked
+  where they are opened: `stdin_chunks()` needs `stdin`, `open_file` needs
+  `files`.
+- A function that is given chunks may read them whatever its effects, so a
+  function declaring only `stdout` can count the lines of a file another
+  function opened.
+- One `Chunks` type serves every source, so one `fold` reads standard input
+  or a file.
+- Copies of the `Chunks` from one successful `open_file` share a read
+  position. When a read observes the end of the file, the runtime closes
+  the file. All copies stay at the end even if more bytes are appended.
+- Open the file again to read its current contents from the beginning.
+  Stopping early with `until` does not by itself mean a read reached the
+  end.
