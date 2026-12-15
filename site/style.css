@@ -23,6 +23,9 @@
   --keyword: #913b20; --type: #534b90; --literal: #854813; --error: #a33221;
 }
 body, h1, pre { margin: 0 }
+/* Phones paint a gray box over a tapped control; each control shows its own
+   press state instead (see :active below). */
+html { -webkit-tap-highlight-color: transparent }
 .licenses { padding: 1.5rem var(--gutter); font-size: .9rem; color: var(--muted) }
 .license-page { margin: auto; max-width: 76ch; padding: 2rem var(--gutter); overflow-wrap: anywhere }
 .license-page pre { white-space: pre-wrap; font: .875rem/1.6 var(--mono); padding: 1rem; background: var(--surface) }
@@ -198,7 +201,10 @@ input { flex: 1; min-width: 0; padding: .4em }
 #matches a { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; padding: .7rem .85rem; border-radius: 5px; font-size: .94rem }
 #matches small { color: var(--muted); text-align: right; flex-shrink: 0 }
 #matches a:focus-visible { background: var(--hover); outline-offset: -2px }
-@media (hover: hover) {
+/* Press feedback for every input, touch included, where hover never fires. */
+a:active, summary:active, button:not(:disabled):active { opacity: .7 }
+/* Some touch screens report hover; a fine pointer keeps hover to mice and trackpads. */
+@media (hover: hover) and (pointer: fine) {
   header a:hover, nav a:hover, .toolbar button:not(.primary):hover, summary:hover { color: var(--ink) }
   .tools > :hover { color: var(--ink); background: var(--hover) }
   article a:hover, #show-code:hover, #explanation button:hover { color: var(--signal) }
