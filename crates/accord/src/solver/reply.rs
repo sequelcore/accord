@@ -166,6 +166,9 @@ fn elements(value: &Sexp) -> Option<Vec<String>> {
 /// normalized programs, whose fields are `x0`, `x1`, ... by position, and
 /// whose variants, unlike records, have a `.` in their constructor's name.
 fn source(value: &Sexp) -> Option<String> {
+    if let Some(text) = text(value) {
+        return Some(quoted(&text));
+    }
     match value {
         Sexp::Atom(atom) => Some(atom.clone()),
         Sexp::Str(text) => Some(quoted(text)),
@@ -195,6 +198,52 @@ fn source(value: &Sexp) -> Option<String> {
             }
             _ => None,
         },
+    }
+}
+
+/// The longest witness text read, in characters. A text may hold up to
+/// 2^53 − 1 code points, and the solvers give counterexamples that long to
+/// the obligation that it does, which no replay could build. Texts as long as
+/// a program's own bounds, such as `wc`'s 131,072, are read.
+const LONGEST_WITNESS: usize = 1 << 20;
+
+/// A text value's characters: a literal, a `str.++` of texts, or the
+/// `witness` cvc5 prints for a text longer than its
+/// `--strings-model-max-len`, which states only the text's length. That one
+/// reads as that many `A`, as cvc5 fills a free place when it prints the
+/// text; the interpreter's replay judges the input, as for any model. A
+/// witness longer than [`LONGEST_WITNESS`] isn't read.
+fn text(value: &Sexp) -> Option<String> {
+    match value {
+        Sexp::Str(text) => Some(text.clone()),
+        Sexp::List(items) => match items.as_slice() {
+            [Sexp::Atom(f), parts @ ..] if f == "str.++" => parts.iter().map(text).collect(),
+            [Sexp::Atom(w), Sexp::List(bound), Sexp::List(body)] if w == "witness" => {
+                let [Sexp::List(variable)] = bound.as_slice() else {
+                    return None;
+                };
+                let [Sexp::Atom(name), Sexp::Atom(sort)] = variable.as_slice() else {
+                    return None;
+                };
+                let [Sexp::Atom(bang), Sexp::List(equation), ..] = body.as_slice() else {
+                    return None;
+                };
+                let [Sexp::Atom(eq), Sexp::List(length), Sexp::Atom(n)] = equation.as_slice()
+                else {
+                    return None;
+                };
+                let [Sexp::Atom(len), Sexp::Atom(of)] = length.as_slice() else {
+                    return None;
+                };
+                (sort == "String" && bang == "!" && eq == "=" && len == "str.len" && of == name)
+                    .then(|| n.parse().ok())
+                    .flatten()
+                    .filter(|n| *n <= LONGEST_WITNESS)
+                    .map(|n| "A".repeat(n))
+            }
+            _ => None,
+        },
+        Sexp::Atom(_) => None,
     }
 }
 
@@ -324,6 +373,45 @@ mod tests {
                 ("p1".to_string(), "E0.v1(x0: -1, x1: 0)".to_string())
             ])
         );
+    }
+
+    #[test]
+    fn a_text_longer_than_cvc5_prints_reads_as_its_length_in_as() {
+        // cvc5 prints a model text longer than `--strings-model-max-len`
+        // (65536) as a witness of its length, alone or after characters it
+        // did print; given the room, it prints the same text with `A` in
+        // every free place.
+        let long = |n| {
+            format!(
+                "(witness ((@var.witness String)) (! (= (str.len @var.witness) {n}) :witness (98 sort_to_term(String) {n} 0)))"
+            )
+        };
+        let output = format!(
+            "sat\n((a {})\n (b (str.++ \"AAAAAb\" {}))\n (c (seq.unit {})))\n",
+            long(70000),
+            long(69994),
+            long(3)
+        );
+        assert_eq!(
+            parse_answer(&output, &names(&["a", "b", "c"])),
+            Answer::Sat(vec![
+                ("a".to_string(), format!("\"{}\"", "A".repeat(70000))),
+                ("b".to_string(), format!("\"AAAAAb{}\"", "A".repeat(69994))),
+                ("c".to_string(), "[\"AAA\"]".to_string())
+            ])
+        );
+    }
+
+    #[test]
+    fn a_witness_longer_than_any_replay_can_build_is_not_read() {
+        let n = "9007199254740991";
+        let output = format!(
+            "sat\n((a (witness ((@var.witness String)) (! (= (str.len @var.witness) {n}) :witness (98 sort_to_term(String) {n} 0)))))\n"
+        );
+        assert!(matches!(
+            parse_answer(&output, &names(&["a"])),
+            Answer::Unknown(_)
+        ));
     }
 
     #[test]
