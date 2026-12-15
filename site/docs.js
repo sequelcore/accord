@@ -23,15 +23,17 @@ function highlight(source) {
 // Each page's description is what search results and link previews show.
 const pages = {
   '/docs': ['Introduction', 'README.md',
-    'Accord is a programming language whose compiler proves what the code promises. Build it, install the solvers and run the docs locally.'],
+    'Get started with Accord: build the compiler, install the solvers, and check or run your first program.'],
   '/learn': ['Write a contract', 'docs/learn.md',
     'Write your first Accord contract: describe the inputs, state what the result guarantees, and let Accord find the input that breaks it.'],
   '/run': ['First program', 'docs/run.md',
     'Run an Accord program with accord run: it checks the program first, then runs it with your arguments.'],
   '/receipt': ['Verification results', 'docs/receipt.md',
-    'Read what accord check reports: proved, refuted and undecided obligations, examples, counterexamples and stable diagnostic codes.'],
+    'Read what accord check reports: proved, refuted and undecided obligations, examples, counterexamples, exit codes and the proof cache.'],
   '/concepts': ['Concepts', 'docs/concepts.md',
     'The terms behind an Accord verification result: who stands behind each statement, what an obligation is, and what an open case means.'],
+  '/checking': ['How a check works', 'docs/checking.md',
+    'How Accord reaches each verification outcome: replaying counterexamples, undecided reasons, blocked conclusions, machine exploration and mutation.'],
   '/syntax': ['Syntax', 'docs/syntax.md',
     'Accord syntax at a glance: a complete example, every kind of declaration, naming and layout, and a map of the language reference.'],
   '/contracts': ['Functions and contracts', 'docs/contracts.md',
@@ -54,6 +56,8 @@ const pages = {
     'Build a checked Accord program as TypeScript modules that a project imports with no dependency.'],
   '/native': ['Native code', 'docs/native.md',
     'Build a checked Accord program as native code. Experimental and unstable until the first release.'],
+  '/receipt-json': ['Receipt JSON', 'docs/receipt-json.md',
+    'The JSON receipt accord check --json writes: every field, obligation kinds and outcomes, typed witness values and stable diagnostic codes.'],
 }
 export const routes = Object.keys(pages)
 // The sidebar labels the group that starts at each of these pages.

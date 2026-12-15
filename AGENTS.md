@@ -35,10 +35,10 @@ change. Link to it from other pages instead of repeating the rule.
 
 | If you change | Start here |
 | --- | --- |
-| First example or local setup | [README](README.md) |
+| First example or local setup | [README](README.md) and the [site README](site/README.md) |
 | Learning path | [Write a contract](docs/learn.md) |
 | Accepted syntax or semantics | [Syntax](docs/syntax.md) and the reference pages it lists |
-| Terminology or verification outcomes | [Concepts](docs/concepts.md) and [receipts](docs/receipt.md) |
+| Terminology or verification outcomes | [Concepts](docs/concepts.md), [verification results](docs/receipt.md) and [receipt JSON](docs/receipt-json.md) |
 | Commands | [Check](docs/receipt.md), [run](docs/run.md), [build TypeScript](docs/typescript.md), [build native](docs/native.md) or [diff](docs/diff.md) |
 | Design rationale or stage targets | [Design records](docs/design/) or [roadmap](ROADMAP.md) |
 
@@ -53,7 +53,7 @@ tracking outside the repository.
 
 ## Checks
 
-Use Node.js 24.2 or newer for the [local site](README.md#local-documentation-and-playground)
+Use Node.js 24.2 or newer for the [local site](site/README.md#local-documentation-and-playground)
 and the full test suite. For documentation changes, build the debug
 binary with `cargo build --locked --bin accord` and set the solver variables
 below. Run `cargo test --locked --test documentation`, `npm ci --prefix site`

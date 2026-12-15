@@ -57,96 +57,27 @@ never records acceptance; that stays with the person.
   admitted input, as a postcondition must, or **existential** when it needs
   some admitted input, as a decision table's row needs one that reaches it.
 - **Outcome** of an obligation, one of:
-  - **proved:** both solvers proved it. An existential obligation is proved
-    by a **witness**, an input for which it holds, reported in source terms;
-  - **refuted:** a **counterexample**, concrete inputs that meet `requires`
-    and on which the interpreter, running the code, sees it fail, reported in
-    source terms; or, for an existential obligation, both solvers proved that
-    no input exists; or, for a machine's invariant or arithmetic, a
-    **trace**, a run from an init that the interpreter replays;
-  - **undecided:** no proof and no counterexample, with a reason: a solver
-    that reached its resource limit, a count of its own work that is the
-    same on every run of the same solver on the same platform, or its time
-    limit, a backstop for a solver that stalls; an unknown answer, a solver
-    that crashed or gave no answer, or the
-    solvers disagreeing (which is also raised as an alarm). On Linux and
-    macOS each solver's stack is capped at 256 MiB, so a solver that recurses
-    without bound crashes within seconds rather than exhausting memory;
 
-  A witness or a counterexample rests on the interpreter, not on the
-  solvers: it counts once the interpreter replays it, whichever solver gave
-  it, even one that answered unknown but printed the values it was trying.
-  Where neither solver answered `unsat` and no model settled it, the
-  compiler also tries small inputs of each parameter's type in a fixed
-  order, replayed the same way. Finding none proves nothing; the reason
-  says how many met `requires`. One solver's `sat` against the other's
-  `unsat` stays undecided, a disagreement, even if its model replays;
-  - **unsupported:** the obligation uses something outside what the compiler
-    can check yet;
-  - **weak callee:** not proved from the contracts of the functions it calls,
-    though the code may be right: the solvers' counterexample fails only when
-    a call takes a result its callee's contract allows and its body never
-    gives. The interpreter tells the two apart by replaying the
-    counterexample twice, once running every call and once giving each call
-    the solvers' value;
-  - **not inductive:** an obligation of a machine that the solvers refuted
-    from a state that meets every invariant and helper invariant, though no
-    run from an init was found to reach that state. The machine may be right:
-    a helper invariant can settle it. It is reported with the state and the
-    step's parameters, never as a failure;
-  - **blocked:** the solvers alone concluded it, proving it or proving that
-    no input exists, but the definition it belongs to reaches a
-    [spec function](contracts.md#spec-functions) that isn't proved defined
-    for every input. Every script of that definition holds the spec
-    function's definition, and one that is undefined for some input, or
-    doesn't end, can make a contradiction follow, from which either
-    conclusion would. Blocking is a conservative policy, not a finding that
-    the conclusion used that definition: Accord withholds every such
-    conclusion of the whole definition, whether or not its script needs the
-    spec function, until the spec function is proved defined. The
-    definition's `unverified_specs` names it. A blocked obligation is neither
-    proved nor refuted, and makes standing incomplete, not failed. What the
-    interpreter replays stands: a counterexample, a witness, a machine's
-    trace. The search for an open case proves by the same definitions, so
-    finding none is blocked too; an open case it finds stands.
+  | Outcome | Meaning |
+  | --- | --- |
+  | **proved** | Both solvers proved it; an existential obligation by a **witness**, an input for which it holds |
+  | **refuted** | A **counterexample** that the interpreter replays; for an existential obligation, both solvers proved that no input exists; for a machine's invariant or arithmetic, a **trace** the interpreter replays |
+  | **undecided** | No proof and no counterexample, with a reason |
+  | **unsupported** | It uses something outside what the compiler can check yet |
+  | **weak callee** | Not proved from the contracts of the functions it calls, though the code may be right |
+  | **not inductive** | A machine's obligation refuted from a state that meets every invariant and helper invariant, though no run from an init was found to reach it |
+  | **blocked** | Concluded by the solvers alone, but withheld while its definition reaches a spec function not proved defined |
+
+  [How a check works](checking.md#outcomes) says how each is reached.
 - **Exploration** of a machine: a breadth-first search of the states its
-  inits and events reach, run by the interpreter after the solvers. It looks
-  only for what they leave open, the traces that refute an obligation they
-  refuted from a state and the states that show an event is allowed, and
-  stops once it has them. With `--cross-check` it also looks for a trace
-  that breaks a claim they proved. What it covered is recorded on the
-  obligation: the states reached, whether every one was, why it stopped, the
-  calls its runs made, and the parameters it only sampled. It is trusted,
-  never an outcome, and proves nothing.
+  inits and events reach, run by the interpreter after the solvers. It is
+  trusted, never an outcome, and proves nothing
+  ([exploring a machine](checking.md#exploring-a-machine)).
 - **Example run:** passed or failed.
 - **Strength** of a contract: small, plausible mistakes are planted in the
-  body (mutants), and each is **caught** (the contract rules it out),
-  **rejected** (another of its obligations is refuted, such as a call's
-  `requires` or termination, so the compiler refuses it whatever the
-  contract says), **equivalent** (proved to give the same result for every
-  admitted input, so not a mistake, and dropped), **surviving** (the
-  contract allows it although it behaves differently, shown with an input on
-  which the two differ) or **undecided**. A contract with a surviving mutant
-  is **weak**. A mutant is judged as its proof would be: each call it makes,
-  a call to itself included, through the callee's contract. So "caught"
-  means the contract can't prove the mutant, and the counts aren't
-  comparable one for one with tools that run a mutant's calls to itself on
-  the mutated body.
-  Only functions with an `ensures` are mutated. The mistakes planted are: a
-  comparison or logical operator swapped (`<` and `<=`, `>` and `>=`, `==`
-  and `!=`, `and` and `or`); an integer literal moved by one, never below
-  zero; a condition negated; a membership test negated (`in` becomes `not
-  in`); and, in a decision table, two adjacent rows swapped, a row's `Bool`
-  or enum result replaced, or a row removed where `otherwise` keeps the
-  table complete. Nothing else is mutated: not arithmetic operators, texts,
-  lists or quantifiers themselves, though the conditions inside a quantifier
-  are, so a contract's strength says nothing about those parts of a body. At most 64 mutants are tried per
-  function; the rest are counted as not tried. Mutants are judged several
-  at a time, on up to half the machine's threads, since each query runs
-  both solvers at once; the result doesn't depend on the order. A mutant
-  may never end, so a run of one, like any run on a solver's values, gives
-  up after 100,000 calls; the mutant is then judged by its obligations
-  alone, and one that never ends is rejected by termination.
+  body (mutants), and each is caught, rejected, equivalent, surviving or
+  undecided. A contract with a surviving mutant is **weak**
+  ([mutation](checking.md#mutation)).
 - **Weakening:** two revisions of one contract compared: weaker, stronger,
   equivalent, incomparable or undecided, decided by the solvers. A weaker
   contract accepts fewer inputs or promises less, and is reported with what
