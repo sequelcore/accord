@@ -1,0 +1,9 @@
+// expect: proved, refuted
+// A spec function must end on every input: the guarded call in the `let`
+// never runs, but the same call after it does, and `n` doesn't decrease.
+spec fn forever(n: i64) -> i64
+    decreases n
+{
+    let ignored = if n != n { forever(n: n) } else { n }
+    forever(n: n) + 1
+}

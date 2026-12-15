@@ -1,0 +1,8 @@
+// expect: proved, proved
+// The same index written again under the same guard carries its own
+// obligation, proved as the one in the `let` is.
+fn first(xs: List<Bool>) -> Bool
+{
+    let head = if length(xs) > 0 { xs[0] } else { false }
+    if length(xs) > 0 { xs[0] } else { head }
+}

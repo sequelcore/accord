@@ -52,6 +52,31 @@ fn carries_obligation(expr: &Expr) -> bool {
             | Expr::Keyed(Keyed::Insert | Keyed::Get, ..)
     )
 }
+/// `ops`, the operations of a `let`'s `rest`, but those in a copy of its
+/// `value`. The value's operations run once, where it is written; the
+/// normalizer copies the value, sites included, wherever the rest reads the
+/// name. A copy's operations are the value's under more conditions, so the
+/// value's obligations cover them. An operation the rest writes again is no
+/// copy, whatever its term, and keeps its own.
+fn outside_copies<'a>(
+    value: &Expr,
+    rest: &'a Expr,
+    ops: Vec<Operation<'a>>,
+) -> impl Iterator<Item = Operation<'a>> {
+    fn copied<'a>(value: &Expr, expr: &'a Expr, in_copy: bool, out: &mut Vec<&'a Expr>) {
+        let in_copy = in_copy || expr == value;
+        if in_copy {
+            out.push(expr);
+        }
+        for child in expr.children() {
+            copied(value, child, in_copy, out);
+        }
+    }
+    let mut copies = Vec::new();
+    copied(value, rest, false, &mut copies);
+    ops.into_iter()
+        .filter(move |op| !copies.iter().any(|copy| std::ptr::eq(*copy, op.expr)))
+}
 /// Every arithmetic operation, call and index in `expr`, in the order they
 /// run: operands and arguments first. Only the branch of an `if` that runs is
 /// guarded by its condition; both operands of `and` and `or` run, whatever
@@ -67,20 +92,11 @@ fn operations<'a>(
     };
     match expr {
         Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
-        // The value's operations run once, where it is written; the copies
-        // the normalizer put in the rest carry the same obligations, which
-        // already hold there, under fewer conditions.
         Expr::Let(_, _, value, rest, _) => {
-            let start = out.len();
             each(value, out);
-            let once: Vec<String> = out[start..].iter().map(|op| term(op.expr)).collect();
             let mut inner = Vec::new();
             operations(rest, guards, bound, &mut inner);
-            out.extend(
-                inner
-                    .into_iter()
-                    .filter(|op| !once.contains(&term(op.expr))),
-            );
+            out.extend(outside_copies(value, rest, inner));
         }
         Expr::Arith(_, left, right, _)
         | Expr::Concat(left, right, _)
@@ -168,16 +184,10 @@ pub(super) fn spec_indexes<'a>(
     match expr {
         Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
         Expr::Let(_, _, value, rest, _) => {
-            let start = out.len();
             spec_indexes(value, guards, bound, out);
-            let once: Vec<String> = out[start..].iter().map(|op| term(op.expr)).collect();
             let mut inner = Vec::new();
             spec_indexes(rest, guards, bound, &mut inner);
-            out.extend(
-                inner
-                    .into_iter()
-                    .filter(|op| !once.contains(&term(op.expr))),
-            );
+            out.extend(outside_copies(value, rest, inner));
         }
         Expr::Binary(op @ (Op::Implies | Op::And | Op::Or), left, right) => {
             spec_indexes(left, guards, bound, out);

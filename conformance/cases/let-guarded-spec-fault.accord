@@ -1,0 +1,8 @@
+// expect: proved, refuted
+// A spec function's body must be defined for every input: the unguarded
+// index after the guarded one in the `let` is out of range for an empty list.
+spec fn first(xs: List<Bool>) -> Bool
+{
+    let ignored = if length(xs) > 0 { xs[0] } else { false }
+    xs[0]
+}
