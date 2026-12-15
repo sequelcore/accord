@@ -148,13 +148,28 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
 
 /// Applies the `n`th change to `function`'s body.
 pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -> Option<Change> {
+    walk(function, program, &mut n)
+}
+
+/// How many changes [`mutate`] can make to `function`, counted in one walk:
+/// the countdown starts where no body reaches zero, so nothing is changed.
+pub(super) fn count(function: &Function, program: &Program) -> usize {
+    let mut n = usize::MAX;
+    let changed = walk(&mut function.clone(), program, &mut n);
+    debug_assert!(changed.is_none(), "no body has usize::MAX changes");
+    usize::MAX - n
+}
+
+/// Applies the change `n` counts down to, counting down past each change
+/// before it; `None` while that change lies further on.
+fn walk(function: &mut Function, program: &Program, n: &mut usize) -> Option<Change> {
     match &mut function.body {
         Body::Runtime | Body::Fold(_) => None,
-        Body::Expr(body) => mutate_expr(body, &mut n),
+        Body::Expr(body) => mutate_expr(body, n),
         Body::Decide(rows, _) => {
             // Adjacent rows swapped; `otherwise` stays last.
             for i in 0..rows.len().saturating_sub(1) {
-                if rows[i + 1].condition.is_some() && at(&mut n) {
+                if rows[i + 1].condition.is_some() && at(n) {
                     let lines = (rows[i].line, rows[i + 1].line);
                     rows.swap(i, i + 1);
                     return Some(Change::Swapped(lines.0, lines.1));
@@ -179,7 +194,7 @@ pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -
                     _ => Vec::new(),
                 };
                 for other in others {
-                    if at(&mut n) {
+                    if at(n) {
                         let change = Change::Result(row.line, text(&row.result), text(&other));
                         row.result = other;
                         return Some(change);
@@ -189,7 +204,7 @@ pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -
             // A row removed, when `otherwise` keeps the table complete.
             if rows.last().is_some_and(|r| r.condition.is_none()) {
                 for i in 0..rows.len() - 1 {
-                    if at(&mut n) {
+                    if at(n) {
                         let line = rows[i].line;
                         rows.remove(i);
                         return Some(Change::Dropped(line));
@@ -199,15 +214,15 @@ pub(super) fn mutate(function: &mut Function, program: &Program, mut n: usize) -
             // A condition negated, then changes inside conditions and results.
             for row in rows.iter_mut() {
                 if let Some(condition) = &mut row.condition {
-                    if at(&mut n) {
+                    if at(n) {
                         *condition = Expr::Not(Box::new(condition.clone()));
                         return Some(Change::Negated(row.line));
                     }
-                    if let Some(change) = mutate_expr(condition, &mut n) {
+                    if let Some(change) = mutate_expr(condition, n) {
                         return Some(change);
                     }
                 }
-                if let Some(change) = mutate_expr(&mut row.result, &mut n) {
+                if let Some(change) = mutate_expr(&mut row.result, n) {
                     return Some(change);
                 }
             }
@@ -248,4 +263,56 @@ pub(super) fn describe(change: &Change, unit: &Unit) -> String {
 /// A variant without its enum's name, as a table row writes it.
 fn short(value: &str) -> &str {
     value.split_once('.').map_or(value, |(_, v)| v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{count, mutate};
+    use crate::check;
+    use crate::identity::units;
+    use crate::mutation::CAP;
+    use crate::syntax::{self, Function, Program};
+
+    /// How many changes `mutate` makes, built one at a time, up to `limit`.
+    fn built(function: &Function, program: &Program, limit: usize) -> usize {
+        (0..limit)
+            .take_while(|&n| mutate(&mut function.clone(), program, n).is_some())
+            .count()
+    }
+
+    /// The most changes built per body: building is what `count` avoids, and
+    /// `wc`'s largest body has thousands.
+    const BOUND: usize = 300;
+
+    #[test]
+    fn count_is_the_number_of_changes_mutate_makes() {
+        let mut over_the_cap = 0;
+        // `wc` is a program of two files.
+        let wc = [
+            include_str!("../../../../conformance/programs/wc/wc.accord"),
+            include_str!("../../../../conformance/programs/wc/widths.accord"),
+        ]
+        .join("\n");
+        for source in [
+            wc.as_str(),
+            include_str!("../../../../conformance/programs/cedar/partial-decision.accord"),
+        ] {
+            let mut program = syntax::parse(source).expect("parses");
+            check::check(&mut program, &[]).expect("checks");
+            for unit in units(&program) {
+                let function = unit.program.functions.first().expect("the unit's own");
+                let counted = count(function, &unit.program);
+                assert_eq!(
+                    counted.min(BOUND),
+                    built(function, &unit.program, BOUND),
+                    "{}",
+                    unit.source.name
+                );
+                if counted > CAP {
+                    over_the_cap += 1;
+                }
+            }
+        }
+        assert!(over_the_cap > 0, "a body over the cap is counted");
+    }
 }

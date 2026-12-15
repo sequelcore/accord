@@ -16,7 +16,7 @@
 
 mod mutants;
 
-use mutants::{Change, describe, mutate};
+use mutants::{Change, count, describe, mutate};
 
 use crate::identity::Unit;
 use crate::interpret::{self, Replay};
@@ -85,19 +85,20 @@ fn judge(unit: &Unit, solvers: &Solvers) -> Option<Strength> {
         not_tried: 0,
         survivors: Vec::new(),
     };
+    // Building a mutant walks the body to its change, so only the mutants
+    // tried are built, and the rest are counted in one walk.
     let mut mutants = Vec::new();
-    for n in 0.. {
+    for n in 0..CAP {
         let mut mutant = original.clone();
         let Some(change) = mutate(&mut mutant, &unit.program, n) else {
             break;
         };
-        if mutants.len() == CAP {
-            strength.not_tried += 1;
-            continue;
-        }
         mutants.push((change, mutant));
     }
     strength.tried = mutants.len();
+    if strength.tried == CAP {
+        strength.not_tried = count(original, &unit.program) - CAP;
+    }
     // Each judgment runs both solvers at once, so half the machine's
     // threads judge at a time.
     let judged = in_parallel(&mutants, half_the_threads(), |(change, mutant)| {
