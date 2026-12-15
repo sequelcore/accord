@@ -1,6 +1,6 @@
 //! The receipt: one check's report, as text for people and as JSON for
 //! agents. Both carry the same record. The JSON schema is documented in
-//! `docs/receipt.md`; it is versioned and may change until the first release.
+//! `docs/receipt-json.md`; it is versioned and may change until the first release.
 
 mod diagnostics;
 mod json;

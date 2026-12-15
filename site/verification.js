@@ -27,7 +27,7 @@ const failures = {
   allowed: 'Accord ruled out an allowed input for this step.',
 }
 
-// A short label and a sentence for each diagnostic code in docs/receipt.md.
+// A short label and a sentence for each diagnostic code in docs/receipt-json.md.
 const diagnostics = {
   ACC0001: ['rejected', 'The source does not compile.'],
   ACC0003: ['undecided', 'The solvers could not settle this obligation.'],

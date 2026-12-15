@@ -156,4 +156,4 @@ needs induction over the definition isn't proved.
 A caller's evidence covers every spec function its contracts reach, body
 included, and its standing waits on theirs. While one isn't proved defined,
 what the solvers alone conclude of the caller is
-[blocked](concepts.md#what-the-compiler-checks), neither proved nor refuted.
+[blocked](checking.md#blocked), neither proved nor refuted.

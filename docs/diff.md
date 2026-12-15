@@ -1,7 +1,7 @@
 # Comparing contracts: `accord diff`
 
 **Status:** version 1, unstable until Accord's first release, like
-[the receipt](receipt.md).
+[the receipt](receipt-json.md).
 
 ```sh
 accord diff <old> <new> [--json]

@@ -51,7 +51,7 @@ folder, it writes and lists on standard output, one path per line:
 | --- | --- |
 | `main` (`main.exe` on Windows) | The executable |
 | `main.ll` | The LLVM IR it was compiled from, kept so it can be read and compiled by hand |
-| `main.receipt.json` | The check's [receipt](receipt.md), with a `native` record: clang's version, and that the executable is tested, not proved |
+| `main.receipt.json` | The check's [receipt](receipt-json.md), with a [`native` record](receipt-json.md#native-builds): clang's version, and that the executable is tested, not proved |
 
 The executable takes its arguments as `accord run` does: each must be
 valid Unicode and hold no character beyond U+2FFFF, and together they must
