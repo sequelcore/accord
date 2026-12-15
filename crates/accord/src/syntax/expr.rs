@@ -541,6 +541,7 @@ impl Parser<'_> {
             return self.record_value(name, line);
         }
         if self.at_sym("(") {
+            self.record_function(start);
             let args = self.arguments()?;
             return Ok(Expr::Call(name, args, self.site(start)));
         }

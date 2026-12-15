@@ -240,6 +240,7 @@ impl Parser<'_> {
     pub(super) fn runtime_function(&mut self) -> Result<Function, Diagnostic> {
         let line = self.line();
         self.expect_word("fn")?;
+        self.record_function(self.pos);
         let name = self.name()?;
         let params = self.parameters()?;
         self.expect_sym("->")?;
@@ -277,6 +278,7 @@ impl Parser<'_> {
     pub(super) fn function(&mut self, spec: bool) -> Result<Function, Diagnostic> {
         let line = self.line();
         self.expect_word("fn")?;
+        self.record_function(self.pos);
         let name = self.name()?;
         let params = self.parameters()?;
         self.expect_sym("->")?;
@@ -311,6 +313,7 @@ impl Parser<'_> {
     pub(super) fn example(&mut self) -> Result<Example, Diagnostic> {
         let (text, line) = self.rest_of_line();
         self.expect_word("example")?;
+        self.record_function(self.pos);
         let function = self.name()?;
         let args = self.arguments()?;
         self.expect_sym("==")?;

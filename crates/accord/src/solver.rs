@@ -1,9 +1,16 @@
 //! Runs Z3 and cvc5 as separate programs and combines their answers.
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 mod combine;
 mod reply;
@@ -172,37 +179,10 @@ impl Solvers {
                 return (outcome, true);
             }
         }
-        let ms = self.timeout.as_millis().max(1);
-        let limit = format!("-t:{ms}");
-        let per = format!("--tlimit-per={ms}");
-        let z3_units = format!("rlimit={}", self.z3_units);
-        let cvc5_units = format!("--rlimit-per={}", self.cvc5_units);
-        // Both solvers run at once: a query waits for the slower one, not
-        // for both one after the other.
-        let (z3, cvc5) = std::thread::scope(|scope| {
-            let z3 = scope.spawn(|| {
-                run(
-                    &self.z3,
-                    &["-in", "-smt2", &limit, &z3_units],
-                    script,
-                    self.timeout,
-                    params,
-                )
-            });
-            // Without model-based quantifier instantiation, cvc5 finds no
-            // input for a claim with a quantifier (docs/design/measurements).
-            let cvc5 = run(
-                &self.cvc5,
-                &["--lang", "smt2", "--mbqi", &per, &cvc5_units, "-"],
-                script,
-                self.timeout,
-                params,
-            );
-            let z3 = z3
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (z3, cvc5)
-        });
+        #[cfg(target_arch = "wasm32")]
+        let (z3, cvc5) = browser::answers(self, script, params);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (z3, cvc5) = self.answers(script, params);
         let mut outcome = settle(&z3, &cvc5, polarity, replay);
         let mut enumerated = false;
         let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
@@ -230,6 +210,41 @@ impl Solvers {
             ledger.put(polarity, key, &outcome);
         }
         (outcome, false)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answers(&self, script: &str, params: &[String]) -> (Answer, Answer) {
+        let ms = self.timeout.as_millis().max(1);
+        let limit = format!("-t:{ms}");
+        let per = format!("--tlimit-per={ms}");
+        let z3_units = format!("rlimit={}", self.z3_units);
+        let cvc5_units = format!("--rlimit-per={}", self.cvc5_units);
+        // Both solvers run at once: a query waits for the slower one, not
+        // for both one after the other.
+        std::thread::scope(|scope| {
+            let z3 = scope.spawn(|| {
+                run(
+                    &self.z3,
+                    &["-in", "-smt2", &limit, &z3_units],
+                    script,
+                    self.timeout,
+                    params,
+                )
+            });
+            // Without model-based quantifier instantiation, cvc5 finds no
+            // input for a claim with a quantifier (docs/design/measurements).
+            let cvc5 = run(
+                &self.cvc5,
+                &["--lang", "smt2", "--mbqi", &per, &cvc5_units, "-"],
+                script,
+                self.timeout,
+                params,
+            );
+            let z3 = z3
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (z3, cvc5)
+        })
     }
 }
 
@@ -268,6 +283,7 @@ const STACK_KIB: u32 = 256 * 1024;
 /// so the solver keeps its process and its arguments are passed as they
 /// are. A hard limit already below the cap, as macOS's is, stays: raising
 /// it would fail, and the solver runs either way.
+#[cfg(not(target_arch = "wasm32"))]
 fn command(program: &PathBuf, args: &[&str]) -> Command {
     #[cfg(unix)]
     {
@@ -289,6 +305,7 @@ fn command(program: &PathBuf, args: &[&str]) -> Command {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run(
     program: &PathBuf,
     args: &[&str],

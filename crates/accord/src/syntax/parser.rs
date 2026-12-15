@@ -5,6 +5,7 @@ use super::{Program, RuntimeType, Site};
 use crate::Diagnostic;
 
 pub(super) struct Parser<'a> {
+    function_names: Option<&'a mut Vec<(String, usize, usize)>>,
     pub(super) source: Vec<&'a str>,
     pub(super) tokens: Vec<(Token, usize, usize)>,
     pub(super) pos: usize,
@@ -13,6 +14,16 @@ pub(super) struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    // Only the editor requests source positions. A normal check never
+    // collects an index or changes the syntax tree that evidence hashes.
+    pub(super) fn record_function(&mut self, index: usize) {
+        if let Some(names) = &mut self.function_names
+            && let Some((Token::Word(name), line, column)) = self.tokens.get(index)
+        {
+            names.push((name.clone(), *line, *column));
+        }
+    }
+
     pub(super) fn line(&self) -> usize {
         self.tokens
             .get(self.pos)
@@ -181,9 +192,18 @@ pub(crate) fn parse_file(
     source: &str,
     dependencies: &[String],
 ) -> Result<(Program, Vec<(String, usize)>), Diagnostic> {
+    parse_with_names(source, dependencies, None)
+}
+
+pub(super) fn parse_with_names(
+    source: &str,
+    dependencies: &[String],
+    function_names: Option<&mut Vec<(String, usize, usize)>>,
+) -> Result<(Program, Vec<(String, usize)>), Diagnostic> {
     let mut tokens = tokenize(source)?;
     let imports = imports(&mut tokens, dependencies)?;
     let mut parser = Parser {
+        function_names,
         source: source.lines().collect(),
         tokens,
         pos: 0,
