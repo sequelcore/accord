@@ -1,12 +1,13 @@
-import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view'
+import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view'
 import { EditorState } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { autocompletion, completeAnyWord, completeFromList } from '@codemirror/autocomplete'
 import { syntaxHighlighting, HighlightStyle, bracketMatching } from '@codemirror/language'
-import { setDiagnostics, lintGutter } from '@codemirror/lint'
+import { linter, setDiagnostics, lintGutter } from '@codemirror/lint'
 import { tags } from '@lezer/highlight'
 
 import { accordLanguage, types } from './language.js'
+import { cursorHelp } from './help.js'
 
 const { language, keywords } = accordLanguage(ACCORD_KEYWORDS)
 const highlight = HighlightStyle.define([
@@ -20,11 +21,17 @@ const complete = completeFromList([
   ...Array.from(types, label => ({ label, type: 'type' })),
 ])
 
-export function createEditor(parent, doc, edited) {
+export function createEditor(parent, doc, edited, help) {
   const view = new EditorView({
     parent, doc, extensions: [
-      EditorView.cspNonce.of(document.querySelector('script[nonce]').nonce),
-      EditorView.contentAttributes.of({ 'aria-label': 'Accord source', autocapitalize: 'off' }),
+      EditorView.cspNonce.of(document.querySelector('script[src="/app.js"]').nonce),
+      // Include diagnostic styles from the first render so the static
+      // stylesheet hash stays valid when Accord supplies its findings.
+      linter(null),
+      EditorView.lineWrapping,
+      cursorHelp(help),
+      placeholder('Write or paste Accord code here…'),
+      EditorView.contentAttributes.of({ 'aria-label': 'Accord source', 'aria-keyshortcuts': 'F1', autocapitalize: 'off' }),
       EditorState.tabSize.of(4), language, syntaxHighlighting(highlight),
       lineNumbers(), highlightActiveLine(), history(), bracketMatching(), lintGutter(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -33,8 +40,21 @@ export function createEditor(parent, doc, edited) {
     ],
   })
   return {
+    destroy: () => view.destroy(),
     text: () => view.state.doc.toString(),
     replace: source => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } }),
+    reveal({ line, column, old, replacement }, focus = false, apply = false) {
+      if (!focus && view.hasFocus) return
+      const from = view.state.doc.line(line).from + column
+      const to = from + old.length
+      if (view.state.sliceDoc(from, to) !== old) return
+      view.dispatch({
+        changes: apply ? { from, to, insert: replacement } : undefined,
+        selection: { anchor: from, head: apply ? from + replacement.length : to },
+        effects: EditorView.scrollIntoView(from, { x: 'center', y: 'center' }),
+      })
+      if (focus) view.focus()
+    },
     diagnostics(items) {
       const markers = items.filter(item => item.line > 0 && item.line <= view.state.doc.lines)
         .map(item => {

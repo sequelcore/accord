@@ -1,0 +1,13 @@
+enum Action { Read, Write, Delete }
+
+fn allowed(action: Action, approved: Bool) -> Bool
+    intent "An agent can read freely but needs approval to write or delete."
+    ensures result implies action == Read or approved
+    ensures action == Read or approved implies result
+{
+    action == Read or approved
+}
+
+example allowed(action: Read, approved: false) == true
+example allowed(action: Write, approved: true) == true
+example allowed(action: Delete, approved: false) == false
