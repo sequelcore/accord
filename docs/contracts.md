@@ -148,10 +148,10 @@ obligations are proved, and when it has none
 
 ### What callers can assume
 
-A caller's proof knows a spec function by one step of its definition at each
-call, as Dafny's fuel does. `find`'s `ensures` follows from one unfolding of
-`first_true` and the contract of `find`'s own recursive call. A fact that
-needs induction over the definition isn't proved.
+In `accord check`, `find`'s `ensures` follows from one unfolding of
+`first_true` and the contract of `find`'s own recursive call. See
+[what Accord can prove](checking.md#what-accord-can-prove) for how
+`accord diff` compares recursive definitions across revisions.
 
 A caller's evidence covers every spec function its contracts reach, body
 included, and its standing waits on theirs. While one isn't proved defined,

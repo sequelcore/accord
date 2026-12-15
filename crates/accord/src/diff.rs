@@ -11,6 +11,7 @@
 //! normalized, so renaming a parameter changes nothing.
 
 mod output;
+mod specs;
 mod strength;
 
 pub use output::{VERSION, json, text};
@@ -71,6 +72,9 @@ pub struct FunctionChange {
     pub name: String,
     /// How its contract changed.
     pub change: Change,
+    /// For an edited spec body, the contracts that reference it in either
+    /// revision, transitively. An empty list means no local caller.
+    pub changed_spec_callers: Option<Vec<String>>,
 }
 
 /// The comparison's overall result.
@@ -95,7 +99,12 @@ pub struct Comparison {
 }
 
 fn has_contract(function: &Function) -> bool {
-    !function.clauses.is_empty()
+    function.clauses.iter().any(|c| {
+        matches!(
+            c.kind,
+            syntax::ClauseKind::Requires | syntax::ClauseKind::Ensures
+        )
+    })
 }
 
 /// The same signature, enums included, after normalization.
@@ -106,10 +115,22 @@ fn same_signature(old: &Unit, new: &Unit) -> bool {
     let shape =
         |u: &Unit| -> Vec<usize> { u.program.enums.iter().map(|e| e.variants.len()).collect() };
     let types = |f: &Function| -> Vec<Type> { f.params.iter().map(|(_, t)| t.clone()).collect() };
-    types(a) == types(b) && a.ret == b.ret && shape(old) == shape(new)
+    types(a) == types(b)
+        && a.ret == b.ret
+        && shape(old) == shape(new)
+        && old.program.records.iter().map(|r| &r.fields).eq(new
+            .program
+            .records
+            .iter()
+            .map(|r| &r.fields))
+        && old.program.enums.iter().map(|e| &e.fields).eq(new
+            .program
+            .enums
+            .iter()
+            .map(|e| &e.fields))
 }
 
-fn compare(old: &Unit, new: &Unit, solvers: &Solvers) -> Change {
+fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers) -> Change {
     let (Some(a), Some(b)) = (old.program.functions.first(), new.program.functions.first()) else {
         return Change::SignatureChanged;
     };
@@ -122,6 +143,8 @@ fn compare(old: &Unit, new: &Unit, solvers: &Solvers) -> Change {
     // Both queries mention both contracts. A collection comparison may
     // occur only in the old clauses, even when the signatures match.
     let mut declarations = new.program.clone();
+    specs::merge(old, new, &mut declarations, solvers);
+    let a = &old.program.functions[0];
     declarations.functions[0]
         .clauses
         .extend_from_slice(&a.clauses);
@@ -153,20 +176,39 @@ fn parse(source: &str, side: Side) -> Result<syntax::Program, (Side, Diagnostic)
 /// Compares the contracts of two revisions of a file.
 pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side, Diagnostic)> {
     let (old_program, new_program) = (parse(old, Side::Old)?, parse(new, Side::New)?);
-    let (old_units, new_units) = (identity::units(&old_program), identity::units(&new_program));
+    let (mut old_units, mut new_units) =
+        (identity::units(&old_program), identity::units(&new_program));
+    let old_specs = specs::Contracts::check(&old_program, solvers);
+    let new_specs = specs::Contracts::check(&new_program, solvers);
+    for unit in old_units.iter_mut().chain(&mut new_units) {
+        specs::retain_contract_specs(unit);
+    }
     let find = |units: &[Unit<'_>], name: &str| units.iter().position(|u| u.source.name == name);
     let mut functions = Vec::new();
     let mut matched_old = vec![false; old_units.len()];
     for unit in &new_units {
         let name = unit.source.name.clone();
+        let mut changed_spec_callers = None;
         let change = match find(&old_units, &name) {
             Some(i) => {
                 matched_old[i] = true;
-                compare(&old_units[i], unit, solvers)
+                changed_spec_callers =
+                    new_specs.changed_callers(&old_specs, old_units[i].source, unit.source);
+                let failed = old_specs
+                    .failure(&name, "old")
+                    .or_else(|| new_specs.failure(&name, "new"));
+                match failed {
+                    Some(reason) => Change::Undecided(reason),
+                    None => compare(&mut old_units[i], unit, solvers),
+                }
             }
             None => Change::Added,
         };
-        functions.push(FunctionChange { name, change });
+        functions.push(FunctionChange {
+            name,
+            change,
+            changed_spec_callers,
+        });
     }
     // A removed function whose definition reappears under a new name was renamed.
     for (_, old_unit) in old_units
@@ -185,6 +227,7 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
             None => functions.push(FunctionChange {
                 name: old_unit.source.name.clone(),
                 change: Change::Removed,
+                changed_spec_callers: None,
             }),
         }
     }

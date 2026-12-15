@@ -26,6 +26,220 @@ const ADD: &str = "fn add(a: i32, b: i32) -> i32
 ";
 
 #[test]
+fn spec_rewrites_compare_meanings_and_follow_nested_calls() {
+    let old = "spec fn twice(x: i64) -> i64 { x + x }
+spec fn bound(x: i64) -> Bool { twice(x: x) <= 10 }
+fn ok(x: i64) -> Bool requires bound(x: x) ensures result { true }
+";
+    for new in [old.to_string(), old.replace("x + x", "x * 2")] {
+        let result = compare(old, &new);
+        assert_eq!(result.functions[2].change, Change::Equivalent);
+        assert_eq!(
+            result.functions[0].changed_spec_callers,
+            (old != new).then(|| vec!["ok".to_owned()])
+        );
+        assert_eq!(result.functions[1].changed_spec_callers, None);
+        assert_eq!(result.verdict, Verdict::Kept);
+    }
+    let tighter = old.replace("x + x", "x + x + 1");
+    assert!(matches!(
+        compare(old, &tighter).functions[2].change,
+        Change::Weaker(Loosening::Rejects(_))
+    ));
+    assert_eq!(compare(&tighter, old).functions[2].change, Change::Stronger);
+}
+
+#[test]
+fn introducing_a_spec_on_only_one_side_preserves_the_contract() {
+    let before = "fn ok(x: i64) -> Bool requires x > 0 ensures result { true }\n";
+    let after = "spec fn positive(x: i64) -> Bool { x > 0 }
+fn ok(x: i64) -> Bool requires positive(x: x) ensures result { true }
+";
+    assert_eq!(
+        compare(before, after).functions[1].change,
+        Change::Equivalent
+    );
+    assert_eq!(
+        compare(after, before).functions[0].change,
+        Change::Equivalent
+    );
+}
+
+#[test]
+fn recursive_equivalence_checks_the_whole_step_including_the_base_case() {
+    let old = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+fn sum(n: i64) -> i64 ensures result == total(n: n) { n }
+";
+    for body in [
+        "{ total(n: n - 1) + n }",
+        "{ total(n: n + -1) + (n * 2 - n) }",
+        "if n == 1 { 1 } else { n + (n - 1) + total(n: n - 2) }",
+    ] {
+        let new = old.replace("{ n + total(n: n - 1) }", body);
+        for result in [compare(old, &new), compare(&new, old)] {
+            assert_eq!(result.functions[1].change, Change::Equivalent, "{body}");
+            assert_eq!(result.verdict, Verdict::Kept);
+        }
+    }
+}
+
+#[test]
+fn recursion_can_move_arithmetic_into_a_helper_without_hiding_a_caller_edit() {
+    let old = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+fn sum(n: i64) -> i64 ensures result == total(n: n) { n }
+";
+    let new = format!(
+        "spec fn add(a: i64, b: i64) -> i64 {{ a + b }}\n{}",
+        old.replace("n + total(n: n - 1)", "add(a: total(n: n - 1), b: n)")
+    );
+    assert_eq!(compare(old, &new).functions[2].change, Change::Equivalent);
+    assert_eq!(compare(&new, old).functions[1].change, Change::Equivalent);
+    let restricted = new.replace("ensures", "requires n >= 0 ensures");
+    assert!(matches!(
+        compare(old, &restricted).functions[2].change,
+        Change::Weaker(Loosening::Rejects(_))
+    ));
+}
+
+#[test]
+fn paired_recursions_follow_their_definitions_when_call_order_changes() {
+    let old = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+spec fn ticks(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { 1 + ticks(n: n - 1) }
+}
+fn combined(n: i64) -> i64 ensures result == total(n: n) + ticks(n: n) { n }
+";
+    let new = old.replace("total(n: n) + ticks(n: n)", "ticks(n: n) + total(n: n)");
+    assert_eq!(compare(old, &new).functions[2].change, Change::Equivalent);
+}
+
+#[test]
+fn a_closed_formula_can_replace_a_recursive_spec() {
+    let recursive = "spec fn evens(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { 2 * n + evens(n: n - 1) }
+}
+fn answer(n: i64) -> i64 ensures result == evens(n: n) { n }
+";
+    let formula = recursive
+        .replace(" decreases n", "")
+        .replace("2 * n + evens(n: n - 1)", "n * (n + 1)");
+    for result in [compare(recursive, &formula), compare(&formula, recursive)] {
+        assert_eq!(result.functions[1].change, Change::Equivalent, "{result:?}");
+        assert_eq!(result.verdict, Verdict::Kept);
+    }
+    let with_helper = |source: &str| {
+        format!(
+            "spec fn zero(n: i64) -> i64 {{ 0 }}\n{}",
+            source.replace("result == evens", "result == zero(n: n) + evens")
+        )
+    };
+    let result = compare(&with_helper(recursive), &with_helper(&formula));
+    assert_eq!(result.functions[2].change, Change::Equivalent, "{result:?}");
+}
+
+#[test]
+fn recursive_sum_and_product_can_thread_an_accumulator() {
+    for (op, identity) in [("+", 0), ("*", 1)] {
+        let plain = format!(
+            "spec fn reduce(n: i64) -> i64 decreases n {{
+    if n <= 0 {{ {identity} }} else {{ n {op} reduce(n: n - 1) }}
+}}
+fn answer(n: i64) -> i64 ensures result == reduce(n: n) {{ n }}
+"
+        );
+        let threaded = format!(
+            "spec fn reduce(acc: i64, n: i64) -> i64 decreases n {{
+    if n <= 0 {{ acc }} else {{ reduce(acc: acc {op} n, n: n - 1) }}
+}}
+fn answer(n: i64) -> i64 ensures result == reduce(acc: {identity}, n: n) {{ n }}
+"
+        );
+        for comparison in [compare(&plain, &threaded), compare(&threaded, &plain)] {
+            assert_eq!(
+                comparison.functions[1].change,
+                Change::Equivalent,
+                "{comparison:?}"
+            );
+            assert_eq!(comparison.functions[0].change, Change::SignatureChanged);
+        }
+    }
+}
+
+#[test]
+fn an_accumulator_behind_a_wrapper_preserves_the_public_contract() {
+    let old = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+fn answer(n: i64) -> i64 ensures result == 7 + total(n: n) { n }
+";
+    let new = "spec fn running(n: i64, acc: i64) -> i64 decreases n {
+    if n <= 0 { acc } else { running(n: n - 1, acc: n + acc) }
+}
+spec fn total(n: i64) -> i64 { running(n: n, acc: 0) }
+fn answer(n: i64) -> i64 ensures result == running(n: n, acc: 7) { n }
+";
+    let result = compare(old, new);
+    assert_eq!(result.verdict, Verdict::Kept, "{result:?}");
+    assert_eq!(result.functions[2].change, Change::Equivalent);
+    let wrapper = new.replace(
+        "result == running(n: n, acc: 7)",
+        "result == 7 + total(n: n)",
+    );
+    assert_eq!(compare(old, &wrapper).verdict, Verdict::Kept);
+    let restricted = |s: &str| s.replace("ensures", "requires n == 0 ensures");
+    let bad = restricted(new).replace("acc: 7", "acc: 8");
+    let result = compare(&restricted(old), &bad);
+    assert!(
+        matches!(&result.functions[2].change, Change::Incomparable(Loosening::Allows(_, value)) if value == "8"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn recursive_changes_must_not_be_accepted_by_induction() {
+    let old = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+fn sum(n: i64) -> i64 requires n == 0 ensures result == total(n: n) { n }
+";
+    let new = old.replace("{ 0 }", "{ 1 }");
+    let result = compare(old, &new);
+    assert_eq!(result.verdict, Verdict::Weakened, "{result:?}");
+}
+
+#[test]
+fn identical_recursive_specs_share_the_same_unfolding() {
+    let source = "spec fn total(n: i64) -> i64 decreases n {
+    if n <= 0 { 0 } else { n + total(n: n - 1) }
+}
+fn sum(n: i64) -> i64 ensures result == total(n: n) { n }
+";
+    let result = compare(source, source);
+    assert_eq!(result.functions[1].change, Change::Equivalent);
+    assert_eq!(result.functions[0].changed_spec_callers, None);
+}
+
+#[test]
+fn an_undefined_spec_cannot_establish_contract_equivalence() {
+    let bad = "spec fn bad(x: i64) -> i64 decreases x { bad(x: x) + 1 }
+fn same(x: i64) -> i64 ensures result == bad(x: x) { x }
+fn other(x: i64) -> i64 ensures result == x { x }
+";
+    let result = compare(bad, bad);
+    assert!(
+        matches!(&result.functions[1].change, Change::Undecided(reason) if reason.contains("bad"))
+    );
+    assert_eq!(result.functions[2].change, Change::Equivalent);
+    assert_eq!(result.verdict, Verdict::Undecided);
+}
+
+#[test]
 fn a_collection_comparison_in_only_one_contract_is_declared_in_both_directions() {
     for ty in ["Map<i64, Bool>", "Set<i64>"] {
         let equal = format!("fn ok(m: {ty}) -> Bool requires m == m ensures result {{ true }}\n");

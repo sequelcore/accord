@@ -179,9 +179,6 @@ impl Solvers {
                 return (outcome, true);
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        let (z3, cvc5) = browser::answers(self, script, params);
-        #[cfg(not(target_arch = "wasm32"))]
         let (z3, cvc5) = self.answers(script, params);
         let mut outcome = settle(&z3, &cvc5, polarity, replay);
         let mut enumerated = false;
@@ -210,6 +207,18 @@ impl Solvers {
             ledger.put(polarity, key, &outcome);
         }
         (outcome, false)
+    }
+
+    /// An identity over arbitrary spec values, without runtime length limits
+    /// or unfolding axioms. A model of the abstract calls is never evidence
+    /// against a concrete contract.
+    pub(crate) fn proves_identity(&self, script: &str) -> bool {
+        matches!(self.answers(script, &[]), (Answer::Unsat, Answer::Unsat))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn answers(&self, script: &str, params: &[String]) -> (Answer, Answer) {
+        browser::answers(self, script, params)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -7,6 +7,9 @@ same facts as a structured record with stable diagnostic codes
 machine against what the solvers proved. Both report only checks actually
 performed; neither records human approval.
 
+See [what Accord can prove](checking.md#what-accord-can-prove) to tell
+which questions a check, a contract comparison or a test can answer.
+
 ## Break a contract
 
 Save the [README example](../README.md#accord) as `successor.accord`.
@@ -77,6 +80,31 @@ no standing, exit code, JSON receipt, build or run. A machine's members are not 
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
+## What a verified result relies on
+
+Version 16 of the [JSON receipt](receipt-json.md) does not give a complete
+list of a definition's dependencies. In particular, empty
+`unverified_callees` and `unverified_specs` arrays say that none failed the
+verification requirement. They do not say that the proof used no other
+definitions.
+
+The table uses paths relative to each entry in `definitions`, except for
+the top-level `accord` and `native` fields. For a limit, a tool can match
+`not_proved[].kind` directly. Its `message` is prose. The proposals in the
+last column are possible additions, **not fields in version 16**.
+
+| What the proof or build relies on | What a tool can read today | Gap and proposed treatment |
+| --- | --- | --- |
+| Contracts assumed at calls | `unverified_callees` names unverified dependencies. A reported callee has its own `specification`. | Verified edges are missing. Record the contracts assumed by each caller, with names and definition hashes, including callees outside the reported file. |
+| Spec functions | `unverified_specs` names unresolved dependencies. A reported spec function has its body in `specification` and the `spec_unfolding` limit explains one-step unfolding. | Record the spec definitions available to each proof by name and hash. Their presence alone cannot tell us which facts the solvers used. |
+| Runtime operations | `runtime_trusted` says proofs rely on result types. | List the operations and their result types per caller. The limit alone does not identify the calls. |
+| State passed through a fold | `fold_trusted` describes the assumed machine invariants or step requirements in prose. | Identify the fold kind and link the machine or step and the clauses carried between iterations. |
+| Machine invariants | `specification` lists invariants and `support` lists helper invariants with lines and text. `obligations` reports the checks. | These are checked inductive premises. For a per-obligation account, link each step to the clauses assumed before it. An initial state has no prior state to assume. |
+| Type and length bounds | `parameters` and `result_type` give types. The limits `list_assumptions`, `text_assumptions` and `decimal_assumptions` describe particular bounds and axioms. | Integer ranges follow from the declared widths. Record the actual bound and axiom identifiers used in each query, since the limits are not an inventory of generated assumptions. |
+| Solvers | `trusted_components` mentions solvers collectively. | Record solver names and builds, including those behind ledger hits. An obligation key alone cannot identify them. |
+| Compiler and interpreter | `accord` gives the package version. `trusted_components` names the parser, obligation generator and interpreter in prose. | Record the compiler build and a versioned list of trusted components, including type checking, normalization, solver encoding and ledger reuse. |
+| Native translation and execution | A native build adds `native.trusted`, `native.clang` and `native.equivalence`. | These describe a tested translation. Keep that evidence separate from source verification. A check alone makes no claim about a binary. |
+
 ## Exit code and streams
 
 | Code | Meaning |
@@ -94,6 +122,11 @@ with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
 ## Cache and freshness
+
+The reuse count groups ledger hits by the outcome shown on this check.
+For example, `4 reused from the ledger (3 blocked, 1 refuted)` counts
+zero proofs. A blocked line marked `[ledger result withheld]` means
+Accord read a conclusion but could not use it as evidence.
 
 The ledger in `.accord/` caches only `proved`, `refuted` and `weak_callee`
 outcomes. The key holds the normalized script, whether the claim is

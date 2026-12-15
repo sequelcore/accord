@@ -432,11 +432,13 @@ fn constructors(e: &Enum) -> String {
 /// What every script about `program` declares before its parameters: its
 /// enums and records, then its spec functions.
 pub(crate) fn definitions(program: &Program) -> String {
-    keyed::sorts(program)
-        + &datatypes(program)
-        + &orders(program)
-        + &keyed::operations(program)
-        + &spec_definitions(program)
+    data_definitions(program) + &spec_definitions(program)
+}
+
+/// Declarations shared by ordinary queries and comparisons that abstract
+/// spec calls instead of unfolding them.
+pub(super) fn data_definitions(program: &Program) -> String {
+    keyed::sorts(program) + &datatypes(program) + &orders(program) + &keyed::operations(program)
 }
 
 /// That `a` comes before `b` in the built-in order, both values of `ty`.

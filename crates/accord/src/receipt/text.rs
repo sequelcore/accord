@@ -62,7 +62,11 @@ fn verdict_text(verdict: &Verdict) -> String {
 }
 
 fn outcome_text(verdict: &Verdict) -> String {
-    let reused = if verdict.reused { "  [reused]" } else { "" };
+    let reused = match (verdict.reused, &verdict.outcome) {
+        (false, _) => "",
+        (true, Outcome::Blocked) => "  [ledger result withheld]",
+        (true, _) => "  [reused]",
+    };
     let clause = if verdict.kind == crate::ObligationKind::RowReachability {
         "some admitted input reaches this row first (existential)"
     } else {
@@ -404,14 +408,36 @@ pub fn text(report: &Report) -> String {
         .iter()
         .filter(|e| e.run == Run::Passed)
         .count();
-    let reused = report.verdicts.iter().filter(|v| v.reused).count();
+    let mut hits = std::collections::BTreeMap::new();
+    for verdict in report.verdicts.iter().filter(|v| v.reused) {
+        let outcome = match verdict.outcome {
+            Outcome::Proved { .. } => "proved",
+            Outcome::Refuted { .. } => "refuted",
+            Outcome::Blocked => "blocked",
+            Outcome::WeakCallee { .. } => "weak_callee",
+            Outcome::NotInductive { .. } => "not_inductive",
+            Outcome::Undecided { .. } => "undecided",
+            Outcome::Unsupported { .. } => "unsupported",
+        };
+        *hits.entry(outcome).or_insert(0usize) += 1;
+    }
+    let reused = hits.values().sum::<usize>();
+    let breakdown = if hits.is_empty() {
+        String::new()
+    } else {
+        let counts = hits
+            .iter()
+            .map(|(name, count)| format!("{count} {name}"))
+            .collect::<Vec<_>>();
+        format!(" ({})", counts.join(", "))
+    };
     let what = if report.definitions.iter().any(|d| d.file.is_some()) {
         "the folder"
     } else {
         "the file"
     };
     lines.push(format!(
-        "standing     {what}: {} ({proved} of {} obligations proved, {reused} reused from the ledger; {passed} of {} examples passed)",
+        "standing     {what}: {} ({proved} of {} obligations proved, {reused} reused from the ledger{breakdown}; {passed} of {} examples passed)",
         report.standing.name(),
         report.verdicts.len(),
         report.examples.len()

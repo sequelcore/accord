@@ -180,7 +180,7 @@ not_proved   list_assumptions: Every list is assumed to hold at most 4,294,967,2
 not_proved   admitted_domain: Guarantees apply only to inputs meeting requires; no behavior is promised for excluded inputs.
 not_proved   mutation_sample: Only the reported finite sample of mutants was checked; contract adequacy is not proved.
 standing     is_authorized (policy-set.accord): verified
-standing     the folder: verified (51 of 51 obligations proved, 51 reused from the ledger; 24 of 24 examples passed)
+standing     the folder: verified (51 of 51 obligations proved, 51 reused from the ledger (51 proved); 24 of 24 examples passed)
 ```
 
 ## Questions
