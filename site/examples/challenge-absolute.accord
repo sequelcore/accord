@@ -1,0 +1,14 @@
+// Fix negative inputs first.
+// Then look for the one input
+// that still breaks it.
+
+fn absolute(n: i32) -> i32
+    intent "Return the distance of n from zero."
+    ensures result >= 0
+    ensures result == n or result == -n
+{
+    n
+}
+
+example absolute(n: -5) == 5
+example absolute(n: 7) == 7

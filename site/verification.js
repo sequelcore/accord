@@ -27,6 +27,38 @@ const failures = {
   allowed: 'Accord ruled out an allowed input for this step.',
 }
 
+// A short label and a sentence for each diagnostic code in docs/receipt.md.
+const diagnostics = {
+  ACC0001: ['rejected', 'The source does not compile.'],
+  ACC0003: ['undecided', 'The solvers could not settle this obligation.'],
+  ACC0004: ['unsupported', 'The checker cannot handle this obligation yet.'],
+  ACC0006: ['open case', 'The contract allows more than one result for some input.'],
+  ACC0007: ['weak', 'A changed body still satisfies this contract. It may say too little.'],
+  ACC0008: ['untested', 'Accord could not test how much this contract rules out.'],
+  ACC0009: ['unavailable', 'A required solver is unavailable.'],
+  ACC0010: ['undecided', 'The search for inputs with two allowed results did not finish.'],
+  ACC0012: ['unchecked', 'Nothing checks this function yet. Add a contract or an example.'],
+  ACC0013: ['not proved', 'A called function’s contract allows results its body never returns.'],
+  ACC0014: ['not proved', 'It calls a function that is not verified.'],
+  ACC0015: ['unreached', 'It fails only from a state no run was found to reach.'],
+  ACC0016: ['not proved', 'A step has a parameter the explorer cannot try.'],
+}
+
+function pointer(receipt, path) {
+  return path?.split('/').slice(1).reduce((node, key) => node?.[key], receipt)
+}
+
+// Plain words for a receipt diagnostic. The code stays available as a title.
+export function diagnosticText(d, receipt) {
+  const [label, sentence] = diagnostics[d.code] ?? [d.code, d.action?.replaceAll('_', ' ')]
+  if (d.message) return { label, message: d.message }
+  const callees = d.code === 'ACC0014' ? pointer(receipt, d.evidence) : null
+  const names = Array.isArray(callees) ? callees.map(c => c?.name ?? c).filter(n => typeof n === 'string') : []
+  return { label, message: names.length
+    ? 'It calls ' + names.join(', ') + ', which ' + (names.length === 1 ? 'is' : 'are') + ' not verified.'
+    : sentence }
+}
+
 function count(n, noun, action) {
   return n + ' ' + noun + (n === 1 ? '' : 's') + ' ' + action
 }
@@ -67,9 +99,8 @@ export function describe(receipt, source = '') {
     const reasons = {
       ACC0010: def?.openness?.undecided,
       ACC0012: 'There is no checked evidence yet. Add a contract or an example.',
-      ACC0014: 'A function called here has not been verified. Check its proof details.',
     }
-    return { title, counts, text: diagnostic?.message ?? reasons[diagnostic?.code] ?? diagnostic?.action?.replaceAll('_', ' ') ??
+    return { title, counts, text: diagnostic?.message ?? reasons[diagnostic?.code] ?? (diagnostic && diagnosticText(diagnostic, receipt).message) ??
       'Review the proof details to see what remains unchecked.', line: diagnostic?.line }
   }
   const def = receipt.definitions.find(d => d.obligations?.includes(item))

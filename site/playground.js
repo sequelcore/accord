@@ -1,4 +1,4 @@
-import { verify, describe } from './verification.js'
+import { verify, describe, diagnosticText } from './verification.js'
 import { createEditor } from './editor.js'
 
 const $ = selector => document.querySelector(selector)
@@ -19,7 +19,8 @@ function evidence(receipt) {
   }
   for (const d of receipt.diagnostics) {
     if (rows.some(row => row.severity && row.line === d.line) && !d.message) continue
-    rows.push({ line: d.line, label: d.code, message: d.message ?? d.action.replaceAll('_', ' '),
+    const { label, message } = diagnosticText(d, receipt)
+    rows.push({ line: d.line, label, code: d.code, message,
       severity: d.severity === 'error' ? 'error' : 'warning' })
   }
   return rows.sort((a, b) => Number(!!b.severity) - Number(!!a.severity))
@@ -37,7 +38,7 @@ async function start() {
   const id = new URLSearchParams(location.search).get('example') ?? picker.dataset.fault
   const examples = await (await fetch('/examples.json')).json()
   const sharedHash = location.hash
-  const sources = new Map([['new', '']])
+  const sources = new Map([['new', examples[picker.dataset.starter] ?? '']])
   for (const option of picker.options) {
     if (option.value !== 'new') sources.set(option.value, examples[option.value])
   }
@@ -79,8 +80,11 @@ async function start() {
     const initial = sources.get(key)
     trusted = key !== 'shared'
     notice.textContent = ''
+    delete notice.dataset.tone
     $('#guide').textContent = picker.selectedOptions[0].dataset.hint
     button.disabled = false
+    // Check stands out only when a check is waiting on the reader.
+    button.classList.toggle('primary', !trusted)
     proof.open = false
     editor = createEditor($('#source'), drafts.get(key) ?? initial, edited, help)
     if (trusted) check(true)
@@ -102,6 +106,7 @@ async function start() {
     active?.abort()
     clearTimeout(timer)
     notice.textContent = ''
+    delete notice.dataset.tone
     clear(trusted ? 'Edited' : 'Review shared code before checking.')
     button.disabled = false
     const current = editor
@@ -151,6 +156,13 @@ async function start() {
       explanation.append(jump)
     }
     status.dataset.standing = standing
+    if ('challenge' in picker.selectedOptions[0].dataset && standing === 'verified') {
+      const kept = sources.get(selected).split('\n').map(l => l.trim()).filter(l => l.startsWith('ensures '))
+        .every(clause => source.split('\n').some(l => l.trim() === clause))
+      notice.textContent = kept ? 'Solved. Every check passes and the contract is unchanged.'
+        : 'Every check passes, but the contract changed. Restore the original ensures lines.'
+      notice.dataset.tone = kept ? 'solved' : 'warning'
+    }
     output.textContent = JSON.stringify(receipt, null, 2)
     proof.hidden = false
     const rows = evidence(receipt)
@@ -163,6 +175,7 @@ async function start() {
       if (row.line) item.onclick = () => editor.jump(row.line)
       const label = document.createElement('b')
       label.textContent = row.label
+      if (row.code) label.title = row.code
       const line = document.createElement('small')
       line.textContent = row.line ? 'L' + row.line : ''
       const message = document.createElement('span')
@@ -179,6 +192,7 @@ async function start() {
   }
   async function check(reveal = false) {
     trusted = true
+    button.classList.remove('primary')
     clearTimeout(timer)
     active?.abort()
     const controller = active = new AbortController()
@@ -191,7 +205,10 @@ async function start() {
       const receipt = await verify(source, controller.signal)
       if (!controller.signal.aborted) show(receipt, reveal)
     } catch (error) {
-      if (!controller.signal.aborted) clear('Check unavailable. ' + error.message)
+      if (!controller.signal.aborted) {
+        clear('Check unavailable. ' + error.message)
+        button.classList.add('primary')
+      }
     } finally {
       if (active === controller) button.disabled = false
     }
@@ -216,7 +233,7 @@ async function start() {
     url.hash = new URLSearchParams({ src: source })
     try {
       await navigator.clipboard.writeText(url.href)
-      notice.textContent = 'Link copied. It includes your source and requires a local Accord site.'
+      notice.textContent = 'Link copied. It includes your source, and opens without checking until the reader selects Check.'
     } catch {
       notice.textContent = 'Clipboard unavailable. Copy the link from the address bar.'
       history.replaceState(null, '', url)

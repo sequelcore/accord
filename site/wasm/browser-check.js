@@ -102,7 +102,8 @@ test('browser checks preserve native evidence without submitting the source', as
     .some(entry => entry.name.includes('/wasm/'))), false)
   const picker = tab.getByRole('combobox', { name: 'Choose a program' })
   await picker.selectOption('new')
-  await tab.locator('.cm-placeholder').waitFor()
+  const starter = tab.locator('.cm-content', { hasText: 'Your first Accord program.' })
+  await starter.waitFor()
   assert.equal(new URL(tab.url()).hash, '')
   assert.equal(new URL(tab.url()).searchParams.get('example'), 'new')
   await tab.locator('.cm-content').fill('fn draft() -> Bool { true }')
@@ -112,7 +113,8 @@ test('browser checks preserve native evidence without submitting the source', as
   await picker.selectOption('new')
   assert.match(await tab.locator('.cm-content').innerText(), /fn draft/)
   await tab.locator('#reset').click()
-  await tab.locator('.cm-placeholder').waitFor()
+  await starter.waitFor()
+  await tab.waitForFunction(() => document.querySelector('#status').dataset.standing === 'verified')
   for (const [id, title] of lessons) {
     if (id === fault || id === 0) continue
     await picker.selectOption({ label: title })

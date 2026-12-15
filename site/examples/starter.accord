@@ -1,0 +1,19 @@
+// Your first Accord program.
+// Accord checks it as you type.
+//
+// Try one change at a time:
+// 1. In the body, change n * 2
+//    to n * 3.
+// 2. Delete the requires line.
+// 3. Type fn, ensures or example
+//    and pick a suggestion.
+
+fn double(n: i32) -> i32
+    intent "Double a number."
+    requires n >= -1000 and n <= 1000
+    ensures result == n * 2
+{
+    n * 2
+}
+
+example double(n: 21) == 42

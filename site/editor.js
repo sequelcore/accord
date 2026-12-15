@@ -1,7 +1,7 @@
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view'
 import { EditorState } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { autocompletion, completeAnyWord, completeFromList } from '@codemirror/autocomplete'
+import { autocompletion, completeAnyWord, completeFromList, snippetCompletion } from '@codemirror/autocomplete'
 import { syntaxHighlighting, HighlightStyle, bracketMatching } from '@codemirror/language'
 import { linter, setDiagnostics, lintGutter } from '@codemirror/lint'
 import { tags } from '@lezer/highlight'
@@ -16,8 +16,18 @@ const highlight = HighlightStyle.define([
   { tag: [tags.number, tags.string], color: 'var(--literal)' },
   { tag: tags.comment, color: 'var(--muted)', fontStyle: 'italic' },
 ])
+// Whole clauses with fields to fill: Tab moves to the next field.
+const snippets = [
+  ['fn', 'fn ${name}(${n}: ${i32}) -> ${i32}\n    ensures ${result == n}\n{\n    ${n}\n}', 'A function with a contract'],
+  ['requires', 'requires ${condition}', 'What callers must guarantee'],
+  ['ensures', 'ensures ${result == 0}', 'What the result guarantees for every allowed input'],
+  ['example', 'example ${name}(${n}: ${input}) == ${expected}', 'One input and its expected result, run on every check'],
+  ['intent', 'intent "${What it should do, in plain words}"', 'The purpose, for readers. Never checked'],
+  ['decide', 'decide {\n    | ${condition} => ${value}\n    | otherwise => ${fallback}\n}', 'A decision table: the first matching row wins'],
+].map(([label, template, info]) => snippetCompletion(template, { label, info, type: 'keyword', detail: 'clause', boost: 1 }))
 const complete = completeFromList([
-  ...Array.from(keywords, label => ({ label, type: 'keyword' })),
+  ...snippets,
+  ...Array.from(keywords, label => ({ label, type: 'keyword' })).filter(k => !snippets.some(s => s.label === k.label)),
   ...Array.from(types, label => ({ label, type: 'type' })),
 ])
 

@@ -1,0 +1,14 @@
+// The body handles one side of
+// the range but not the other.
+
+fn clamp(n: i32) -> i32
+    intent "Limit a percentage to between 0 and 100."
+    ensures n < 0 implies result == 0
+    ensures n >= 0 and n <= 100 implies result == n
+    ensures n > 100 implies result == 100
+{
+    if n > 100 { 100 } else { n }
+}
+
+example clamp(n: 150) == 100
+example clamp(n: 42) == 42

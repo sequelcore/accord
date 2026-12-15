@@ -1,0 +1,17 @@
+// The first matching row wins.
+// Look at the order of the rows.
+
+fn shipping(total: i32) -> i32
+    intent "Return the shipping fee for an order total."
+    requires total >= 0
+    ensures total < 25 implies result == 8
+    ensures total >= 25 and total < 75 implies result == 4
+    ensures total >= 75 implies result == 0
+decide {
+    | total >= 25 => 4
+    | total >= 75 => 0
+    | otherwise   => 8
+}
+
+example shipping(total: 10) == 8
+example shipping(total: 30) == 4

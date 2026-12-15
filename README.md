@@ -19,6 +19,7 @@ The example checks that `4` becomes `5`. Accord proves that for **every**
 `i32` below 100, the function adds one without overflowing. You decide
 whether that contract captures your intent.
 
+[Try it in your browser](https://accord.sequel.com.mx/playground) ·
 [Write a contract](docs/learn.md) · [Syntax reference](docs/syntax.md) ·
 [How verification works](docs/concepts.md)
 
