@@ -25,6 +25,7 @@ export const assets = new Map([
   ['/verification.js', ['text/javascript', read('verification.js')]],
   ['/accord.svg', ['image/svg+xml', read('accord.svg')]],
   ['/github.svg', ['image/svg+xml', read('github.svg')]],
+  ['/social-card.png', ['image/png', readFileSync(new URL('social-card.png', import.meta.url))]],
   ['/style.css', ['text/css', read('style.css')]],
   ['/editor.js', ['text/javascript', editor]],
   ['/app.js', ['text/javascript', read('app.js')]],
