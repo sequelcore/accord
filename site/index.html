@@ -30,7 +30,7 @@
     <section class="intro">
       <div>
         <h1>Prove what<br>your code<br>promises.</h1>
-        <p>Write a contract alongside your code. Accord checks whether the two agree.</p>
+        <p>Accord is a programming language where each function states what it guarantees. The checker tests that against every allowed input and shows you any input that breaks it.</p>
         <div class="actions"><a href="/learn">Write your first contract</a><a href="/playground">Open playground</a></div>
       </div>
       <div class="engraving" aria-hidden="true"><canvas id="knot" width="480" height="450"></canvas></div>
@@ -80,16 +80,29 @@
     <section class="lab" data-checker="{{checker}}" aria-label="Check a contract">
       <div class="lab-heading"><h1>Playground</h1>
         <p>Accord checks contracts and examples{{where}} as you type.
-          Hover over {{help}}, tap it or press F1 at the cursor for help.</p></div>
+          Hover over {{help}}, tap it or press F1 at the cursor for help.</p>
+        <details class="howto">
+          <summary>How this works</summary>
+          <dl>
+            <dt>Check</dt>
+            <dd>Accord tries to prove each contract for every allowed input, and runs each example on its one input. {{privacy}}</dd>
+            <dt>Results</dt>
+            <dd><b>proved</b> holds for every allowed input. <b>refuted</b> means Accord found an input that breaks it, shown as a counterexample. <b>passed</b> and <b>failed</b> are examples. Anything else is unresolved, and never counts as proved.</dd>
+            <dt>Write</dt>
+            <dd>Choose <b>New program</b> for a starter, or try a challenge. Type <code>fn</code>, <code>requires</code>, <code>ensures</code> or <code>example</code> and pick a suggestion to insert the whole clause.</dd>
+          </dl>
+          <p><a href="/learn">Write your first contract</a> <a href="/receipt">What each result means</a></p>
+        </details></div>
       <div class="editor">
         <div class="toolbar">
-          <select id="program" aria-label="Choose a program" aria-describedby="guide" data-fault="{{fault}}" disabled>
-            <option value="new" data-hint="Start with an empty file. Your edits stay here while you switch examples in this tab.">New program</option>
+          <select id="program" aria-label="Choose a program" aria-describedby="guide" data-fault="{{fault}}" data-starter="{{starter}}" disabled>
+            <option value="new" data-hint="A small starter to edit. Your edits stay here while you switch programs in this tab.">New program</option>
             <optgroup label="Examples">{{options}}</optgroup>
+            <optgroup label="Challenges">{{challenges}}</optgroup>
           </select>
           <button id="share">Copy link</button>
           <button id="reset">Reset</button>
-          <button class="primary" id="check">Check</button>
+          <button id="check">Check</button>
         </div>
         <div id="guide"></div>
         <div id="notice" role="status"></div>

@@ -103,11 +103,21 @@ export const lessons = [
   [sample('order'), 'Order lifecycle', 'An order needs payment before shipping. Try removing the guard on ship.'],
   [sample('agent'), 'AI agent permissions', 'An agent may read freely. Can you allow a write without approval and still satisfy the contract?'],
 ]
-const options = lessons.map(([id, title, hint]) =>
-  `<option value="${id}" data-hint="${hint}">${title}</option>`).join('')
+export const starterId = sample('starter')
+// A challenge is solved when the check verifies and every original
+// `ensures` line is still there, so deleting the contract doesn't count.
+export const challenges = [
+  [sample('challenge-clamp'), 'Keep a value in range', 'Make every check pass without changing the contract.'],
+  [sample('challenge-shipping'), 'Fix a decision table', 'Make every check pass without changing the contract.'],
+  [sample('challenge-absolute'), 'Absolute value', 'Make every check pass. Keep both ensures lines.'],
+]
+const option = ([id, title, hint], extra = '') =>
+  `<option value="${id}" data-hint="${hint}"${extra}>${title}</option>`
 const [head, home, playground, docs, tail] = read('index.html')
   .replace('{{fault}}', faultId)
-  .replace('{{options}}', options)
+  .replace('{{starter}}', starterId)
+  .replace('{{options}}', lessons.map(entry => option(entry)).join(''))
+  .replace('{{challenges}}', challenges.map(entry => option(entry, ' data-challenge')).join(''))
   .split(/<!-- (?:home|playground|docs|end) -->/)
 
 export function page(route, browser = false) {
@@ -121,6 +131,8 @@ export function page(route, browser = false) {
     .replace('{{checker}}', browser ? 'browser' : 'local')
     .replace('{{where}}', browser ? ' in your browser' : '')
     .replace('{{help}}', browser ? 'a keyword or function' : 'a keyword')
+    .replace('{{privacy}}', browser ? 'Everything runs in your browser: your code is not sent anywhere.'
+      : 'This local site checks your code with the Accord on your machine.')
     .replace('{{nav}}', nav).replace('{{outline}}', article?.outline.join('') ?? '')
     .replace('{{article}}', () => article?.html ?? '')
 }

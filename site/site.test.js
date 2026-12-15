@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { faultId, fixedId, index, lessons, page, programs, read } from './docs.js'
+import { challenges, faultId, fixedId, index, lessons, page, programs, read, starterId } from './docs.js'
 import { docsServer } from './server.js'
-import { describe } from './verification.js'
+import { describe, diagnosticText } from './verification.js'
 import { check } from './check.js'
 import { glossary } from './help.js'
 
@@ -68,6 +68,37 @@ test('every guided program checks as described', async t => {
     const examples = receipt.definitions.flatMap(def => def.examples ?? [])
     assert.ok(examples.length && examples.every(item => item.run === 'passed'), title)
   }
+})
+
+test('the starter verifies and each challenge fails until its intended fix', async t => {
+  const starter = await check(programs[starterId], t.signal)
+  assert.equal(starter.standing, 'verified')
+  const overflow = await check(programs[starterId].replace(/^ {4}requires .*\n/m, ''), t.signal)
+  assert.match(describe(overflow).title, /^Overflow on line/)
+  const fixes = [
+    source => source.replace('else { n }', 'else if n < 0 { 0 } else { n }'),
+    source => source.replace(/( {4}\| total >= 25 => 4\n)( {4}\| total >= 75 => 0\n)/, '$2$1'),
+    source => source.replace(/\{\n {4}n\n\}/, '{\n    if n < 0 { -n } else { n }\n}')
+      .replace('    ensures result >= 0', '    requires n > -2147483648\n    ensures result >= 0'),
+  ]
+  assert.equal(challenges.length, fixes.length)
+  for (const [[id, title], fix] of challenges.map((c, i) => [c, fixes[i]])) {
+    assert.equal((await check(programs[id], t.signal)).standing, 'failed', title)
+    const solved = fix(programs[id])
+    assert.notEqual(solved, programs[id], title)
+    assert.equal((await check(solved, t.signal)).standing, 'verified', title)
+  }
+  // Fixing only the body of the absolute value still overflows.
+  const [absolute] = challenges.at(-1)
+  const partial = programs[absolute].replace(/\{\n {4}n\n\}/, '{\n    if n < 0 { -n } else { n }\n}')
+  assert.match(describe(await check(partial, t.signal)).title, /^Overflow on line/)
+})
+
+test('proof details name an unverified callee in words', async t => {
+  const receipt = await check(programs[faultId], t.signal)
+  const unverified = receipt.diagnostics.find(d => d.code === 'ACC0014')
+  assert.deepEqual(diagnosticText(unverified, receipt),
+    { label: 'not proved', message: 'It calls retryable_error, which is not verified.' })
 })
 
 test('guidance distinguishes incomplete proofs, failures and traces', async t => {

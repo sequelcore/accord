@@ -69,7 +69,8 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 #retry { font-size: .9rem }
 .primary { display: inline-flex; align-items: center; gap: 1rem; background: var(--ink); color: var(--paper); border-radius: 2rem }
 .actions a { padding-bottom: .25rem; border-bottom: 1px solid }
-.playground .workspace { padding-top: 3.5rem }
+.playground .workspace { padding-top: 3.5rem; max-width: 1680px }
+.lab-heading > p { max-width: 75ch }
 .lab-heading p { margin: .6rem 0 2rem }
 .editor { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
 .studies footer { display: flex; justify-content: space-between; gap: .8rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .9rem }
@@ -90,7 +91,7 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 .tok-typeName { color: var(--type) }
 .tok-number, .tok-string { color: var(--literal) }
 .tok-comment { color: var(--muted); font-style: italic }
-#explanation { color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; margin: .7rem 0 1rem; max-width: 40ch }
+#explanation { color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; margin: .7rem 0 1rem; max-width: 62ch }
 #show-code, #explanation button { padding: .55rem 0; text-decoration: underline; text-underline-offset: .35em; color: var(--ink) }
 #explanation :is(small,strong,code) { display: block; margin-block: .45rem }
 #explanation :is(strong,code,dl) { color: var(--ink); font: .85rem/1.6 var(--mono) }
@@ -115,6 +116,16 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 .toolbar button:not(.primary) { color: var(--muted) }
 #check { padding-inline: 1.15rem; margin-left: .35rem }
 #notice:not(:empty) { padding: .55rem 1.45rem; font-size: .87rem; background: var(--inset) }
+#notice[data-tone=solved] { color: var(--signal); font-weight: 550 }
+#notice[data-tone=warning] { color: var(--literal) }
+.howto { margin: -1.2rem 0 1.6rem; max-width: 72ch; font-size: .92rem }
+.howto summary { cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: .3em; min-height: 44px; display: flex; align-items: center; touch-action: manipulation; -webkit-user-select: none; user-select: none }
+.howto dl { display: grid; grid-template-columns: 5.5rem 1fr; gap: .55rem 1.2rem; margin: .6rem 0 0; line-height: 1.55 }
+.howto dt { color: var(--ink); font-weight: 550 }
+.howto dd { margin: 0 }
+.howto b { color: var(--ink); font: 500 .86rem var(--mono) }
+.howto p { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: .9rem 0 0 }
+.howto a { color: var(--ink); text-underline-offset: .3em }
 .panes { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) }
 #source, .result { min-width: 0; min-height: 17rem }
 #source .cm-editor { font-size: .91rem; height: 100% }
@@ -145,7 +156,7 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 #status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
 #status:not([data-standing]) { color: var(--muted) }
 #summary { max-height: 42svh; overflow: auto; margin-block: .7rem }
-#summary > * { display: grid; grid-template-columns: 6.5em 3em 1fr; width: 100%; padding: .5rem .3rem; text-align: left; font: .8rem/1.6 var(--mono); overflow-wrap: anywhere }
+#summary > * { display: grid; grid-template-columns: 7.5em 3em 1fr; width: 100%; padding: .5rem .3rem; text-align: left; font: .8rem/1.6 var(--mono); overflow-wrap: anywhere }
 #summary button:focus-visible { outline-offset: -2px }
 #summary b { font-weight: 500 }
 #summary small { color: var(--muted); font-size: inherit }
@@ -208,18 +219,27 @@ input { flex: 1; min-width: 0; padding: .4em }
   @keyframes enter { from { opacity: 0; transform: translateY(5px) } }
   @keyframes fade { from { opacity: .15 } }
 }
+/* Side by side, the panes share one height that fits the window, and each
+   scrolls on its own, so long proof details never leave the editor short. */
+@media (min-width: 881px) {
+  .playground .panes { height: clamp(30rem, calc(100svh - 10rem), 62rem) }
+  .playground #source { height: 100%; min-height: 0; overflow: hidden }
+  .playground #source .cm-scroller { max-height: none }
+  .playground .result { overflow: auto; min-height: 0; overscroll-behavior: contain }
+  .playground #summary { max-height: none; overflow: visible }
+}
 @media (max-width: 1100px) {
   .outline { display: none }
   .reader { grid-template-columns: 165px minmax(0, 1fr) }
   .result { padding: 1.2rem }
-  #summary > * { grid-template-columns: 6.3em 1fr }
+  #summary > * { grid-template-columns: 7.5em 1fr }
   #summary small { text-align: right }
   #summary span, #summary mark { grid-column: 1 / -1 }
 }
 @media (max-width: 880px) {
   .panes { display: block }
   .result { border: none; border-top: 1px solid var(--line); min-height: 13.5rem }
-  #summary > * { grid-template-columns: 6.5em 3em 1fr }
+  #summary > * { grid-template-columns: 7.5em 3em 1fr }
   #summary span, #summary mark { grid-column: 3 }
   #summary small { text-align: left }
   .intro p { font-size: 1rem }
@@ -263,7 +283,7 @@ input { flex: 1; min-width: 0; padding: .4em }
   .choices { justify-content: space-between; gap: .35rem }
   .choices button { font-size: .78rem }
   .result { padding: 1rem }
-  #summary > * { grid-template-columns: 6.5em 1fr }
+  #summary > * { grid-template-columns: 7.5em 1fr }
   #summary small { text-align: right }
   #summary span, #summary mark { grid-column: 1 / -1 }
   .playground .editor { margin-inline: -.5rem }
