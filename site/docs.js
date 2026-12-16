@@ -25,7 +25,7 @@ const pages = {
   '/docs': ['Introduction', 'README.md',
     'Get started with Accord: build the compiler, install the solvers, and check or run your first program.'],
   '/why': ['Why Accord?', 'docs/why.md',
-    'How a refund of zero can satisfy a contract, and why Accord puts the rules next to the code.'],
+    'Why we built Accord to check the work of coding agents and spot changes that weaken a function’s guarantees.'],
   '/learn': ['Write a contract', 'docs/learn.md',
     'Write your first Accord contract: describe the inputs, state what the result guarantees, and let Accord find the input that breaks it.'],
   '/run': ['First program', 'docs/run.md',

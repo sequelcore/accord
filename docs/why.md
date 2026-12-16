@@ -1,48 +1,32 @@
 # Why Accord?
 
-A customer paid $5 and asks for $2 back. You want to refund the
-requested amount, up to what the customer paid.
-
-You give a coding agent two rules. The refund can't exceed the payment,
-and it can't exceed the request. Both inputs are nonnegative whole
-numbers of cents. A function that always returns zero satisfies both rules.
-
-Accord can prove that. You still owe the customer $2.
-
-## What a proof can tell you
-
-Accord can also find an [open case](concepts.md#what-the-compiler-checks).
-For a payment and a
-request of one cent each, the rules allow the function to return either
-zero or one cent. Which did you mean?
-
-Add a rule requiring the refund to equal either the payment or the
-request. Now only the smaller amount satisfies all three rules.
-
-You can write the purpose of the function in plain language with
-[`intent`](contracts.md#clauses). You decide whether the rules capture
-that purpose. The compiler checks the code against the rules and
-[reports any it couldn't prove](receipt.md).
-
-## Why build a language?
+A coding agent gets a failing test to pass. Did it fix the bug or
+change what the test accepts?
 
 We built [Tesota](https://github.com/sequelcore/tesota) to check the
-work of coding agents. We used
-[Midspiral's LemmaScript](https://github.com/midspiral/LemmaScript) to
-prove properties of TypeScript functions. One of the first rules we
-ported to Accord decides [when a proof counts as a success](../conformance/cases/proof-outcome.accord).
-A checker can exit successfully after verifying zero properties.
-Tesota has to catch that.
+work of coding agents. Fernanda Graciolli at [Midspiral](https://midspiral.com/)
+helped us distinguish between checking the steps an agent took and
+checking the result it produced.
 
-We wanted the compiler to understand the contract well enough to help
-us review changes to the rules themselves. Suppose an agent gets the
-zero refund to pass by removing the third rule. Because contracts are
-part of the language, [`accord diff`](diff.md) can compare the two
-versions and tell you the guarantee got weaker.
+We used [LemmaScript](https://github.com/midspiral/LemmaScript) to prove
+properties of Tesota's TypeScript functions. One of the first
+[rules we brought to Accord](../conformance/cases/proof-outcome.accord)
+came from Tesota itself. A checker can exit successfully without
+verifying a single property. Tesota must never count that as a pass.
 
-By the time a check fails in continuous integration, an agent may have
-written several more functions that rely on the mistake. We're working
-to make verification fast enough to guide the agent's next edit.
+## Why a language?
 
-[Write the refund contract](learn.md) and see how a change can pass both
-examples and still break the contract.
+We wanted to review a change to a guarantee as closely as a change to
+the code. In Accord, the inputs a function accepts and the results it
+promises are part of its definition. That gives the compiler enough
+information for [`accord diff`](diff.md) to compare two versions and
+show when a function accepts fewer inputs or promises less for the
+same input.
+
+We still have to decide whether the contract says what we meant.
+A proof can tell us that the code follows every rule we wrote. It can
+miss a [rule we left out](learn.md).
+
+By the time continuous integration reports a failure, the agent may
+have written several more functions that rely on the mistake. We're
+working to make verification fast enough to guide the agent's next edit.
