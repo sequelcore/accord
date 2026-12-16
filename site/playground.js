@@ -26,34 +26,14 @@ function evidence(receipt) {
   return rows.sort((a, b) => Number(!!b.severity) - Number(!!a.severity))
 }
 
-async function start() {
-  window.addEventListener('hashchange', () => location.reload())
+export function start(sources, selected, sharedHash, placeGuide) {
   const status = $('#status')
   const summary = $('#summary')
   const output = $('#output')
   const notice = $('#notice')
   const button = $('#check')
-  const shared = new URLSearchParams(location.hash.slice(1)).get('src')
   const picker = $('#program')
-  const id = new URLSearchParams(location.search).get('example') ?? picker.dataset.fault
-  const examples = await (await fetch('/examples.json')).json()
-  const sharedHash = location.hash
-  const sources = new Map([['new', examples[picker.dataset.starter] ?? '']])
-  for (const option of picker.options) {
-    if (option.value !== 'new') sources.set(option.value, examples[option.value])
-  }
-  let selected = shared === null ? id : 'shared'
-  if (!sources.has(selected)) {
-    const source = shared ?? (/^\d+$/.test(id) && examples[id])
-    if (!source || new TextEncoder().encode(source).length > 16384) {
-      status.textContent = 'Invalid program. Open an example from the reference.'
-      return
-    }
-    const option = new Option(shared !== null ? 'Shared program' : 'Reference example', selected)
-    option.dataset.hint = shared !== null ? 'Review this program before selecting Check.' : 'Edit this example from the Accord reference.'
-    picker.add(option)
-    sources.set(selected, source)
-  }
+  const details = $('#details')
   const analyze = $('[data-checker="browser"]') && (async (source, signal) => {
     const { declarations } = await import('./wasm/verify.js')
     return declarations(source, signal)
@@ -82,6 +62,7 @@ async function start() {
     notice.textContent = ''
     delete notice.dataset.tone
     $('#guide').textContent = picker.selectedOptions[0].dataset.hint
+    placeGuide()
     button.disabled = false
     // Check stands out only when a check is waiting on the reader.
     button.classList.toggle('primary', !trusted)
@@ -90,9 +71,10 @@ async function start() {
     if (trusted) check(true)
     else clear('Review shared code before checking.')
   }
-  function clear(message) {
+  function clear(message, busy = false) {
     findings = []
-    status.removeAttribute('aria-busy')
+    details.hidden = true
+    status.setAttribute('aria-busy', String(busy))
     status.textContent = message
     delete status.dataset.standing
     output.textContent = ''
@@ -107,14 +89,14 @@ async function start() {
     clearTimeout(timer)
     notice.textContent = ''
     delete notice.dataset.tone
-    clear(trusted ? 'Edited' : 'Review shared code before checking.')
+    clear(trusted ? 'Edited' : 'Review shared code before checking.', trusted)
     button.disabled = false
     const current = editor
     queueMicrotask(() => { if (current === editor) current.diagnostics([]) })
     if (trusted) timer = setTimeout(check, 650)
   }
   function show(receipt, reveal) {
-    status.removeAttribute('aria-busy')
+    details.hidden = false
     const standing = receipt.standing ?? receipt.status
     const source = editor.text()
     const { title, text, line, bound, counts, name, clause, inputs, trace, calls } = describe(receipt, source)
@@ -123,13 +105,14 @@ async function start() {
       repair.hidden = false
       $('#repair del').textContent = '− ' + bound.before
       $('#repair ins').textContent = '+ ' + bound.after
-      $('#show-code').onclick = () => editor.reveal(bound, true)
-      $('#fix').onclick = () => editor.reveal(bound, true, true)
+      $('#show-code').onclick = event => editor.reveal(bound, event)
+      $('#fix').onclick = event => editor.reveal(bound, event, true)
     }
     status.textContent = title
     if (receipt.diagnostics.some(d => d.code === 'ACC0007' || d.code === 'ACC0008')) {
       status.textContent += ' · Review contract strength in Proof details.'
     }
+    status.removeAttribute('aria-busy')
     function detail(tag, value) {
       const node = document.createElement(tag)
       node.textContent = value
@@ -155,7 +138,7 @@ async function start() {
     if (line && line > 0 && line <= editor.text().split('\n').length) {
       const jump = document.createElement('button')
       jump.textContent = (bound ? 'View contract on line ' : 'Go to line ') + line
-      jump.onclick = () => editor.jump(line)
+      jump.onclick = event => editor.jump(line, event)
       explanation.append(jump)
     }
     status.dataset.standing = standing
@@ -175,7 +158,7 @@ async function start() {
     })))
     for (const row of rows) {
       const item = document.createElement(row.line ? 'button' : 'div')
-      if (row.line) item.onclick = () => editor.jump(row.line)
+      if (row.line) item.onclick = event => editor.jump(row.line, event)
       const label = document.createElement('b')
       label.textContent = row.label
       if (row.code) label.title = row.code
@@ -202,18 +185,18 @@ async function start() {
     const source = editor.text()
     if (!source.trim()) return clear('Enter an Accord program to check.')
     button.disabled = true
-    clear('Checking…')
+    clear(analyze ? 'Loading checker and solvers…' : 'Checking…', true)
     notice.textContent = ''
     delete notice.dataset.tone
-    status.setAttribute('aria-busy', 'true')
-    const started = performance.now()
+    let started = performance.now()
     let standing, offer
     const current = () => active === controller && !controller.signal.aborted
     function strength(title, extend) {
       if (!current()) return
       standing = title
-      status.removeAttribute('aria-busy')
       status.textContent = title + '. Checking contract strength…'
+      status.removeAttribute('aria-busy')
+      details.hidden = false
       const stop = document.createElement('button')
       stop.textContent = 'Stop'
       stop.onclick = () => {
@@ -239,7 +222,11 @@ async function start() {
       }, Math.max(0, 5000 - (performance.now() - started)))
     }
     try {
-      const receipt = await verify(source, controller.signal, strength)
+      const receipt = await verify(source, controller.signal, strength, () => {
+        if (!current()) return
+        started = performance.now()
+        status.textContent = 'Checking…'
+      })
       if (current()) {
         explanation.replaceChildren()
         show(receipt, reveal)
@@ -286,4 +273,3 @@ async function start() {
   openProgram(selected)
   picker.disabled = false
 }
-start().catch(() => { $('#status').textContent = 'Could not open the editor. Reload to retry.' })

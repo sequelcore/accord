@@ -1,4 +1,4 @@
-import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view'
+import { Decoration, EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view'
 import { EditorState } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { autocompletion, completeAnyWord, completeFromList, snippetCompletion } from '@codemirror/autocomplete'
@@ -34,11 +34,18 @@ const complete = completeFromList([
 export function createEditor(parent, doc, edited, help) {
   const view = new EditorView({
     parent, doc, extensions: [
-      EditorView.cspNonce.of(document.querySelector('script[src="/app.js"]').nonce),
+      EditorView.cspNonce.of(document.querySelector('#startup').nonce),
       // Include diagnostic styles from the first render so the static
       // stylesheet hash stays valid when Accord supplies its findings.
       linter(null),
       EditorView.lineWrapping,
+      // A touch jump leaves the keyboard closed, so there is no native
+      // selection to paint until the reader starts editing.
+      EditorView.decorations.compute(['selection', 'doc'], state => {
+        const { from, to } = state.selection.main
+        return from >= to ? Decoration.none
+          : Decoration.set([Decoration.mark({ class: 'cm-target' }).range(from, to)])
+      }),
       cursorHelp(help),
       placeholder('Write or paste Accord code here…'),
       EditorView.contentAttributes.of({ 'aria-label': 'Accord source', 'aria-keyshortcuts': 'F1', autocapitalize: 'off' }),
@@ -49,12 +56,20 @@ export function createEditor(parent, doc, edited, help) {
       EditorView.updateListener.of(update => { if (update.docChanged) edited() }),
     ],
   })
+  function visit(touch) {
+    if (touch) parent.focus({ preventScroll: true })
+    else view.focus()
+    if (matchMedia('(max-width: 560px)').matches) parent.scrollIntoView({ block: 'center' })
+  }
   return {
     destroy: () => view.destroy(),
     text: () => view.state.doc.toString(),
-    replace: source => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } }),
-    reveal({ line, column, old, replacement }, focus = false, apply = false) {
-      if (!focus && view.hasFocus) return
+    replace: source => view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: source },
+      selection: { anchor: 0 },
+    }),
+    reveal({ line, column, old, replacement }, event, apply = false) {
+      if (!event && view.hasFocus) return
       const from = view.state.doc.line(line).from + column
       const to = from + old.length
       if (view.state.sliceDoc(from, to) !== old) return
@@ -63,7 +78,7 @@ export function createEditor(parent, doc, edited, help) {
         selection: { anchor: from, head: apply ? from + replacement.length : to },
         effects: EditorView.scrollIntoView(from, { x: 'center', y: 'center' }),
       })
-      if (focus) view.focus()
+      if (event) visit(event.pointerType === 'touch')
     },
     diagnostics(items) {
       const markers = items.filter(item => item.line > 0 && item.line <= view.state.doc.lines)
@@ -73,10 +88,11 @@ export function createEditor(parent, doc, edited, help) {
         })
       view.dispatch(setDiagnostics(view.state, markers))
     },
-    jump(number) {
+    jump(number, event) {
       const line = view.state.doc.line(number)
-      view.dispatch({ selection: { anchor: line.from, head: line.to }, scrollIntoView: true })
-      view.focus()
+      view.dispatch({ selection: { anchor: line.from, head: line.to },
+        effects: EditorView.scrollIntoView(line.from, { y: 'center' }) })
+      visit(event.pointerType === 'touch')
     },
   }
 }

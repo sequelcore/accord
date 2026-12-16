@@ -19,7 +19,7 @@
 <link rel="icon" href="/accord.svg" type="image/svg+xml">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
-<script nonce="{{nonce}}" type="module" src="/app.js"></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body class="{{mode}}">
 <a class="skip" href="#content">Skip to content</a>
@@ -42,7 +42,7 @@
     <section class="intro">
       <div>
         <h1>Prove what<br>your code<br>promises.</h1>
-        <p>Accord is a programming language where each function states what it guarantees. The checker proves it for every allowed input and shows you any input that breaks it.</p>
+        <p>Tests can miss a case. In Accord, you write a function’s guarantees alongside its code. The compiler checks them for every allowed input and shows you any counterexamples it finds.</p>
         <div class="actions"><a href="/learn">Write your first contract</a><a href="/playground">Open playground</a></div>
       </div>
       <div class="engraving" aria-hidden="true"><canvas id="knot" width="480" height="450"></canvas></div>
@@ -88,6 +88,7 @@
     </section>
   </div>
   <!-- playground -->
+  <link rel="modulepreload" href="/playground.js">
   <div class="workspace">
     <section class="lab" data-checker="{{checker}}" aria-label="Check a contract">
       <div class="lab-heading"><h1>Playground</h1>
@@ -95,6 +96,7 @@
           Hover over {{help}}, tap it or press F1 at the cursor for help.</p>
         <details class="howto">
           <summary>How this works</summary>
+          <div class="phone-help">Accord checks as you type. Tap a keyword for help.</div>
           <dl>
             <dt>Check</dt>
             <dd>Accord tries to prove each contract for every allowed input, and runs each example on its one input. {{privacy}}</dd>
@@ -112,15 +114,23 @@
             <optgroup label="Examples">{{options}}</optgroup>
             <optgroup label="Challenges">{{challenges}}</optgroup>
           </select>
-          <button id="share">Copy link</button>
-          <button id="reset">Reset</button>
-          <button id="check">Check</button>
+          <button id="share" disabled>Copy link</button>
+          <button id="reset" disabled>Reset</button>
+          <button id="check" disabled>Check</button>
+          <details class="more">
+            <summary aria-label="More actions">•••</summary>
+            <div></div>
+          </details>
         </div>
         <div id="guide"></div>
         <div id="notice" role="status"></div>
         <div class="panes">
-          <div id="source"></div>
-          <div class="result"><strong role="status" id="status">Loading example…</strong>
+          <div id="source" tabindex="-1"></div>
+          <div class="result" tabindex="-1" role="region" aria-label="Verification details">
+            <div class="verdict">
+              <strong role="status" id="status">Loading example…</strong>
+              <button id="details" hidden>Details ↓</button>
+            </div>
             <div id="explanation"></div>
             <div id="repair" hidden>
               <strong>Suggested change</strong>
@@ -131,13 +141,15 @@
             <details id="proof" hidden>
               <summary>Proof details</summary>
               <div id="summary"></div>
-              <details><summary>JSON receipt</summary><pre id="output" tabindex="0"></pre></details>
+              <details><summary>JSON receipt</summary><pre id="output" tabindex="0" role="region" aria-label="JSON receipt"></pre></details>
             </details>
           </div>
         </div>
       </div>
     </section>
   </div>
+  <script id="examples" type="application/json">{{examples}}</script>
+  <script id="startup" nonce="{{nonce}}">{{startup}}</script>
   <!-- docs -->
   <div class="reader">
     <nav class="chapters" aria-label="Documentation">{{nav}}</nav>

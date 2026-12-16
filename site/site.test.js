@@ -23,6 +23,13 @@ test('the landing page leads from the introduction to real programs without an e
   assert.equal(html.match(/<h1>/g).length, 1)
 })
 
+test('only the playground embeds program sources as inert JSON', () => {
+  const block = /<script id="examples" type="application\/json">([^<]+)<\/script>/
+  assert.deepEqual(JSON.parse(page('/playground').match(block)[1]), programs)
+  assert.doesNotMatch(page('/'), block)
+  assert.doesNotMatch(page('/learn'), block)
+})
+
 test('every page has its own title, description and link preview', async t => {
   const meta = (html, key) => html.match(new RegExp(`(?:name|property)="${key}" content="([^"]*)"`))?.[1]
   const seen = new Set()

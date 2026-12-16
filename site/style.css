@@ -74,6 +74,9 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 .actions a { padding-bottom: .25rem; border-bottom: 1px solid }
 .playground .workspace { padding-top: 3.5rem; max-width: 1680px }
 .lab-heading > p { max-width: 75ch }
+.phone-help, .more, #details { display: none }
+#source:focus { outline-offset: -2px }
+#source:focus .cm-target, #source:focus .cm-target * { background: var(--signal); color: var(--inset) }
 .lab-heading p { margin: .6rem 0 2rem }
 .editor { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
 .studies footer { display: flex; justify-content: space-between; gap: .8rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .9rem }
@@ -131,6 +134,7 @@ nav a[aria-current] { color: var(--ink); font-weight: 600 }
 .howto a { color: var(--ink); text-underline-offset: .3em }
 .panes { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) }
 #source, .result { min-width: 0; min-height: 17rem }
+#source > pre { margin: 0; padding: 1.4rem; max-height: min(100%, 60svh); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .91rem/1.73 var(--mono) }
 #source .cm-editor { font-size: .91rem; height: 100% }
 #source .cm-scroller { font-family: var(--mono); line-height: 1.73; max-height: 60svh }
 .playground .panes { min-height: 54svh }
@@ -278,11 +282,46 @@ a:active, summary:active, button:not(:disabled):active { opacity: .7 }
   #matches small { max-width: 35% }
 }
 @media (max-width: 560px) {
-  .toolbar { font-size: .82rem; row-gap: .35rem }
-  #program { width: 100%; font-size: 1rem }
-  #guide { padding: .65rem 1rem }
-  .toolbar button { min-height: 44px }
-  #check { margin-left: auto }
+  .playground header { position: static }
+  .playground header nav a { min-width: 44px; text-align: center }
+  .playground .workspace { padding-top: .45rem }
+  .lab-heading { display: flow-root; margin-bottom: .5rem }
+  .lab-heading h1 { float: left; font-size: 1.35rem; line-height: 44px }
+  .lab-heading > p { display: none }
+  .howto { margin: 0; font-size: .86rem }
+  .howto summary { margin-left: auto }
+  .phone-help { display: block; margin-block: .5rem }
+  .howto dl { grid-template-columns: 4rem 1fr; gap: .5rem }
+  .howto p { gap: 0 1rem; margin-bottom: 0 }
+  .howto a, .playground .licenses a { display: inline-flex; align-items: center; min-height: 44px }
+  .playground .editor { overflow: clip }
+  .toolbar { flex-wrap: nowrap; font-size: .89rem; padding: .5rem; gap: .25rem }
+  #program { flex: 1; font-size: 1rem; padding-inline: .45rem }
+  .toolbar button, .result summary, #summary button { min-height: 44px }
+  #check { margin: 0; padding-inline: .65rem }
+  .more { display: block; position: relative }
+  .more summary { display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); letter-spacing: .08em }
+  .more summary::-webkit-details-marker { display: none }
+  .more div {
+    position: absolute; right: 0; top: 100%; z-index: 5; width: 9rem; padding: .25rem;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0003;
+  }
+  .more button { width: 100% }
+  #guide, #notice:not(:empty) { padding: .55rem .8rem }
+  .howto #guide { padding-inline: 0; color: var(--ink) }
+  .verdict {
+    position: sticky; top: 0; z-index: 3; display: flex; align-items: center;
+    min-height: 52px; gap: .5rem; padding: .25rem .8rem; font-size: .88rem;
+    line-height: 1.4; background: var(--inset); border-bottom: 1px solid var(--line);
+  }
+  #status { overflow-wrap: anywhere }
+  #status::before { flex-shrink: 0 }
+  #details:not([hidden]) { display: block; margin-left: auto; white-space: nowrap; min-height: 44px; padding-inline: .2rem }
+  .playground #source, .playground #source .cm-scroller { height: clamp(12rem, 50svh, 26rem) }
+  #source .cm-content { padding-block: .75rem }
+  .playground .result { min-height: 0; scroll-margin-top: .5rem }
+  #explanation { margin-top: 0 }
+  #summary { max-height: none; overflow: visible }
 }
 @media (max-width: 470px) {
   header { gap: .5rem }

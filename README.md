@@ -21,7 +21,8 @@ The example checks that `4` becomes `5`. Accord proves that for **every**
 whether that contract captures your intent.
 
 [Try it in your browser](https://accord.sequel.com.mx/playground) ·
-[Write a contract](docs/learn.md) · [Syntax reference](docs/syntax.md) ·
+[Why Accord?](docs/why.md) · [Write a contract](docs/learn.md) ·
+[Syntax reference](docs/syntax.md) ·
 [Concepts](docs/concepts.md) · [How a check works](docs/checking.md)
 
 ## Get started

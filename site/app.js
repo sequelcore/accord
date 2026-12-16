@@ -85,4 +85,3 @@ if (document.body.classList.contains('docs')) {
   updateOutline()
 }
 if (document.body.classList.contains('home')) import('./lesson.js')
-if (document.body.classList.contains('playground')) import('./playground.js')
