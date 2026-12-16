@@ -127,6 +127,7 @@ pub(crate) fn report(
     names: &[String],
     solvers: &Solvers,
 ) -> Report {
+    let solvers = &solvers.for_check();
     let file_of = |file: usize| names.get(file).cloned();
     let all_units = identity::units(program);
     let targeted = |unit: &identity::Unit| target.is_none_or(|t| unit.source.file == t);

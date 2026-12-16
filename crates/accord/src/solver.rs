@@ -5,11 +5,11 @@ mod browser;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
+use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 mod combine;
@@ -46,6 +46,89 @@ const CVC5_UNITS: u64 = 1_000_000;
 /// spending resources. The resource limits end a query first.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
+#[cfg(not(target_arch = "wasm32"))]
+type Answers = (Answer, Answer, bool);
+#[cfg(target_arch = "wasm32")]
+type Answers = (Answer, Answer);
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct QueryKey {
+    script: String,
+    params: Vec<String>,
+    z3: PathBuf,
+    cvc5: PathBuf,
+    timeout: Duration,
+    z3_units: u64,
+    cvc5_units: u64,
+}
+
+#[derive(Debug, Default)]
+struct QueryCache {
+    queries: Mutex<HashMap<Arc<QueryKey>, Arc<Flight>>>,
+}
+
+#[derive(Debug, Default)]
+struct Flight {
+    ready: Condvar,
+    answers: OnceLock<Option<Answers>>,
+}
+
+/// Waiters keep their own reference to the reply, even if the next
+/// caller must retry. A panic leaves no reply and lets a waiter lead.
+struct Leader<'a> {
+    cache: &'a QueryCache,
+    key: Arc<QueryKey>,
+    flight: Arc<Flight>,
+    answers: Option<Answers>,
+}
+
+impl Drop for Leader<'_> {
+    fn drop(&mut self) {
+        let mut queries = self.cache.queries.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(
+            self.answers,
+            Some((
+                Answer::Unsat | Answer::Sat(_),
+                Answer::Unsat | Answer::Sat(_),
+                ..
+            ))
+        ) {
+            queries.remove(&self.key);
+        }
+        let _ = self.flight.answers.set(self.answers.take());
+        self.flight.ready.notify_all();
+    }
+}
+
+impl QueryCache {
+    fn answers(&self, key: QueryKey, solve: impl FnOnce() -> Answers) -> Answers {
+        let mut queries = self.queries.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(flight) = queries.get(&key).cloned() {
+            queries = flight
+                .ready
+                .wait_while(queries, |_| flight.answers.get().is_none())
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(Some(answers)) = flight.answers.get() {
+                drop(queries);
+                return answers.clone();
+            }
+        }
+        let key = Arc::new(key);
+        let flight = Arc::new(Flight::default());
+        queries.insert(key.clone(), flight.clone());
+        drop(queries);
+        let mut leader = Leader {
+            cache: self,
+            key,
+            flight,
+            answers: None,
+        };
+        let answers = solve();
+        leader.answers = Some(answers.clone());
+        answers
+    }
+}
+
 /// The two solvers every obligation goes to.
 ///
 /// Each query ends at a resource limit, a count of the solver's own work that
@@ -55,6 +138,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 /// `docs/design/measurements/2026-11-29-resource-limits`.
 #[derive(Clone, Debug)]
 pub struct Solvers {
+    cache: Arc<QueryCache>,
     #[cfg(not(target_arch = "wasm32"))]
     pool: Arc<pool::Pool>,
     pub(crate) z3: PathBuf,
@@ -72,6 +156,7 @@ pub struct Solvers {
 impl Solvers {
     fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
         Self {
+            cache: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pool: Arc::default(),
             z3,
@@ -117,6 +202,14 @@ impl Solvers {
     pub fn with_ledger(mut self, dir: &std::path::Path) -> Solvers {
         self.ledger = Ledger::open(dir, &self.z3, &self.cvc5);
         self
+    }
+
+    /// A new check must see evidence edited or removed since the last one.
+    pub(crate) fn for_check(&self) -> Self {
+        Self {
+            ledger: self.ledger.as_ref().map(Ledger::for_check),
+            ..self.clone()
+        }
     }
 
     /// The same solvers, also judging each function's contract against
@@ -246,11 +339,11 @@ impl Solvers {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        let (z3, cvc5) = self.answers(script, params);
+        let (z3, cvc5) = self.cached_answers(script, params);
         #[cfg(target_arch = "wasm32")]
         let mut outcome = settle(&z3, &cvc5, polarity, replay);
         #[cfg(not(target_arch = "wasm32"))]
-        let (z3, mut cvc5, reused) = self.pool.answers(self, script, params);
+        let (z3, mut cvc5, reused) = self.cached_answers(script, params);
         #[cfg(not(target_arch = "wasm32"))]
         let mut outcome = if reused {
             settle_reused(&z3, &mut cvc5, polarity, replay, || {
@@ -291,15 +384,35 @@ impl Solvers {
     /// or unfolding axioms. A model of the abstract calls is never evidence
     /// against a concrete contract.
     pub(crate) fn proves_identity(&self, script: &str) -> bool {
-        matches!(self.answers(script, &[]), (Answer::Unsat, Answer::Unsat))
+        matches!(
+            self.cached_answers(script, &[]),
+            (Answer::Unsat, Answer::Unsat, ..)
+        )
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn answers(&self, script: &str, params: &[String]) -> (Answer, Answer) {
-        browser::answers(self, script, params)
+    fn query_key(&self, script: &str, params: &[String]) -> QueryKey {
+        QueryKey {
+            script: script.to_owned(),
+            params: params.to_vec(),
+            z3: self.z3.clone(),
+            cvc5: self.cvc5.clone(),
+            timeout: self.timeout,
+            z3_units: self.z3_units,
+            cvc5_units: self.cvc5_units,
+        }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    fn cached_answers(&self, script: &str, params: &[String]) -> Answers {
+        self.cache.answers(self.query_key(script, params), || {
+            #[cfg(target_arch = "wasm32")]
+            return browser::answers(self, script, params);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.pool.answers(self, script, params)
+        })
+    }
+
+    // Transport tests must exercise the workers even on repeated queries.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn answers(&self, script: &str, params: &[String]) -> (Answer, Answer) {
         let (z3, cvc5, _) = self.pool.answers(self, script, params);
         (z3, cvc5)
@@ -411,6 +524,145 @@ mod tests {
     use std::time::Duration;
 
     const UNSAT: &str = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
+
+    #[test]
+    fn concurrent_callers_share_answers_but_settle_each_claim() {
+        let solvers = Solvers::from_env().unwrap();
+        let clone = solvers.clone();
+        let start = std::sync::Barrier::new(2);
+        let check = |s: &Solvers, polarity| {
+            start.wait();
+            s.decide(UNSAT, &[], polarity, |_| panic!("no model"))
+        };
+        std::thread::scope(|scope| {
+            let universal = scope.spawn(|| check(&solvers, Universal));
+            let existential = check(&clone, Existential);
+            assert_eq!(
+                universal.join().unwrap(),
+                (Outcome::Proved { witness: None }, false)
+            );
+            assert_eq!(
+                existential,
+                (
+                    Outcome::Refuted {
+                        evidence: crate::Refutation::NoSuchInput
+                    },
+                    false
+                )
+            );
+        });
+        for kind in [Z3, Cvc5] {
+            assert_eq!(solvers.pool.workers(kind).len(), 1);
+        }
+        let sat = "(set-logic ALL)\n(check-sat)\n";
+        assert!(matches!(
+            solvers.decide(sat, &[], Universal, |_| Ok(())),
+            (Outcome::Refuted { .. }, false)
+        ));
+        assert!(matches!(
+            clone.decide(sat, &[], Universal, |_| Err("failed".into())),
+            (Outcome::Undecided { .. }, false)
+        ));
+    }
+
+    #[test]
+    fn waiters_receive_transient_answers_or_retry_after_a_panic() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Instant;
+
+        let solvers = Solvers::from_env().unwrap();
+        let key = || solvers.query_key(UNSAT, &[]);
+        let cache = &solvers.cache;
+        let failure = (Answer::Unknown("crash".into()), Answer::Unsat, true);
+        for panic in [false, true] {
+            let (started, wait) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let leader = scope.spawn(|| {
+                    cache.answers(key(), || {
+                        started.send(()).unwrap();
+                        let start = Instant::now();
+                        // Map, leader, and one waiter, which has released the mutex.
+                        while Arc::strong_count(&cache.queries.lock().unwrap()[&key()]) < 3 {
+                            assert!(start.elapsed() < Duration::from_secs(5));
+                            std::thread::yield_now();
+                        }
+                        assert!(!panic, "simulated solver panic");
+                        failure.clone()
+                    })
+                });
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                let reply = cache.answers(key(), || {
+                    assert!(panic, "duplicate solver invocation");
+                    (Answer::Unsat, Answer::Unsat, false)
+                });
+                if panic {
+                    assert!(leader.join().is_err());
+                    assert_eq!(reply, (Answer::Unsat, Answer::Unsat, false));
+                } else {
+                    assert_eq!(leader.join().unwrap(), failure);
+                    assert_eq!(reply, failure);
+                    assert!(cache.queries.lock().unwrap().is_empty());
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn only_definitive_answers_survive_until_the_next_call() {
+        let solvers = Solvers::from_env().unwrap();
+        let query = |answer| {
+            solvers
+                .cache
+                .answers(solvers.query_key(UNSAT, &[]), || answer)
+        };
+        for answer in [
+            Answer::Unknown("crash".into()),
+            Answer::Guess("timeout".into(), vec![]),
+        ] {
+            for pair in [
+                (answer.clone(), Answer::Unsat, false),
+                (Answer::Unsat, answer, true),
+            ] {
+                assert_eq!(query(pair.clone()), pair);
+            }
+        }
+        let definitive = (Answer::Sat(vec![]), Answer::Unsat, true);
+        assert_eq!(query(definitive.clone()), definitive);
+        assert_eq!(query((Answer::Unsat, Answer::Unsat, false)), definitive);
+    }
+
+    #[test]
+    fn cache_keys_include_the_complete_query_and_both_solver_budgets() {
+        let solvers = Solvers::from_env().unwrap();
+        let mut keys = vec![
+            solvers.query_key(UNSAT, &[]),
+            solvers.query_key("different", &[]),
+            solvers.query_key(UNSAT, &["x".into()]),
+        ];
+        let mut changed = solvers.clone();
+        changed.z3 = "other-z3".into();
+        keys.push(changed.query_key(UNSAT, &[]));
+        let mut changed = solvers.clone();
+        changed.cvc5 = "other-cvc5".into();
+        keys.push(changed.query_key(UNSAT, &[]));
+        for changed in [
+            solvers
+                .clone()
+                .with_timeout(solvers.timeout + Duration::from_nanos(1)),
+            solvers.clone().with_resource_limits(1, solvers.cvc5_units),
+            solvers.clone().with_resource_limits(solvers.z3_units, 1),
+        ] {
+            keys.push(changed.query_key(UNSAT, &[]));
+        }
+        for (i, key) in keys.into_iter().enumerate() {
+            let answer = (
+                Answer::Sat(vec![("x".into(), i.to_string())]),
+                Answer::Unsat,
+                false,
+            );
+            assert_eq!(solvers.cache.answers(key, || answer.clone()), answer);
+        }
+    }
 
     #[test]
     fn reset_isolates_declarations_and_assertions_across_clones() {

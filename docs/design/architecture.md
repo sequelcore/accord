@@ -36,7 +36,16 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 **The checker owns the meaning of a query.** [Obligations](../../crates/accord/src/obligation.rs)
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
-or ask Z3 and cvc5. Native code submits both queries together. Each solver
+or ask Z3 and cvc5. Each check indexes the ledger once and shares parsed
+entries across workers. Only ledger hits count as reuse in the receipt.
+
+Callers sharing a solver pair can share raw replies when the script,
+parameters, solver paths and limits match. Concurrent callers wait for one
+query. Later callers can use the replies only if both solvers returned
+`sat` or `unsat`. Each caller still applies its own polarity and replays
+models against its own code.
+
+Native code submits both queries together. Each solver
 takes a slot independently, and waiting for a slot costs no query time.
 The [native pool](../../crates/accord/src/solver/pool.rs) resets each
 solver between queries and reapplies its limits. A missing end marker

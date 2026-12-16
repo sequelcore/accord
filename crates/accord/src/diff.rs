@@ -175,6 +175,7 @@ fn parse(source: &str, side: Side) -> Result<syntax::Program, (Side, Diagnostic)
 
 /// Compares the contracts of two revisions of a file.
 pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side, Diagnostic)> {
+    let solvers = &solvers.for_check();
     let (old_program, new_program) = (parse(old, Side::Old)?, parse(new, Side::New)?);
     let (mut old_units, mut new_units) =
         (identity::units(&old_program), identity::units(&new_program));
