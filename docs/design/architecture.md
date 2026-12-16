@@ -37,6 +37,18 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
 or ask Z3 and cvc5. Native code runs the two processes concurrently.
+The [native pool](../../crates/accord/src/solver/pool.rs) resets each
+solver between queries and reapplies its limits. A missing end marker
+invalidates the reply and retires the process. Accord retires cvc5
+after 150 queries to bound memory growth across resets. A reset can
+change cvc5's choice of model and the time and resources it spends.
+For recursive specification queries with unfolding axioms, Accord
+starts a fresh cvc5 process to avoid spending the query budget twice.
+Other open-case searches use a separate set of pooled cvc5 processes
+so the first search starts without a reset.
+Before replaying a model or relying on a solver-reported timeout or
+resource limit from a reused cvc5 process, Accord asks a fresh process
+once with the same limits.
 The [Wasm adapter](../../crates/accord/src/solver/browser.rs) asks the
 workers in sequence. Both paths use the same [reply parser](../../crates/accord/src/solver/reply.rs)
 and [decision rules](../../crates/accord/src/solver/combine.rs). A transport

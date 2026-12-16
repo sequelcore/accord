@@ -4,13 +4,13 @@
 mod browser;
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::Write;
+mod pool;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::Duration;
 
 mod combine;
 mod reply;
@@ -45,6 +45,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 /// `docs/design/measurements/2026-11-29-resource-limits`.
 #[derive(Clone, Debug)]
 pub struct Solvers {
+    #[cfg(not(target_arch = "wasm32"))]
+    pool: Arc<pool::Pool>,
     pub(crate) z3: PathBuf,
     cvc5: PathBuf,
     timeout: Duration,
@@ -60,6 +62,8 @@ pub struct Solvers {
 impl Solvers {
     fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            pool: Arc::default(),
             z3,
             cvc5,
             timeout: TIME_LIMIT,
@@ -189,8 +193,20 @@ impl Solvers {
                 return (outcome, true);
             }
         }
+        #[cfg(target_arch = "wasm32")]
         let (z3, cvc5) = self.answers(script, params);
+        #[cfg(target_arch = "wasm32")]
         let mut outcome = settle(&z3, &cvc5, polarity, replay);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (z3, mut cvc5, reused) = self.pool.answers(self, script, params);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut outcome = if reused {
+            settle_reused(&z3, &mut cvc5, polarity, replay, || {
+                self.pool.fresh_cvc5(self, script, params)
+            })
+        } else {
+            settle(&z3, &cvc5, polarity, replay)
+        };
         let mut enumerated = false;
         let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
         if let (Outcome::Undecided { reason }, false) = (&outcome, unsat)
@@ -233,38 +249,43 @@ impl Solvers {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn answers(&self, script: &str, params: &[String]) -> (Answer, Answer) {
-        let ms = self.timeout.as_millis().max(1);
-        let limit = format!("-t:{ms}");
-        let per = format!("--tlimit-per={ms}");
-        let z3_units = format!("rlimit={}", self.z3_units);
-        let cvc5_units = format!("--rlimit-per={}", self.cvc5_units);
-        // Both solvers run at once: a query waits for the slower one, not
-        // for both one after the other.
-        std::thread::scope(|scope| {
-            let z3 = scope.spawn(|| {
-                run(
-                    &self.z3,
-                    &["-in", "-smt2", &limit, &z3_units],
-                    script,
-                    self.timeout,
-                    params,
-                )
-            });
-            // Without model-based quantifier instantiation, cvc5 finds no
-            // input for a claim with a quantifier (docs/design/measurements).
-            let cvc5 = run(
-                &self.cvc5,
-                &["--lang", "smt2", "--mbqi", &per, &cvc5_units, "-"],
-                script,
-                self.timeout,
-                params,
-            );
-            let z3 = z3
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (z3, cvc5)
-        })
+        let (z3, cvc5, _) = self.pool.answers(self, script, params);
+        (z3, cvc5)
     }
+}
+
+/// After reset cvc5 1.4.2 can choose a different model, even swapping
+/// two strings in a witness. Use a fresh process when settlement would
+/// replay that model. Keep its whole answer for enumeration too.
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_reused(
+    z3: &Answer,
+    cvc5: &mut Answer,
+    polarity: Polarity,
+    replay: impl Fn(&Inputs) -> Result<Replay, String>,
+    fresh: impl FnOnce() -> Answer,
+) -> Outcome {
+    // The same script can also cost more time or resources after reset.
+    // Even with Z3 unsat we need cvc5's independent answer under the
+    // original budget. Never retry a disagreement or a transport error.
+    let exhausted = matches!(cvc5, Answer::Unknown(reason) | Answer::Guess(reason, _)
+        if matches!(reason.as_str(), reply::RESOURCE_LIMIT | reply::TIMEOUT));
+    let may_replay =
+        !matches!(z3, Answer::Unsat) && matches!(cvc5, Answer::Sat(_) | Answer::Guess(..));
+    if !exhausted && !may_replay {
+        return settle(z3, cvc5, polarity, replay);
+    }
+    // settle visits Z3 first. Save its replay so we never run it twice.
+    let mut first = match z3 {
+        Answer::Sat(model) | Answer::Guess(_, model) => Some(replay(model)),
+        _ => None,
+    };
+    if !matches!(first, Some(Ok(Replay::Runs))) {
+        *cvc5 = fresh();
+    }
+    settle(z3, cvc5, polarity, |model| {
+        first.take().unwrap_or_else(|| replay(model))
+    })
 }
 
 pub(crate) fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
@@ -324,78 +345,249 @@ fn command(program: &PathBuf, args: &[&str]) -> Command {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn run(
-    program: &PathBuf,
-    args: &[&str],
-    script: &str,
-    timeout: Duration,
-    params: &[String],
-) -> Answer {
-    let spawned = command(program, args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) => {
-            return Answer::Unknown(format!("{} didn't start: {error}", program.display()));
-        }
-    };
-    // The solver's own limit should end it first; this is the backstop. It
-    // runs while the script is written and the reply read, each on a thread
-    // of its own: a solver can stop reading its input, or fill the pipe with
-    // its reply before it exits.
-    let deadline = Instant::now() + timeout + Duration::from_secs(5);
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    let stdout = child.stdout.take().expect("stdout is piped");
-    std::thread::scope(|scope| {
-        // The input closes when the writer ends: the script is complete.
-        let write = scope.spawn(move || stdin.write_all(script.as_bytes()));
-        let read = scope.spawn(move || std::io::read_to_string(stdout));
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5))
-                }
-                _ => {
-                    // Killing it closes its ends of both pipes, which ends
-                    // both threads before the scope returns.
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Answer::Unknown(format!("{} ran out of time", program.display()));
-                }
-            }
-        }
-        let written = write
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        if written.is_err() {
-            return Answer::Unknown(format!("{} didn't take the script", program.display()));
-        }
-        let reply = read
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        match reply {
-            Ok(output) => parse_answer(&output, params),
-            Err(error) => Answer::Unknown(format!(
-                "{}'s reply couldn't be read: {error}",
-                program.display()
-            )),
-        }
-    })
-}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use pool::run;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{Answer, Solvers};
+    use super::pool::Kind::{Cvc5, Z3};
+    use super::{Answer, Replay, Solvers, settle_reused};
     use crate::Outcome;
     use crate::obligation::Polarity::{Existential, Universal};
     #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::Duration;
+
+    const UNSAT: &str = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
+
+    #[test]
+    fn reset_isolates_declarations_and_assertions_across_clones() {
+        let solvers = Solvers::from_env().unwrap();
+        let first =
+            "(set-logic ALL)\n(declare-const x Bool)\n(assert (distinct x x))\n(check-sat)\n";
+        assert_eq!(
+            solvers.pool.answers(&solvers, first, &[]),
+            (Answer::Unsat, Answer::Unsat, false)
+        );
+        let workers = || [solvers.pool.workers(Z3), solvers.pool.workers(Cvc5)];
+        let before = workers();
+        assert!(before.iter().all(|ids| ids.len() == 1));
+        let second = "(set-option :produce-models true)\n(set-logic ALL)\n(declare-const x Int)\n(assert (= x 7))\n(check-sat)\n(get-value (x))\n";
+        let sat = Answer::Sat(vec![("x".into(), "7".into())]);
+        let clone = solvers.clone();
+        assert_eq!(
+            clone.pool.answers(&clone, second, &["x".into()]),
+            (sat.clone(), sat, true)
+        );
+        assert_eq!(workers(), before);
+    }
+
+    #[test]
+    fn unfolding_uses_a_fresh_cvc5_without_displacing_idle_workers() {
+        let solvers = Solvers::from_env().unwrap();
+        let script = "(set-logic ALL)\n(define-fun f.unfold ((x Int)) Int x)\n(assert (distinct (f.unfold 0) 0))\n(check-sat)\n";
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let workers = || [solvers.pool.workers(Z3), solvers.pool.workers(Cvc5)];
+        let before = workers();
+        assert_eq!(
+            solvers.pool.answers(&solvers, script, &[]),
+            (Answer::Unsat, Answer::Unsat, false)
+        );
+        assert_eq!(workers(), before);
+    }
+
+    #[test]
+    fn open_case_searches_share_their_own_cvc5_worker() {
+        let solvers = Solvers::from_env().unwrap();
+        let open = "(set-logic ALL)\n(define-fun contract ((result Int)) Bool false)\n(assert (contract 0))\n(check-sat)\n";
+        for (script, reused) in [(UNSAT, false), (open, false), (open, true), (UNSAT, true)] {
+            assert_eq!(
+                solvers.pool.answers(&solvers, script, &[]),
+                (Answer::Unsat, Answer::Unsat, reused)
+            );
+        }
+        assert_eq!(solvers.pool.workers(Z3).len(), 1);
+        assert_eq!(solvers.pool.workers(Cvc5).len(), 2);
+    }
+
+    #[test]
+    fn cvc5_workers_retire_after_a_bounded_number_of_queries() {
+        let solvers = Solvers::from_env().unwrap();
+        for i in 0..=super::pool::CVC5_QUERIES {
+            let (z3, cvc5, reused) = solvers.pool.answers(&solvers, UNSAT, &[]);
+            assert_eq!((z3, cvc5), (Answer::Unsat, Answer::Unsat));
+            assert_eq!(reused, i != 0 && i != super::pool::CVC5_QUERIES);
+        }
+    }
+
+    #[test]
+    fn resource_exhaustion_leaves_a_fresh_budget_after_reset() {
+        let solvers = Solvers::from_env().unwrap().with_resource_limits(50, 50);
+        let hard = "(set-logic ALL)\n(declare-const x Int)\n(assert (= (* x x) 1234567890))\n(check-sat)\n(get-info :reason-unknown)\n";
+        let limit = Answer::Unknown("the solver reached its resource limit".into());
+        let exhausted = (limit.clone(), limit);
+        assert_eq!(solvers.answers(hard, &[]), exhausted);
+        let z3 = solvers.pool.workers(Z3);
+        let cvc5 = solvers.pool.workers(Cvc5);
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_eq!(solvers.answers(hard, &[]), exhausted);
+        assert_eq!(solvers.pool.workers(Z3), z3);
+        assert_eq!(solvers.pool.workers(Cvc5), cvc5);
+    }
+
+    #[test]
+    fn a_partial_proof_before_eof_is_discarded_with_the_process() {
+        let solvers = Solvers::from_env().unwrap();
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let (z3, cvc5) = solvers.answers(&format!("{UNSAT}(exit)\n"), &[]);
+        assert!(matches!(z3, Answer::Unknown(_)));
+        assert!(matches!(cvc5, Answer::Unknown(_)));
+        assert!(solvers.pool.workers(Z3).is_empty());
+        assert!(solvers.pool.workers(Cvc5).is_empty());
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+    }
+
+    #[test]
+    fn watchdog_discards_a_reused_solver_that_stops_answering() {
+        let solvers = Solvers::from_env()
+            .unwrap()
+            .with_timeout(Duration::from_millis(100));
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let before = solvers.pool.workers(Z3);
+        // The open string swallows the framing echo. Z3 waits for more
+        // input even though it has already printed an apparent proof.
+        let (z3, _) = solvers.answers(&format!("{UNSAT}(echo \"unfinished"), &[]);
+        assert_eq!(
+            z3,
+            Answer::Unknown(format!("{} ran out of time", solvers.z3.display()))
+        );
+        assert!(solvers.pool.workers(Z3).is_empty());
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_ne!(solvers.pool.workers(Z3), before);
+    }
+
+    #[test]
+    fn a_changed_program_or_limit_cannot_borrow_an_incompatible_worker() {
+        let solvers = Solvers::from_env().unwrap();
+        let check = |s: &Solvers| assert_eq!(s.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        check(&solvers);
+        check(&solvers.clone().with_timeout(Duration::from_secs(10)));
+        check(&solvers.clone().with_resource_limits(5000, 5000));
+        for kind in [Z3, Cvc5] {
+            assert_eq!(solvers.pool.workers(kind).len(), 3);
+        }
+        let mut changed = solvers.clone();
+        changed.z3 = "no-such-solver-z3".into();
+        let (z3, cvc5) = changed.answers(UNSAT, &[]);
+        assert!(matches!(z3, Answer::Unknown(_)));
+        assert_eq!(cvc5, Answer::Unsat);
+        let mut changed = solvers.clone();
+        changed.cvc5 = "no-such-solver-cvc5".into();
+        let (z3, cvc5) = changed.answers(UNSAT, &[]);
+        assert_eq!(z3, Answer::Unsat);
+        assert!(matches!(cvc5, Answer::Unknown(_)));
+        check(&solvers);
+        assert_eq!(solvers.pool.workers(Z3).len(), 3);
+        assert_eq!(solvers.pool.workers(Cvc5).len(), 3);
+    }
+
+    #[test]
+    fn a_reused_limit_is_checked_again_with_the_same_fresh_budget() {
+        for mut answer in [
+            Answer::Guess("the solver ran out of time".into(), vec![]),
+            Answer::Unknown("the solver ran out of time".into()),
+            Answer::Unknown(super::reply::RESOURCE_LIMIT.into()),
+            Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]),
+        ] {
+            let outcome = settle_reused(
+                &Answer::Unsat,
+                &mut answer,
+                Universal,
+                |_| panic!("no replay against unsat"),
+                || Answer::Unsat,
+            );
+            assert_eq!(outcome, Outcome::Proved { witness: None });
+        }
+    }
+
+    #[test]
+    fn a_fresh_timeout_or_disagreement_stays_undecided() {
+        for fresh in [
+            Answer::Unknown("the solver ran out of time".into()),
+            Answer::Sat(vec![]),
+        ] {
+            let mut answer = Answer::Guess("the solver ran out of time".into(), vec![]);
+            let outcome = settle_reused(
+                &Answer::Unsat,
+                &mut answer,
+                Universal,
+                |_| panic!("no replay against unsat"),
+                || fresh.clone(),
+            );
+            assert_eq!(answer, fresh);
+            assert!(matches!(outcome, Outcome::Undecided { .. }));
+        }
+    }
+
+    #[test]
+    fn only_a_fresh_cvc5_model_can_reach_replay() {
+        let first = vec![("x".into(), "1".into())];
+        let stale = vec![("x".into(), "2".into())];
+        let fresh = vec![("x".into(), "3".into())];
+        for mut answer in [
+            Answer::Sat(stale.clone()),
+            Answer::Guess("unknown".into(), stale),
+        ] {
+            for result in [Ok(Replay::Assumed), Err("failed".into())] {
+                let calls = std::cell::Cell::new(0);
+                let mut cvc5 = answer.clone();
+                let outcome = settle_reused(
+                    &Answer::Sat(first.clone()),
+                    &mut cvc5,
+                    Existential,
+                    |model| {
+                        let i = calls.replace(calls.get() + 1);
+                        if i == 0 {
+                            assert_eq!(model, &first);
+                            result.clone()
+                        } else {
+                            assert_eq!(model, &fresh);
+                            Ok(Replay::Runs)
+                        }
+                    },
+                    || Answer::Sat(fresh.clone()),
+                );
+                assert_eq!(calls.get(), 2);
+                assert_eq!(
+                    outcome,
+                    Outcome::Proved {
+                        witness: Some(fresh.clone())
+                    }
+                );
+            }
+            for z3 in [
+                Answer::Unsat,
+                Answer::Guess("unknown".into(), first.clone()),
+            ] {
+                settle_reused(
+                    &z3,
+                    &mut answer,
+                    Universal,
+                    |_| Ok(Replay::Runs),
+                    || panic!("Z3 already settled it"),
+                );
+            }
+            let outcome = settle_reused(
+                &Answer::Unknown("unknown".into()),
+                &mut answer,
+                Universal,
+                |_| panic!("no model"),
+                || Answer::Unsat,
+            );
+            assert_eq!(answer, Answer::Unsat);
+            assert!(matches!(outcome, Outcome::Undecided { .. }));
+        }
+    }
 
     /// A stand-in for a solver that ignores its own time limit. It runs only
     /// when `a_solver_that_never_answers_is_killed` starts it.
@@ -471,6 +663,9 @@ mod tests {
         assert!(matches!(outcome, Outcome::Undecided { .. }), "{outcome:?}");
         // Uncapped, cvc5 would run until the 30-second limit.
         assert!(elapsed < limit / 2, "{elapsed:?}");
+        assert!(solvers.pool.workers(Cvc5).is_empty());
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_eq!(solvers.pool.workers(Cvc5).len(), 1);
     }
 
     #[test]
@@ -491,11 +686,23 @@ mod tests {
     }
 
     #[test]
+    fn both_solvers_drain_output_while_a_large_script_is_still_being_written() {
+        let solvers = Solvers::from_env().unwrap();
+        let mut script = format!("{UNSAT}(echo \"{}\")\n", "x".repeat(40 * 1024));
+        script.extend(std::iter::repeat_n(' ', 93_334 - script.len()));
+        for query in [UNSAT, &script, UNSAT] {
+            assert_eq!(solvers.answers(query, &[]), (Answer::Unsat, Answer::Unsat));
+        }
+    }
+
+    #[test]
     fn a_reply_larger_than_the_pipe_is_read_to_completion() {
         let solvers = Solvers::from_env().unwrap();
         let script = format!(
-            "(assert false)\n(check-sat)\n(echo \"{}\")\n",
-            "x".repeat(1 << 20)
+            "(assert false)\n(check-sat)\n(echo \"{}\")\n{}",
+            "x".repeat(1 << 20),
+            // The solver must drain another pipeful after printing its reply.
+            " ".repeat(1 << 20)
         );
         assert_eq!(
             super::run(

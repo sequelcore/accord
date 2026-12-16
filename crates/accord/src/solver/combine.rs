@@ -21,7 +21,7 @@ pub(crate) fn settle(
     z3: &Answer,
     cvc5: &Answer,
     polarity: Polarity,
-    replay: impl Fn(&Inputs) -> Result<Replay, String>,
+    mut replay: impl FnMut(&Inputs) -> Result<Replay, String>,
 ) -> Outcome {
     let answers = [("Z3", z3), ("cvc5", cvc5)];
     match (z3, cvc5, polarity) {
