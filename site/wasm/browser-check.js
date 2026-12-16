@@ -129,6 +129,97 @@ test('phone playground keeps the verdict and the selected code in view', async t
   await tab.locator('#status[data-standing=verified]').waitFor()
 })
 
+test('the checker reports standing once before strength and returns one complete receipt', async t => {
+  const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const browser = await chromium.launch({ executablePath: process.env.ACCORD_BROWSER })
+  t.after(() => browser.close())
+  const tab = await browser.newPage()
+  await tab.goto('http://127.0.0.1:' + server.address().port + '/playground#src=fn')
+  const run = source => tab.evaluate(async source => {
+    const { check } = await import('/wasm/verify.js')
+    const updates = []
+    const receipt = await check(source, new AbortController().signal, standing => updates.push(standing))
+    return { updates, receipt }
+  }, source)
+  const { updates, receipt } = await run(programs[0])
+  assert.deepEqual(updates, ['verified'])
+  assert.ok(receipt.definitions.some(d => d.strength?.tried > 0))
+  assert.deepEqual(receipt, await check(programs[0], t.signal))
+  // One file-wide notification even when two functions have mutants and
+  // a failed example determines the standing before mutation starts.
+  const mixed = programs[0] + '\n' + programs[0].replaceAll('successor', 'nextValue').replace('== 5', '== 6')
+  const failed = await run(mixed)
+  assert.equal(failed.receipt.standing, 'failed')
+  assert.deepEqual(failed.updates, [failed.receipt.standing])
+  assert.deepEqual(failed.receipt.definitions.filter(d => d.strength?.tried).map(d => d.name),
+    ['successor', 'nextValue'])
+  assert.deepEqual((await run('fn')).updates, [])
+  assert.deepEqual((await run('fn one() -> i64 { 1 }')).updates, [])
+
+  const recursive = programs.findIndex(source => source.includes('spec fn first_true'))
+  assert.ok(recursive >= 0)
+  await tab.setViewportSize({ width: 375, height: 667 })
+  await tab.goto('http://127.0.0.1:' + server.address().port + '/playground?example=' + recursive)
+  const stop = tab.getByRole('button', { name: 'Stop', exact: true })
+  await stop.waitFor({ timeout: 10000 })
+  await tab.locator('#details').click()
+  assert.ok(await stop.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  assert.match(await tab.locator('#status').innerText(), /Verified.*strength/s)
+  assert.equal(await tab.locator('#proof').isVisible(), false)
+  await tab.getByRole('button', { name: /Continue/ }).click()
+  assert.match(await tab.locator('#status').innerText(), /5 minutes/)
+  await stop.click()
+  await tab.getByText(/strength check stopped/).waitFor()
+  assert.ok(await tab.locator('#details').isHidden())
+  await tab.setViewportSize({ width: 1280, height: 720 })
+  assert.match(await tab.locator('#status').innerText(), /Verified/)
+  assert.equal(await tab.locator('#output').textContent(), '')
+
+  // Keep the real host, deadline and editor. Control only the compiler messages.
+  await tab.clock.install()
+  const simulate = async messages => {
+    await tab.route('**/wasm/checker.js', async route => route.fulfill({
+      response: await route.fetch(),
+      body: `self.onmessage = ({ data }) => {
+        if (!data.pipe) return postMessage({ declarations: {} })
+        postMessage({ standing: 'verified' })
+        for (const message of ${JSON.stringify(messages)}) postMessage(message)
+      }`,
+    }), { times: 1 })
+    await tab.locator('#check').click()
+  }
+  await simulate([])
+  await stop.waitFor()
+  await tab.clock.fastForward(60000)
+  await tab.getByText(/Verified.*strength check timed out/).waitFor()
+  await simulate([])
+  await stop.waitFor()
+  await tab.clock.fastForward(6000)
+  await tab.getByRole('button', { name: /Continue/ }).click()
+  await tab.clock.fastForward(60000)
+  assert.equal(await stop.isVisible(), true)
+  await tab.clock.fastForward(235000)
+  await tab.getByText(/Verified.*strength check timed out/).waitFor({ timeout: 3000 })
+  await simulate([{ error: 'Worker failed.' }])
+  await tab.getByText(/Verified.*strength check unavailable/).waitFor()
+  await simulate([{ receipt: { standing: 'failed' } }])
+  await tab.getByText(/Check unavailable.*Inconsistent/).waitFor()
+  await simulate([{ standing: 'verified' }])
+  await tab.getByText(/Check unavailable.*Invalid verification standing/).waitFor()
+  await simulate([{ receipt: { standing: 'verified' } }])
+  await tab.getByText(/Check unavailable.*Invalid receipt/).waitFor({ timeout: 3000 })
+  await simulate([])
+  await stop.waitFor()
+  await tab.locator('.cm-content').fill('fn')
+  await tab.waitForFunction(() => document.querySelector('#status').dataset.standing === 'rejected')
+  assert.equal(await stop.isVisible(), false)
+  await tab.clock.fastForward(300000)
+  assert.equal(await tab.locator('#status').innerText(), 'Does not compile')
+  assert.equal(JSON.parse(await tab.locator('#output').textContent()).standing, null)
+})
+
 test('browser checks preserve native evidence without submitting the source', async t => {
   const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
   t.after(() => server.close())

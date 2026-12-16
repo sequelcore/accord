@@ -32,7 +32,7 @@ use std::process::Command;
 use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
 use super::{Clang, Native, compile, ir};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
-use crate::parallel::{half_the_threads, in_parallel, threads};
+use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Effect, Program, Record, Role, Type};
 use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
@@ -392,7 +392,7 @@ fn functions_and_machines_agree_with_the_interpreter() {
     let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
     // `conformance/native`'s cases, checked here; the other programs are
     // checked once for both differential tests.
-    let cases = in_parallel(&native_cases(), half_the_threads(), |(name, files)| {
+    let cases = with_solver_pairs(&native_cases(), |(name, files)| {
         let (program, names) =
             crate::package::program_of(&Sources::files(files.clone())).map_err(|_| name.clone())?;
         let report = crate::report(&program, None, &names, &solvers);

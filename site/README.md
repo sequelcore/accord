@@ -74,6 +74,19 @@ together). The editor sends no program to the server. The checker still runs
 examples and requires both solvers for a proof. If browser verification is
 unavailable, the check stops. Rebuild after changing the compiler.
 
+When there are mutations to try, the browser shows the program's
+[standing](../docs/receipt.md) first. It then checks whether the contract
+catches deliberate changes to the code. This can reveal a weak contract
+even when the program is verified. **Proof details** and the JSON receipt
+appear only when the whole check finishes.
+
+The browser allows one minute from the start of the check. During a slow
+strength check, **Continue** extends that same run to five minutes total.
+Each solver keeps its own limits. **Stop** ends the strength check. If it
+stops, runs out of time or loses a worker, the standing stays visible for
+that program with no receipt. **Check** starts again. Editing the program
+or switching examples cancels the old check and clears its result.
+
 In browser mode, try the same gestures on a function name in a declaration,
 call or example. The editor shows its declared signature, the author's
 `intent` if present and a link to the definition. This lookup parses the

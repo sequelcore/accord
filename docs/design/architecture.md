@@ -1,0 +1,65 @@
+# Verification architecture
+
+`accord check` and the browser playground run the same Rust checker. The
+playground compiles it to WebAssembly (Wasm). A change to how Accord judges
+a contract therefore applies to both targets, including programs users
+write themselves.
+
+## What calls what
+
+Arrows show calls. Each check uses the solver transport for its target.
+Both transports return answers to the same Rust code.
+
+```mermaid
+flowchart TD
+    CLI["accord check"] --> Input
+    Browser["Playground compiler worker"] --> Input
+    subgraph Core["Shared Rust checker"]
+        Input["Parse and type-check"] --> Evidence["Collect evidence and decide standing"]
+        Evidence --> Strength["Test contract strength when enabled"]
+        Evidence --> Solver["Decide solver queries"]
+        Strength --> Solver
+    end
+    Solver --> Native["Native processes · Z3 and cvc5"]
+    Solver --> Wasm["Browser workers · Z3 and cvc5"]
+```
+
+The playground also has a [local server mode](../../site/check.js) that
+runs the CLI. In browser mode the [compiler worker](../../site/wasm/checker.js)
+calls [`check_file`](../../crates/accord/src/solver/browser.rs) for one source
+file. In [the Rust library](../../crates/accord/src/lib.rs), `verify` checks
+one source and `verify_program` resolves packages. Both pass a checked program
+to [`evidence::report`](../../crates/accord/src/evidence.rs).
+
+## Who decides the result
+
+**The checker owns the meaning of a query.** [Obligations](../../crates/accord/src/obligation.rs)
+express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
+can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
+or ask Z3 and cvc5. Native code runs the two processes concurrently.
+The [Wasm adapter](../../crates/accord/src/solver/browser.rs) asks the
+workers in sequence. Both paths use the same [reply parser](../../crates/accord/src/solver/reply.rs)
+and [decision rules](../../crates/accord/src/solver/combine.rs). A transport
+failure, timeout or disagreement cannot establish a proof.
+
+**The checker owns result order.** When [mutation testing](../../crates/accord/src/mutation.rs)
+checks several changes to a function, [parallel execution](../../crates/accord/src/parallel.rs)
+keeps results in input order. Native workers can finish in any order.
+Wasm checks one change at a time. Scheduling must preserve the order
+readers see in the receipt.
+
+**Standing is final before strength testing starts.** Standing summarizes
+the verification evidence for the program. Strength measures whether the
+contract catches changes to a proved function. When the first mutant is
+ready, the checker can notify the browser of the standing once. If there
+are no mutants, the browser gets the result directly. A completed check
+produces one [receipt](../receipt-json.md). The [browser protocol](verification-feedback.md#decision)
+explains what the playground can still show if strength testing stops.
+
+## Where to make a change
+
+| Change | Start here | Check |
+| --- | --- | --- |
+| What counts as proof | [Checking rules](../checking.md) and the shared Rust decision code | Write [conformance cases](../../conformance/) first, including a planted fault. |
+| How solver work runs | The target's transport or the shared parallel execution code | Check [determinism](../../crates/accord/tests/determinism.rs) and [browser parity](../../site/wasm/browser-check.js) against native receipts. |
+| When the playground shows a result | [Verification lifecycle](../../site/verification.js) and [worker messages](../../site/wasm/verify.js) | Exercise cancellation and check that early standing matches the completed receipt in the [browser suite](../../site/README.md#experimental-browser-verification). |

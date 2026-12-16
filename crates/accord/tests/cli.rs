@@ -360,6 +360,71 @@ fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
 }
 
 #[test]
+fn ledger_hits_distinguish_withheld_and_refuted_conclusions() {
+    let dir = std::env::temp_dir().join(format!("accord-hits-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = write(
+        &dir,
+        "bad.accord",
+        "spec fn bad(n: i64) -> i64 decreases n { bad(n: n) + 1 }
+fn choose(n: i64) -> Bool
+    requires if n == 0 { true } else { bad(n: n) == 0 }
+decide {
+    | n == 0 => true
+    | otherwise => false
+}
+",
+    );
+    let cold = accord(&["check", &file]);
+    let warm = accord(&["check", &file]);
+    let json = accord(&["check", &file, "--json"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    for output in [&cold, &warm, &json] {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+    }
+    let text = String::from_utf8(warm.stdout).unwrap();
+    assert!(
+        text.contains("4 reused from the ledger (3 blocked, 1 refuted)"),
+        "{text}"
+    );
+    assert_eq!(text.matches("[ledger result withheld]").count(), 3);
+    let receipt: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    for (i, outcome) in ["refuted", "blocked"].iter().enumerate() {
+        let obligations = receipt["definitions"][i]["obligations"].as_array().unwrap();
+        assert_eq!(obligations.len(), [1, 3][i]);
+        for o in obligations {
+            assert_eq!(o["outcome"], *outcome);
+            assert_eq!(o["reused"], true);
+        }
+    }
+}
+
+#[test]
+fn diff_reports_the_changed_spec_and_its_callers_contract() {
+    let dir = std::env::temp_dir().join(format!("accord-spec-diff-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = "spec fn double(x: i64) -> i64 { x + x }
+fn twice(x: i64) -> i64 requires x >= 0 and x <= 1000 ensures result == double(x: x) { x + x }
+";
+    let old = write(&dir, "old.accord", source);
+    let new = write(&dir, "new.accord", &source.replacen("x + x", "x * 3", 1));
+    let text = accord(&["diff", &old, &new]);
+    let json = accord(&["diff", &old, &new, "--json"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(text.status.code(), Some(1), "{text:?}");
+    assert!(String::from_utf8_lossy(&text.stdout).contains("spec body changed: double"));
+    assert_eq!(json.status.code(), Some(1));
+    let doc: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(doc["functions"][0]["spec_body_changed"], true);
+    assert_eq!(
+        doc["functions"][0]["contract_callers"],
+        serde_json::json!(["twice"])
+    );
+    assert_eq!(doc["functions"][1]["change"], "incomparable");
+    assert!(doc["functions"][1]["loosening"]["allows"].is_object());
+}
+
+#[test]
 fn diff_exits_by_whether_a_contract_got_weaker() {
     let dir = std::env::temp_dir().join(format!("accord-diff-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a temporary folder");
@@ -394,7 +459,7 @@ fn diff_exits_by_whether_a_contract_got_weaker() {
 
     assert_eq!(json.status.code(), Some(1));
     let document: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert_eq!(document["comparison"], 1);
+    assert_eq!(document["comparison"], 2);
     assert_eq!(document["verdict"], "weakened");
     assert_eq!(document["functions"][0]["change"], "weaker");
     assert!(document["functions"][0]["loosening"]["allows"].is_object());

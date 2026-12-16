@@ -29,6 +29,7 @@ use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
 mod calls;
 mod claims;
+pub(crate) mod induction;
 mod keyed;
 mod lengths;
 mod lists;
@@ -51,7 +52,7 @@ use operations::{
 pub(crate) use scripts::{mutant_scripts, open_script};
 pub(crate) use smt::{all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
-pub(crate) use specs::ground_specs;
+pub(crate) use specs::{ground_specs, recursive, spec_definitions};
 
 /// Whether an obligation is about every input or about some input.
 #[derive(Clone, Copy, Debug, PartialEq)]

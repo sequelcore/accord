@@ -62,6 +62,10 @@ Each definition has these fields:
 
 ## Obligations
 
+`reused: true` means the solver result came from the [ledger](receipt.md#cache-and-freshness).
+Count a reused proof only when `outcome` is also `proved`. A `blocked`
+result was withheld even if the ledger supplied it.
+
 An obligation carries `kind`, `polarity`, `clause`, `line`, `key`, `reused`,
 and `outcome`. Its key hashes the exact normalized SMT-LIB script.
 
