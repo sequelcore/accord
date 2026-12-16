@@ -17,12 +17,12 @@ pub(super) const CVC5_QUERIES: usize = 150;
 #[derive(Debug, Default)]
 pub(super) struct Pool {
     slots: Arc<Slots>,
-    idle: Mutex<Vec<Worker>>,
+    idle: Arc<Mutex<Vec<Worker>>>,
     watchdog: OnceLock<Result<Watchdog, String>>,
 }
 
-/// Each solver acquires one slot independently and releases it before
-/// sending its reply. Neither the caller nor the other solver owns it.
+/// Reserve capacity before checkout. The worker releases its own slot
+/// without waiting for the caller to dispatch or collect the other solver.
 #[derive(Debug)]
 struct Slots {
     available: Mutex<usize>,
@@ -39,17 +39,17 @@ impl Default for Slots {
 }
 
 impl Slots {
-    fn acquire(&self) -> Permit<'_> {
+    fn acquire(self: &Arc<Self>) -> Permit {
         let available = self.available.lock().unwrap();
         let mut available = self.ready.wait_while(available, |n| *n == 0).unwrap();
         *available -= 1;
-        Permit(self)
+        Permit(self.clone())
     }
 }
 
-struct Permit<'a>(&'a Slots);
+struct Permit(Arc<Slots>);
 
-impl Drop for Permit<'_> {
+impl Drop for Permit {
     fn drop(&mut self) {
         *self.0.available.lock().unwrap() += 1;
         self.0.ready.notify_one();
@@ -60,7 +60,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         // Disconnect and join the workers (reaping their processes) before
         // shutting down the thread that guards their pipes.
-        self.idle.get_mut().unwrap().clear();
+        self.idle.lock().unwrap().clear();
         self.watchdog.take();
     }
 }
@@ -146,6 +146,9 @@ impl Key {
 }
 
 struct Query {
+    permit: Permit,
+    worker: Worker,
+    recycle: Option<Arc<Mutex<Vec<Worker>>>>,
     script: Arc<str>,
     params: Arc<[String]>,
     timeout: Duration,
@@ -162,7 +165,10 @@ struct Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.requests.take();
-        if let Some(thread) = self.thread.take() {
+        // Retiring workers drop their own handle after reaping the child.
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != thread::current().id()
+        {
             let _ = thread.join();
         }
     }
@@ -189,6 +195,7 @@ impl Pool {
         let script = Arc::<str>::from(script);
         let params = Arc::<[String]>::from(params);
         let start = |kind, reuse| {
+            let permit = self.slots.acquire();
             let key = Key::new(solvers, kind, &script);
             let worker = if reuse {
                 let mut idle = self.idle.lock().unwrap();
@@ -205,25 +212,32 @@ impl Pool {
                     self.spawn(key, command)?
                 }
             };
-            worker.start(script.clone(), params.clone(), solvers.timeout)
+            worker.start(
+                permit,
+                reuse.then(|| self.idle.clone()),
+                script.clone(),
+                params.clone(),
+                solvers.timeout,
+            )
         };
         let z3 = start(Kind::Z3, true);
         // After reset, cvc5 can spend a full budget on unfolding axioms
         // only to repeat the same expensive query in a fresh process.
         let reuse_cvc5 = !script.contains(".unfold ");
         let cvc5 = start(Kind::Cvc5, reuse_cvc5);
-        let (z3, _) = self.finish(z3, true);
-        let (cvc5, reused) = self.finish(cvc5, reuse_cvc5);
+        let (z3, _) = finish(z3);
+        let (cvc5, reused) = finish(cvc5);
         (z3, cvc5, reused)
     }
 
     pub(super) fn fresh_cvc5(&self, solvers: &Solvers, script: &str, params: &[String]) -> Answer {
+        let permit = self.slots.acquire();
         let key = Key::new(solvers, Kind::Cvc5, script);
         let command = key.command();
         let pending = self
             .spawn(key, command)
-            .and_then(|w| w.start(script.into(), params.into(), solvers.timeout));
-        self.finish(pending, false).0
+            .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers.timeout));
+        finish(pending).0
     }
 
     fn spawn(&self, key: Key, mut command: std::process::Command) -> Result<Worker, String> {
@@ -248,22 +262,27 @@ impl Pool {
         let mut process = Some(process);
         let options = key.options();
         let program = key.program.clone();
-        let slots = self.slots.clone();
         let (requests, queries) = mpsc::channel::<Query>();
         let thread = thread::Builder::new()
             .spawn(move || {
                 for (id, query) in queries.into_iter().enumerate() {
-                    // Waiting for capacity doesn't spend the query's time limit.
-                    let permit = slots.acquire();
                     let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
                     let result = schedule.guard(&mut process, deadline, &program, || {
                         exchange(&mut input, &mut output, &options, id, &query, &program)
                     });
-                    drop(permit);
-                    let failed = result.is_err();
-                    if query.reply.send(result.map(|a| (a, id))).is_err() || failed {
-                        break;
+                    // Publish the idle worker before a waiting caller can
+                    // take this slot, even if the first caller is still
+                    // blocked starting its other solver.
+                    let reusable = result.is_ok()
+                        && (query.worker.key.kind != Kind::Cvc5 || id + 1 < CVC5_QUERIES);
+                    if let Some(idle) = query.recycle.filter(|_| reusable) {
+                        idle.lock().unwrap().push(query.worker);
+                    } else {
+                        drop(process.take());
+                        drop(query.worker);
                     }
+                    drop(query.permit);
+                    let _ = query.reply.send(result.map(|a| (a, id)));
                 }
             })
             .map_err(failed)?;
@@ -273,30 +292,27 @@ impl Pool {
             thread: Some(thread),
         })
     }
+}
 
-    fn finish(&self, pending: Result<Pending, String>, retain: bool) -> (Answer, bool) {
-        let (worker, reply) = match pending {
-            Ok(pending) => pending,
-            Err(reason) => return (Answer::Unknown(reason), false),
-        };
-        match reply.recv() {
-            Ok(Ok((answer, id))) => {
-                if retain && (worker.key.kind != Kind::Cvc5 || id + 1 < CVC5_QUERIES) {
-                    self.idle.lock().unwrap().push(worker);
-                }
-                (answer, id > 0)
-            }
-            Ok(Err(reason)) => (Answer::Unknown(reason), false),
-            Err(_) => (parse_answer("", &[]), false),
-        }
+fn finish(pending: Result<Pending, String>) -> (Answer, bool) {
+    let reply = match pending {
+        Ok(pending) => pending,
+        Err(reason) => return (Answer::Unknown(reason), false),
+    };
+    match reply.recv() {
+        Ok(Ok((answer, id))) => (answer, id > 0),
+        Ok(Err(reason)) => (Answer::Unknown(reason), false),
+        Err(_) => (parse_answer("", &[]), false),
     }
 }
 
-type Pending = (Worker, mpsc::Receiver<Result<(Answer, usize), String>>);
+type Pending = mpsc::Receiver<Result<(Answer, usize), String>>;
 
 impl Worker {
     fn start(
         self,
+        permit: Permit,
+        recycle: Option<Arc<Mutex<Vec<Worker>>>>,
         script: Arc<str>,
         params: Arc<[String]>,
         timeout: Duration,
@@ -305,14 +321,23 @@ impl Worker {
         self.requests
             .as_ref()
             .unwrap()
+            .clone()
             .send(Query {
+                permit,
+                worker: self,
+                recycle,
                 script,
                 params,
                 timeout,
                 reply,
             })
-            .map_err(|_| format!("{} didn't take the script", self.key.program.display()))?;
-        Ok((self, receive))
+            .map_err(|e| {
+                format!(
+                    "{} didn't take the script",
+                    e.0.worker.key.program.display()
+                )
+            })?;
+        Ok(receive)
     }
 }
 
@@ -489,10 +514,11 @@ pub(super) fn run(
         ms: timeout.as_millis(),
         units: super::Z3_UNITS,
     };
+    let permit = pool.slots.acquire();
     let pending = pool
         .spawn(key, command(program, args))
-        .and_then(|w| w.start(script.into(), params.into(), timeout));
-    pool.finish(pending, false).0
+        .and_then(|w| w.start(permit, None, script.into(), params.into(), timeout));
+    finish(pending).0
 }
 
 #[cfg(test)]
@@ -524,4 +550,7 @@ fn concurrent_pairs_make_progress_even_with_one_slot() {
         caller.join().unwrap();
     }
     assert_eq!(*solvers.pool.slots.available.lock().unwrap(), 1);
+    for kind in [Kind::Z3, Kind::Cvc5] {
+        assert_eq!(solvers.pool.workers(kind).len(), 1);
+    }
 }

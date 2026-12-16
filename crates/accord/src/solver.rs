@@ -27,6 +27,11 @@ use crate::{Inputs, Outcome, Refutation, Standing, parallel};
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Script(String);
 
+enum Purpose<'a> {
+    Check(Option<&'a dyn Fn() -> Enumeration>),
+    Mutation,
+}
+
 /// Mutants often share obligations. Retain only a bounded window of
 /// rewrites, keyed by the complete input, independently of solver answers.
 #[derive(Debug, Default)]
@@ -356,12 +361,57 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
         enumerate: Option<&dyn Fn() -> Enumeration>,
     ) -> (Outcome, bool) {
+        self.decide_query(
+            script,
+            callees,
+            params,
+            polarity,
+            replay,
+            Purpose::Check(enumerate),
+        )
+    }
+
+    /// Only the count of caught or rejected mutants reaches the receipt.
+    /// A survivor's distinguishing input still goes through `decide`.
+    pub(crate) fn decide_mutant(
+        &self,
+        script: &str,
+        callees: &str,
+        params: &[String],
+        polarity: Polarity,
+        replay: impl Fn(&Inputs) -> Result<Replay, String>,
+    ) -> Outcome {
+        self.decide_query(
+            &self.script(script),
+            callees,
+            params,
+            polarity,
+            replay,
+            Purpose::Mutation,
+        )
+        .0
+    }
+
+    fn decide_query(
+        &self,
+        script: &Script,
+        callees: &str,
+        params: &[String],
+        polarity: Polarity,
+        replay: impl Fn(&Inputs) -> Result<Replay, String>,
+        purpose: Purpose<'_>,
+    ) -> (Outcome, bool) {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
         let script = &script.0;
-        let with_bodies = format!("{script}; callees {callees}\n");
-        let keys: Vec<&str> = if callees.is_empty() {
+        // A different function (or a later edit) can have the mutant's
+        // exact script. Share proofs, but never publish a reset-dependent
+        // model under a key that can supply a receipt's counterexample.
+        let mutant = matches!(purpose, Purpose::Mutation) && polarity == Polarity::Universal;
+        let prefix = if mutant { "; mutation only\n" } else { "" };
+        let with_bodies = format!("{prefix}{script}; callees {callees}\n");
+        let keys: Vec<&str> = if callees.is_empty() && !mutant {
             vec![script]
         } else {
             vec![script, &with_bodies]
@@ -379,7 +429,7 @@ impl Solvers {
         let (z3, mut cvc5, reused) = self.cached_answers(script, params);
         #[cfg(not(target_arch = "wasm32"))]
         let mut outcome = if reused {
-            settle_reused(&z3, &mut cvc5, polarity, replay, || {
+            settle_reused(&z3, &mut cvc5, polarity, mutant, replay, || {
                 self.pool.fresh_cvc5(self, script, params)
             })
         } else {
@@ -388,7 +438,7 @@ impl Solvers {
         let mut enumerated = false;
         let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
         if let (Outcome::Undecided { reason }, false) = (&outcome, unsat)
-            && let Some(enumerate) = enumerate
+            && let Purpose::Check(Some(enumerate)) = purpose
         {
             enumerated = true;
             outcome = enumerate().outcome(reason, polarity);
@@ -453,13 +503,14 @@ impl Solvers {
 }
 
 /// After reset cvc5 1.4.2 can choose a different model, even swapping
-/// two strings in a witness. Use a fresh process when settlement would
-/// replay that model. Keep its whole answer for enumeration too.
+/// two strings in a witness. Use a fresh process when the model can
+/// reach a receipt. Keep its whole answer for enumeration too.
 #[cfg(not(target_arch = "wasm32"))]
 fn settle_reused(
     z3: &Answer,
     cvc5: &mut Answer,
     polarity: Polarity,
+    mutant: bool,
     replay: impl Fn(&Inputs) -> Result<Replay, String>,
     fresh: impl FnOnce() -> Answer,
 ) -> Outcome {
@@ -478,6 +529,20 @@ fn settle_reused(
         Answer::Sat(model) | Answer::Guess(_, model) => Some(replay(model)),
         _ => None,
     };
+    if mutant && !exhausted {
+        // For a universal mutation check, Runs and Assumed both count.
+        // A failed replay may depend on the input, so still try fresh.
+        let mut saved = first.clone();
+        let outcome = settle(z3, cvc5, polarity, |model| {
+            saved.take().unwrap_or_else(|| replay(model))
+        });
+        if matches!(
+            outcome,
+            Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
+        ) {
+            return outcome;
+        }
+    }
     if !matches!(first, Some(Ok(Replay::Runs))) {
         *cvc5 = fresh();
     }
@@ -852,6 +917,7 @@ mod tests {
                 &Answer::Unsat,
                 &mut answer,
                 Universal,
+                false,
                 |_| panic!("no replay against unsat"),
                 || Answer::Unsat,
             );
@@ -870,6 +936,7 @@ mod tests {
                 &Answer::Unsat,
                 &mut answer,
                 Universal,
+                false,
                 |_| panic!("no replay against unsat"),
                 || fresh.clone(),
             );
@@ -879,7 +946,78 @@ mod tests {
     }
 
     #[test]
-    fn only_a_fresh_cvc5_model_can_reach_replay() {
+    fn mutation_counts_accept_either_replay_without_a_fresh_solver() {
+        for result in [Replay::Runs, Replay::Assumed] {
+            for mut answer in [Answer::Sat(vec![]), Answer::Guess("unknown".into(), vec![])] {
+                for z3_succeeds in [true, false] {
+                    let outcome = settle_reused(
+                        &Answer::Sat(vec![("x".into(), "1".into())]),
+                        &mut answer,
+                        Universal,
+                        true,
+                        |model| {
+                            if model.is_empty() != z3_succeeds {
+                                Ok(result)
+                            } else {
+                                Err("failed".into())
+                            }
+                        },
+                        || panic!("the mutant is already caught"),
+                    );
+                    assert!(matches!(
+                        outcome,
+                        Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn failed_mutant_replays_and_exhausted_guesses_still_retry() {
+        for mut answer in [
+            Answer::Sat(vec![]),
+            Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]),
+        ] {
+            let exhausted = matches!(answer, Answer::Guess(..));
+            let outcome = settle_reused(
+                &Answer::Sat(vec![("x".into(), "1".into())]),
+                &mut answer,
+                Universal,
+                true,
+                |model| match model.first() {
+                    Some((_, x)) if x == "2" => Ok(Replay::Runs),
+                    _ if exhausted => Ok(Replay::Assumed),
+                    _ => Err("runtime operation on this branch".into()),
+                },
+                || Answer::Sat(vec![("x".into(), "2".into())]),
+            );
+            assert!(matches!(outcome, Outcome::Refuted { .. }));
+        }
+    }
+
+    #[test]
+    fn a_mutant_counterexample_cannot_supply_an_ordinary_receipt() {
+        let dir = std::env::temp_dir().join(format!("accord-mutant-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+        let sat = "(set-logic ALL)\n(check-sat)\n";
+        let mutant = solvers.decide_mutant(sat, "bodies", &[], Universal, |_| Ok(Replay::Assumed));
+        assert!(matches!(mutant, Outcome::WeakCallee { .. }));
+        let warm = solvers.for_check();
+        assert_eq!(
+            warm.decide_mutant(sat, "bodies", &[], Universal, |_| panic!("ledger miss")),
+            mutant
+        );
+        assert!(matches!(
+            warm.decide_calls(sat, "bodies", &[], Universal, |_| Ok(Replay::Runs)),
+            (Outcome::Refuted { .. }, false)
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_fresh_cvc5_model_can_reach_visible_replay() {
         let first = vec![("x".into(), "1".into())];
         let stale = vec![("x".into(), "2".into())];
         let fresh = vec![("x".into(), "3".into())];
@@ -894,6 +1032,7 @@ mod tests {
                     &Answer::Sat(first.clone()),
                     &mut cvc5,
                     Existential,
+                    false,
                     |model| {
                         let i = calls.replace(calls.get() + 1);
                         if i == 0 {
@@ -922,6 +1061,7 @@ mod tests {
                     &z3,
                     &mut answer,
                     Universal,
+                    false,
                     |_| Ok(Replay::Runs),
                     || panic!("Z3 already settled it"),
                 );
@@ -930,6 +1070,7 @@ mod tests {
                 &Answer::Unknown("unknown".into()),
                 &mut answer,
                 Universal,
+                false,
                 |_| panic!("no model"),
                 || Answer::Unsat,
             );

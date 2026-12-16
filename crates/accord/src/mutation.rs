@@ -102,7 +102,7 @@ fn judge_one(
             true => Err("the mutant meets the contract there".to_string()),
         }
     };
-    let (judged, _) = solvers.decide_calls(
+    let judged = solvers.decide_mutant(
         &scripts.survives_script(),
         &unit.callee_bodies,
         &scripts.with_calls,
@@ -176,7 +176,7 @@ fn judge_one(
 /// `requires`, termination, a value in range, an index) is refuted.
 fn rejected(scripts: &obligation::MutantScripts, unit: &Unit, solvers: &Solvers) -> bool {
     obligation::mutant_obligations(scripts).iter().any(|o| {
-        let (outcome, _) = solvers.decide_calls(
+        let outcome = solvers.decide_mutant(
             &o.script,
             &unit.callee_bodies,
             &o.params,
