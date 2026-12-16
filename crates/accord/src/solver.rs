@@ -24,13 +24,15 @@ use crate::obligation::{Polarity, ground_specs, limit_lengths};
 use crate::{Inputs, Outcome, Refutation, Standing, parallel};
 
 /// The exact query used both for ledger lookup and for the solvers.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Script(String);
 
-impl Script {
-    fn new(script: &str) -> Self {
-        Self(limit_lengths(&ground_specs(script)))
-    }
+/// Mutants often share obligations. Retain only a bounded window of
+/// rewrites, keyed by the complete input, independently of solver answers.
+#[derive(Debug, Default)]
+struct Rewrites {
+    scripts: HashMap<String, Arc<Script>>,
+    bytes: usize,
 }
 
 /// Z3's resource limit per query (its `rlimit`), in its resource units:
@@ -139,6 +141,7 @@ impl QueryCache {
 #[derive(Clone, Debug)]
 pub struct Solvers {
     cache: Arc<QueryCache>,
+    rewrites: Arc<Mutex<Rewrites>>,
     #[cfg(not(target_arch = "wasm32"))]
     pool: Arc<pool::Pool>,
     pub(crate) z3: PathBuf,
@@ -157,6 +160,7 @@ impl Solvers {
     fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
         Self {
             cache: Arc::default(),
+            rewrites: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pool: Arc::default(),
             z3,
@@ -208,8 +212,37 @@ impl Solvers {
     pub(crate) fn for_check(&self) -> Self {
         Self {
             ledger: self.ledger.as_ref().map(Ledger::for_check),
+            rewrites: Arc::default(),
             ..self.clone()
         }
+    }
+
+    fn script(&self, raw: &str) -> Arc<Script> {
+        if !raw.contains("str.len") && !raw.contains(".unfold ") {
+            return Arc::new(Script(raw.to_owned()));
+        }
+        if let Some(script) = self.rewrites.lock().unwrap().scripts.get(raw) {
+            return script.clone();
+        }
+        // Parse outside the lock so unrelated workers can make progress.
+        let script = Arc::new(Script(limit_lengths(&ground_specs(raw))));
+        const MAX_BYTES: usize = 16 * 1024 * 1024;
+        let bytes = raw.len() + script.0.len();
+        if bytes <= MAX_BYTES {
+            let mut cache = self.rewrites.lock().unwrap();
+            if cache.bytes + bytes > MAX_BYTES {
+                cache.scripts.clear();
+                cache.bytes = 0;
+            }
+            if cache
+                .scripts
+                .insert(raw.to_owned(), script.clone())
+                .is_none()
+            {
+                cache.bytes += bytes;
+            }
+        }
+        script
     }
 
     /// The same solvers, also judging each function's contract against
@@ -266,7 +299,7 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
     ) -> (Outcome, bool) {
         self.decide_enumerating(
-            &Script::new(script),
+            &self.script(script),
             callees,
             params,
             polarity,
@@ -286,14 +319,14 @@ impl Solvers {
     ) -> Vec<R> {
         if self.ledger.is_none() {
             return parallel::with_solver_pairs(items, |item| {
-                decide(item, &Script::new(query(item).1))
+                decide(item, &self.script(query(item).1))
             });
         }
         let mut groups = std::collections::HashMap::new();
         for (index, item) in items.iter().enumerate() {
             let (polarity, script) = query(item);
             groups
-                .entry((polarity, Script::new(script)))
+                .entry((polarity, self.script(script)))
                 .or_insert_with(Vec::new)
                 .push(index);
         }
@@ -524,6 +557,18 @@ mod tests {
     use std::time::Duration;
 
     const UNSAT: &str = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
+
+    #[test]
+    fn repeated_raw_scripts_share_only_their_exact_rewrite() {
+        use std::sync::Arc;
+        let solvers = Solvers::from_env().unwrap();
+        let raw = "(assert (> (str.len a) 0))\n(check-sat)\n";
+        let first = solvers.script(raw);
+        assert_eq!(first.0, super::limit_lengths(raw));
+        assert!(Arc::ptr_eq(&first, &solvers.clone().script(raw)));
+        assert_ne!(first, solvers.script(&format!("; comment\n{raw}")));
+        assert!(!Arc::ptr_eq(&first, &solvers.for_check().script(raw)));
+    }
 
     #[test]
     fn concurrent_callers_share_answers_but_settle_each_claim() {
