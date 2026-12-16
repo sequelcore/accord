@@ -112,9 +112,6 @@ const CASES: [&str; 6] = [
 
 #[test]
 fn checking_a_file_twice_gives_the_same_receipt() {
-    let solvers = Solvers::from_env()
-        .expect("Z3 and cvc5 are available (see conformance/README.md)")
-        .with_mutation();
     for case in CASES {
         let path = format!(
             "{}/../../conformance/cases/{case}.accord",
@@ -122,6 +119,9 @@ fn checking_a_file_twice_gives_the_same_receipt() {
         );
         let source = std::fs::read_to_string(&path).expect("the case");
         let receipt = || {
+            let solvers = Solvers::from_env()
+                .expect("Z3 and cvc5 are available (see conformance/README.md)")
+                .with_mutation();
             let report = verify(&source, &solvers).expect("the case checks");
             receipt::json(&report, case)
         };

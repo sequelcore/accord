@@ -429,12 +429,13 @@ pub(crate) fn empty_domains(
     definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<String> {
+    let solvers = solvers.for_check();
     let units: Vec<_> = identity::units(program)
         .into_iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .collect();
     crate::parallel::with_solver_pairs(&units, |unit| {
-        let mut outcome = admission(unit, solvers)?;
+        let mut outcome = admission(unit, &solvers)?;
         if definitions
             .iter()
             .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
@@ -517,6 +518,27 @@ fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
     const NO_INPUT: Option<Outcome> = Some(Outcome::Refuted {
         evidence: Refutation::NoSuchInput,
     });
+
+    #[test]
+    fn empty_domains_refreshes_the_ledger_between_calls() {
+        let dir = std::env::temp_dir().join(format!("accord-domains-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let solvers = solvers().with_ledger(&dir);
+        let mut program = syntax::parse(CONTRADICTORY).unwrap();
+        check::check(&mut program, &[]).unwrap();
+        let domains = || super::empty_domains(&program, None, &[], &solvers);
+        assert_eq!(domains(), ["identity"]);
+        let entry = std::fs::read_dir(dir.join("evidence"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::remove_file(&entry).unwrap();
+        assert_eq!(domains(), ["identity"]);
+        assert!(entry.is_file(), "the missing outcome must be written again");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn requires_no_input_meets_are_refuted() {

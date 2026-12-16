@@ -27,11 +27,6 @@ use crate::{Inputs, Outcome, Refutation, Standing, parallel};
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Script(String);
 
-enum Purpose<'a> {
-    Check(Option<&'a dyn Fn() -> Enumeration>),
-    Mutation,
-}
-
 /// Mutants often share obligations. Retain only a bounded window of
 /// rewrites, keyed by the complete input, independently of solver answers.
 #[derive(Debug, Default)]
@@ -58,8 +53,25 @@ type Answers = (Answer, Answer, bool);
 #[cfg(target_arch = "wasm32")]
 type Answers = (Answer, Answer);
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Binaries([(u64, std::time::SystemTime); 2]);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Binaries {
+    fn read(z3: &std::path::Path, cvc5: &std::path::Path) -> Option<Self> {
+        let stamp = |path: &std::path::Path| {
+            let file = std::fs::metadata(path).ok()?;
+            Some((file.len(), file.modified().ok()?))
+        };
+        Some(Self([stamp(z3)?, stamp(cvc5)?]))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct QueryKey {
+    #[cfg(not(target_arch = "wasm32"))]
+    binaries: Option<Binaries>,
     script: String,
     params: Vec<String>,
     z3: PathBuf,
@@ -92,14 +104,18 @@ struct Leader<'a> {
 impl Drop for Leader<'_> {
     fn drop(&mut self) {
         let mut queries = self.cache.queries.lock().unwrap_or_else(|e| e.into_inner());
-        if !matches!(
-            self.answers,
-            Some((
-                Answer::Unsat | Answer::Sat(_),
-                Answer::Unsat | Answer::Sat(_),
-                ..
-            ))
-        ) {
+        // Drop only the completing entry at capacity. Outstanding
+        // queries must remain visible to concurrent callers.
+        if queries.len() > QueryCache::LIMIT
+            || !matches!(
+                self.answers,
+                Some((
+                    Answer::Unsat | Answer::Sat(_),
+                    Answer::Unsat | Answer::Sat(_),
+                    ..
+                ))
+            )
+        {
             queries.remove(&self.key);
         }
         let _ = self.flight.answers.set(self.answers.take());
@@ -108,6 +124,8 @@ impl Drop for Leader<'_> {
 }
 
 impl QueryCache {
+    const LIMIT: usize = 16_384;
+
     fn answers(&self, key: QueryKey, solve: impl FnOnce() -> Answers) -> Answers {
         let mut queries = self.queries.lock().unwrap_or_else(|e| e.into_inner());
         while let Some(flight) = queries.get(&key).cloned() {
@@ -145,6 +163,10 @@ impl QueryCache {
 /// `docs/design/measurements/2026-11-29-resource-limits`.
 #[derive(Clone, Debug)]
 pub struct Solvers {
+    #[cfg(test)]
+    one_shot: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    binaries: Option<Binaries>,
     cache: Arc<QueryCache>,
     rewrites: Arc<Mutex<Rewrites>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -164,6 +186,10 @@ pub struct Solvers {
 impl Solvers {
     fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: Binaries::read(&z3, &cvc5),
+            #[cfg(test)]
+            one_shot: false,
             cache: Arc::default(),
             rewrites: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -215,6 +241,22 @@ impl Solvers {
 
     /// A new check must see evidence edited or removed since the last one.
     pub(crate) fn for_check(&self) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let binaries = Binaries::read(&self.z3, &self.cvc5);
+            if binaries.is_none() || binaries != self.binaries {
+                // Neither an idle process nor the ledger's version keys
+                // can be trusted after a replacement.
+                return Self {
+                    binaries,
+                    pool: Arc::default(),
+                    cache: Arc::default(),
+                    rewrites: Arc::default(),
+                    ledger: None,
+                    ..self.clone()
+                };
+            }
+        }
         Self {
             ledger: self.ledger.as_ref().map(Ledger::for_check),
             rewrites: Arc::default(),
@@ -361,57 +403,12 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
         enumerate: Option<&dyn Fn() -> Enumeration>,
     ) -> (Outcome, bool) {
-        self.decide_query(
-            script,
-            callees,
-            params,
-            polarity,
-            replay,
-            Purpose::Check(enumerate),
-        )
-    }
-
-    /// Only the count of caught or rejected mutants reaches the receipt.
-    /// A survivor's distinguishing input still goes through `decide`.
-    pub(crate) fn decide_mutant(
-        &self,
-        script: &str,
-        callees: &str,
-        params: &[String],
-        polarity: Polarity,
-        replay: impl Fn(&Inputs) -> Result<Replay, String>,
-    ) -> Outcome {
-        self.decide_query(
-            &self.script(script),
-            callees,
-            params,
-            polarity,
-            replay,
-            Purpose::Mutation,
-        )
-        .0
-    }
-
-    fn decide_query(
-        &self,
-        script: &Script,
-        callees: &str,
-        params: &[String],
-        polarity: Polarity,
-        replay: impl Fn(&Inputs) -> Result<Replay, String>,
-        purpose: Purpose<'_>,
-    ) -> (Outcome, bool) {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
         let script = &script.0;
-        // A different function (or a later edit) can have the mutant's
-        // exact script. Share proofs, but never publish a reset-dependent
-        // model under a key that can supply a receipt's counterexample.
-        let mutant = matches!(purpose, Purpose::Mutation) && polarity == Polarity::Universal;
-        let prefix = if mutant { "; mutation only\n" } else { "" };
-        let with_bodies = format!("{prefix}{script}; callees {callees}\n");
-        let keys: Vec<&str> = if callees.is_empty() && !mutant {
+        let with_bodies = format!("{script}; callees {callees}\n");
+        let keys: Vec<&str> = if callees.is_empty() {
             vec![script]
         } else {
             vec![script, &with_bodies]
@@ -429,7 +426,7 @@ impl Solvers {
         let (z3, mut cvc5, reused) = self.cached_answers(script, params);
         #[cfg(not(target_arch = "wasm32"))]
         let mut outcome = if reused {
-            settle_reused(&z3, &mut cvc5, polarity, mutant, replay, || {
+            settle_reused(&z3, &mut cvc5, polarity, replay, || {
                 self.pool.fresh_cvc5(self, script, params)
             })
         } else {
@@ -438,7 +435,7 @@ impl Solvers {
         let mut enumerated = false;
         let unsat = [&z3, &cvc5].iter().any(|a| matches!(a, Answer::Unsat));
         if let (Outcome::Undecided { reason }, false) = (&outcome, unsat)
-            && let Purpose::Check(Some(enumerate)) = purpose
+            && let Some(enumerate) = enumerate
         {
             enumerated = true;
             outcome = enumerate().outcome(reason, polarity);
@@ -467,14 +464,18 @@ impl Solvers {
     /// or unfolding axioms. A model of the abstract calls is never evidence
     /// against a concrete contract.
     pub(crate) fn proves_identity(&self, script: &str) -> bool {
-        matches!(
-            self.cached_answers(script, &[]),
-            (Answer::Unsat, Answer::Unsat, ..)
-        )
+        let answers = self.cached_answers(script, &[]);
+        #[cfg(not(target_arch = "wasm32"))]
+        if answers.2 && matches!(answers.0, Answer::Unsat) && needs_fresh_answer(&answers.1) {
+            return matches!(self.pool.fresh_cvc5(self, script, &[]), Answer::Unsat);
+        }
+        matches!(answers, (Answer::Unsat, Answer::Unsat, ..))
     }
 
     fn query_key(&self, script: &str, params: &[String]) -> QueryKey {
         QueryKey {
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: self.binaries,
             script: script.to_owned(),
             params: params.to_vec(),
             z3: self.z3.clone(),
@@ -486,6 +487,10 @@ impl Solvers {
     }
 
     fn cached_answers(&self, script: &str, params: &[String]) -> Answers {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        if self.one_shot {
+            return self.pool.answers(self, script, params);
+        }
         self.cache.answers(self.query_key(script, params), || {
             #[cfg(target_arch = "wasm32")]
             return browser::answers(self, script, params);
@@ -502,6 +507,15 @@ impl Solvers {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn needs_fresh_answer(answer: &Answer) -> bool {
+    match answer {
+        Answer::Guess(..) => true,
+        Answer::Unknown(reason) => reason != reply::NO_ANSWER,
+        _ => false,
+    }
+}
+
 /// After reset cvc5 1.4.2 can choose a different model, even swapping
 /// two strings in a witness. Use a fresh process when the model can
 /// reach a receipt. Keep its whole answer for enumeration too.
@@ -510,18 +524,16 @@ fn settle_reused(
     z3: &Answer,
     cvc5: &mut Answer,
     polarity: Polarity,
-    mutant: bool,
     replay: impl Fn(&Inputs) -> Result<Replay, String>,
     fresh: impl FnOnce() -> Answer,
 ) -> Outcome {
-    // The same script can also cost more time or resources after reset.
-    // Even with Z3 unsat we need cvc5's independent answer under the
-    // original budget. Never retry a disagreement or a transport error.
-    let exhausted = matches!(cvc5, Answer::Unknown(reason) | Answer::Guess(reason, _)
-        if matches!(reason.as_str(), reply::RESOURCE_LIMIT | reply::TIMEOUT));
-    let may_replay =
-        !matches!(z3, Answer::Unsat) && matches!(cvc5, Answer::Sat(_) | Answer::Guess(..));
-    if !exhausted && !may_replay {
+    // Only a complete solver reply can be marked reused. Never retry
+    // a disagreement or let a reset-dependent guess reach replay.
+    if needs_fresh_answer(cvc5) {
+        *cvc5 = fresh();
+        return settle(z3, cvc5, polarity, replay);
+    }
+    if matches!(z3, Answer::Unsat) || !matches!(cvc5, Answer::Sat(_)) {
         return settle(z3, cvc5, polarity, replay);
     }
     // settle visits Z3 first. Save its replay so we never run it twice.
@@ -529,20 +541,6 @@ fn settle_reused(
         Answer::Sat(model) | Answer::Guess(_, model) => Some(replay(model)),
         _ => None,
     };
-    if mutant && !exhausted {
-        // For a universal mutation check, Runs and Assumed both count.
-        // A failed replay may depend on the input, so still try fresh.
-        let mut saved = first.clone();
-        let outcome = settle(z3, cvc5, polarity, |model| {
-            saved.take().unwrap_or_else(|| replay(model))
-        });
-        if matches!(
-            outcome,
-            Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
-        ) {
-            return outcome;
-        }
-    }
     if !matches!(first, Some(Ok(Replay::Runs))) {
         *cvc5 = fresh();
     }
@@ -906,8 +904,242 @@ mod tests {
     }
 
     #[test]
+    fn pooled_and_one_shot_receipts_match_with_mutation() {
+        for case in [
+            "proof-outcome",
+            "decide-fault",
+            "overflow-fault",
+            "list-in-fault",
+            "text-accented-fault",
+            "decide-otherwise-fault",
+        ] {
+            let path = format!(
+                "{}/../../conformance/cases/{case}.accord",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let source = std::fs::read_to_string(path).unwrap();
+            let receipt = |solvers: Solvers| {
+                let report = crate::verify(&source, &solvers.with_mutation()).unwrap();
+                crate::receipt::json(&report, case)
+            };
+            let mut baseline = Solvers::from_env().unwrap();
+            baseline.one_shot = true;
+            let expected = receipt(baseline);
+            let serial = Solvers::from_env().unwrap();
+            serial.pool.set_slots(1);
+            assert_eq!(receipt(serial), expected, "{case}, one slot");
+            assert_eq!(
+                receipt(Solvers::from_env().unwrap()),
+                expected,
+                "{case}, default slots"
+            );
+        }
+    }
+
+    #[test]
+    fn completed_entries_are_bounded_without_evicting_active_queries() {
+        let solvers = Solvers::from_env().unwrap();
+        let cache = &solvers.cache;
+        let key = || solvers.query_key(UNSAT, &[]);
+        let definitive = || (Answer::Unsat, Answer::Unsat, false);
+        cache.answers(key(), || {
+            for i in 0..=super::QueryCache::LIMIT {
+                cache.answers(solvers.query_key(&i.to_string(), &[]), definitive);
+            }
+            assert!(cache.queries.lock().unwrap().contains_key(&key()));
+            definitive()
+        });
+        assert_eq!(
+            cache.queries.lock().unwrap().len(),
+            super::QueryCache::LIMIT
+        );
+    }
+
+    #[test]
+    fn replacing_either_binary_invalidates_cached_replies_and_workers() {
+        use std::sync::Arc;
+        let path = std::env::temp_dir().join(format!("accord-binary-{}", std::process::id()));
+        for z3 in [true, false] {
+            std::fs::write(&path, b"first").unwrap();
+            let real = Solvers::from_env().unwrap();
+            let original = if z3 {
+                Solvers::new(path.clone(), real.cvc5)
+            } else {
+                Solvers::new(real.z3, path.clone())
+            };
+            let key = original.query_key(UNSAT, &[]);
+            std::fs::write(&path, b"replacement").unwrap();
+            let next = original.for_check();
+            assert_ne!(key, next.query_key(UNSAT, &[]));
+            assert!(!Arc::ptr_eq(&original.pool, &next.pool));
+            std::fs::remove_file(&path).unwrap();
+            let missing = next.for_check();
+            assert!(!Arc::ptr_eq(&next.cache, &missing.cache));
+        }
+    }
+
+    #[test]
+    fn watchdog_discards_a_wedged_cvc5_worker() {
+        let solvers = Solvers::from_env()
+            .unwrap()
+            .with_timeout(Duration::from_millis(100));
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let before = solvers.pool.workers(Cvc5);
+        // An unterminated quoted symbol consumes the closing echo.
+        let (_, reply) = solvers.answers(&format!("{UNSAT}(echo |"), &[]);
+        assert_eq!(
+            reply,
+            Answer::Unknown(format!("{} ran out of time", solvers.cvc5.display()))
+        );
+        assert!(solvers.pool.workers(Cvc5).is_empty());
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_ne!(solvers.pool.workers(Cvc5), before);
+    }
+
+    #[test]
+    fn solver_reported_timeouts_leave_both_workers_reusable() {
+        use std::fmt::Write;
+        let solvers = Solvers::from_env()
+            .unwrap()
+            .with_timeout(Duration::from_millis(50));
+        // Sixteen distinct integers in fifteen places.
+        let mut script = String::from("(set-logic ALL)\n");
+        for n in 0..16 {
+            writeln!(
+                script,
+                "(declare-const x{n} Int)\n(assert (and (>= x{n} 1) (<= x{n} 15)))"
+            )
+            .unwrap();
+        }
+        let names = (0..16)
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        writeln!(
+            script,
+            "(assert (distinct {names}))\n(check-sat)\n(get-info :reason-unknown)"
+        )
+        .unwrap();
+        let timeout = Answer::Unknown(super::reply::TIMEOUT.into());
+        assert_eq!(solvers.answers(&script, &[]), (timeout.clone(), timeout));
+        let workers = || [solvers.pool.workers(Z3), solvers.pool.workers(Cvc5)];
+        let before = workers();
+        assert!(before.iter().all(|ids| ids.len() == 1));
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_eq!(workers(), before);
+    }
+
+    #[test]
+    fn z3_reset_reproduces_fresh_models_and_resource_counts() {
+        use std::io::Write;
+        use std::process::Stdio;
+        let solvers = Solvers::from_env().unwrap();
+        for (declarations, expected, units) in [
+            (
+                "(declare-const x Int) (assert (> x 7))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "(declare-const x String) (assert (= (str.len x) 3))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "(declare-const x (Seq Int)) (assert (seq.contains x (seq.unit 7)))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "(declare-datatype E ((a) (b))) (declare-datatype R ((mk (tag E) (n Int)))) (declare-const x R) (assert (> (n x) 0))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "(declare-const x Int) (assert (= (* x x) 1234567890))",
+                "unknown",
+                50,
+            ),
+        ] {
+            let query = format!(
+                "(set-option :produce-models true)\n(set-logic ALL)\n{declarations}\n(check-sat)\n"
+            );
+            let model = if expected == "sat" {
+                "(get-value (x))"
+            } else {
+                "(get-info :reason-unknown)"
+            };
+            let script = format!("{query}{model}\n(echo \"stats\")\n(get-info :all-statistics)\n");
+            let mut child = super::command(
+                &solvers.z3,
+                &["-in", "-smt2", "-t:30000", &format!("rlimit={units}")],
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+            writeln!(child.stdin.take().unwrap(), "{script}(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {units})\n(echo \"next\")\n{script}").unwrap();
+            let output = child.wait_with_output().unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(output.status.success(), "{text}");
+            let (fresh, reset) = text.split_once("next").unwrap();
+            let result = |reply: &str| {
+                let (answer, stats) = reply.trim().split_once("stats").unwrap();
+                let count: u64 = stats
+                    .split_once(":rlimit-count")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(')')
+                    .parse()
+                    .unwrap();
+                assert_eq!(answer.lines().next(), Some(expected));
+                if expected == "sat" {
+                    assert!(answer.contains("((x "), "{answer}");
+                } else {
+                    assert_eq!(
+                        super::parse_answer(answer, &[]),
+                        Answer::Unknown(super::reply::RESOURCE_LIMIT.into())
+                    );
+                }
+                (answer.to_owned(), count)
+            };
+            assert_eq!(result(fresh), result(reset), "{declarations}");
+        }
+    }
+
+    #[test]
+    fn a_reused_incomplete_answer_is_retried_even_against_unsat() {
+        let mut answer = super::parse_answer("unknown\n(:reason-unknown incomplete)\n", &[]);
+        let outcome = settle_reused(
+            &Answer::Unsat,
+            &mut answer,
+            Universal,
+            |_| panic!("no model"),
+            || Answer::Unsat,
+        );
+        assert_eq!(outcome, Outcome::Proved { witness: None });
+    }
+
+    #[test]
+    fn sentinel_text_in_the_output_does_not_end_the_reply() {
+        let solvers = Solvers::from_env().unwrap();
+        let nonce = solvers.pool.nonce();
+        let script = format!(
+            "(set-option :produce-models true)\n(set-logic ALL)\n(declare-const x Int)\n(assert (= x 7))\n(check-sat)\n(echo \"__ACCORD_SENTINEL_0__\")\n(echo \"__ACCORD_SENTINEL_{nonce:016x}_0__\")\n(get-value (x))\n"
+        );
+        let sat = Answer::Sat(vec![("x".into(), "7".into())]);
+        assert_eq!(solvers.answers(&script, &["x".into()]), (sat.clone(), sat));
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+    }
+
+    #[test]
     fn a_reused_limit_is_checked_again_with_the_same_fresh_budget() {
         for mut answer in [
+            super::parse_answer("unknown", &[]),
+            super::parse_answer("sat", &["missing".into()]),
             Answer::Guess("the solver ran out of time".into(), vec![]),
             Answer::Unknown("the solver ran out of time".into()),
             Answer::Unknown(super::reply::RESOURCE_LIMIT.into()),
@@ -917,7 +1149,6 @@ mod tests {
                 &Answer::Unsat,
                 &mut answer,
                 Universal,
-                false,
                 |_| panic!("no replay against unsat"),
                 || Answer::Unsat,
             );
@@ -936,7 +1167,6 @@ mod tests {
                 &Answer::Unsat,
                 &mut answer,
                 Universal,
-                false,
                 |_| panic!("no replay against unsat"),
                 || fresh.clone(),
             );
@@ -946,74 +1176,25 @@ mod tests {
     }
 
     #[test]
-    fn mutation_counts_accept_either_replay_without_a_fresh_solver() {
-        for result in [Replay::Runs, Replay::Assumed] {
-            for mut answer in [Answer::Sat(vec![]), Answer::Guess("unknown".into(), vec![])] {
-                for z3_succeeds in [true, false] {
-                    let outcome = settle_reused(
-                        &Answer::Sat(vec![("x".into(), "1".into())]),
-                        &mut answer,
-                        Universal,
-                        true,
-                        |model| {
-                            if model.is_empty() != z3_succeeds {
-                                Ok(result)
-                            } else {
-                                Err("failed".into())
-                            }
-                        },
-                        || panic!("the mutant is already caught"),
-                    );
-                    assert!(matches!(
-                        outcome,
-                        Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
-                    ));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn failed_mutant_replays_and_exhausted_guesses_still_retry() {
-        for mut answer in [
-            Answer::Sat(vec![]),
-            Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]),
-        ] {
-            let exhausted = matches!(answer, Answer::Guess(..));
+    fn a_reused_model_cannot_decide_a_mutation_by_replaying_first() {
+        let stale = vec![("x".into(), "1".into())];
+        for replay in [Replay::Runs, Replay::Assumed] {
+            let mut answer = Answer::Sat(stale.clone());
             let outcome = settle_reused(
-                &Answer::Sat(vec![("x".into(), "1".into())]),
+                &Answer::Unknown("unknown".into()),
                 &mut answer,
                 Universal,
-                true,
-                |model| match model.first() {
-                    Some((_, x)) if x == "2" => Ok(Replay::Runs),
-                    _ if exhausted => Ok(Replay::Assumed),
-                    _ => Err("runtime operation on this branch".into()),
+                |model| {
+                    if model == &stale {
+                        Ok(replay)
+                    } else {
+                        Err("failed".into())
+                    }
                 },
-                || Answer::Sat(vec![("x".into(), "2".into())]),
+                || Answer::Sat(vec![]),
             );
-            assert!(matches!(outcome, Outcome::Refuted { .. }));
+            assert!(matches!(outcome, Outcome::Undecided { .. }));
         }
-    }
-
-    #[test]
-    fn a_mutant_counterexample_cannot_supply_an_ordinary_receipt() {
-        let dir = std::env::temp_dir().join(format!("accord-mutant-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
-        let sat = "(set-logic ALL)\n(check-sat)\n";
-        let mutant = solvers.decide_mutant(sat, "bodies", &[], Universal, |_| Ok(Replay::Assumed));
-        assert!(matches!(mutant, Outcome::WeakCallee { .. }));
-        let warm = solvers.for_check();
-        assert_eq!(
-            warm.decide_mutant(sat, "bodies", &[], Universal, |_| panic!("ledger miss")),
-            mutant
-        );
-        assert!(matches!(
-            warm.decide_calls(sat, "bodies", &[], Universal, |_| Ok(Replay::Runs)),
-            (Outcome::Refuted { .. }, false)
-        ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1032,7 +1213,6 @@ mod tests {
                     &Answer::Sat(first.clone()),
                     &mut cvc5,
                     Existential,
-                    false,
                     |model| {
                         let i = calls.replace(calls.get() + 1);
                         if i == 0 {
@@ -1053,24 +1233,24 @@ mod tests {
                     }
                 );
             }
-            for z3 in [
-                Answer::Unsat,
-                Answer::Guess("unknown".into(), first.clone()),
-            ] {
-                settle_reused(
-                    &z3,
-                    &mut answer,
-                    Universal,
-                    false,
-                    |_| Ok(Replay::Runs),
-                    || panic!("Z3 already settled it"),
-                );
+            if matches!(answer, Answer::Sat(_)) {
+                for z3 in [
+                    Answer::Unsat,
+                    Answer::Guess("unknown".into(), first.clone()),
+                ] {
+                    settle_reused(
+                        &z3,
+                        &mut answer,
+                        Universal,
+                        |_| Ok(Replay::Runs),
+                        || panic!("Z3 already settled it"),
+                    );
+                }
             }
             let outcome = settle_reused(
                 &Answer::Unknown("unknown".into()),
                 &mut answer,
                 Universal,
-                false,
                 |_| panic!("no model"),
                 || Answer::Unsat,
             );

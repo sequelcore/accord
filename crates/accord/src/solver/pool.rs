@@ -3,6 +3,7 @@
 
 use super::{Answer, Solvers, command, parse_answer};
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -16,6 +17,7 @@ pub(super) const CVC5_QUERIES: usize = 150;
 
 #[derive(Debug, Default)]
 pub(super) struct Pool {
+    nonce: RandomState,
     slots: Arc<Slots>,
     idle: Arc<Mutex<Vec<Worker>>>,
     watchdog: OnceLock<Result<Watchdog, String>>,
@@ -176,6 +178,15 @@ impl Drop for Worker {
 
 impl Pool {
     #[cfg(test)]
+    pub(super) fn set_slots(&self, slots: usize) {
+        *self.slots.available.lock().unwrap() = slots;
+    }
+
+    pub(super) fn nonce(&self) -> u64 {
+        self.nonce.hash_one(())
+    }
+
+    #[cfg(test)]
     pub(super) fn workers(&self, kind: Kind) -> Vec<ThreadId> {
         self.idle
             .lock()
@@ -195,6 +206,8 @@ impl Pool {
         let script = Arc::<str>::from(script);
         let params = Arc::<[String]>::from(params);
         let start = |kind, reuse| {
+            #[cfg(test)]
+            let reuse = reuse && !solvers.one_shot;
             let permit = self.slots.acquire();
             let key = Key::new(solvers, kind, &script);
             let worker = if reuse {
@@ -261,6 +274,7 @@ impl Pool {
         let mut output = BufReader::new(process.0.stdout.take().expect("stdout is piped"));
         let mut process = Some(process);
         let options = key.options();
+        let nonce = self.nonce();
         let program = key.program.clone();
         let (requests, queries) = mpsc::channel::<Query>();
         let thread = thread::Builder::new()
@@ -268,7 +282,15 @@ impl Pool {
                 for (id, query) in queries.into_iter().enumerate() {
                     let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
                     let result = schedule.guard(&mut process, deadline, &program, || {
-                        exchange(&mut input, &mut output, &options, id, &query, &program)
+                        exchange(
+                            &mut input,
+                            &mut output,
+                            &options,
+                            id,
+                            nonce,
+                            &query,
+                            &program,
+                        )
                     });
                     // Publish the idle worker before a waiting caller can
                     // take this slot, even if the first caller is still
@@ -346,10 +368,15 @@ fn exchange(
     output: &mut BufReader<ChildStdout>,
     options: &str,
     id: usize,
+    nonce: u64,
     query: &Query,
     program: &std::path::Path,
 ) -> Result<Answer, String> {
-    let marker = format!("__ACCORD_SENTINEL_{id}__");
+    let mut marker = format!("__ACCORD_SENTINEL_{nonce:016x}_{id}__");
+    // Even an explicit echo of the candidate marker is part of the reply.
+    while query.script.contains(&marker) {
+        marker.push('_');
+    }
     let quoted = format!("\"{marker}\"");
     let write_error = |_| format!("{} didn't take the script", program.display());
     let mut write = || {
@@ -527,7 +554,7 @@ fn concurrent_pairs_make_progress_even_with_one_slot() {
     use std::sync::Barrier;
 
     let solvers = Solvers::from_env().unwrap();
-    *solvers.pool.slots.available.lock().unwrap() = 1;
+    solvers.pool.set_slots(1);
     let start = Arc::new(Barrier::new(4));
     let (send, receive) = mpsc::channel();
     let mut callers = Vec::new();

@@ -4,6 +4,7 @@
 use crate::syntax::quoted;
 
 pub(super) const RESOURCE_LIMIT: &str = "the solver reached its resource limit";
+pub(super) const NO_ANSWER: &str = "the solver gave no answer";
 pub(super) const TIMEOUT: &str = "the solver ran out of time";
 
 /// What one solver said about one obligation.
@@ -56,7 +57,7 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
             }
         }
         Some("timeout") => Answer::Unknown(TIMEOUT.to_string()),
-        _ => Answer::Unknown("the solver gave no answer".to_string()),
+        _ => Answer::Unknown(NO_ANSWER.to_string()),
     }
 }
 

@@ -36,29 +36,50 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 **The checker owns the meaning of a query.** [Obligations](../../crates/accord/src/obligation.rs)
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
-or ask Z3 and cvc5. Each check indexes the ledger once and shares parsed
-entries across workers. Only ledger hits count as reuse in the receipt.
+or ask Z3 and cvc5. Each check, including each call to `empty_domains`,
+indexes the ledger afresh and shares parsed entries across workers.
+Only ledger hits count as reuse in the receipt.
 
 Callers sharing a solver pair can share raw replies when the script,
 parameters, solver paths and limits match. Concurrent callers wait for one
-query. Later callers can use the replies only if both solvers returned
-`sat` or `unsat`. Each caller still applies its own polarity and replays
-models against its own code.
+query. The cache retains at most 16,384 completed queries, and only when
+both solvers returned `sat` or `unsat`. Each caller still applies its own
+polarity and replays models against its own code.
+
+Native checks also key replies by each executable's size and modification
+time. If either stamp has changed since the solver pair was created or
+cannot be read, the check starts with a new pool and cache and skips the
+ledger. A host that replaces a binary during a check or preserves both
+stamps must recreate the solver pair. The disk ledger identifies solver
+builds by their reported versions.
 
 Native code submits both queries together. Each solver
 takes a slot independently, and waiting for a slot costs no query time.
 The [native pool](../../crates/accord/src/solver/pool.rs) resets each
-solver between queries and reapplies its limits. A missing end marker
-invalidates the reply and retires the process. Accord retires cvc5
+solver between queries and reapplies its limits. Each reply ends with
+an echo containing a pool-specific random value and a query number.
+A missing end marker invalidates the reply and retires the process.
+
+Accord uses Z3 5.4.1's reset replies directly. The [solver tests](../../crates/accord/src/solver.rs)
+compare fresh and reset models and `:rlimit-count` for integers, strings,
+sequences and datatypes, and check the resource cutoff with a small
+budget. A wall-clock timeout can interrupt the same work at different
+counts. It cannot establish a proof.
+
+Accord retires cvc5
 after 150 queries to bound memory growth across resets. A reset can
 change cvc5's choice of model and the time and resources it spends.
 For recursive specification queries with unfolding axioms, Accord
 starts a fresh cvc5 process to avoid spending the query budget twice.
 Other open-case searches use a separate set of pooled cvc5 processes
 so the first search starts without a reset.
-Before replaying a model or relying on a solver-reported timeout or
-resource limit from a reused cvc5 process, Accord asks a fresh process
-once with the same limits.
+Accord asks a fresh cvc5 process once with the same limits before using
+a reused process's model, solver-reported `unknown` (including a timeout
+or resource limit), or unreadable counterexample. A `sat` model needs
+no replay if Z3's input already reproduced the result. The same rules
+and ledger keys apply to mutants. Transport failures and `sat`/`unsat`
+disagreements do not trigger retries.
+
 The [Wasm adapter](../../crates/accord/src/solver/browser.rs) asks the
 workers in sequence. Both paths use the same [reply parser](../../crates/accord/src/solver/reply.rs)
 and [decision rules](../../crates/accord/src/solver/combine.rs). A transport
