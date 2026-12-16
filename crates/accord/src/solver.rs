@@ -21,7 +21,17 @@ use reply::{Answer, parse_answer};
 use crate::interpret::{Enumeration, Replay};
 use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
-use crate::{Inputs, Outcome, Refutation, Standing};
+use crate::{Inputs, Outcome, Refutation, Standing, parallel};
+
+/// The exact query used both for ledger lookup and for the solvers.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct Script(String);
+
+impl Script {
+    fn new(script: &str) -> Self {
+        Self(limit_lengths(&ground_specs(script)))
+    }
+}
 
 /// Z3's resource limit per query (its `rlimit`), in its resource units:
 /// about 3 times the most any query of the conformance suite settles in, and
@@ -162,7 +172,49 @@ impl Solvers {
         polarity: Polarity,
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
     ) -> (Outcome, bool) {
-        self.decide_enumerating(script, callees, params, polarity, replay, None)
+        self.decide_enumerating(
+            &Script::new(script),
+            callees,
+            params,
+            polarity,
+            replay,
+            None,
+        )
+    }
+
+    /// Obligations with the same ledger key must see earlier writes in
+    /// order. Group by the broadest possible key and let the usual lookup
+    /// handle callee bodies, unstorable outcomes and failed writes.
+    pub(crate) fn decide_batch<'a, T: Sync, R: Send>(
+        &self,
+        items: &'a [T],
+        query: impl Fn(&'a T) -> (Polarity, &'a str) + Sync,
+        decide: impl Fn(&T, &Script) -> R + Sync,
+    ) -> Vec<R> {
+        if self.ledger.is_none() {
+            return parallel::with_solver_pairs(items, |item| {
+                decide(item, &Script::new(query(item).1))
+            });
+        }
+        let mut groups = std::collections::HashMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let (polarity, script) = query(item);
+            groups
+                .entry((polarity, Script::new(script)))
+                .or_insert_with(Vec::new)
+                .push(index);
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_unstable_by_key(|(_, indices)| indices[0]);
+        let results = parallel::with_solver_pairs(&groups, |((_, script), indices)| {
+            indices
+                .iter()
+                .map(|&i| (i, decide(&items[i], script)))
+                .collect::<Vec<_>>()
+        });
+        let mut ordered: Vec<_> = results.into_iter().flatten().collect();
+        ordered.sort_unstable_by_key(|(i, _)| *i);
+        ordered.into_iter().map(|(_, result)| result).collect()
     }
 
     /// As [`Solvers::decide_calls`], and where neither solver answered
@@ -171,7 +223,7 @@ impl Solvers {
     /// Finding none never proves it; the outcome says how many it tried.
     pub(crate) fn decide_enumerating(
         &self,
-        script: &str,
+        script: &Script,
         callees: &str,
         params: &[String],
         polarity: Polarity,
@@ -181,7 +233,7 @@ impl Solvers {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
-        let script = &limit_lengths(&ground_specs(script));
+        let script = &script.0;
         let with_bodies = format!("{script}; callees {callees}\n");
         let keys: Vec<&str> = if callees.is_empty() {
             vec![script]

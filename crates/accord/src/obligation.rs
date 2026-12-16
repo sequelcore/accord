@@ -55,7 +55,7 @@ use smt::{meets_invariants, prelude, value};
 pub(crate) use specs::{ground_specs, recursive, spec_definitions};
 
 /// Whether an obligation is about every input or about some input.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Polarity {
     Universal,
     Existential,

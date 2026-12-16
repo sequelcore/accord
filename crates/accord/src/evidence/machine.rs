@@ -148,33 +148,46 @@ impl Context<'_> {
         self.role(m) == Role::Event && matches!(ob.claim, Claim::Allowed)
     }
 
-    /// The solvers' outcome of the obligation `ob` of member `m`.
-    fn solve(&self, m: usize, ob: &Obligation) -> Solved {
-        let unit = &self.units[m];
-        let (outcome, reused) = super::decide_body(unit, || {
-            self.solvers.decide_calls(
-                &ob.script,
-                &unit.callee_bodies,
-                &ob.params,
-                ob.polarity,
-                |model| interpret::replay(ob, model),
-            )
-        });
-        // An init that breaks an invariant is a run of one step.
-        let started = match (&ob.claim, &outcome) {
-            (
-                Claim::Invariants,
-                Outcome::Refuted {
-                    evidence: Refutation::Counterexample(model),
-                },
-            ) if self.role(m) == Role::Init => explore::start(self.members, m, model),
-            _ => None,
-        };
-        Solved {
-            outcome: outcome_of(unit, ob, outcome),
-            reused,
-            started,
-        }
+    /// Solve a batch in member and obligation order.
+    fn solve(&self, jobs: &[(usize, usize)]) -> Vec<Solved> {
+        let obligation = |&(m, o): &(usize, usize)| &self.members[m].obligations[o];
+        self.solvers.decide_batch(
+            jobs,
+            |job| {
+                let ob = obligation(job);
+                (ob.polarity, &ob.script)
+            },
+            |job, script| {
+                let (m, _) = *job;
+                let ob = obligation(job);
+                let unit = &self.units[m];
+                let (outcome, reused) = super::decide_body(unit, || {
+                    self.solvers.decide_enumerating(
+                        script,
+                        &unit.callee_bodies,
+                        &ob.params,
+                        ob.polarity,
+                        |model| interpret::replay(ob, model),
+                        None,
+                    )
+                });
+                // An init that breaks an invariant is a run of one step.
+                let started = match (&ob.claim, &outcome) {
+                    (
+                        Claim::Invariants,
+                        Outcome::Refuted {
+                            evidence: Refutation::Counterexample(model),
+                        },
+                    ) if self.role(m) == Role::Init => explore::start(self.members, m, model),
+                    _ => None,
+                };
+                Solved {
+                    outcome: outcome_of(unit, ob, outcome),
+                    reused,
+                    started,
+                }
+            },
+        )
     }
 
     /// Whether only a run from an init can settle `ob`, of member `m`: a
@@ -226,13 +239,14 @@ impl Settle<'_> {
         let unit = &units[m];
         let role = self.context.role(m);
         let allowed = matches!(ob.claim, Claim::Allowed);
-        if self.context.explored_first(m, ob)
-            && let Some(trace) = self
-                .explored
-                .allowed
-                .get(&m)
-                .filter(|trace| explore::confirms(members, m, None, trace))
-        {
+        let Some(Solved {
+            outcome,
+            reused,
+            started,
+        }) = solved
+        else {
+            // Only an event with a confirmed run skips the solvers.
+            let trace = &self.explored.allowed[&m];
             let proved = Outcome::Proved {
                 witness: Some(arguments(unit, &trace.last)),
             };
@@ -241,12 +255,7 @@ impl Settle<'_> {
                 false,
                 Some(self.note(Some(steps(units, trace, true)))),
             );
-        }
-        let Solved {
-            outcome,
-            reused,
-            started,
-        } = solved.unwrap_or_else(|| self.context.solve(m, ob));
+        };
         if let Some(last) = started {
             let trace = Trace {
                 path: Vec::new(),
@@ -347,25 +356,41 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
     };
     // The solvers go first; the explorer then answers only what they leave
     // to a run from an init.
-    let mut solved: Vec<Vec<Option<Solved>>> = Vec::new();
+    let mut solved: Vec<Vec<Option<Solved>>> = obligations
+        .iter()
+        .map(|row| row.iter().map(|_| None).collect())
+        .collect();
     let mut questions = explore::Questions::default();
-    for (m, obligations) in obligations.iter().enumerate() {
-        let mut row = Vec::new();
-        for (o, ob) in obligations.iter().enumerate() {
+    let mut jobs = Vec::new();
+    let mut events = Vec::new();
+    for (m, row) in obligations.iter().enumerate() {
+        for (o, ob) in row.iter().enumerate() {
             if context.explored_first(m, ob) {
                 questions.allowed.push(m);
-                row.push(None);
-                continue;
+                events.push((m, o));
+            } else {
+                jobs.push((m, o));
             }
-            let decided = context.solve(m, ob);
-            if context.needs_run(m, ob, &decided) {
-                questions.failures.push((m, o));
-            }
-            row.push(Some(decided));
         }
-        solved.push(row);
+    }
+    for (&(m, o), decided) in jobs.iter().zip(context.solve(&jobs)) {
+        if context.needs_run(m, &obligations[m][o], &decided) {
+            questions.failures.push((m, o));
+        }
+        solved[m][o] = Some(decided);
     }
     let explored = explore::explore(&members, &questions);
+    // Only ask about events the explorer couldn't confirm. These queries
+    // may reuse the first batch's evidence, and precede the next machine.
+    events.retain(|&(m, _)| {
+        !explored
+            .allowed
+            .get(&m)
+            .is_some_and(|trace| explore::confirms(&members, m, None, trace))
+    });
+    for (&(m, o), decided) in events.iter().zip(context.solve(&events)) {
+        solved[m][o] = Some(decided);
+    }
     let settle = Settle {
         context: &context,
         explored: &explored,

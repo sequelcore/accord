@@ -36,7 +36,8 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 **The checker owns the meaning of a query.** [Obligations](../../crates/accord/src/obligation.rs)
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
-or ask Z3 and cvc5. Native code runs the two processes concurrently.
+or ask Z3 and cvc5. Native code submits both queries together. Each solver
+takes a slot independently, and waiting for a slot costs no query time.
 The [native pool](../../crates/accord/src/solver/pool.rs) resets each
 solver between queries and reapplies its limits. A missing end marker
 invalidates the reply and retires the process. Accord retires cvc5
@@ -54,11 +55,12 @@ workers in sequence. Both paths use the same [reply parser](../../crates/accord/
 and [decision rules](../../crates/accord/src/solver/combine.rs). A transport
 failure, timeout or disagreement cannot establish a proof.
 
-**The checker owns result order.** When [mutation testing](../../crates/accord/src/mutation.rs)
-checks several changes to a function, [parallel execution](../../crates/accord/src/parallel.rs)
-keeps results in input order. Native workers can finish in any order.
-Wasm checks one change at a time. Scheduling must preserve the order
-readers see in the receipt.
+**The checker owns result order.** Native workers can finish obligations,
+open-case searches, domain checks and [mutants](../../crates/accord/src/mutation.rs)
+across functions in any order. [Parallel execution](../../crates/accord/src/parallel.rs)
+returns results in input order. Within each batch, obligations that can
+share a ledger entry run in order so the receipt shows the same reuse
+as a sequential check. Wasm checks one item at a time.
 
 **Standing is final before strength testing starts.** Standing summarizes
 the verification evidence for the program. Strength measures whether the

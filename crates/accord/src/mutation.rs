@@ -64,61 +64,6 @@ pub struct Strength {
     pub survivors: Vec<Survivor>,
 }
 
-/// Runs every mutant of one normalized function, up to the cap.
-fn judge(unit: &Unit, solvers: &Solvers, start: &mut Option<impl FnOnce()>) -> Option<Strength> {
-    let original = unit.program.functions.first()?;
-    if !original
-        .clauses
-        .iter()
-        .any(|c| c.kind == ClauseKind::Ensures)
-    {
-        return None;
-    }
-    let datatypes = obligation::definitions(&unit.program);
-    let mut strength = Strength {
-        function: unit.source.name.clone(),
-        tried: 0,
-        caught: 0,
-        rejected: 0,
-        equivalent: 0,
-        undecided: 0,
-        not_tried: 0,
-        survivors: Vec::new(),
-    };
-    // Building a mutant walks the body to its change, so only the mutants
-    // tried are built, and the rest are counted in one walk.
-    let mut mutants = Vec::new();
-    for n in 0..CAP {
-        let mut mutant = original.clone();
-        let Some(change) = mutate(&mut mutant, &unit.program, n) else {
-            break;
-        };
-        mutants.push((change, mutant));
-    }
-    strength.tried = mutants.len();
-    if !mutants.is_empty()
-        && let Some(notify) = start.take()
-    {
-        notify();
-    }
-    if strength.tried == CAP {
-        strength.not_tried = count(original, &unit.program) - CAP;
-    }
-    let judged = with_solver_pairs(&mutants, |(change, mutant)| {
-        judge_one(original, mutant, change, unit, solvers, &datatypes)
-    });
-    for verdict in judged {
-        match verdict {
-            Judged::Caught => strength.caught += 1,
-            Judged::Rejected => strength.rejected += 1,
-            Judged::Undecided => strength.undecided += 1,
-            Judged::Equivalent => strength.equivalent += 1,
-            Judged::Survived(survivor) => strength.survivors.push(survivor),
-        }
-    }
-    Some(strength)
-}
-
 /// What became of one mutant.
 enum Judged {
     Caught,
@@ -252,10 +197,64 @@ fn rejected(mutant: &Function, unit: &Unit, datatypes: &str, solvers: &Solvers) 
 pub(crate) fn strengths(
     units: &[Unit],
     solvers: &Solvers,
-    mut start: Option<impl FnOnce()>,
+    start: Option<impl FnOnce()>,
 ) -> Vec<Strength> {
-    units
-        .iter()
-        .filter_map(|unit| judge(unit, solvers, &mut start))
-        .collect()
+    let mut strengths = Vec::new();
+    let mut contracts = Vec::new();
+    let mut mutants = Vec::new();
+    for unit in units {
+        let Some(original) = unit.program.functions.first() else {
+            continue;
+        };
+        if !original
+            .clauses
+            .iter()
+            .any(|c| c.kind == ClauseKind::Ensures)
+        {
+            continue;
+        }
+        let index = strengths.len();
+        contracts.push((unit, original, obligation::definitions(&unit.program)));
+        // Count in one walk. Only workers need a copy of the body.
+        let total = count(original, &unit.program);
+        let tried = total.min(CAP);
+        mutants.extend((0..tried).map(|n| (index, n)));
+        strengths.push(Strength {
+            function: unit.source.name.clone(),
+            tried,
+            caught: 0,
+            rejected: 0,
+            equivalent: 0,
+            undecided: 0,
+            not_tried: total - tried,
+            survivors: Vec::new(),
+        });
+    }
+
+    if !mutants.is_empty()
+        && let Some(notify) = start
+    {
+        notify();
+    }
+    // A slow mutant doesn't hold up work on the next function. The queue
+    // records both function order and change order within a function.
+    let judged = with_solver_pairs(&mutants, |&(index, n)| {
+        let (unit, original, datatypes) = &contracts[index];
+        let mut mutant = (*original).clone();
+        let Some(change) = mutate(&mut mutant, &unit.program, n) else {
+            unreachable!("count and mutate walk the same changes");
+        };
+        judge_one(original, &mutant, &change, unit, solvers, datatypes)
+    });
+    for ((index, _), verdict) in mutants.into_iter().zip(judged) {
+        let strength = &mut strengths[index];
+        match verdict {
+            Judged::Caught => strength.caught += 1,
+            Judged::Rejected => strength.rejected += 1,
+            Judged::Undecided => strength.undecided += 1,
+            Judged::Equivalent => strength.equivalent += 1,
+            Judged::Survived(survivor) => strength.survivors.push(survivor),
+        }
+    }
+    strengths
 }

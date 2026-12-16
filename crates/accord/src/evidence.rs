@@ -148,20 +148,29 @@ pub(crate) fn report(
         .into_iter()
         .filter(|unit| needed.contains(&unit.source.name))
         .collect();
-    let mut verdicts = Vec::new();
-    for unit in &units {
-        for o in obligation::unit_obligations(&unit.program) {
+    let obligations: Vec<_> = units
+        .iter()
+        .flat_map(|unit| {
+            obligation::unit_obligations(&unit.program)
+                .into_iter()
+                .map(move |o| (unit, o))
+        })
+        .collect();
+    let mut verdicts = solvers.decide_batch(
+        &obligations,
+        |(_, o)| (o.polarity, &o.script),
+        |(unit, o), script| {
             let (outcome, reused) = decide_body(unit, || {
                 solvers.decide_enumerating(
-                    &o.script,
+                    script,
                     &unit.callee_bodies,
                     &o.params,
                     o.polarity,
-                    |model| interpret::replay(&o, model),
-                    Some(&|| interpret::enumerate(&o, &unit.program)),
+                    |model| interpret::replay(o, model),
+                    Some(&|| interpret::enumerate(o, &unit.program)),
                 )
             });
-            verdicts.push(Verdict {
+            Verdict {
                 kind: match o.claim {
                     obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
                     obligation::Claim::Covered => ObligationKind::Coverage,
@@ -176,18 +185,19 @@ pub(crate) fn report(
                     obligation::Claim::Invariants => ObligationKind::Invariant,
                     obligation::Claim::Allowed => ObligationKind::Allowed,
                 },
-                outcome: outcome_of(unit, &o, outcome),
+                outcome: outcome_of(unit, o, outcome),
                 function: unit.source.name.clone(),
                 key: identity::hash(&o.script),
                 definition: unit.hash.clone(),
                 reused,
-                clause: o.clause,
+                clause: o.clause.clone(),
                 line: o.line,
                 exploration: None,
                 parameters: Vec::new(),
-            });
-        }
-    }
+            }
+        },
+    );
+    drop(obligations);
     // Each run with whether it is reported: an example in the target's files.
     let runs = program
         .examples
@@ -418,28 +428,29 @@ pub(crate) fn empty_domains(
     definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<String> {
-    identity::units(program)
-        .iter()
+    let units: Vec<_> = identity::units(program)
+        .into_iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
-        .filter(|unit| {
-            let Some(mut outcome) = admission(unit, solvers) else {
-                return false;
-            };
-            if definitions
-                .iter()
-                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
-            {
-                withhold(&mut outcome);
+        .collect();
+    crate::parallel::with_solver_pairs(&units, |unit| {
+        let mut outcome = admission(unit, solvers)?;
+        if definitions
+            .iter()
+            .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
+        {
+            withhold(&mut outcome);
+        }
+        matches!(
+            outcome,
+            Outcome::Refuted {
+                evidence: Refutation::NoSuchInput
             }
-            matches!(
-                outcome,
-                Outcome::Refuted {
-                    evidence: Refutation::NoSuchInput
-                }
-            )
-        })
-        .map(|unit| unit.source.name.clone())
-        .collect()
+        )
+        .then(|| unit.source.name.clone())
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Whether some input meets every `requires` of `unit`'s function, when it
@@ -480,11 +491,13 @@ mod tests {
         static UPDATES: Mutex<Vec<Standing>> = Mutex::new(Vec::new());
         let mut solvers = solvers().with_mutation();
         solvers.on_strength = Some(|standing| UPDATES.lock().unwrap().push(standing));
-        let source = "fn positive(n: i32) -> Bool ensures result == (n > 0) { n > 0 }";
+        let source = "fn positive(n: i32) -> Bool ensures result == (n > 0) { n > 0 }
+fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
         for example in ["true", "false"] {
             let program = format!("{source}\nexample positive(n: 1) == {example}");
             let report = verify(&program, &solvers).unwrap();
-            assert!(report.strength[0].tried > 0);
+            assert_eq!(report.strength.len(), 2);
+            assert!(report.strength.iter().all(|s| s.tried > 0));
             let updates = std::mem::take(&mut *UPDATES.lock().unwrap());
             assert_eq!(updates, [report.standing]);
         }

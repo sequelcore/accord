@@ -16,8 +16,44 @@ pub(super) const CVC5_QUERIES: usize = 150;
 
 #[derive(Debug, Default)]
 pub(super) struct Pool {
+    slots: Arc<Slots>,
     idle: Mutex<Vec<Worker>>,
     watchdog: OnceLock<Result<Watchdog, String>>,
+}
+
+/// Each solver acquires one slot independently and releases it before
+/// sending its reply. Neither the caller nor the other solver owns it.
+#[derive(Debug)]
+struct Slots {
+    available: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self {
+            available: Mutex::new(crate::parallel::threads().max(2)),
+            ready: Condvar::new(),
+        }
+    }
+}
+
+impl Slots {
+    fn acquire(&self) -> Permit<'_> {
+        let available = self.available.lock().unwrap();
+        let mut available = self.ready.wait_while(available, |n| *n == 0).unwrap();
+        *available -= 1;
+        Permit(self)
+    }
+}
+
+struct Permit<'a>(&'a Slots);
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *self.0.available.lock().unwrap() += 1;
+        self.0.ready.notify_one();
+    }
 }
 
 impl Drop for Pool {
@@ -212,14 +248,18 @@ impl Pool {
         let mut process = Some(process);
         let options = key.options();
         let program = key.program.clone();
+        let slots = self.slots.clone();
         let (requests, queries) = mpsc::channel::<Query>();
         let thread = thread::Builder::new()
             .spawn(move || {
                 for (id, query) in queries.into_iter().enumerate() {
+                    // Waiting for capacity doesn't spend the query's time limit.
+                    let permit = slots.acquire();
                     let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
                     let result = schedule.guard(&mut process, deadline, &program, || {
                         exchange(&mut input, &mut output, &options, id, &query, &program)
                     });
+                    drop(permit);
                     let failed = result.is_err();
                     if query.reply.send(result.map(|a| (a, id))).is_err() || failed {
                         break;
@@ -453,4 +493,35 @@ pub(super) fn run(
         .spawn(key, command(program, args))
         .and_then(|w| w.start(script.into(), params.into(), timeout));
     pool.finish(pending, false).0
+}
+
+#[cfg(test)]
+#[test]
+fn concurrent_pairs_make_progress_even_with_one_slot() {
+    use std::sync::Barrier;
+
+    let solvers = Solvers::from_env().unwrap();
+    *solvers.pool.slots.available.lock().unwrap() = 1;
+    let start = Arc::new(Barrier::new(4));
+    let (send, receive) = mpsc::channel();
+    let mut callers = Vec::new();
+    for _ in 0..4 {
+        let (solvers, start, send) = (solvers.clone(), start.clone(), send.clone());
+        callers.push(thread::spawn(move || {
+            start.wait();
+            let script = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
+            send.send(solvers.answers(script, &[])).unwrap();
+        }));
+    }
+    drop(send);
+    for _ in &callers {
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(15)).unwrap(),
+            (Answer::Unsat, Answer::Unsat)
+        );
+    }
+    for caller in callers {
+        caller.join().unwrap();
+    }
+    assert_eq!(*solvers.pool.slots.available.lock().unwrap(), 1);
 }
