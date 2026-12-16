@@ -80,7 +80,9 @@ catches deliberate changes to the code. This can reveal a weak contract
 even when the program is verified. **Proof details** and the JSON receipt
 appear only when the whole check finishes.
 
-The browser allows one minute from the start of the check. During a slow
+The playground shows the selected source while the editor loads. The browser
+allows one minute to load the checker and solvers, then one minute to check
+the program. During a slow
 strength check, **Continue** extends that same run to five minutes total.
 Each solver keeps its own limits. **Stop** ends the strength check. If it
 stops, runs out of time or loses a worker, the standing stays visible for
@@ -104,7 +106,7 @@ The [cvc5 1.4.2 build script](https://github.com/cvc5/cvc5/blob/cvc5-1.4.2/confi
 targets the page for its standard browser build. Accord builds the same
 source for a dedicated worker using [Emscripten modules](https://emscripten.org/docs/compiling/Modularized-Output.html).
 The checker and both solvers run in separate workers so edits can cancel a
-slow check. Each check has a 60-second deadline including initial downloads.
+slow check.
 Keep this experimental server local and use trusted inputs.
 
 To compare browser results with native receipts, first build the debug binary

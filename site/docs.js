@@ -159,6 +159,7 @@ export const challenges = [
 ]
 const option = ([id, title, hint], extra = '') =>
   `<option value="${id}" data-hint="${hint}"${extra}>${title}</option>`
+export const startup = read('start.js').replaceAll('\r\n', '\n')
 const [head, home, playground, docs, tail] = read('index.html')
   .replace('{{fault}}', faultId)
   .replace('{{starter}}', starterId)
@@ -185,5 +186,7 @@ export function page(route, browser = false) {
       'It runs in your browser on the code you write: no result is precomputed, and your code is not sent anywhere.'
       : 'This local site checks your code with the Accord on your machine.')
     .replace('{{nav}}', nav).replace('{{outline}}', article?.outline.join('') ?? '')
+    .replace('{{startup}}', () => startup)
+    .replace('{{examples}}', () => JSON.stringify(programs).replaceAll('<', '\\u003c'))
     .replace('{{article}}', () => article?.html ?? '')
 }

@@ -83,6 +83,56 @@ test('cursor help follows edits without checking shared code or starting solvers
   assert.equal(requests.some(url => /\/check$|\/wasm\/(z3|cvc5)/.test(url)), false)
 })
 
+test('the source, editor and checker load independently of site navigation', async t => {
+  const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const browser = await chromium.launch({ executablePath: process.env.ACCORD_BROWSER })
+  t.after(() => browser.close())
+  const tab = await browser.newPage()
+  tab.setDefaultTimeout(10000)
+  const editor = Promise.withResolvers()
+  const solver = Promise.withResolvers()
+  const requests = []
+  tab.on('request', request => requests.push(new URL(request.url()).pathname))
+  await tab.route('**/app.js', route => route.abort())
+  await tab.route('**/playground.js', async route => {
+    await editor.promise
+    await route.continue()
+  })
+  await tab.route('**/wasm/z3.gz', async route => {
+    await solver.promise
+    await route.continue()
+  })
+  const url = 'http://127.0.0.1:' + server.address().port + '/playground'
+  const preview = tab.locator('#source pre')
+  const shared = '</pre><img src="unexpected">'
+  await tab.goto(url + '#src=' + encodeURIComponent(shared), { waitUntil: 'commit' })
+  assert.equal(await preview.textContent(), shared)
+  assert.equal(await tab.locator('#source img').count(), 0)
+  assert.match(await tab.locator('#status').innerText(), /Review shared code/)
+  await tab.goto(url + '?example=0', { waitUntil: 'commit' })
+  assert.equal(await preview.textContent(), programs[0])
+  assert.ok(!requests.some(path => path.startsWith('/wasm/')))
+  await tab.clock.install()
+  await tab.goto(url, { waitUntil: 'commit' })
+  assert.equal(await preview.textContent(), programs[fault])
+  assert.ok(await preview.isVisible())
+  editor.resolve()
+  await tab.locator('.cm-content').waitFor()
+  await tab.getByText('Loading checker and solvers…', { exact: true }).waitFor()
+  assert.equal(await tab.locator('#output').textContent(), '')
+  await tab.clock.fastForward(60001)
+  await tab.getByText(/Loading the checker and solvers timed out/).waitFor()
+  await tab.locator('#check').click()
+  await tab.locator('.cm-content').press('End')
+  await tab.keyboard.type(' ')
+  assert.equal(await tab.locator('#status').innerText(), 'Edited')
+  solver.resolve()
+  await tab.locator('#status[data-standing=failed]').waitFor({ timeout: 65000 })
+  assert.ok(!requests.includes('/examples.json') && !requests.includes('/wasm/verify.js'))
+})
+
 test('phone playground keeps the verdict and the selected code in view', async t => {
   const server = docsServer({ browser: true }).listen(0, '127.0.0.1')
   t.after(() => server.close())

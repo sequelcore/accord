@@ -1,15 +1,15 @@
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { buildSync, stop } from 'esbuild'
 import { check } from './check.js'
-import { index, page, programs, read, keywords } from './docs.js'
+import { index, page, startup, read, keywords } from './docs.js'
 
 const bundle = buildSync({
-  absWorkingDir: import.meta.dirname, entryPoints: ['editor.js'], bundle: true, write: false,
+  absWorkingDir: import.meta.dirname, entryPoints: ['playground.js'], bundle: true, write: false,
   format: 'esm', minify: true, metafile: true, define: { ACCORD_KEYWORDS: JSON.stringify(keywords) },
 })
-const editor = bundle.outputFiles[0].contents
+const playground = bundle.outputFiles[0].contents
 export const editorInputs = Object.keys(bundle.metafile.inputs)
 // Release the build worker so a running site doesn't lock esbuild on Windows.
 await stop()
@@ -27,11 +27,9 @@ export const assets = new Map([
   ['/github.svg', ['image/svg+xml', read('github.svg')]],
   ['/social-card.png', ['image/png', readFileSync(new URL('social-card.png', import.meta.url))]],
   ['/style.css', ['text/css', read('style.css')]],
-  ['/editor.js', ['text/javascript', editor]],
   ['/app.js', ['text/javascript', read('app.js')]],
-  ['/playground.js', ['text/javascript', read('playground.js')]],
+  ['/playground.js', ['text/javascript', playground]],
   ['/search.json', ['application/json', JSON.stringify(index)]],
-  ['/examples.json', ['application/json', JSON.stringify(programs)]],
 ])
 
 export function browserAssets() {
@@ -55,7 +53,8 @@ export function browserAssets() {
 }
 
 export function policy(browser, style) {
-  const scripts = browser ? "script-src 'self' 'wasm-unsafe-eval'; " : ''
+  const hash = createHash('sha256').update(startup).digest('base64')
+  const scripts = "script-src 'self' 'sha256-" + hash + "'" + (browser ? " 'wasm-unsafe-eval'" : '') + '; '
   // CodeMirror uses inline geometry and embedded SVG lint markers.
   return scripts + `default-src 'self'; style-src 'self' '${style}'; style-src-attr 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'`
 }

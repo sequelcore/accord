@@ -39,7 +39,7 @@ async function binary(name) {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-export async function check(source, signal, onStanding) {
+export async function check(source, signal, onStanding, onReady) {
   const file = encoder.encode(source)
   if (!file.length || file.length > 16384) throw new Error('Enter a program up to 16 KiB.')
   if (!crossOriginIsolated) throw new Error('Browser verification requires cross-origin isolation.')
@@ -58,6 +58,7 @@ export async function check(source, signal, onStanding) {
   const [module, cvc, z3] = await Promise.race([assets, loading.promise])
     .finally(() => signal.removeEventListener('abort', cancelLoad))
   signal.throwIfAborted()
+  onReady?.()
   const pipe = new SharedArrayBuffer(4 + 2 ** 20)
   const length = new Int32Array(pipe, 0, 1)
   const compiler = new Worker('/wasm/checker.js')

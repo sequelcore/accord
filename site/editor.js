@@ -34,7 +34,7 @@ const complete = completeFromList([
 export function createEditor(parent, doc, edited, help) {
   const view = new EditorView({
     parent, doc, extensions: [
-      EditorView.cspNonce.of(document.querySelector('script[src="/app.js"]').nonce),
+      EditorView.cspNonce.of(document.querySelector('#startup').nonce),
       // Include diagnostic styles from the first render so the static
       // stylesheet hash stays valid when Accord supplies its findings.
       linter(null),

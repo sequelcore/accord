@@ -19,7 +19,7 @@
 <link rel="icon" href="/accord.svg" type="image/svg+xml">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
-<script nonce="{{nonce}}" type="module" src="/app.js"></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body class="{{mode}}">
 <a class="skip" href="#content">Skip to content</a>
@@ -88,6 +88,7 @@
     </section>
   </div>
   <!-- playground -->
+  <link rel="modulepreload" href="/playground.js">
   <div class="workspace">
     <section class="lab" data-checker="{{checker}}" aria-label="Check a contract">
       <div class="lab-heading"><h1>Playground</h1>
@@ -113,9 +114,9 @@
             <optgroup label="Examples">{{options}}</optgroup>
             <optgroup label="Challenges">{{challenges}}</optgroup>
           </select>
-          <button id="share">Copy link</button>
-          <button id="reset">Reset</button>
-          <button id="check">Check</button>
+          <button id="share" disabled>Copy link</button>
+          <button id="reset" disabled>Reset</button>
+          <button id="check" disabled>Check</button>
           <details class="more">
             <summary aria-label="More actions">•••</summary>
             <div></div>
@@ -147,6 +148,8 @@
       </div>
     </section>
   </div>
+  <script id="examples" type="application/json">{{examples}}</script>
+  <script id="startup" nonce="{{nonce}}">{{startup}}</script>
   <!-- docs -->
   <div class="reader">
     <nav class="chapters" aria-label="Documentation">{{nav}}</nav>
