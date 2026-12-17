@@ -78,9 +78,15 @@ pub(crate) fn quantified(
     }
 }
 
-/// The constant a `count` stands for, named by what it counts.
+/// The constant a `count` stands for, named by what it counts. The range's
+/// kind is part of the name: counting elements and counting indices with the
+/// same name, list and condition are different numbers.
 fn count_name(name: &str, range: &Range, condition: &Expr) -> String {
-    let counted = format!("{name} {} {}", term(range.list()), term(condition));
+    let kind = match range {
+        Range::Elements(_) => "elements",
+        Range::Indices(_) => "indices",
+    };
+    let counted = format!("{name} {kind} {} {}", term(range.list()), term(condition));
     format!("count!{}", &hash(&counted)[..16])
 }
 

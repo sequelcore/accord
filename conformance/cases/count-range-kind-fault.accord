@@ -1,0 +1,9 @@
+// expect: refuted
+// A `count` over a list's elements and one over its indices are different
+// numbers even when the name, list and condition read the same: for
+// `xs: [5]` the first is 0 and the second is 1.
+fn same(xs: List<i64>) -> Bool
+    ensures result
+{
+    (count x in xs: x == 0) == (count x in indices(xs): x == 0)
+}
