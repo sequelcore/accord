@@ -1,11 +1,11 @@
 # Receipt JSON
 
-**Status: version 17, unstable until the first release.** `accord check
+**Status: version 18, unstable until the first release.** `accord check
 --json` writes one JSON document on stdout. [Verification results](receipt.md)
 explains the terminal view and the exit codes.
 
 Object keys have no fixed order; arrays keep source order. There is no
-legacy-format switch ([changes from version 16](#changes-from-version-16)).
+legacy-format switch ([changes from version 17](#changes-from-version-17)).
 `accord diff` retains its separately versioned
 [comparison format](diff.md).
 
@@ -13,7 +13,7 @@ legacy-format switch ([changes from version 16](#changes-from-version-16)).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 17 |
+| `receipt` | Schema version, now 18 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -55,11 +55,53 @@ Each definition has these fields:
 | `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
 | `unverified_callees[]` | Functions it calls, directly or not, that aren't verified; its own proofs assume their contracts |
 | `unverified_specs[]` | Spec functions it calls, directly or not, whose own obligations don't prove them defined for every input; its own proofs rest on their definitions. One whose own obligations are proved isn't listed, even when they are proved through one that is: the caller reaches that one too, and it is listed |
+| `runtime_dependencies[]` | Each runtime operation it calls, directly or not, and what the call is trusted for ([below](#trusted-operations-and-axioms)) |
+| `trusted_axioms[]` | Each law its proofs assume that the solvers haven't both proved ([below](#trusted-operations-and-axioms)) |
 | `obligations[]` | Every proof obligation with its outcome |
 | `examples[]` | Every declared example with its execution result |
 | `openness` | Open-case search result and all declared freedoms; null if no ensures |
 | `strength` | Mutation result; null when not run |
 | `not_proved[]` | Limits, each with a stable kind and explanatory message |
+
+## Trusted operations and axioms
+
+`runtime_dependencies[]` lists each [runtime operation](effects.md#runtime-declarations)
+a definition calls: those its own code calls first, then those only a
+function it calls reaches, each once. A `fold` isn't listed here; its rule is
+the `fold_trusted` limit.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The operation, as declared |
+| `reach` | `direct` when the definition's own code calls it, `transitive` when only a function it calls does |
+| `result_type` | Its declared result type, structured as [witness types](#typed-witness-values) are |
+| `effects[]` | Its declared effects, as written |
+| `assumptions[]` | What each call is trusted for, never proved: `returns`, it gives a value rather than running forever; `respects_effects`, it touches only its declared effects; `valid_values`, it gives a valid value of its result type. Always all three |
+
+A caller's proofs know nothing else of the operation: no `ensures` is
+assumed of it, so its proofs hold of every value of its result type, and a
+replacement that gives other valid values is held to the same obligations.
+
+`trusted_axioms[]` lists the laws a definition's proofs assume and only one
+solver proves. A parametric definition's proofs assume that `<` is a strict
+total order on each `Ord` parameter, which every substitution must meet. Z3
+proves every law of every built-in order, and the step from fields to a
+record's or enum's order; cvc5 proves all but two. Each of those two is one
+entry for each `Ord` parameter:
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `order_law` |
+| `parameter` | The `Ord` parameter whose proofs assume it |
+| `law` | `transitive` or `total` |
+| `statement` | The law as Accord writes it, as `(x < y and y < z) implies x < z` |
+| `type` | The built-in type whose order has it, now `{"kind":"text"}` |
+| `assurance` | `z3_only`: Z3 proves it and cvc5 doesn't settle it within its limits |
+
+The compiler's tests establish each entry against the pinned solvers; a
+check doesn't decide them again. A definition with an entry also lists the
+`order_axioms` limit. A concrete definition, or one with only `Eq` bounds,
+has none.
 
 ## Obligations
 
@@ -265,9 +307,9 @@ refuted/undecided/unsupported obligations, obligations blocked by a weak callee
 contract, unverified callees, spec functions not proved defined
 (`unverified_spec`), the assumptions about lists (their greatest
 length and `count`'s axioms) and about texts (their greatest length, where
-a proof takes one), calls to the runtime (`runtime_trusted`) and the rule a
+a proof takes one), calls to the runtime (`runtime_trusted`), the rule a
 `fold` rests on, that the state it gives meets the machine's invariants
-(`fold_trusted`), failed examples, open cases, declared
+(`fold_trusted`), order laws only one solver proves (`order_axioms`), failed examples, open cases, declared
 freedoms, unrun or incomplete mutation analysis, and surviving mutants. These
 are scope statements, not additional solver proofs or approvals.
 
@@ -324,6 +366,15 @@ and standing verified, inspect warnings and limits, and reject unknown schema
 versions or unknown codes before automatic acceptance. Empty diagnostics alone
 is not proof of anything. Human acceptance remains a separate decision.
 
+
+## Changes from version 17
+
+Version 18 adds each definition's `runtime_dependencies` and
+`trusted_axioms`, and the `order_axioms` limit; the `runtime_trusted`
+message names what a runtime call is trusted for. The effect `files` is now
+`files_read` and `files_write` ([effects](effects.md#effects)), so a
+definition's `effects` and its `signature` name them. The review hash
+includes the new fields.
 
 ## Changes from version 16
 

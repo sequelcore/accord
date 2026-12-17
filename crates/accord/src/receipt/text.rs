@@ -302,6 +302,39 @@ fn definedness_text(definition: &Definition, verdicts: &[&Verdict]) -> String {
     format!("defined      {}: {claim}", definition.name)
 }
 
+/// What the definition trusts and no solver checked for it: each runtime
+/// operation it reaches, and each order law only one solver proves.
+fn trusted_text(definition: &Definition) -> Vec<String> {
+    let mut lines: Vec<String> = definition
+        .runtime_dependencies
+        .iter()
+        .map(|d| {
+            let effects = if d.effects.is_empty() {
+                String::new()
+            } else {
+                format!(" / {{ {} }}", d.effects.join(", "))
+            };
+            format!(
+                "trusted      runtime fn {} -> {}{effects}, {}: {}",
+                d.name,
+                d.result_type.name(),
+                if d.direct { "direct" } else { "transitive" },
+                review::RUNTIME_ASSUMPTIONS.join(", ")
+            )
+        })
+        .collect();
+    lines.extend(review::trusted_axioms(definition).iter().map(|a| {
+        format!(
+            "trusted      order law of {}, {} on {}: {}, z3_only",
+            a.parameter,
+            a.law,
+            a.ty.name(),
+            a.statement
+        )
+    }));
+    lines
+}
+
 /// The receipt as text: each obligation and example, each open case, each
 /// contract's strength when it was judged, then each function's standing and
 /// the file's.
@@ -370,6 +403,7 @@ pub fn text(report: &Report) -> String {
         for (kind, message) in review::limits(report, definition) {
             lines.push(format!("not_proved   {kind}: {message}"));
         }
+        lines.extend(trusted_text(definition));
         let named = |names: &[String]| {
             names
                 .iter()

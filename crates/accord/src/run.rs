@@ -11,6 +11,9 @@ use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
 
+#[cfg(test)]
+mod substitution;
+
 /// How a run ended.
 #[derive(Debug)]
 pub enum Execution {
@@ -115,13 +118,13 @@ fn provided() -> [Provided; 7] {
             name: "open_file",
             params: vec![("path", Type::Text)],
             ret: Type::Enum(OPENED.to_string()),
-            effects: &[Effect::Files],
+            effects: &[Effect::FilesRead],
         },
         Provided {
             name: "file_size",
             params: vec![("path", Type::Text)],
             ret: Type::Enum(FILE_SIZE.to_string()),
-            effects: &[Effect::Files],
+            effects: &[Effect::FilesRead],
         },
         Provided {
             name: "environment",

@@ -75,8 +75,8 @@ included:
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
 | `runtime type Items` | An input split into items, read one item at a time by a [`fold` that threads a state](effects.md#passing-items-to-a-step-function) |
 | `runtime fn items(chunks: Chunks, separator: u8) -> Items` | The items of `chunks`, split at each `separator` byte, which is dropped; a separator at the end starts no empty item. Each item is a `Text`; a read that fails ends the `fold` as `Interrupted`, as for chunks |
-| `runtime fn open_file(path: Text) -> Opened / { files }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
-| `runtime fn file_size(path: Text) -> FileSize / { files }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
+| `runtime fn open_file(path: Text) -> Opened / { files_read }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
+| `runtime fn file_size(path: Text) -> FileSize / { files_read }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
 | `runtime fn environment(name: Text) -> Variable / { env }` | The environment variable `name`: `Set(value)`, an empty value included, or `Unset`. An empty name, or one holding `=` or NUL, is `Unset`, since no variable can have it. A value that isn't UTF-8 has each invalid sequence replaced by U+FFFD |
 
 Declare the result types of `open_file`, `file_size` and `environment`

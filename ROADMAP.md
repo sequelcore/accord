@@ -92,8 +92,8 @@ Taken on 2026-11-29, from the
   `wc`'s behavior. `-L` needs a generated Unicode width table.
 - **Effects are declared, never inferred.** A function is pure by default,
   or names what it touches from a closed list (`stdin`, `stdout`,
-  `stderr`, `files`, `env`, `exit`), and calls only functions whose list is
-  within its own. No effect handlers and no effect polymorphism.
+  `stderr`, `files_read`, `files_write`, `env`, `exit`), and calls only
+  functions whose list is within its own. No effect handlers and no effect polymorphism.
 - **Errors are values:** stage 11 variants matched with `match`, with no
   `try` operator. The exit code is a pure function of the run's outcome,
   proved like any other.

@@ -773,31 +773,35 @@ mod tests {
                 "Sum<A, B>",
             ),
         ] {
+            let clauses: String = crate::obligation::ORDER_LAWS
+                .iter()
+                .map(|(_, statement)| format!("ensures {statement}\n"))
+                .collect();
             let source = format!(
                 "{decl}\nfn law{binders}(x: {ty}, y: {ty}, z: {ty}) -> Bool
-                ensures not (x < x)
-                ensures (x < y and y < z) implies x < z
-                ensures x < y or x == y or y < x
-                {{ true }}"
+                {clauses}{{ true }}"
             );
             let mut p = crate::syntax::parse(&source).unwrap();
             crate::check::check(&mut p, &[]).unwrap();
             let units = crate::identity::units(&p);
             let laws = crate::obligation::unit_obligations(&units[0].program);
             assert_eq!(laws.len(), 3);
-            for (i, law) in laws.iter().enumerate() {
+            for ((name, _), law) in crate::obligation::ORDER_LAWS.iter().zip(&laws) {
+                // The receipt lists these as trusted for an `Ord` parameter.
+                let z3_only = crate::obligation::Z3_ONLY_ORDER_LAWS
+                    .iter()
+                    .any(|(t, n)| t.name() == ty && n == name);
                 let (z3, cvc5) = solvers.answers(&law.script, &law.params);
                 assert_eq!(z3, Answer::Unsat, "{ty}: {}", law.clause);
                 match cvc5 {
                     Answer::Unsat => {}
                     Answer::Unknown(ref reason) | Answer::Guess(ref reason, _)
-                        if ty == "Text"
-                            && i > 0
+                        if z3_only
                             && (reason.contains("unknown")
                                 || reason == super::reply::RESOURCE_LIMIT
                                 || reason == super::reply::TIMEOUT) =>
                     {
-                        eprintln!("Z3 alone proved Text {}. cvc5: {reason}", law.clause);
+                        eprintln!("Z3 alone proved {ty} {}. cvc5: {reason}", law.clause);
                     }
                     other => panic!("{ty}: {}: cvc5 {other:?}", law.clause),
                 }

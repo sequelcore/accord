@@ -295,6 +295,7 @@ mod tests {
                     unverified_callees: Vec::new(),
                     unverified_specs: Vec::new(),
                     runtime_callees: Vec::new(),
+                    runtime_dependencies: Vec::new(),
                     measures_text: false,
                     assumes_decimal_length: false,
                 })

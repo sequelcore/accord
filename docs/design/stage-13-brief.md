@@ -457,6 +457,15 @@ temporary folder and run a program with a timeout. The closed list is
 **Recommendation:** `files` covers writing and listing too, and one new
 effect, `process`, covers running a program. A timeout is the runtime's.
 
+**Decided for 13.5 (2026-12-17), in place of growing `files`:** `files`
+splits into `files_read` (open, read, list, metadata) and `files_write`
+(write, make folders and temporary folders, delete, for 13.8), with no alias
+for the old name, so a function that only reads can't be given permission
+to write. Failures stay ordinary variants handled with `match`, and a
+runtime operation still has no contract. Receipt 18 lists each runtime
+operation a definition reaches, with what each call is trusted for, and the
+order laws only Z3 proves.
+
 ## 9. The executor
 
 `score.py --self-test` runs its bootstrap with 100 repetitions over the 180

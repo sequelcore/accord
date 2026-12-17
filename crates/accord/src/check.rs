@@ -251,7 +251,7 @@ fn is_handle(ty: &Type, handle: &str) -> bool {
 /// Whether a call of `function` owns the files it opens: it may open one,
 /// and every executor closes those still open when it returns.
 pub(crate) fn owns_files(function: &Function) -> bool {
-    function.effects.contains(&Effect::Files) && !function.is_runtime()
+    function.effects.contains(&Effect::FilesRead) && !function.is_runtime()
 }
 
 /// Whether a value of `ty` can hold an open input, `Chunks` or `Items`,

@@ -50,7 +50,7 @@ use operations::{
     range_assumption, spec_indexes,
 };
 pub(crate) use scripts::{MutantContext, MutantScripts, open_script};
-pub(crate) use smt::{all, definitions, ending, fits, sort, term};
+pub(crate) use smt::{ORDER_LAWS, Z3_ONLY_ORDER_LAWS, all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
 pub(crate) use specs::{ground_specs, recursive, spec_definitions};
 

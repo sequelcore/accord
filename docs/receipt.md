@@ -1,6 +1,6 @@
 # Verification results
 
-**Status: version 17, unstable until the first release.** `accord check <file or
+**Status: version 18, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes
 ([Receipt JSON](receipt-json.md)), and `--cross-check` to also run each
@@ -17,8 +17,11 @@ nonempty sort, a set of values whose representation the solvers cannot
 inspect. For `Ord`, the solvers assume a strict total order agreeing with
 equality. This relies on the compiler's built-in comparisons. The order
 tests check the primitive comparisons and how records and enums combine
-them. Z3 proves the text laws. A cvc5 unknown on text transitivity or
-totality leaves that law without a second proof.
+them. Z3 proves the text laws. cvc5 doesn't settle text transitivity or
+totality within its limits, so those two laws have no second proof: the
+receipt lists them under the definition's `trusted_axioms`, with
+`assurance` `z3_only`, and adds the `order_axioms` limit
+([receipt JSON](receipt-json.md#trusted-operations-and-axioms)).
 
 A concrete input can disprove a universal claim. Accord tries small inputs
 at concrete types, starting with `i64` and `Bool`, and reports the
@@ -71,7 +74,11 @@ The view contains its signature, used enum variants, unchecked intent, and every
 specification clause as written, including requires and declared freedoms.
 It then shows every obligation, example run, open-case result, mutation result,
 and an explicit list of what was not proved. A missing intent, absent examples,
-no postcondition, or an analysis that did not run is explicit.
+no postcondition, or an analysis that did not run is explicit. A `trusted`
+line names each runtime operation the function reaches, with its declared
+type and effects, whether its own code calls it, and what each call is
+trusted for, then each order law only one solver proves; JSON gives the same
+as `runtime_dependencies` and `trusted_axioms`.
 
 The signature and clauses describe the admitted domain and guarantees without
 requiring the implementation body. Text describes row reachability as an
@@ -100,7 +107,7 @@ each event's admission are obligations of their own. The check covers the
 
 ## What a verified result relies on
 
-Version 16 of the [JSON receipt](receipt-json.md) does not give a complete
+Version 18 of the [JSON receipt](receipt-json.md) does not give a complete
 list of a definition's dependencies. In particular, empty
 `unverified_callees` and `unverified_specs` arrays say that none failed the
 verification requirement. They do not say that the proof used no other
@@ -109,13 +116,14 @@ definitions.
 The table uses paths relative to each entry in `definitions`, except for
 the top-level `accord` and `native` fields. For a limit, a tool can match
 `not_proved[].kind` directly. Its `message` is prose. The proposals in the
-last column are possible additions, **not fields in version 17**.
+last column are possible additions, **not fields in version 18**.
 
 | What the proof or build relies on | What a tool can read today | Gap and proposed treatment |
 | --- | --- | --- |
 | Contracts assumed at calls | `unverified_callees` names unverified dependencies. A reported callee has its own `specification`. | Verified edges are missing. Record the contracts assumed by each caller, with names and definition hashes, including callees outside the reported file. |
 | Spec functions | `unverified_specs` names unresolved dependencies. A reported spec function has its body in `specification` and the `spec_unfolding` limit explains one-step unfolding. | Record the spec definitions available to each proof by name and hash. Their presence alone cannot tell us which facts the solvers used. |
-| Runtime operations | `runtime_trusted` says proofs rely on result types. | List the operations and their result types per caller. The limit alone does not identify the calls. |
+| Runtime operations | `runtime_dependencies` lists each operation a definition calls, directly or not, with its declared result type and effects and what it is trusted for: that it returns, touches only its declared effects and gives a valid value of its type. `runtime_trusted` says so in prose. | Link each operation to the obligations whose scripts hold its calls. |
+| Order laws | `trusted_axioms` lists, for each `Ord` parameter, the built-in order laws only Z3 proves, and `order_axioms` says so in prose. | The compiler's tests establish them with the pinned solvers, not each check. Record the solver builds behind them. |
 | State passed through a fold | `fold_trusted` describes the assumed machine invariants or step requirements in prose. | Identify the fold kind and link the machine or step and the clauses carried between iterations. |
 | Machine invariants | `specification` lists invariants and `support` lists helper invariants with lines and text. `obligations` reports the checks. | These are checked inductive premises. For a per-obligation account, link each step to the clauses assumed before it. An initial state has no prior state to assume. |
 | Type and length bounds | `parameters` and `result_type` give types. The limits `list_assumptions`, `text_assumptions` and `decimal_assumptions` describe particular bounds and axioms. | Integer ranges follow from the declared widths. Record the actual bound and axiom identifiers used in each query, since the limits are not an inventory of generated assumptions. |

@@ -1,0 +1,31 @@
+// expect: proved, proved, proved, proved, passed, passed, passed
+// A runtime operation has no contract, so a caller proves its policy for
+// every value the operation's type allows: a provider that gives `Unknown`,
+// `Other` or a negative size, which the real `file_size` never gives, is
+// held to the same policy.
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+enum Admission { Admitted(bytes: i64), Refused }
+
+runtime fn file_size(path: Text) -> FileSize / { files_read }
+
+fn admit(size: FileSize) -> Admission
+    ensures size == Unknown implies result == Refused
+    ensures size == Other implies result == Refused
+    ensures match size { | Regular(bytes) => bytes < 0 implies result == Refused | Other => true | Unknown => true }
+    ensures match result { | Admitted(bytes) => bytes >= 0 and size == Regular(bytes: bytes) | Refused => true }
+{
+    match size {
+        | Regular(bytes) => if bytes >= 0 { Admitted(bytes: bytes) } else { Refused }
+        | Other          => Refused
+        | Unknown        => Refused
+    }
+}
+
+fn admitted(path: Text) -> Admission / { files_read }
+{
+    admit(size: file_size(path: path))
+}
+
+example admit(size: Regular(bytes: -1)) == Refused
+example admit(size: Unknown) == Refused
+example admit(size: Regular(bytes: 13)) == Admitted(bytes: 13)

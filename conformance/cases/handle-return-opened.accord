@@ -6,9 +6,9 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 
-fn opened(path: Text) -> Opened / { files }
+fn opened(path: Text) -> Opened / { files_read }
 {
     open_file(path: path)
 }

@@ -481,6 +481,23 @@ pub(super) fn data_definitions(program: &Program) -> String {
         + &keyed::operations(program)
 }
 
+/// The laws an `Ord` bound assumes of `<` on its parameter, the axioms
+/// `declarations` writes for it, by name and as Accord writes them.
+pub(crate) const ORDER_LAWS: [(&str, &str); 3] = [
+    ("irreflexive", "not (x < x)"),
+    ("transitive", "(x < y and y < z) implies x < z"),
+    ("total", "x < y or x == y or y < x"),
+];
+
+/// The laws of a built-in type's order that Z3 alone proves, by type and
+/// law: cvc5 settles none of them within its limits, so a proof that
+/// assumes them of an `Ord` parameter trusts them for that type. Every other law of a built-in
+/// order, and the step from fields' laws to a record's or enum's, both
+/// solvers prove. The solver tests keep this list in step with the solvers'
+/// answers.
+pub(crate) static Z3_ONLY_ORDER_LAWS: [(Type, &str); 2] =
+    [(Type::Text, "transitive"), (Type::Text, "total")];
+
 /// That `a` comes before `b` in the built-in order, both values of `ty`.
 pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {

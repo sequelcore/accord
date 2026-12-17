@@ -482,6 +482,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         unverified_callees: Vec::new(),
         unverified_specs: Vec::new(),
         runtime_callees: Vec::new(),
+        runtime_dependencies: Vec::new(),
         measures_text: units
             .iter()
             .any(|unit| obligation::takes_text_length(&unit.program)),

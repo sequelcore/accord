@@ -332,6 +332,38 @@ fn scope_json(definition: &Definition) -> Value {
     json!({"kind":"parametric","parameters":parameters})
 }
 
+fn runtime_dependencies_json(definition: &Definition) -> Value {
+    definition
+        .runtime_dependencies
+        .iter()
+        .map(|d| {
+            json!({
+                "name": d.name,
+                "reach": if d.direct { "direct" } else { "transitive" },
+                "result_type": type_json(&d.result_type),
+                "effects": d.effects,
+                "assumptions": review::RUNTIME_ASSUMPTIONS,
+            })
+        })
+        .collect()
+}
+
+fn trusted_axioms_json(definition: &Definition) -> Value {
+    review::trusted_axioms(definition)
+        .iter()
+        .map(|a| {
+            json!({
+                "kind": "order_law",
+                "parameter": a.parameter,
+                "law": a.law,
+                "statement": a.statement,
+                "type": type_json(a.ty),
+                "assurance": "z3_only",
+            })
+        })
+        .collect()
+}
+
 pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value {
     let mut value = json!({
         "scope": scope_json(definition),
@@ -351,6 +383,8 @@ pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value
         "standing": definition.standing.name(),
         "unverified_callees": definition.unverified_callees,
         "unverified_specs": definition.unverified_specs,
+        "runtime_dependencies": runtime_dependencies_json(definition),
+        "trusted_axioms": trusted_axioms_json(definition),
         "obligations": report
             .verdicts
             .iter()

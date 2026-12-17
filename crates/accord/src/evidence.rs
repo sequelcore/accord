@@ -118,6 +118,40 @@ fn decide_body(unit: &identity::Unit, decide: impl FnOnce() -> (Outcome, bool)) 
     decide()
 }
 
+/// The runtime operations among `callees`, the runtime functions `unit`
+/// reaches, as `program` declares them: those its own code calls first, then
+/// those only a function it calls reaches, each in the order it is reached.
+/// A `fold`'s traversal is the runtime's too, but is reported as
+/// `fold_trusted`, not here.
+fn runtime_dependencies(
+    program: &syntax::Program,
+    unit: &identity::Unit,
+    callees: &[String],
+) -> Vec<crate::RuntimeDependency> {
+    let direct = crate::check::body_callees(unit.source);
+    let mut out: Vec<crate::RuntimeDependency> = callees
+        .iter()
+        .filter_map(|name| {
+            let declared = program
+                .functions
+                .iter()
+                .find(|f| &f.name == name && matches!(f.body, syntax::Body::Runtime))?;
+            Some(crate::RuntimeDependency {
+                name: name.clone(),
+                direct: direct.contains(name),
+                result_type: declared.ret.clone(),
+                effects: declared
+                    .effects
+                    .iter()
+                    .map(|e| e.name().to_string())
+                    .collect(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|d| !d.direct);
+    out
+}
+
 /// Everything a check establishes about a checked program's functions: all
 /// of them, or only those declared in file `target`. The functions they call
 /// are checked too, since a caller is verified only when its callees are,
@@ -333,6 +367,7 @@ pub(crate) fn report(
                 .filter(|name| runtime(name))
                 .cloned()
                 .collect();
+            let runtime_dependencies = runtime_dependencies(program, unit, &runtime_callees);
             let standing = with_callees(
                 own(unit, &verdicts, &openness),
                 &unverified_callees,
@@ -369,6 +404,7 @@ pub(crate) fn report(
                 unverified_callees,
                 unverified_specs,
                 runtime_callees,
+                runtime_dependencies,
                 measures_text: obligation::takes_text_length(&unit.program),
                 assumes_decimal_length: obligation::takes_decimal(&unit.program),
             }

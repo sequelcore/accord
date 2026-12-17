@@ -5,6 +5,46 @@ use crate::{Definition, DefinitionKind, Openness, Outcome, Report, Run};
 /// its `unverified_spec` limit, and the text receipt's note on each.
 pub(super) const WITHHELD: &str = "Withheld because this definition reaches a spec function whose definedness has not been established. Accord currently withholds solver conclusions for the whole definition.";
 
+/// What a call to a runtime operation is trusted to do, as the receipt
+/// names it: return, touch only its declared effects and give a valid value
+/// of its declared result type.
+pub(super) const RUNTIME_ASSUMPTIONS: [&str; 3] = ["returns", "respects_effects", "valid_values"];
+
+/// An order law a definition's proofs assume of an `Ord` parameter that
+/// only Z3 proves of a built-in type's order.
+pub(super) struct TrustedAxiom<'a> {
+    pub parameter: &'a str,
+    pub law: &'static str,
+    pub statement: &'static str,
+    pub ty: &'static crate::Type,
+}
+
+/// The order laws `d`'s proofs trust, for each of its `Ord` parameters in
+/// declaration order, each law in the order `ORDER_LAWS` gives.
+pub(super) fn trusted_axioms(d: &Definition) -> Vec<TrustedAxiom<'_>> {
+    let ordered = d
+        .type_parameters
+        .iter()
+        .filter(|b| b.bound == Some(crate::Bound::Ord));
+    let mut out = Vec::new();
+    for binder in ordered {
+        for (law, statement) in crate::obligation::ORDER_LAWS {
+            for (ty, _) in crate::obligation::Z3_ONLY_ORDER_LAWS
+                .iter()
+                .filter(|(_, n)| *n == law)
+            {
+                out.push(TrustedAxiom {
+                    parameter: &binder.name,
+                    law,
+                    statement,
+                    ty,
+                });
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn signature(d: &Definition) -> String {
     let Some(result_type) = &d.result_type else {
         return format!("machine {}", d.name);
@@ -72,7 +112,13 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     if !provided.is_empty() {
         out.push((
             "runtime_trusted",
-            "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call.",
+            "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call. Each is trusted to return, to touch only its declared effects and to give a valid value of its result type; `runtime_dependencies` lists them.",
+        ));
+    }
+    if !trusted_axioms(d).is_empty() {
+        out.push((
+            "order_axioms",
+            "Its proofs assume that `<` is a strict total order on each `Ord` parameter. For `Text`, Z3 alone proves that the built-in order is transitive and total, and cvc5 settles neither within its limits, so both are trusted there; `trusted_axioms` lists them.",
         ));
     }
     // A machine's traversal is `fold(Chunks, Counter.start, take)`; one that

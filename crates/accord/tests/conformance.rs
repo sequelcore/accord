@@ -320,8 +320,8 @@ fn traversing_one_stream_twice_can_return_different_counts() {
     // The run suite checks all three executors print 6 0 and exit with 3.
     // Plant the false claim only here: an unproved obligation blocks execution.
     let source = include_str!("../../../conformance/run/stream-twice/main.accord").replace(
-        "-> i32 / { files, stdout }",
-        "-> i32 / { files, stdout } ensures result != 3",
+        "-> i32 / { files_read, stdout }",
+        "-> i32 / { files_read, stdout } ensures result != 3",
     );
     let alias = source.replace(
         "let b = total(chunks: c)",
@@ -375,7 +375,7 @@ fn generic_lookup_has_one_proof_and_concrete_witnesses() {
         assert_eq!(outcomes(&report), expected(source));
         let json: serde_json::Value =
             serde_json::from_str(&accord::receipt::json(&report, "find.accord")).unwrap();
-        assert_eq!(json["receipt"], 17);
+        assert_eq!(json["receipt"], 18);
         let defs = json["definitions"].as_array().unwrap();
         assert_eq!(defs[0]["scope"]["kind"], "parametric");
         assert_eq!(defs[0]["scope"]["parameters"][0]["bound"], "Ord");

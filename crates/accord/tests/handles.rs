@@ -93,7 +93,7 @@ runtime type Items
 enum Opened {{ File(chunks: Chunks), Missing(message: Text) }}
 
 runtime fn stdin_chunks() -> Chunks / {{ stdin }}
-runtime fn open_file(path: Text) -> Opened / {{ files }}
+runtime fn open_file(path: Text) -> Opened / {{ files_read }}
 runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
 runtime fn items(chunks: Chunks, separator: u8) -> Items
 
@@ -101,7 +101,7 @@ record Seen {{
     names: i64,
 }}
 
-fn seen(r: Seen, name: Text) -> Seen / {{ files }}
+fn seen(r: Seen, name: Text) -> Seen / {{ files_read }}
     requires 0 <= r.names and r.names < 1000000
     ensures 0 <= result.names and result.names < 1000000
 {{
@@ -109,7 +109,7 @@ fn seen(r: Seen, name: Text) -> Seen / {{ files }}
 }}
 
 /// Opens `path` and leaves it unread: 1 when it opened.
-fn opened(path: Text) -> i64 / {{ files }}
+fn opened(path: Text) -> i64 / {{ files_read }}
     ensures result == 0 or result == 1
 {{
     match open_file(path: path) {{
@@ -136,7 +136,7 @@ machine Counter {{
     invariant nonneg: 0 <= bytes
 }}
 
-fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files }}
+fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files_read }}
     requires n >= 0 and n <= 1000000 and ok >= 0 and ok <= 1000000 - n
     decreases n
 {{
@@ -148,7 +148,7 @@ fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files }}
     }}
 }}
 
-fn main(args: List<Text>) -> i32 / {{ stdin, files, stdout }}
+fn main(args: List<Text>) -> i32 / {{ stdin, files_read, stdout }}
 {{
     let read = many(n: {n}, path: \"{path}\", ok: 0)
     let said = write_stdout(text: decimal(read))
@@ -416,7 +416,7 @@ fn only_a_new_open_sees_bytes_appended_after_eof() {
     // Signal EOF to the parent, then wait for it to append and close stdin.
     let main = r#"
 runtime fn stdin_chunks() -> Chunks / { stdin }
-fn main(args: List<Text>) -> i32 / { files, stdout, stdin } {
+fn main(args: List<Text>) -> i32 / { files_read, stdout, stdin } {
     match open_file(path: "small.txt") {
         | File(c) => {
             let alias = c

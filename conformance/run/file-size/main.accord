@@ -3,11 +3,11 @@
 // `Unknown`.
 enum FileSize { Regular(bytes: i64), Other, Unknown }
 
-runtime fn file_size(path: Text) -> FileSize / { files }
+runtime fn file_size(path: Text) -> FileSize / { files_read }
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 /// What `file_size` says of `path`, as one line.
-fn described(path: Text) -> Text / { files }
+fn described(path: Text) -> Text / { files_read }
     requires length(path) <= 1000
 {
     match file_size(path: path) {
@@ -17,7 +17,7 @@ fn described(path: Text) -> Text / { files }
     }
 }
 
-fn main(args: List<Text>) -> i32 / { files, stdout }
+fn main(args: List<Text>) -> i32 / { files_read, stdout }
 {
     let size = write_stdout(text: described(path: "thirteen.txt"))
     let folder = write_stdout(text: described(path: "."))

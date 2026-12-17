@@ -13,8 +13,13 @@ fn status(ok: Bool) -> i32 / { stderr }
 }
 ```
 
-- An effect is one of `stdin`, `stdout`, `stderr`, `files`, `env` and
-  `exit`, each listed once. Nothing is inferred, and there are no handlers.
+- An effect is one of `stdin`, `stdout`, `stderr`, `files_read`,
+  `files_write`, `env` and `exit`, each listed once. Nothing is inferred,
+  and there are no handlers.
+- `files_read` covers opening, reading, listing and inspecting files and
+  folders. `files_write` covers writing, making and deleting them. A
+  function that does both lists both: one never permits the other.
+  `accord run` provides no operation that writes yet.
 - A function calls only functions whose effects are within its own list. A
   pure function is within every list. A call outside that is an error that
   names the missing effect, in a body, a decision table or a clause.
@@ -39,7 +44,7 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 ```
 
 - `runtime type Name` is a type whose values only the runtime makes. Accord
@@ -52,9 +57,17 @@ runtime fn open_file(path: Text) -> Opened / { files }
   contract and no body. A caller knows only its result's type. Each call is
   a value of its own, so two reads of a byte may differ, while the copies a
   `let` makes of one call are that call's value.
-- Nothing about the runtime is proved. The receipt lists each function that
-  calls it, directly or not, as `runtime_trusted`, and doesn't count a
-  runtime function as an unverified callee.
+- Nothing about the runtime is proved. Each call is trusted to return, to
+  touch only its declared effects and to give a valid value of its result
+  type. The receipt lists each function that calls the runtime, directly or
+  not, as `runtime_trusted`, names each operation it reaches under
+  [`runtime_dependencies`](receipt-json.md#trusted-operations-and-axioms),
+  and doesn't count a runtime function as an unverified callee.
+- Since a caller's proofs hold of every value of the result type, an
+  operation can be replaced by any provider that gives valid values: the
+  same proofs cover it. A failure is an ordinary variant the caller handles
+  with `match`, as `Unknown` from `file_size`; there is no `try` and no
+  assumed `ensures`.
 - A spec function, a clause and an `example` can't call the runtime.
 - [`accord run`](run.md#what-the-runtime-provides) lists the available
   declarations and rejects any it doesn't provide.
@@ -194,7 +207,7 @@ state the call returns to the next call.
 
 - Holding the chunks is the permission to read them. The effect is checked
   where they are opened: `stdin_chunks()` needs `stdin`, `open_file` needs
-  `files`.
+  `files_read`.
 - A function that is given chunks may read them whatever its effects, so a
   function declaring only `stdout` can count the lines of a file another
   function opened.

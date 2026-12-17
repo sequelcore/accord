@@ -77,14 +77,32 @@ def check(binary, path):
     return report, text.stdout.replace("  [reused]", "").rstrip() + "\n"
 
 
+EFFECTS = {"stdin", "stdout", "stderr", "files_read", "files_write", "env", "exit"}
+RUNTIME_ASSUMPTIONS = ["returns", "respects_effects", "valid_values"]
+
+
+def validate_trust(definition, parameters):
+    """Every runtime operation and trusted axiom is one this consumer knows how to account for."""
+    assert "runtime_dependencies" in definition and "trusted_axioms" in definition, "no trust inventory"
+    for dependency in definition["runtime_dependencies"]:
+        assert dependency.get("reach") in {"direct", "transitive"}, "unknown runtime reach"
+        assert set(dependency.get("effects", [])) <= EFFECTS, "unknown effect"
+        assert dependency.get("assumptions") == RUNTIME_ASSUMPTIONS, "unknown runtime trust"
+    ordered = {p["name"] for p in parameters if p["bound"] == "Ord"}
+    for axiom in definition["trusted_axioms"]:
+        assert axiom.get("kind") == "order_law" and axiom.get("parameter") in ordered, "unknown trusted axiom"
+        assert axiom.get("assurance") == "z3_only", "unknown axiom assurance"
+
+
 def validate_wire(report):
-    assert report["receipt"] == 17 and report["status"] == "checked", "unknown receipt contract"
+    assert report["receipt"] == 18 and report["status"] == "checked", "unknown receipt contract"
     for definition in report["definitions"]:
         scope = definition.get("scope", {})
         assert scope.get("kind") in {"concrete", "parametric"}, "unknown proof scope"
         parameters = scope.get("parameters", [])
         assert bool(parameters) == (scope["kind"] == "parametric")
         assert all(p["bound"] in (None, "Eq", "Ord") for p in parameters)
+        validate_trust(definition, parameters)
         for obligation in definition.get("obligations", []):
             if parameters and "counterexample" in obligation:
                 assert set(obligation.get("stand_in", {})) == {p["name"] for p in parameters}

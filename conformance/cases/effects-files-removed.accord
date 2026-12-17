@@ -1,0 +1,4 @@
+// expect: error
+// `files` is no longer an effect: a function lists `files_read`,
+// `files_write` or both.
+runtime fn file_exists(path: Text) -> Bool / { files }

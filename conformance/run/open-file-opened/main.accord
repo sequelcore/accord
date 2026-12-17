@@ -7,7 +7,7 @@ runtime type Chunks
 enum Opened { File(chunks: Chunks), Missing }
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 runtime fn write_stderr(text: Text) -> Bool / { stderr }
 
@@ -73,7 +73,7 @@ fn report(chunks: Chunks, show_lines: Bool, show_bytes: Bool, name: Text) -> i32
     }
 }
 
-fn main(args: List<Text>) -> i32 / { stdin, files, stdout, stderr }
+fn main(args: List<Text>) -> i32 / { stdin, files_read, stdout, stderr }
 {
     let options = count a in args: a == "-l" or a == "-c"
     let both = options == 0
