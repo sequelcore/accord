@@ -177,7 +177,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
       $item = await $items.next();
     }} catch (error) {{
       if (error instanceof RangeError) {{
-        throw error;
+        throw new RangeError(`item ${{$count}} ${{error.message}}`);
       }}
       return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};
     }}

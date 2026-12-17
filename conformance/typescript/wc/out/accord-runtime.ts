@@ -105,20 +105,18 @@ const utf8$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 export function items$(chunks: Chunks, separator: number): Items {
   let pending: Uint8Array = new Uint8Array(0);
   let ended = false;
-  let count = 0;
   const text = (bytes: Uint8Array): string => {
-    count += 1;
     let decoded: string;
     try {
       decoded = utf8$.decode(bytes);
     } catch {
-      throw new RangeError(`item ${count} isn't UTF-8`);
+      throw new RangeError("isn't UTF-8");
     }
     for (const character of decoded) {
       const point = character.codePointAt(0)!;
       if (point > 0x2ffff) {
         throw new RangeError(
-          `item ${count} holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
+          `holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
         );
       }
     }

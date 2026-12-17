@@ -165,7 +165,8 @@ state the call returns to the next call.
   which it drops. A separator at the end of the input ends the last item
   and starts no empty one; one at the start gives an empty first item.
 - Each item is a `Text`. One that isn't UTF-8, or holds a character beyond
-  U+2FFFF, stops the run with exit 4, as such an argument does.
+  U+2FFFF, stops the run with exit 4, as such an argument does. The error
+  numbers items from 1 in the current `fold`, even when it resumes a reader.
 - Each item is handed to the step as its separator arrives, not once the
   input ends. Each write the step makes reaches its stream before the call
   returns.

@@ -356,3 +356,53 @@ fn main(args: List<Text>) -> i32 / { files, stdout, stdin } {
     }
     std::fs::remove_dir_all(dir).expect("removed test files");
 }
+
+#[test]
+fn resumed_items_share_buffered_input_but_number_each_fold_from_one() {
+    let (steps, _) = include_str!("../../../conformance/run/fold-step/main.accord")
+        .split_once("fn main(")
+        .unwrap();
+    let main = r#"
+fn traverse(reader: Items) -> i64 / { stdout } {
+    let first = Seen { names: 0, stopped: false }
+    match fold name in reader from r = first: seen(r: r, name: name) until r.stopped {
+        | Ended(last) => last.names
+        | Interrupted(state: last, message: _) => 0 - 1
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout } {
+    let reader = items(chunks: stdin_chunks(), separator: 0)
+    let alias = reader
+    let first = traverse(reader: reader)
+    let rest = traverse(reader: alias)
+    let again = traverse(reader: reader)
+    if first == 1 and rest == 2 and again == 0 { 0 } else { 1 }
+}
+"#;
+    let dir = folder("resume", &format!("{steps}{main}"));
+    let input = dir.join("input");
+    for (name, mut command) in executors(&dir) {
+        for (bytes, code, stdout) in [
+            (
+                &b"stop\0next\0last"[..],
+                0,
+                "1: [stop]\n1: [next]\n2: [last]\n",
+            ),
+            (&b"stop\0next\0\xff"[..], 4, "1: [stop]\n1: [next]\n"),
+        ] {
+            std::fs::write(&input, bytes).unwrap();
+            let output = command
+                .stdin(std::fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(code), "{name}: {stderr}");
+            assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
+            if code == 4 {
+                assert!(stderr.contains("item 2 isn't UTF-8"), "{name}: {stderr}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

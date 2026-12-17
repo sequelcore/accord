@@ -292,14 +292,37 @@ fn traversing_one_stream_twice_can_return_different_counts() {
         "-> i32 / { files, stdout }",
         "-> i32 / { files, stdout } ensures result != 3",
     );
-    let report = verify(&source, &Solvers::from_env().unwrap().with_cross_check()).unwrap();
-    let main = report
-        .verdicts
-        .iter()
-        .find(|v| v.function == "main")
-        .unwrap();
-    assert!(
-        matches!(main.outcome, Outcome::Undecided { .. }),
-        "{main:?}"
+    let alias = source.replace(
+        "let b = total(chunks: c)",
+        "let copy = c\n            let b = total(chunks: copy)",
     );
+    let bound = source.replace("let b = total(chunks: c)", "let b = a");
+    let dir = std::env::temp_dir().join(format!("accord-stream-proof-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let solvers = Solvers::from_env()
+        .unwrap()
+        .with_cross_check()
+        .with_ledger(&dir);
+    // Seed the ledger with the valid proof for one read used twice.
+    for warm in [false, true] {
+        for program in [&bound, &source, &alias] {
+            let report = verify(program, &solvers).unwrap();
+            let main = report
+                .verdicts
+                .iter()
+                .find(|v| v.function == "main")
+                .unwrap();
+            if program == &bound {
+                assert!(matches!(main.outcome, Outcome::Proved { .. }), "{main:?}");
+                assert_eq!(main.reused, warm);
+            } else {
+                assert!(
+                    matches!(main.outcome, Outcome::Undecided { .. }),
+                    "{main:?}"
+                );
+                assert!(!main.reused);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
