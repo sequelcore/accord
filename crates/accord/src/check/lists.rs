@@ -1,9 +1,9 @@
 //! Quantifiers over lists, `length` and indexing.
 
 use super::expr::Scope;
-use super::type_name;
-use crate::Diagnostic;
-use crate::syntax::{Expr, Quantifier, Range, Type, Width};
+use super::{check_type, generics, type_name};
+use crate::syntax::{Build, Expr, Form, Quantifier, Range, Type, Width};
+use crate::{Bound, Diagnostic};
 
 impl Scope<'_> {
     /// The type of `quantifier name in range: condition`: `Bool` for `all`
@@ -58,6 +58,111 @@ impl Scope<'_> {
             Quantifier::Count => Type::Int(Width::I64),
             Quantifier::All | Quantifier::Any => Type::Bool,
         })
+    }
+
+    /// The type of a value-building form: `List<U>` for `for`, the value's
+    /// integer type for `sum`, `Map<K, List<T>>` for `group` and `List<T>`
+    /// for `sort`. Its filter and body are pure, and a key has the built-in
+    /// order.
+    pub(super) fn build(
+        &self,
+        build: &mut Build,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let (form, line) = (build.form, build.site.line);
+        let refuse = |message: String| Err(Diagnostic::new(line, message));
+        if self.spec {
+            return refuse(format!("a specification can't hold `{}` yet", form.name()));
+        }
+        if self.bound {
+            return refuse(format!(
+                "`{}` can't be inside a quantifier or another `for`, `sum`, `group` or `sort` yet: call a function that builds the inner value",
+                form.name()
+            ));
+        }
+        let name = &build.name;
+        if name == "result" || self.params.iter().any(|(n, _)| n == name) {
+            return refuse(format!("`{name}` is already a name here"));
+        }
+        let element = match self.infer(build.range.list_mut(), None)? {
+            Type::List(element) => *element,
+            Type::Bytes => Type::Int(Width::U8),
+            other => {
+                return refuse(format!(
+                    "`{}` ranges over a list or `Bytes`, not a `{}`",
+                    form.name(),
+                    type_name(&other)
+                ));
+            }
+        };
+        let bound = match build.range {
+            Range::Elements(_) => element,
+            Range::Indices(_) => Type::Int(Width::I64),
+        };
+        let mut params = self.params.to_vec();
+        params.push((name.clone(), bound.clone()));
+        let inner = Scope {
+            params: &params,
+            bound: true,
+            ..*self
+        };
+        if let Some(filter) = &mut build.filter {
+            inner.condition(filter)?;
+        }
+        let hint = match (form, expected) {
+            (Form::For, Some(Type::List(element))) => Some((**element).clone()),
+            (Form::Sum, Some(ty @ Type::Int(_))) => Some(ty.clone()),
+            _ => None,
+        };
+        let body = inner.infer(&mut build.body, hint.as_ref())?;
+        let pure = build.filter.iter().chain([&build.body]);
+        if pure.into_iter().any(|e| inner.effectful(e)) {
+            return refuse(format!(
+                "`{}` builds a value, so its condition and body can't have effects: call the effectful function outside it",
+                form.name()
+            ));
+        }
+        let built = match form {
+            Form::For => {
+                if body == Type::Int(Width::U8) {
+                    return refuse("`for` can't build `Bytes` yet".to_string());
+                }
+                Type::List(Box::new(body.clone()))
+            }
+            Form::Sum => match body {
+                Type::Int(width) => {
+                    build.site.width = Some(width);
+                    body.clone()
+                }
+                ref other => {
+                    return refuse(format!("`sum` adds integers, not a `{}`", type_name(other)));
+                }
+            },
+            Form::Group | Form::Sort => {
+                generics::require(self.types, &body, Bound::Ord, line).map_err(|d| {
+                    Diagnostic::new(
+                        line,
+                        format!(
+                            "`{}` needs a key with the built-in order: {}",
+                            form.name(),
+                            d.message
+                        ),
+                    )
+                })?;
+                build.order = Some(self.ordered(body.clone()));
+                let elements = Type::List(Box::new(bound.clone()));
+                match form {
+                    Form::Group => Type::Map(Box::new(body.clone()), Box::new(elements)),
+                    _ => elements,
+                }
+            }
+        };
+        if !matches!(built, Type::Int(_)) {
+            check_type(self.types, &built, line)?;
+        }
+        build.element = Some(bound);
+        build.body_type = Some(body);
+        Ok(built)
     }
 
     /// Checks `length(value)`, an `i64`, and gives the type it measures.

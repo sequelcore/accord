@@ -1,0 +1,11 @@
+// expect: refuted, passed
+// The fault: `where` drops elements, so the list it builds can be shorter.
+record Row { reviewer: Text, minutes: i64 }
+
+fn long_tasks(rows: List<Row>, at_least: i64) -> List<Row>
+    ensures length(result) == length(rows)
+{
+    for r in rows where r.minutes >= at_least: r
+}
+
+example long_tasks(rows: [], at_least: 4) == []

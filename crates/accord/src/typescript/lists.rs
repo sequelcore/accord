@@ -4,7 +4,8 @@
 //! index an array.
 
 use super::expr::Scope;
-use crate::syntax::{Expr, Quantifier, Range, Type, Width};
+use super::structured::less;
+use crate::syntax::{Build, Expr, Form, Quantifier, Range, Type, Width};
 
 impl Scope<'_> {
     /// The type of a list's elements, where it is known.
@@ -53,6 +54,75 @@ impl Scope<'_> {
         }
     }
 
+    /// `for` as `map`, or `flatMap` when it has a `where`, so an index keeps
+    /// its element's place; `sum` as `reduce`; `sort` as the stable
+    /// `sortBy$`. `group` builds a map, which `accord build` refuses.
+    pub(super) fn build(&self, build: &Build) -> String {
+        let (Some(element), Some(body_type)) = (&build.element, &build.body_type) else {
+            unreachable!("`check` types every value-building form")
+        };
+        let mut list = self.wrapped(build.range.list(), None);
+        let mut params = self.params.to_vec();
+        let mut indices = self.indices.to_vec();
+        let name = super::camel(&build.name);
+        params.push((build.name.clone(), element.clone()));
+        let by_index = matches!(build.range, Range::Indices(_));
+        // `sort` gives its indices back, so they are `bigint`s from the start.
+        if by_index && build.form == Form::Sort {
+            list = format!("{list}.map((_, {name}) => BigInt({name}))");
+        } else if by_index {
+            indices.push(build.name.clone());
+        }
+        let binding = if by_index && build.form != Form::Sort {
+            format!("_, {name}")
+        } else {
+            name
+        };
+        let inner = Scope {
+            params: &params,
+            indices: &indices,
+            ..*self
+        };
+        let width = match body_type {
+            Type::Int(width) => Some(*width),
+            _ => None,
+        };
+        let filter = build.filter.as_ref().map(|f| inner.wrapped(f, None));
+        match build.form {
+            Form::For => {
+                let value = inner.bare(&build.body, width);
+                match filter {
+                    None => format!("{list}.map(({binding}) => {})", arrow_body(value)),
+                    Some(kept) => format!("{list}.flatMap(({binding}) => {kept} ? [{value}] : [])"),
+                }
+            }
+            Form::Sum => {
+                let value = inner.wrapped(&build.body, width);
+                let zero = match width {
+                    Some(Width::I64) => "0n",
+                    _ => "0",
+                };
+                let added = match filter {
+                    None => format!("sum$ + {value}"),
+                    Some(kept) => format!("{kept} ? sum$ + {value} : sum$"),
+                };
+                format!("{list}.reduce((sum$, {binding}) => {added}, {zero})")
+            }
+            Form::Sort => {
+                let key = arrow_body(inner.bare(&build.body, width));
+                let kept = match filter {
+                    None => list,
+                    Some(kept) => format!("{list}.filter(({binding}) => {kept})"),
+                };
+                format!(
+                    "sortBy$({kept}, ({binding}) => {key}, (a$, b$) => {})",
+                    less(body_type, "a$", "b$")
+                )
+            }
+            Form::Group => unreachable!("`accord build` refuses maps and sets"),
+        }
+    }
+
     pub(super) fn length(&self, list: &Expr) -> String {
         format!("BigInt({}.length)", self.wrapped(list, None))
     }
@@ -70,5 +140,15 @@ impl Scope<'_> {
     /// Whether `name` is an index a quantifier ranges over.
     pub(super) fn is_index(&self, name: &str) -> bool {
         self.indices.iter().any(|n| n == name)
+    }
+}
+
+/// An arrow function's body: an object literal is parenthesized, so it isn't
+/// read as a block.
+fn arrow_body(value: String) -> String {
+    if value.starts_with('{') {
+        format!("({value})")
+    } else {
+        value
     }
 }

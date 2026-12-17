@@ -59,7 +59,9 @@ Inside, a decision table is an `if` chain in row order. Where no row is
 unreachable. `and` and `or` are `&&` and `||`; both evaluation orders are
 safe, since each operand is proved not to overflow whatever the other's value.
 `in` is `.includes()`. Lists and `Bytes` compare element by element. `all`, `any` and
-`count` are `every`, `some` and `filter(…).length`, `length(list)` is
+`count` are `every`, `some` and `filter(…).length`. `for` is `.map()`, or
+`.flatMap()` with `where`; `sum` is `.reduce()` from `0n` or `0`; `sort` is
+the module's `sortBy$`, a stable sort by key in the built-in order. `length(list)` is
 `list.length`, and both are `bigint`s, since they are `i64`s. A text's
 `length` and its order count and compare code points, as the proofs do, not
 UTF-16 units as JavaScript's `.length` and `<` do: the module calls its own
@@ -135,7 +137,7 @@ bodies would collide, or if exported types share a name. It also refuses
 a `requires` that calls a spec function.
 
 The module cannot represent a map or set in a field or function signature.
-It also cannot run a map or set operation, even in a check such as an
+It also cannot run a map or set operation, `group` included, even in a check such as an
 exported function's `requires`. The compiler reports these uses before
 writing any files. An operation used only in a proof, such as an `ensures`,
 can still be checked without generating TypeScript for it. Spec functions

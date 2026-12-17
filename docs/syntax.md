@@ -8,7 +8,7 @@ its own page:
 | --- | --- |
 | [Functions and contracts](contracts.md) | Clauses, decision tables, recursion and spec functions |
 | [Types and values](types.md) | Integers, text, lists, bytes, maps, sets, records, enums and `match` |
-| [Expressions](expressions.md) | Operators, `if`, quantifiers, calls, blocks and `let` |
+| [Expressions](expressions.md) | Operators, `if`, quantifiers, building values with `for`, `sum`, `group` and `sort`, calls, blocks and `let` |
 | [Effects and input](effects.md) | Effect lists, runtime declarations and reading input with `fold` |
 | [Machines](machines.md) | State, events, invariants and machine examples |
 | [Files and packages](packages.md) | Folders, `accord.toml` and `import` |

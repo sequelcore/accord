@@ -129,7 +129,7 @@ pub(super) fn ordered(
 /// The names of the functions `expr` calls, inner calls first, each once.
 pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
     match expr {
-        Expr::Fold(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
+        Expr::Fold(_) | Expr::Build(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
         Expr::Call(name, args, _) => {
             for (_, arg) in args {
                 callees(arg, out);

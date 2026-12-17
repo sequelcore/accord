@@ -4,7 +4,9 @@
 
 use super::parser::Parser;
 use super::token::Token;
-use super::{Arith, Arm, Binding, Expr, Fold, MAX_NESTING, Op, Quantifier, Range, Start};
+use super::{
+    Arith, Arm, Binding, Build, Expr, Fold, Form, MAX_NESTING, Op, Quantifier, Range, Start,
+};
 use crate::Diagnostic;
 
 /// Chained conditions have one spelling: an `else` block holding only an
@@ -397,7 +399,65 @@ impl Parser<'_> {
         })))
     }
 
+    /// Whether a value-building form starts here: its word, then a name and
+    /// `in`. The words aren't reserved, so `sum(…)` and `by` stay names.
+    fn at_build(&self, form: Form) -> bool {
+        let word = |offset: usize, want: Option<&str>| match self.tokens.get(self.pos + offset) {
+            Some((Token::Word(word), ..)) => want.is_none_or(|w| word == w),
+            _ => false,
+        };
+        word(0, Some(form.name())) && word(1, None) && word(2, Some("in"))
+    }
+
+    /// `for name in range: value`, `sum …`, or `group name in range by key`
+    /// and `sort …`, each with an optional `where condition` before its `:`
+    /// or `by`. The range is as far as a sum goes, as a quantifier's list is;
+    /// the condition, value and key as far as an expression does.
+    fn build(&mut self, form: Form) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
+        self.pos += 1;
+        let name = self.name()?;
+        self.expect_word("in")?;
+        let range = if self.at_word("indices") {
+            self.pos += 1;
+            self.expect_sym("(")?;
+            let list = self.expr()?;
+            self.expect_sym(")")?;
+            Range::Indices(Box::new(list))
+        } else {
+            Range::Elements(Box::new(self.additive()?))
+        };
+        let filter = if self.at_word("where") {
+            self.pos += 1;
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        if form.keyed() {
+            self.expect_word("by")?;
+        } else {
+            self.expect_sym(":")?;
+        }
+        let body = self.expr()?;
+        Ok(Expr::Build(Box::new(Build {
+            form,
+            name,
+            range,
+            filter,
+            body,
+            element: None,
+            body_type: None,
+            order: None,
+            site: self.site(start),
+        })))
+    }
+
     fn atom(&mut self) -> Result<Expr, Diagnostic> {
+        for form in [Form::For, Form::Sum, Form::Group, Form::Sort] {
+            if self.at_build(form) {
+                return self.build(form);
+            }
+        }
         for quantifier in [Quantifier::All, Quantifier::Any, Quantifier::Count] {
             if self.at_word(quantifier.name()) {
                 return self.quantified(quantifier);

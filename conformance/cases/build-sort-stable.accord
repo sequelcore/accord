@@ -1,0 +1,30 @@
+// expect: passed, passed
+// Elements with equal keys keep their order.
+record Row { reviewer: Text, minutes: i64 }
+
+fn by_minutes(rows: List<Row>) -> List<Row> {
+    sort r in rows by r.minutes
+}
+
+fn by_reviewer(rows: List<Row>) -> Map<Text, List<Row>> {
+    group r in rows by r.reviewer
+}
+
+example by_minutes(rows: [
+    Row { reviewer: "c", minutes: 2 },
+    Row { reviewer: "a", minutes: 1 },
+    Row { reviewer: "b", minutes: 2 },
+]) == [
+    Row { reviewer: "a", minutes: 1 },
+    Row { reviewer: "c", minutes: 2 },
+    Row { reviewer: "b", minutes: 2 },
+]
+example by_reviewer(rows: [
+    Row { reviewer: "b", minutes: 2 },
+    Row { reviewer: "a", minutes: 1 },
+    Row { reviewer: "b", minutes: 1 },
+]) == insert(
+    insert(Map.empty, "a", [Row { reviewer: "a", minutes: 1 }]),
+    "b",
+    [Row { reviewer: "b", minutes: 2 }, Row { reviewer: "b", minutes: 1 }],
+)

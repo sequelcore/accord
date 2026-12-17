@@ -401,6 +401,7 @@ impl Scope<'_> {
             Expr::Quantified(quantifier, name, range, condition, line) => {
                 self.quantified(*quantifier, name, range, condition, *line)
             }
+            Expr::Build(build) => self.build(build, expected),
             Expr::Length(list, line) => {
                 let line = *line;
                 let measured = self.length(list, line)?;

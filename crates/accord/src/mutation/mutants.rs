@@ -123,7 +123,7 @@ fn mutate_expr(expr: &mut Expr, n: &mut usize) -> Option<Change> {
             .iter_mut()
             .find_map(|(_, value)| mutate_expr(value, n)),
         Expr::Index(list, index, _) => mutate_expr(list, n).or_else(|| mutate_expr(index, n)),
-        Expr::Slice(..) | Expr::StartsWith(..) => expr
+        Expr::Slice(..) | Expr::StartsWith(..) | Expr::Build(_) => expr
             .children_mut()
             .into_iter()
             .find_map(|child| mutate_expr(child, n)),

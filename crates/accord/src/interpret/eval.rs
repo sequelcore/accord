@@ -9,8 +9,8 @@ use super::{Host, Value, broken_requires, meets};
 use crate::check::owns_files;
 use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
-    Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH, Op,
-    Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
+    Arith, Body, Build, ClauseKind, ENDED, Expr, Form, Function, INTERRUPTED, ITEM, Keyed,
+    MAX_DEPTH, Op, Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -484,6 +484,7 @@ impl Env<'_> {
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
             }
+            Expr::Build(build) => self.build(build),
             Expr::Let(name, _, value, rest, _) => {
                 let mut names = self.names.to_vec();
                 names.push((name.clone(), self.eval(value)?));
@@ -601,6 +602,90 @@ impl Env<'_> {
             Quantifier::All => Value::Bool(holds == items.len()),
             Quantifier::Any => Value::Bool(holds > 0),
             Quantifier::Count => Value::Int(holds as i128),
+        })
+    }
+
+    /// Each element `build` keeps, with its body's value: its value, or
+    /// its key. The filter and body run for every element, in order.
+    fn kept(&self, build: &Build) -> Result<Vec<(Value, Value)>, String> {
+        let items = self.list(build.range.list())?;
+        let mut out = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let bound = match build.range {
+                Range::Elements(_) => item.clone(),
+                Range::Indices(_) => Value::Int(index as i128),
+            };
+            let mut names = self.names.to_vec();
+            names.push((build.name.clone(), bound.clone()));
+            let env = Env {
+                names: &names,
+                ..*self
+            };
+            let keep = match &build.filter {
+                Some(filter) => env.boolean(filter)?,
+                None => true,
+            };
+            if keep {
+                out.push((bound, env.eval(&build.body)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A `sum`'s running totals, from 0 before any element to the sum after
+    /// the last, as mathematical integers.
+    pub(super) fn running_totals(&self, build: &Build) -> Result<Vec<i128>, String> {
+        let mut totals = vec![0];
+        let mut total: i128 = 0;
+        for (_, value) in self.kept(build)? {
+            let Value::Int(value) = value else {
+                return Err("`sum` adds integers".to_string());
+            };
+            total = total
+                .checked_add(value)
+                .ok_or(format!("`{}` is too large to evaluate", build.site.text))?;
+            totals.push(total);
+        }
+        Ok(totals)
+    }
+
+    /// The value `for`, `sum`, `group` or `sort` builds. In code, a `sum`
+    /// whose running total leaves its type stops the run, as `+` would.
+    fn build(&self, build: &Build) -> Result<Value, String> {
+        let order = |a: &Value, b: &Value| match &build.order {
+            Some(ordered) => super::value::order(a, b, ordered),
+            None => unreachable!("`check` orders the key of every `group` and `sort`"),
+        };
+        Ok(match build.form {
+            Form::For => Value::list(self.kept(build)?.into_iter().map(|(_, v)| v).collect()),
+            Form::Sum => {
+                let totals = self.running_totals(build)?;
+                for total in &totals {
+                    self.fits(*total, &build.site)?;
+                }
+                Value::Int(totals.last().copied().unwrap_or(0))
+            }
+            Form::Group => {
+                let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+                for (element, key) in self.kept(build)? {
+                    match groups.binary_search_by(|(k, _)| order(k, &key)) {
+                        Ok(at) => groups[at].1.push(element),
+                        Err(at) => groups.insert(at, (key, vec![element])),
+                    }
+                }
+                Value::Map(Arc::new(
+                    groups
+                        .into_iter()
+                        .map(|(key, elements)| (key, Value::list(elements)))
+                        .collect(),
+                ))
+            }
+            // `sort_by` is stable: elements with equal keys keep their order.
+            Form::Sort => {
+                let mut kept = self.kept(build)?;
+                kept.sort_by(|(_, a), (_, b)| order(a, b));
+                Value::list(kept.into_iter().map(|(element, _)| element).collect())
+            }
         })
     }
 

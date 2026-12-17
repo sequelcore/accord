@@ -112,6 +112,7 @@ proof says about all these calls.
 | `x in list` | Whether `x` is one of the elements. It binds like a comparison, so `not tool in readers` needs no parentheses. |
 | `length(list)` | The number of elements, an `i64`. |
 | `list[k]` | The element at index `k`, an `i64` from 0. |
+| `for x in list: value`, `sum`, `group`, `sort` | A list, total, map or ordering built from the elements ([building values](expressions.md#building-values)). |
 
 - Always supply the element type, as in `List<i64>` or `List<List<Text>>`.
   Use `Bytes` for a sequence of `u8` values. A runtime type can't be a list

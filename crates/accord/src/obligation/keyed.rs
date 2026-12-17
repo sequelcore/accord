@@ -141,6 +141,11 @@ fn collections(program: &Program) -> Vec<Type> {
         if let Expr::Keyed(_, _, ordered, _) = expr {
             collected(&ordered.ty, &mut out);
         }
+        if let Expr::Build(build) = expr
+            && let Some(built) = build.built()
+        {
+            collected(&built, &mut out);
+        }
         pending.extend(expr.children());
     }
     out
@@ -243,6 +248,11 @@ pub(super) fn operations(program: &Program) -> String {
         );
         let a = format!("(seq.nth ({keys} m) i)");
         let b = format!("(seq.nth ({keys} m) (+ i 1))");
+        // An element of `keys` is a key: the solvers don't read that off
+        // `seq.contains` when a key is reached by its index.
+        out += &format!(
+            "(assert (forall ((m {own}) (i Int)) (! (=> (and (<= 0 i) (< i (seq.len ({keys} m)))) ({has} m {a})) :pattern ({a}))))\n"
+        );
         out += &format!(
             "(assert (forall ((m {own}) (i Int)) (! (=> (and (<= 0 i) (< (+ i 1) (seq.len ({keys} m)))) {}) :pattern ({a}))))\n",
             less(key, &a, &b)

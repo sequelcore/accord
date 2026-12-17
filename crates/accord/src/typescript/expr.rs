@@ -6,7 +6,7 @@
 //! is mathematical.
 
 use crate::syntax::{
-    Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
+    Arith, Enum, Expr, Form, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
 };
 
 use super::structured::less;
@@ -187,6 +187,7 @@ impl Scope<'_> {
                 .0
                 .with(|scope| scope.ty(rest)),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.ty(&arm.result)),
+            Expr::Build(build) => build.built(),
             _ => None,
         }
     }
@@ -219,6 +220,7 @@ impl Scope<'_> {
             },
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
             Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
+            Expr::Build(build) if build.form == Form::Sum => build.site.width,
             Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
             Expr::Let(name, ty, _, rest, _) => self
                 .binding(name, ty.as_ref())
@@ -362,6 +364,7 @@ impl Scope<'_> {
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
             }
+            Expr::Build(build) => self.build(build),
             Expr::Length(list, _) => self.length(list),
             Expr::TextLength(text, _) => format!("textLength$({})", self.bare(text, None)),
             Expr::Slice(text, from, to, _) => {

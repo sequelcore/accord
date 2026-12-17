@@ -500,7 +500,17 @@ fn less_function(name: &str, own: &str, body: &str) -> String {
 
 /// The helpers structured values need, each with the call that shows a
 /// module uses it.
-pub(super) const HELPERS: [(&str, &str); 2] = [
+pub(super) const HELPERS: [(&str, &str); 3] = [
+    (
+        "sortBy$(",
+        "// `items` in the order of their keys; items with equal keys keep their order.
+function sortBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
+  const keyed = items.map((item) => ({ item, key: key(item) }));
+  keyed.sort((a, b) => (less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0));
+  return keyed.map((entry) => entry.item);
+}
+",
+    ),
     (
         "safe$(",
         "// The value of `value`, which a safe integer must hold, as a number.

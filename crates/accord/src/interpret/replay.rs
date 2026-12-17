@@ -67,6 +67,18 @@ fn reproduces(
         }
         Claim::Covered => first_row(function, &env)?.is_none(),
         Claim::Reaches(index) => first_row(function, &env)? == Some(*index),
+        // A `sum` leaves its width when any running total does.
+        Claim::InRange {
+            expr: Expr::Build(build),
+            width,
+            guards,
+        } => {
+            runs(&env, guards)?
+                && env
+                    .running_totals(build)?
+                    .iter()
+                    .any(|total| !(width.min()..=width.max()).contains(total))
+        }
         Claim::InRange {
             expr,
             width,
@@ -201,7 +213,7 @@ fn runs(env: &Env, guards: &[Guard]) -> Result<bool, String> {
 /// model gives, outermost first, provided each index is in range.
 fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Names, String> {
     for (index, quantified) in &obligation.bound {
-        let Expr::Quantified(_, name, range, ..) = quantified else {
+        let Some((name, range)) = quantified.binder() else {
             continue;
         };
         let raw = inputs
@@ -231,7 +243,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             Range::Elements(_) => item,
             Range::Indices(_) => Value::Int(at as i128),
         };
-        names.push((name.clone(), value));
+        names.push((name.to_string(), value));
     }
     Ok(names)
 }

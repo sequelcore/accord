@@ -1,0 +1,8 @@
+// expect: refuted, refuted
+// The faults: an empty list sums to zero, and nothing bounds the elements,
+// so the running total can leave `i32`.
+fn total(xs: List<i32>) -> i32
+    ensures result > 0
+{
+    sum x in xs: x
+}

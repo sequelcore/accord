@@ -36,7 +36,8 @@ fn main(args: List<Text>) -> i32
 ```
 
 A program whose `main` reaches anything else, such as maps and sets, is
-refused, naming what native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
+refused, naming what native code doesn't build yet (ACC0018), as are `for`,
+`sum`, `group` and `sort`. Functions `main` doesn't reach aren't written, so they may use
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),

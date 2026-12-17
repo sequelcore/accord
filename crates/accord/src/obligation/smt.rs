@@ -88,6 +88,7 @@ pub(crate) fn term(expr: &Expr) -> String {
         Expr::Quantified(quantifier, name, range, condition, _) => {
             quantified(*quantifier, name, range, condition)
         }
+        Expr::Build(build) => super::builds::build_name(build),
         Expr::Length(list, _) => format!("(seq.len {})", term(list)),
         Expr::TextLength(text, _) => format!("(str.len {})", term(text)),
         Expr::Concat(left, right, _) => format!("(str.++ {} {})", term(left), term(right)),

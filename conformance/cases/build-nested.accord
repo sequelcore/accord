@@ -1,0 +1,6 @@
+// expect: error
+// A value-building form cannot be inside a quantifier or another such form yet.
+fn sums(xs: List<List<i64>>) -> List<i64>
+{
+    for x in xs: sum y in x: y
+}

@@ -309,6 +309,77 @@ pub(crate) enum Expr {
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
     Fold(Box<Fold>),
+    /// `for`, `sum`, `group` or `sort`: a value built from a list's
+    /// elements, with no function value and nothing captured but the names
+    /// in scope.
+    Build(Box<Build>),
+}
+
+/// What a value-building form builds from the elements it keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Form {
+    /// `for x in xs: value`: a list of each kept element's value.
+    For,
+    /// `sum x in xs: value`: the total of each kept element's value, an
+    /// integer of the value's width.
+    Sum,
+    /// `group x in xs by key`: a map from each key to the kept elements
+    /// that give it, in their order.
+    Group,
+    /// `sort x in xs by key`: the kept elements in the built-in order of
+    /// their keys, those with equal keys in their order.
+    Sort,
+}
+
+impl Form {
+    /// The form as written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::For => "for",
+            Form::Sum => "sum",
+            Form::Group => "group",
+            Form::Sort => "sort",
+        }
+    }
+
+    /// Whether its body is a key, written after `by`.
+    pub fn keyed(self) -> bool {
+        matches!(self, Form::Group | Form::Sort)
+    }
+}
+
+/// `form name in range where filter: body`, or `… by body` for `group` and
+/// `sort`. The checker sets the types; `site.width` is a `sum`'s in code.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Build {
+    pub form: Form,
+    pub name: String,
+    pub range: Range,
+    pub filter: Option<Expr>,
+    /// The value of each kept element, or its key.
+    pub body: Expr,
+    /// The type `name` has, once checked.
+    pub element: Option<Type>,
+    /// The body's type, once checked: the built list's elements, the sum's
+    /// width or the key.
+    pub body_type: Option<Type>,
+    /// The key's order, for `group` and `sort`, once checked.
+    pub order: Option<Ordered>,
+    pub site: Site,
+}
+
+impl Build {
+    /// The type of the value it builds, once checked.
+    pub fn built(&self) -> Option<Type> {
+        let (element, body) = (self.element.clone()?, self.body_type.clone()?);
+        let elements = Type::List(Box::new(element));
+        Some(match self.form {
+            Form::For => Type::List(Box::new(body)),
+            Form::Sum => body,
+            Form::Group => Type::Map(Box::new(body), Box::new(elements)),
+            Form::Sort => elements,
+        })
+    }
 }
 
 /// An operation on a map or a set, and the operands an [`Expr::Keyed`]
@@ -487,6 +558,16 @@ impl Expr {
         deepest
     }
 
+    /// The name a quantifier or a value-building form binds, and what it
+    /// ranges over; `None` for any other expression.
+    pub fn binder(&self) -> Option<(&str, &Range)> {
+        match self {
+            Expr::Quantified(_, name, range, ..) => Some((name, range)),
+            Expr::Build(build) => Some((&build.name, &build.range)),
+            _ => None,
+        }
+    }
+
     /// The line the expression starts on, or 0 for a `Bool` literal, which
     /// carries none.
     pub fn line(&self) -> usize {
@@ -515,6 +596,7 @@ impl Expr {
             | Expr::Keyed(.., site)
             | Expr::Index(.., site) => site.line,
             Expr::Fold(fold) => fold.site.line,
+            Expr::Build(build) => build.site.line,
             Expr::Not(inner) | Expr::Is(inner, ..) => inner.line(),
             Expr::Binary(_, left, _) | Expr::Order(_, left, ..) | Expr::If(left, _, _) => {
                 left.line()
@@ -553,6 +635,10 @@ impl Expr {
                 args.iter().map(|(_, arg)| arg).collect()
             }
             Expr::Quantified(_, _, range, condition, _) => vec![range.list(), condition],
+            Expr::Build(build) => std::iter::once(build.range.list())
+                .chain(build.filter.as_ref())
+                .chain(std::iter::once(&build.body))
+                .collect(),
             Expr::Next(fields, _) | Expr::Record(_, fields, _) => {
                 fields.iter().map(|(_, value)| value).collect()
             }
@@ -619,6 +705,18 @@ impl Expr {
                 args.iter_mut().map(|(_, arg)| arg).collect()
             }
             Expr::Quantified(_, _, range, condition, _) => vec![range.list_mut(), condition],
+            Expr::Build(build) => {
+                let Build {
+                    range,
+                    filter,
+                    body,
+                    ..
+                } = &mut **build;
+                let mut out: Vec<&mut Expr> = vec![range.list_mut()];
+                out.extend(filter.as_mut());
+                out.push(body);
+                out
+            }
             Expr::Next(fields, _) | Expr::Record(_, fields, _) => {
                 fields.iter_mut().map(|(_, value)| value).collect()
             }

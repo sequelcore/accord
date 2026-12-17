@@ -11,6 +11,7 @@
 //! are trusted. A list holds at most `MAX_LENGTH` elements, which is also
 //! trusted: it is the most a TypeScript array can hold.
 
+use super::builds::{build_facts, build_name};
 use super::operations::for_every;
 use super::smt::{all, term};
 use crate::identity::hash;
@@ -104,6 +105,13 @@ fn walk<'a>(expr: &'a Expr, bound: &[&'a Expr], visit: &mut impl FnMut(&'a Expr,
             each(range.list());
             walk(condition, &[bound, &[expr]].concat(), visit);
         }
+        Expr::Build(build) => {
+            each(build.range.list());
+            let inner = [bound, &[expr]].concat();
+            for part in build.filter.iter().chain([&build.body]) {
+                walk(part, &inner, visit);
+            }
+        }
         Expr::Not(inner)
         | Expr::Neg(inner, _)
         | Expr::Length(inner, _)
@@ -161,18 +169,56 @@ fn each_expr<'a>(functions: &[&'a Function], visit: &mut impl FnMut(&'a Expr, &[
 /// declaration and axioms and, where a list is read by index, how each `in`
 /// over a list that isn't literal relates to its indices. Each is stated
 /// once.
+///
+/// A fact about `result` is left out: a script states it only after it
+/// declares `result`, with [`result_facts`].
 pub(crate) fn list_facts(functions: &[&Function]) -> String {
+    facts(functions)
+        .into_iter()
+        .filter(|fact| !mentions_result(fact))
+        .collect()
+}
+
+/// The facts [`list_facts`] leaves out, which are about `result`: for a
+/// script that has declared it.
+pub(crate) fn result_facts(functions: &[&Function]) -> String {
+    facts(functions)
+        .into_iter()
+        .filter(|fact| mentions_result(fact))
+        .collect()
+}
+
+/// Whether `fact` reads `result`, as a whole symbol.
+fn mentions_result(fact: &str) -> bool {
+    fact.split(|c: char| c == '(' || c == ')' || c.is_whitespace())
+        .any(|symbol| symbol == "result")
+}
+
+/// Each list fact, each a declaration with its axioms or an assertion,
+/// stated once.
+fn facts(functions: &[&Function]) -> Vec<String> {
     let (mut counts, mut members, mut by_index) = (Vec::new(), Vec::new(), false);
+    let mut builds = Vec::new();
     each_expr(functions, &mut |expr, bound| match expr {
         Expr::Quantified(Quantifier::Count, ..) => counts.push(expr),
+        Expr::Build(build) => builds.push(&**build),
         Expr::Quantified(..) | Expr::Index(..) => by_index = true,
         Expr::Binary(Op::In, _, list) if !matches!(**list, Expr::List(..)) => {
             members.push((expr, bound.to_vec()));
         }
         _ => {}
     });
-    by_index |= !counts.is_empty();
-    let (mut out, mut seen) = (String::new(), Vec::new());
+    by_index |= !counts.is_empty() || !builds.is_empty();
+    let (mut out, mut seen) = (Vec::new(), Vec::new());
+    // A form is found before any inside it, whose constant its facts may
+    // read, so the last found are stated first.
+    for build in builds.into_iter().rev() {
+        let constant = build_name(build);
+        if !seen.contains(&constant) {
+            out.push(build_facts(build));
+            seen.push(constant);
+        }
+    }
     for expr in counts {
         let Expr::Quantified(_, name, range, condition, _) = expr else {
             continue;
@@ -184,9 +230,9 @@ pub(crate) fn list_facts(functions: &[&Function]) -> String {
         let list = term(range.list());
         let some = quantified(Quantifier::Any, name, range, condition);
         let every = quantified(Quantifier::All, name, range, condition);
-        out += &format!(
+        out.push(format!(
             "(declare-const {constant} Int)\n(assert (and (<= 0 {constant}) (<= {constant} (seq.len {list}))))\n(assert (= (= {constant} 0) (not {some})))\n(assert (= (= {constant} (seq.len {list})) {every}))\n"
-        );
+        ));
         seen.push(constant);
     }
     if !by_index {
@@ -203,7 +249,7 @@ pub(crate) fn list_facts(functions: &[&Function]) -> String {
         );
         let fact = for_every(&bound, fact);
         if !seen.contains(&fact) {
-            out += &format!("(assert {fact})\n");
+            out.push(format!("(assert {fact})\n"));
             seen.push(fact);
         }
     }

@@ -219,7 +219,7 @@ pub(crate) fn reveals(expr: &Expr, program: &Program) -> String {
     let mut out = String::new();
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
-        if matches!(expr, Expr::Quantified(..)) {
+        if expr.binder().is_some() {
             continue;
         }
         if let Expr::Call(name, args, _) = expr

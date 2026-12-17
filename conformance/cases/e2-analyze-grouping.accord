@@ -1,0 +1,89 @@
+// expect: proved, proved, proved, proved, undecided, undecided, undecided, undecided, proved, undecided, undecided, undecided, undecided, proved, passed, passed, passed
+// The grouping in E2's `analyze` (`docs/design/e2-human-review/score.py`):
+// the rows in reviewer and task order, grouped by arm, and each arm's rows
+// bucketed by stratum and then by reviewer, both in the order first seen.
+// A `group` keeps its keys in the built-in order, so first-seen order is
+// the order of each key's first index. That a key `sort` gives back is in
+// the map, and that its indices fit `rows`, stay undecided: cvc5 proves
+// them, Z3 doesn't within its limits, and a proof needs both.
+enum Arm { Code, Specification, Review }
+
+record Key { reviewer: Text, task: Text }
+
+record Row { arm: Arm, stratum: Text, reviewer: Text, task: Text }
+
+/// The rows in reviewer and task order, grouped by arm.
+fn grouped(rows: List<Row>) -> Map<Arm, List<Row>>
+    ensures length(result) <= length(rows)
+{
+    let ordered = sort r in rows by Key { reviewer: r.reviewer, task: r.task }
+    group r in ordered by r.arm
+}
+
+/// The rows at the indices `at`, in their order.
+fn rows_at(rows: List<Row>, at: List<i64>) -> List<Row>
+    requires all k in at: 0 <= k and k < length(rows)
+    ensures length(result) == length(at)
+{
+    for k in at: rows[k]
+}
+
+/// Each reviewer's rows, the reviewers in the order first seen.
+fn by_reviewer(rows: List<Row>) -> List<List<Row>> {
+    let seen = group k in indices(rows) by rows[k].reviewer
+    let order = sort name in keys(seen) by seen[name][0]
+    for name in order: rows_at(rows: rows, at: seen[name])
+}
+
+/// Each stratum's rows by reviewer, the strata in the order first seen.
+fn by_stratum(rows: List<Row>) -> List<List<List<Row>>> {
+    let seen = group k in indices(rows) by rows[k].stratum
+    let order = sort name in keys(seen) by seen[name][0]
+    for name in order: by_reviewer(rows: rows_at(rows: rows, at: seen[name]))
+}
+
+/// The strata of `arm`'s rows, as `analyze` resamples them.
+fn strata(rows: List<Row>, arm: Arm) -> List<List<List<Row>>> {
+    let g = grouped(rows: rows)
+    if arm in g { by_stratum(rows: g[arm]) } else { [] }
+}
+
+example strata(
+    rows: [
+        Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t2" },
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" },
+        Row { arm: Review, stratum: "new", reviewer: "r2", task: "t1" },
+        Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t1" },
+        Row { arm: Review, stratum: "new", reviewer: "r4", task: "t2" },
+        Row { arm: Review, stratum: "expert", reviewer: "r5", task: "t1" },
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t2" },
+    ],
+    arm: Review,
+) == [
+    [
+        [Row { arm: Review, stratum: "new", reviewer: "r2", task: "t1" }],
+        [Row { arm: Review, stratum: "new", reviewer: "r4", task: "t2" }],
+    ],
+    [
+        [
+            Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t1" },
+            Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t2" },
+        ],
+        [Row { arm: Review, stratum: "expert", reviewer: "r5", task: "t1" }],
+    ],
+]
+example strata(
+    rows: [
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t2" },
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" },
+    ],
+    arm: Code,
+) == [
+    [
+        [
+            Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" },
+            Row { arm: Code, stratum: "new", reviewer: "r1", task: "t2" },
+        ],
+    ],
+]
+example strata(rows: [Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" }], arm: Specification) == []

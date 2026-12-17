@@ -1,0 +1,6 @@
+// expect: error
+// A list has no order, so it cannot be a key to sort by.
+fn by_items(xs: List<List<i64>>) -> List<List<i64>>
+{
+    sort x in xs by x
+}

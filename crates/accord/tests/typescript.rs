@@ -98,6 +98,25 @@ fn a_runtime_declaration_the_runtime_lacks_is_refused_before_anything_is_written
 }
 
 #[test]
+fn a_group_is_refused_as_a_map_before_anything_is_written() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let source = "pub fn reviewers(names: List<Text>) -> i64\n    ensures result <= length(names)\n{\n    length(group n in names by n)\n}\n";
+    let refused = build(
+        &accord::Sources::files(vec![("group.accord".to_string(), source.to_string())]),
+        &solvers,
+    )
+    .expect_err("refused");
+    assert_eq!(refused.line, 4, "{refused:?}");
+    assert!(
+        refused
+            .message
+            .contains("doesn't write a map or a set as TypeScript yet"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_call_with_effects_inside_a_quantifier_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");

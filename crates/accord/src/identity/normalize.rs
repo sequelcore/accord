@@ -14,6 +14,10 @@ fn normalized(b: &crate::Binder) -> crate::Binder {
 }
 
 /// The name of the field at `index`, normalized.
+/// The normalized name every value-building form binds, which no Accord
+/// name can be.
+const BOUND: &str = "b!x";
+
 fn field_name(index: usize) -> String {
     format!("x{index}")
 }
@@ -258,6 +262,28 @@ impl<'a> Renamer<'a> {
                 inner.push((std::mem::take(name), Type::Bool));
                 *name = format!("p{}", params.len());
                 self.expr(condition, &inner);
+            }
+            // No form is inside another's filter or body, but a copy of a
+            // `let`'s value, which reads no name a form binds. So every form
+            // binds the one name, and a copy read where more names are in
+            // scope stays equal to the value it copies.
+            Expr::Build(build) => {
+                self.expr(build.range.list_mut(), params);
+                let bound = Expr::Name(BOUND.to_string(), build.site.line);
+                for part in build.filter.iter_mut().chain([&mut build.body]) {
+                    inline(part, &build.name, &bound);
+                    self.expr(part, params);
+                }
+                build.name = BOUND.to_string();
+                for ty in [&mut build.element, &mut build.body_type]
+                    .into_iter()
+                    .flatten()
+                {
+                    *ty = self.ty(ty);
+                }
+                if let Some(order) = &mut build.order {
+                    self.ordered(order);
+                }
             }
             Expr::Length(list, _) | Expr::TextLength(list, _) | Expr::Decimal(list, _) => {
                 self.expr(list, params)

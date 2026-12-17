@@ -1,0 +1,8 @@
+// expect: refuted, proved, proved, proved
+// The fault: sorting by the negated key orders the list from largest down.
+fn ascending(xs: List<i64>) -> List<i64>
+    requires all x in xs: x >= 0
+    ensures all k in indices(result): if k + 1 < length(result) { result[k] <= result[k + 1] } else { true }
+{
+    sort x in xs by 0 - x
+}

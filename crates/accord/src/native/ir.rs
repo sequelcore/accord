@@ -1498,6 +1498,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok((out, Ty::Bool))
             }
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
+            Expr::Build(build) => Err(self.unsupported(
+                build.site.line,
+                format!("`{}` over a list", build.form.name()),
+            )),
             Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
         }
     }

@@ -167,3 +167,17 @@ folder sits.
     `review.name` is never a field of a value. Other sources, such as a Git
     revision, are additions to the listing; anything an `accord.toml` doesn't
     define is an error until then.
+
+Proposed on 2026-12-17, for stage 13.4, from the
+[composition measurement](measurements/2026-12-17-stage-13-4-composition/README.md),
+which ports the E2 scorer's grouping three ways:
+
+21. **A value is built from a list by a closed form, not by a closure:**
+    `for x in list [where condition]: value`, `sum x in list: value`,
+    `group x in list by key` and `sort x in list by key`. Each binds one
+    name, as a quantifier does, and its condition and value are pure, so
+    nothing captured escapes and no handle can be opened inside. `group`
+    keeps the order of the elements under each key and `sort` is stable,
+    both by the built-in order. The words stay names wherever they aren't
+    followed by a name and `in`. A form can't nest in another or appear in a
+    specification until the measurement shows the proofs hold up there.

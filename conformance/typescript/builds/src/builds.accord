@@ -1,0 +1,53 @@
+pub record Row { reviewer: Text, task: Text, minutes: i64 }
+
+record Key { reviewer: Text, task: Text }
+
+/// The minutes of each row, in order.
+pub fn minutes(rows: List<Row>) -> List<i64>
+    ensures length(result) == length(rows)
+{
+    for r in rows: r.minutes
+}
+
+/// The rows of at least `at_least` minutes.
+pub fn long_tasks(rows: List<Row>, at_least: i64) -> List<Row>
+    ensures all r in result: r.minutes >= at_least
+{
+    for r in rows where r.minutes >= at_least: r
+}
+
+/// The positions of the rows a reviewer did.
+pub fn positions(rows: List<Row>, reviewer: Text) -> List<i64>
+    ensures length(result) <= length(rows)
+{
+    for k in indices(rows) where rows[k].reviewer == reviewer: k
+}
+
+/// The rows ordered by reviewer, then task.
+pub fn ordered(rows: List<Row>) -> List<Row>
+    ensures length(result) == length(rows)
+{
+    sort r in rows by Key { reviewer: r.reviewer, task: r.task }
+}
+
+/// The small widths, shortest first.
+pub fn widths(xs: List<i32>) -> List<i32>
+    ensures all x in result: x < 100
+{
+    sort x in xs where x < 100 by x
+}
+
+example ordered(rows: [
+    Row { reviewer: "b", task: "t1", minutes: 5 },
+    Row { reviewer: "a", task: "t2", minutes: 3 },
+    Row { reviewer: "a", task: "t1", minutes: 9 },
+]) == [
+    Row { reviewer: "a", task: "t1", minutes: 9 },
+    Row { reviewer: "a", task: "t2", minutes: 3 },
+    Row { reviewer: "b", task: "t1", minutes: 5 },
+]
+example positions(
+    rows: [Row { reviewer: "b", task: "t1", minutes: 5 }, Row { reviewer: "a", task: "t2", minutes: 3 }],
+    reviewer: "a",
+) == [1]
+example widths(xs: [300, 7, -2, 7, 99, 100]) == [-2, 7, 7, 99]

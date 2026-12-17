@@ -242,12 +242,17 @@ fn checked(program: &Program) -> Vec<(&Expr, usize)> {
     out
 }
 
-/// The line of the first operation on a map or a set in `expr`, if it has one.
+/// The line of the first operation on a map or a set in `expr`, a `group`
+/// included, if it has one.
 fn keyed_operation(expr: &Expr) -> Option<usize> {
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
-        if let Expr::Keyed(.., site) = expr {
-            return Some(site.line);
+        match expr {
+            Expr::Keyed(.., site) => return Some(site.line),
+            Expr::Build(build) if build.form == crate::syntax::Form::Group => {
+                return Some(build.site.line);
+            }
+            _ => {}
         }
         pending.extend(expr.children());
     }

@@ -1,12 +1,13 @@
 //! What each obligation claims, and the claim an operation carries.
 
+use super::builds::totals_fit;
 use super::calls::{has_requires, requires_of, traversal_of};
 use super::keyed::keyed_term;
 use super::lengths::MAX_TEXT_LENGTH;
 use super::lists::{MAX_LENGTH, in_bounds};
 use super::operations::{Guard, Operation};
 use super::smt::{in_range, term};
-use crate::syntax::{ClauseKind, Expr, Function, Keyed, Program, Site, Width};
+use crate::syntax::{ClauseKind, Expr, Form, Function, Keyed, Program, Site, Width};
 
 /// What an obligation states, for admitted inputs (every `requires` holds).
 pub(crate) enum Claim<'a> {
@@ -170,6 +171,21 @@ pub(super) fn claim_of<'a>(
                 format!("(not {})", in_range(&term(expr), width)),
             )
         }
+        Expr::Build(build) if build.form == Form::Sum => {
+            let Some(width) = build.site.width else {
+                unreachable!("`check` sets the width of every `sum` in code")
+            };
+            (
+                format!("`{}` stays within `{}`", build.site.text, width.name()),
+                build.site.line,
+                Claim::InRange {
+                    expr,
+                    width,
+                    guards,
+                },
+                format!("(not {})", totals_fit(build, width)),
+            )
+        }
         Expr::Concat(.., site) => (
             format!("`{}` stays within `Text`'s length", site.text),
             site.line,
@@ -273,7 +289,8 @@ pub(super) fn claim_of<'a>(
         | Expr::Order(..)
         | Expr::Decimal(..)
         | Expr::StartsWith(..)
-        | Expr::Keyed(Keyed::Empty | Keyed::Has | Keyed::Keys | Keyed::Size, ..) => return None,
+        | Expr::Keyed(Keyed::Empty | Keyed::Has | Keyed::Keys | Keyed::Size, ..)
+        | Expr::Build(_) => return None,
         Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
     })
 }

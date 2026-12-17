@@ -1,8 +1,9 @@
 //! Scripts for analyses beside obligations: judging a mutant, and searching
 //! for an open case.
 
+use super::builds::relevant;
 use super::calls::{CallFacts, declarations};
-use super::lists::list_facts;
+use super::lists::{list_facts, result_facts};
 use super::operations::calls_in;
 use super::smt::{all, ending, fits, prelude, sort, term, value};
 use crate::syntax::{ClauseKind, Expr, Function, Program};
@@ -112,12 +113,17 @@ impl MutantScripts<'_> {
             self.context.breaks.clone(),
         ];
         breaks.extend(self.their_cover.clone());
-        format!(
-            "{}(declare-const result {})\n(assert {})\n{}",
-            self.prelude,
-            self.context.ret,
-            all("and", breaks, "true"),
-            ending(&self.with_calls)
+        let functions = [self.context.original, self.mutant];
+        relevant(
+            format!(
+                "{}(declare-const result {})\n{}(assert {})\n{}",
+                self.prelude,
+                self.context.ret,
+                result_facts(&functions),
+                all("and", breaks, "true"),
+                ending(&self.with_calls)
+            ),
+            &functions,
         )
     }
 
@@ -132,11 +138,14 @@ impl MutantScripts<'_> {
         ];
         apart.extend(ctx.our_cover.clone());
         apart.extend(self.their_cover.clone());
-        format!(
-            "{}(declare-const r0 {ret})\n(declare-const r1 {ret})\n(assert {})\n{}",
-            self.prelude,
-            all("and", apart, "true"),
-            ending(&ctx.named)
+        relevant(
+            format!(
+                "{}(declare-const r0 {ret})\n(declare-const r1 {ret})\n(assert {})\n{}",
+                self.prelude,
+                all("and", apart, "true"),
+                ending(&ctx.named)
+            ),
+            &[ctx.original, self.mutant],
         )
     }
 }

@@ -1,0 +1,25 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, passed, passed
+// `for` builds a list from each element of another: one element for each
+// without `where`, and only those that meet its condition with one.
+record Row { reviewer: Text, minutes: i64 }
+
+fn minutes(rows: List<Row>) -> List<i64>
+    ensures length(result) == length(rows)
+    ensures all k in indices(rows): result[k] == rows[k].minutes
+{
+    for r in rows: r.minutes
+}
+
+fn long_tasks(rows: List<Row>, at_least: i64) -> List<Row>
+    ensures length(result) <= length(rows)
+    ensures all r in result: r.minutes >= at_least
+    ensures all r in rows: r.minutes >= at_least implies r in result
+{
+    for r in rows where r.minutes >= at_least: r
+}
+
+example minutes(rows: [Row { reviewer: "a", minutes: 3 }, Row { reviewer: "b", minutes: 5 }]) == [3, 5]
+example long_tasks(
+    rows: [Row { reviewer: "a", minutes: 3 }, Row { reviewer: "b", minutes: 5 }],
+    at_least: 4,
+) == [Row { reviewer: "b", minutes: 5 }]

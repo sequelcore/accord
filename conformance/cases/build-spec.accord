@@ -1,0 +1,7 @@
+// expect: error
+// A specification cannot build a value with `for` yet.
+fn same(xs: List<i64>) -> List<i64>
+    ensures result == for x in xs: x
+{
+    xs
+}
