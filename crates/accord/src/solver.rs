@@ -5,7 +5,7 @@ mod browser;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
@@ -81,15 +81,48 @@ struct QueryKey {
     cvc5_units: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct QueryCache {
-    queries: Mutex<HashMap<Arc<QueryKey>, Arc<Flight>>>,
+    limit: usize,
+    max_bytes: usize,
+    state: Mutex<CacheState>,
+}
+
+#[derive(Debug, Default)]
+struct CacheState {
+    queries: HashMap<Arc<QueryKey>, Arc<Flight>>,
+    completed: VecDeque<(Arc<QueryKey>, usize)>,
+    completed_bytes: usize,
+}
+
+impl Default for QueryCache {
+    fn default() -> Self {
+        Self::with_limits(Self::LIMIT, Self::MAX_BYTES)
+    }
 }
 
 #[derive(Debug, Default)]
 struct Flight {
     ready: Condvar,
     answers: OnceLock<Option<Answers>>,
+}
+
+fn answer_bytes(answer: &Answer) -> usize {
+    match answer {
+        Answer::Unsat => 0,
+        Answer::Unknown(reason) => reason.len(),
+        Answer::Sat(values) => values.iter().map(|(k, v)| k.len() + v.len()).sum(),
+        Answer::Guess(reason, values) => {
+            reason.len() + values.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>()
+        }
+    }
+}
+
+fn entry_bytes(key: &QueryKey, answers: &Answers) -> usize {
+    key.script.len()
+        + key.params.iter().map(String::len).sum::<usize>()
+        + answer_bytes(&answers.0)
+        + answer_bytes(&answers.1)
 }
 
 /// Waiters keep their own reference to the reply, even if the next
@@ -103,20 +136,38 @@ struct Leader<'a> {
 
 impl Drop for Leader<'_> {
     fn drop(&mut self) {
-        let mut queries = self.cache.queries.lock().unwrap_or_else(|e| e.into_inner());
-        // Drop only the completing entry at capacity. Outstanding
-        // queries must remain visible to concurrent callers.
-        if queries.len() > QueryCache::LIMIT
-            || !matches!(
-                self.answers,
-                Some((
+        let mut state = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
+        let definitive = self.answers.as_ref().filter(|answers| {
+            matches!(
+                answers,
+                (
                     Answer::Unsat | Answer::Sat(_),
                     Answer::Unsat | Answer::Sat(_),
                     ..
-                ))
+                )
             )
-        {
-            queries.remove(&self.key);
+        });
+        // Evict only the oldest completed entries so active in-flight queries
+        // remain visible to concurrent callers.
+        if let Some(answers) = definitive {
+            let size = entry_bytes(&self.key, answers);
+            if self.cache.limit == 0 || size > self.cache.max_bytes {
+                state.queries.remove(&self.key);
+            } else {
+                state.completed.push_back((self.key.clone(), size));
+                state.completed_bytes += size;
+                while state.completed.len() > self.cache.limit
+                    || state.completed_bytes > self.cache.max_bytes
+                {
+                    let Some((oldest, oldest_bytes)) = state.completed.pop_front() else {
+                        break;
+                    };
+                    state.completed_bytes -= oldest_bytes;
+                    state.queries.remove(&oldest);
+                }
+            }
+        } else {
+            state.queries.remove(&self.key);
         }
         let _ = self.flight.answers.set(self.answers.take());
         self.flight.ready.notify_all();
@@ -125,23 +176,32 @@ impl Drop for Leader<'_> {
 
 impl QueryCache {
     const LIMIT: usize = 16_384;
+    const MAX_BYTES: usize = 64 * 1024 * 1024;
+
+    fn with_limits(limit: usize, max_bytes: usize) -> Self {
+        Self {
+            limit,
+            max_bytes,
+            state: Mutex::default(),
+        }
+    }
 
     fn answers(&self, key: QueryKey, solve: impl FnOnce() -> Answers) -> Answers {
-        let mut queries = self.queries.lock().unwrap_or_else(|e| e.into_inner());
-        while let Some(flight) = queries.get(&key).cloned() {
-            queries = flight
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(flight) = state.queries.get(&key).cloned() {
+            state = flight
                 .ready
-                .wait_while(queries, |_| flight.answers.get().is_none())
+                .wait_while(state, |_| flight.answers.get().is_none())
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(Some(answers)) = flight.answers.get() {
-                drop(queries);
+                drop(state);
                 return answers.clone();
             }
         }
         let key = Arc::new(key);
         let flight = Arc::new(Flight::default());
-        queries.insert(key.clone(), flight.clone());
-        drop(queries);
+        state.queries.insert(key.clone(), flight.clone());
+        drop(state);
         let mut leader = Leader {
             cache: self,
             key,
@@ -390,6 +450,30 @@ impl Solvers {
         ordered.into_iter().map(|(_, result)| result).collect()
     }
 
+    /// As [`Solvers::decide_calls`], for a mutant query. Model-dependent
+    /// outcomes (`Refuted` with counterexample, `WeakCallee`, `Proved` with
+    /// witness) are stored under a separate mutation ledger key so mutant
+    /// replay rules cannot supply an ordinary receipt, while `unsat` proofs
+    /// remain shared under the script alone.
+    pub(crate) fn decide_mutant(
+        &self,
+        script: &str,
+        callees: &str,
+        params: &[String],
+        polarity: Polarity,
+        replay: impl Fn(&Inputs) -> Result<Replay, String>,
+    ) -> (Outcome, bool) {
+        self.decide_with_scope(
+            &self.script(script),
+            callees,
+            params,
+            polarity,
+            replay,
+            None,
+            true,
+        )
+    }
+
     /// As [`Solvers::decide_calls`], and where neither solver answered
     /// `unsat` and no model settled it, with the small inputs `enumerate`
     /// tries: one that it replays settles the obligation as a model would.
@@ -403,18 +487,51 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
         enumerate: Option<&dyn Fn() -> Enumeration>,
     ) -> (Outcome, bool) {
+        self.decide_with_scope(script, callees, params, polarity, replay, enumerate, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decide_with_scope(
+        &self,
+        script: &Script,
+        callees: &str,
+        params: &[String],
+        polarity: Polarity,
+        replay: impl Fn(&Inputs) -> Result<Replay, String>,
+        enumerate: Option<&dyn Fn() -> Enumeration>,
+        mutant: bool,
+    ) -> (Outcome, bool) {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
         let script = &script.0;
-        let with_bodies = format!("{script}; callees {callees}\n");
-        let keys: Vec<&str> = if callees.is_empty() {
-            vec![script]
+        let with_bodies = if mutant {
+            format!("{script}; callees {callees}; mutation\n")
         } else {
-            vec![script, &with_bodies]
+            format!("{script}; callees {callees}\n")
         };
-        for key in &keys {
+        let keys: Vec<&str> = if mutant || !callees.is_empty() {
+            vec![script, &with_bodies]
+        } else {
+            vec![script]
+        };
+        let rests_on_model = |outcome: &Outcome| {
+            matches!(
+                outcome,
+                Outcome::Proved { witness: Some(_) }
+                    | Outcome::Refuted {
+                        evidence: Refutation::Counterexample(_)
+                    }
+                    | Outcome::WeakCallee { .. }
+            )
+        };
+        for (index, key) in keys.iter().enumerate() {
             if let Some(outcome) = self.ledger.as_ref().and_then(|l| l.get(polarity, key)) {
+                // Mutant queries only share model-free `unsat` outcomes from
+                // the ordinary script key, never model-dependent outcomes.
+                if mutant && index == 0 && rests_on_model(&outcome) {
+                    continue;
+                }
                 return (outcome, true);
             }
         }
@@ -441,16 +558,7 @@ impl Solvers {
             outcome = enumerate().outcome(reason, polarity);
         }
         if let Some(ledger) = &self.ledger {
-            let rests_on_a_model = enumerated
-                || matches!(
-                    outcome,
-                    Outcome::Proved { witness: Some(_) }
-                        | Outcome::Refuted {
-                            evidence: Refutation::Counterexample(_)
-                        }
-                        | Outcome::WeakCallee { .. }
-                );
-            let key = if rests_on_a_model {
+            let key = if enumerated || rests_on_model(&outcome) {
                 keys[keys.len() - 1]
             } else {
                 script
@@ -691,7 +799,7 @@ mod tests {
                         started.send(()).unwrap();
                         let start = Instant::now();
                         // Map, leader, and one waiter, which has released the mutex.
-                        while Arc::strong_count(&cache.queries.lock().unwrap()[&key()]) < 3 {
+                        while Arc::strong_count(&cache.state.lock().unwrap().queries[&key()]) < 3 {
                             assert!(start.elapsed() < Duration::from_secs(5));
                             std::thread::yield_now();
                         }
@@ -710,7 +818,7 @@ mod tests {
                 } else {
                     assert_eq!(leader.join().unwrap(), failure);
                     assert_eq!(reply, failure);
-                    assert!(cache.queries.lock().unwrap().is_empty());
+                    assert!(cache.state.lock().unwrap().queries.is_empty());
                 }
             });
         }
@@ -940,20 +1048,55 @@ mod tests {
     #[test]
     fn completed_entries_are_bounded_without_evicting_active_queries() {
         let solvers = Solvers::from_env().unwrap();
-        let cache = &solvers.cache;
-        let key = || solvers.query_key(UNSAT, &[]);
+        let cache = super::QueryCache::with_limits(4, super::QueryCache::MAX_BYTES);
+        let active = || solvers.query_key(UNSAT, &[]);
         let definitive = || (Answer::Unsat, Answer::Unsat, false);
-        cache.answers(key(), || {
-            for i in 0..=super::QueryCache::LIMIT {
+        cache.answers(active(), || {
+            for i in 0..8 {
                 cache.answers(solvers.query_key(&i.to_string(), &[]), definitive);
             }
-            assert!(cache.queries.lock().unwrap().contains_key(&key()));
+            let state = cache.state.lock().unwrap();
+            assert!(state.queries.contains_key(&active()));
+            assert_eq!(state.completed.len(), 4);
+            // Active + 4 most recent completed entries.
+            assert_eq!(state.queries.len(), 5);
+            assert!(!state.queries.contains_key(&solvers.query_key("0", &[])));
+            assert!(state.queries.contains_key(&solvers.query_key("7", &[])));
+            drop(state);
             definitive()
         });
-        assert_eq!(
-            cache.queries.lock().unwrap().len(),
-            super::QueryCache::LIMIT
-        );
+        let state = cache.state.lock().unwrap();
+        assert_eq!(state.completed.len(), 4);
+        assert_eq!(state.queries.len(), 4);
+        assert!(state.queries.contains_key(&active()));
+        assert!(!state.queries.contains_key(&solvers.query_key("4", &[])));
+        assert!(state.queries.contains_key(&solvers.query_key("7", &[])));
+    }
+
+    #[test]
+    fn query_cache_evicts_oldest_entries_by_count_and_bytes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let solvers = Solvers::from_env().unwrap();
+        let key_a = || solvers.query_key(&"a".repeat(40), &[]);
+        let key_b = || solvers.query_key(&"b".repeat(40), &[]);
+        let key_c = || solvers.query_key(&"c".repeat(40), &[]);
+        // Room for two 40-byte entries, not three.
+        let cache = super::QueryCache::with_limits(10, 90);
+        let calls = AtomicUsize::new(0);
+        let solve = || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            (Answer::Unsat, Answer::Unsat, false)
+        };
+        cache.answers(key_a(), solve);
+        cache.answers(key_b(), solve);
+        cache.answers(key_c(), solve);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        // `b` and `c` stay cached; oldest `a` was evicted by the byte limit.
+        cache.answers(key_b(), solve);
+        cache.answers(key_c(), solve);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        cache.answers(key_a(), solve);
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
     }
 
     #[test]
@@ -1035,42 +1178,19 @@ mod tests {
         use std::io::Write;
         use std::process::Stdio;
         let solvers = Solvers::from_env().unwrap();
-        for (declarations, expected, units) in [
-            (
-                "(declare-const x Int) (assert (> x 7))",
-                "sat",
-                super::Z3_UNITS,
-            ),
-            (
-                "(declare-const x String) (assert (= (str.len x) 3))",
-                "sat",
-                super::Z3_UNITS,
-            ),
-            (
-                "(declare-const x (Seq Int)) (assert (seq.contains x (seq.unit 7)))",
-                "sat",
-                super::Z3_UNITS,
-            ),
-            (
-                "(declare-datatype E ((a) (b))) (declare-datatype R ((mk (tag E) (n Int)))) (declare-const x R) (assert (> (n x) 0))",
-                "sat",
-                super::Z3_UNITS,
-            ),
-            (
-                "(declare-const x Int) (assert (= (* x x) 1234567890))",
-                "unknown",
-                50,
-            ),
-        ] {
-            let query = format!(
-                "(set-option :produce-models true)\n(set-logic ALL)\n{declarations}\n(check-sat)\n"
-            );
-            let model = if expected == "sat" {
-                "(get-value (x))"
-            } else {
-                "(get-info :reason-unknown)"
-            };
-            let script = format!("{query}{model}\n(echo \"stats\")\n(get-info :all-statistics)\n");
+        // Distinct intervening query `B` mixing datatypes, strings, sequences,
+        // an uninterpreted function and a quantifier.
+        let other = "(set-option :produce-models true)\n(set-logic ALL)\n\
+            (declare-datatype Tag ((T0) (T1)))\n\
+            (declare-fun g (String) Int)\n\
+            (declare-const u String)\n\
+            (declare-const s (Seq Tag))\n\
+            (assert (= (str.len u) 5))\n\
+            (assert (> (g u) 10))\n\
+            (assert (= (seq.len s) 2))\n\
+            (assert (forall ((i Int)) (=> (and (<= 0 i) (< i (seq.len s))) (= (seq.nth s i) T1))))\n\
+            (check-sat)\n(get-value (u s))\n";
+        let run_session = |input: &str, units: u64| {
             let mut child = super::command(
                 &solvers.z3,
                 &["-in", "-smt2", "-t:30000", &format!("rlimit={units}")],
@@ -1079,36 +1199,199 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-            writeln!(child.stdin.take().unwrap(), "{script}(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {units})\n(echo \"next\")\n{script}").unwrap();
+            writeln!(child.stdin.take().unwrap(), "{input}").unwrap();
             let output = child.wait_with_output().unwrap();
             let text = String::from_utf8(output.stdout).unwrap();
             assert!(output.status.success(), "{text}");
-            let (fresh, reset) = text.split_once("next").unwrap();
-            let result = |reply: &str| {
-                let (answer, stats) = reply.trim().split_once("stats").unwrap();
-                let count: u64 = stats
-                    .split_once(":rlimit-count")
-                    .unwrap()
-                    .1
-                    .split_whitespace()
-                    .next()
-                    .unwrap()
-                    .trim_end_matches(')')
-                    .parse()
-                    .unwrap();
-                assert_eq!(answer.lines().next(), Some(expected));
-                if expected == "sat" {
-                    assert!(answer.contains("((x "), "{answer}");
-                } else {
-                    assert_eq!(
-                        super::parse_answer(answer, &[]),
-                        Answer::Unknown(super::reply::RESOURCE_LIMIT.into())
-                    );
-                }
-                (answer.to_owned(), count)
+            text
+        };
+        let parse_reply = |reply: &str, kind: &str| {
+            let (answer, stats) = reply.trim().split_once("stats").unwrap();
+            let count: u64 = stats
+                .split_once(":rlimit-count")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .trim_end_matches(')')
+                .parse()
+                .unwrap();
+            let parsed = super::parse_answer(answer, &["x".into()]);
+            match kind {
+                "sat" => assert!(matches!(parsed, Answer::Sat(_)), "{answer}"),
+                "rlimit" => assert_eq!(
+                    super::parse_answer(answer, &[]),
+                    Answer::Unknown(super::reply::RESOURCE_LIMIT.into()),
+                    "{answer}"
+                ),
+                "guess" => assert!(matches!(parsed, Answer::Guess(_, _)), "{answer}"),
+                _ => unreachable!(),
+            }
+            (answer.to_owned(), count)
+        };
+        for (preamble, declarations, kind, units) in [
+            (
+                "",
+                "(declare-const x Int) (assert (> x 7))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-const x String) (assert (= (str.len x) 3))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-const x (Seq Int)) (assert (seq.contains x (seq.unit 7)))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-datatype E ((a) (b))) (declare-datatype R ((mk (tag E) (n Int)))) (declare-const x R) (assert (> (n x) 0))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-const x (Seq Int)) (assert (> (seq.len x) 0)) (assert (forall ((i Int)) (=> (and (<= 0 i) (< i (seq.len x))) (= (seq.nth x i) 7))))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-fun f (Int) Int) (declare-const x Int) (assert (= (f x) (+ x 1))) (assert (> x 0))",
+                "sat",
+                super::Z3_UNITS,
+            ),
+            (
+                "(set-option :smt.mbqi.max_iterations 1)\n",
+                "(push)\n(declare-fun f (Int) Int) (assert (forall ((i Int)) (= (f (+ i 1)) (+ (f i) 1)))) (declare-const x Int) (assert (> x 3))",
+                "guess",
+                super::Z3_UNITS,
+            ),
+            (
+                "",
+                "(declare-const x Int) (assert (= (* x x) 1234567890))",
+                "rlimit",
+                50,
+            ),
+        ] {
+            let tail = match kind {
+                "sat" => "(get-value (x))",
+                "guess" => "(get-value (x))\n(get-info :reason-unknown)",
+                _ => "(get-info :reason-unknown)",
             };
-            assert_eq!(result(fresh), result(reset), "{declarations}");
+            let script = format!(
+                "(set-option :produce-models true)\n{preamble}(set-logic ALL)\n{declarations}\n(check-sat)\n{tail}\n(echo \"stats\")\n(get-info :all-statistics)\n"
+            );
+            let reset_for_b = format!(
+                "(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {})\n",
+                super::Z3_UNITS
+            );
+            let reset_for_a =
+                format!("(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {units})\n");
+            // Run fresh A in its own process, and A -> reset -> B -> reset -> A in one process.
+            let fresh_text = run_session(&script, units);
+            let sequence = format!(
+                "{script}{reset_for_b}(echo \"after_a1\")\n{other}{reset_for_a}(echo \"after_b\")\n{script}"
+            );
+            let seq_text = run_session(&sequence, units);
+            let (a1, rest) = seq_text.split_once("after_a1").unwrap();
+            let (_, a2) = rest.split_once("after_b").unwrap();
+            let expected = parse_reply(&fresh_text, kind);
+            assert_eq!(parse_reply(a1, kind), expected, "A1: {declarations}");
+            assert_eq!(parse_reply(a2, kind), expected, "A->B->A: {declarations}");
         }
+    }
+
+    #[test]
+    fn z3_version_guard_disables_reuse_for_unverified_versions() {
+        assert!(super::pool::is_verified_z3_version(
+            "Z3 version 5.4.1 - 64 bit - build hashcode 145c0c51"
+        ));
+        assert!(super::pool::is_verified_z3_version("Z3 version 5.4.1"));
+        assert!(!super::pool::is_verified_z3_version(
+            "Z3 version 5.4.10 - 64 bit"
+        ));
+        assert!(!super::pool::is_verified_z3_version(
+            "Z3 version 5.5.0 - 64 bit"
+        ));
+        assert!(!super::pool::is_verified_z3_version(""));
+
+        let real = Solvers::from_env().unwrap();
+        // The pinned 5.4.1 binary reuses its Z3 worker.
+        assert_eq!(real.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let pinned_workers = real.pool.workers(Z3);
+        assert_eq!(pinned_workers.len(), 1);
+        assert_eq!(real.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert_eq!(real.pool.workers(Z3), pinned_workers);
+
+        // A wrapper reporting a different Z3 version still answers, but never
+        // keeps or reuses a persistent Z3 worker.
+        let dir = std::env::temp_dir().join(format!("accord-z3-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        #[cfg(windows)]
+        let wrapper = {
+            let path = dir.join("fake-z3.cmd");
+            std::fs::write(
+                &path,
+                format!(
+                    "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo Z3 version 5.5.0 - 64 bit\r\n  exit /b 0\r\n)\r\n\"{}\" %*\r\n",
+                    real.z3.display()
+                ),
+            )
+            .unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let wrapper = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("fake-z3.sh");
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"Z3 version 5.5.0 - 64 bit\"\n  exit 0\nfi\nexec \"{}\" \"$@\"\n",
+                    real.z3.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let guarded = Solvers::new(wrapper, real.cvc5);
+        assert_eq!(guarded.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert!(guarded.pool.workers(Z3).is_empty());
+        assert_eq!(guarded.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        assert!(guarded.pool.workers(Z3).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mutant_counterexample_cannot_supply_an_ordinary_receipt() {
+        let dir = std::env::temp_dir().join(format!("accord-mutant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+        let sat = "(set-logic ALL)\n(check-sat)\n";
+        let (mutant, reused) =
+            solvers.decide_mutant(sat, "bodies", &[], Universal, |_| Ok(Replay::Assumed));
+        assert!(!reused);
+        assert!(matches!(mutant, Outcome::WeakCallee { .. }));
+        let warm = solvers.for_check();
+        assert_eq!(
+            warm.decide_mutant(sat, "bodies", &[], Universal, |_| panic!("ledger miss")),
+            (mutant, true)
+        );
+        assert!(matches!(
+            warm.decide_calls(sat, "bodies", &[], Universal, |_| Ok(Replay::Runs)),
+            (Outcome::Refuted { .. }, false)
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1309,11 +1592,13 @@ mod tests {
         assert_eq!(capped, expected, "the limit was {before}");
     }
 
-    /// Prior to cvc5 1.5.0, cvc5 with `--mbqi` recursed without bound on a
-    /// quantifier over a sequence (cvc5/cvc5#13161), overflowing its stack.
-    /// cvc5 1.5.0 answers `unknown (incomplete)` cleanly instead, and the
-    /// obligation stays undecided rather than proved.
-    const RUNAWAY: &str = "(set-logic ALL)
+    /// Regression for cvc5/cvc5#13161: prior to cvc5 1.5.0, cvc5 with
+    /// `--mbqi` recursed without bound on a quantifier over a sequence.
+    /// cvc5 1.5.0 answers `unknown (incomplete)` cleanly without crashing;
+    /// `the_solvers_stack_is_capped_and_never_raised` and
+    /// `a_solver_that_crashes_is_undecided` cover the Unix `STACK_KIB` cap
+    /// and crash paths directly.
+    const SEQUENCE_QUANTIFIER: &str = "(set-logic ALL)
 (declare-fun f ((Seq Int)) Int)
 (assert (forall ((s (Seq Int))) (= (f s) (seq.len s))))
 (declare-const a (Seq Int))
@@ -1322,18 +1607,17 @@ mod tests {
 ";
 
     #[test]
-    fn a_solver_that_exhausts_its_stack_is_stopped_and_undecided() {
+    fn a_sequence_quantifier_stays_undecided_and_keeps_cvc5_reusable() {
         let limit = Duration::from_secs(30);
         let solvers = Solvers::from_env()
             .expect("Z3 and cvc5 are available (see conformance/README.md)")
             .with_timeout(limit);
         let start = std::time::Instant::now();
-        let (outcome, _) =
-            solvers.decide(RUNAWAY, &[], Universal, |_| Err("not replayed".to_string()));
+        let (outcome, _) = solvers.decide(SEQUENCE_QUANTIFIER, &[], Universal, |_| {
+            Err("not replayed".to_string())
+        });
         let elapsed = start.elapsed();
         assert!(matches!(outcome, Outcome::Undecided { .. }), "{outcome:?}");
-        // Uncapped on 1.4.2, cvc5 ran until the 30-second limit; 1.5.0 stops
-        // cleanly with `unknown (incomplete)` well within half the limit.
         assert!(elapsed < limit / 2, "{elapsed:?}");
         let before = solvers.pool.workers(Cvc5);
         assert_eq!(before.len(), 1);

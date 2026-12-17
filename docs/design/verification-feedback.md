@@ -10,6 +10,7 @@ in the browser while keeping one check and one complete receipt.
 
 At `73f79f3`, a diagnostic run of [`first_true` and `find`](../contracts.md)
 on Windows, Ryzen 5 5600X, Rust 1.93.1 release, Z3 5.4.1 and cvc5 1.4.2
+(the baseline pin; native Accord now pins cvc5 1.5.0)
 spent 21.28 of 21.74 seconds in mutation with an empty ledger. On the
 next check it spent 9.00 of 9.06 seconds there. Both runs verified seven
 obligations. The instrumented and uninstrumented receipts agreed after

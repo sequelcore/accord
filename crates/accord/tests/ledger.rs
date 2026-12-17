@@ -325,3 +325,53 @@ fn without_a_ledger_nothing_is_reused() {
     verify(ORIGINAL, &solvers).expect("the file checks");
     assert!(all(&verify(ORIGINAL, &solvers).expect("checks"), false));
 }
+
+#[test]
+fn mutant_ledger_entries_do_not_change_ordinary_receipts() {
+    // `positive` calls a runtime function; mutating `>=` to `>` breaks its
+    // single postcondition and produces the same SMT-LIB script as checking
+    // that mutant body directly. Mutation replay (`breaks`) judges the runtime
+    // call through assumed call values (`WeakCallee`), whereas an ordinary
+    // check replays the runtime call and produces `Refuted`.
+    let original = "runtime fn read_byte() -> u8 / { stdin }
+fn positive() -> Bool / { stdin }
+    ensures result
+{
+    read_byte() >= 0
+}
+";
+    let mutant_body = original.replace("read_byte() >= 0", "read_byte() > 0");
+    let warm_dir = std::env::temp_dir().join(format!("accord-mutant-ord-{}", std::process::id()));
+    let cold_dir = std::env::temp_dir().join(format!("accord-mutant-cold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&warm_dir);
+    let _ = std::fs::remove_dir_all(&cold_dir);
+    std::fs::create_dir(&warm_dir).unwrap();
+    std::fs::create_dir(&cold_dir).unwrap();
+
+    let base = Solvers::from_env().expect("Z3 and cvc5 are available");
+    let warm_solvers = base.clone().with_ledger(&warm_dir).with_mutation();
+    let mutated = verify(original, &warm_solvers).expect("original verifies with mutation");
+    assert_eq!(mutated.standing, accord::Standing::Verified);
+    assert!(
+        mutated.strength.iter().any(|s| s.caught > 0),
+        "mutation should catch the `>` mutant: {:?}",
+        mutated.strength
+    );
+
+    let warm_report = verify(&mutant_body, &base.clone().with_ledger(&warm_dir)).unwrap();
+    let cold_report = verify(&mutant_body, &base.with_ledger(&cold_dir)).unwrap();
+    let warm_json = accord::receipt::json(&warm_report, "case.accord");
+    let cold_json = accord::receipt::json(&cold_report, "case.accord");
+    let _ = std::fs::remove_dir_all(&warm_dir);
+    let _ = std::fs::remove_dir_all(&cold_dir);
+
+    assert!(
+        matches!(
+            warm_report.verdicts[0].outcome,
+            accord::Outcome::Refuted { .. }
+        ),
+        "expected Refuted, got {:?}",
+        warm_report.verdicts[0].outcome
+    );
+    assert_eq!(warm_json, cold_json);
+}

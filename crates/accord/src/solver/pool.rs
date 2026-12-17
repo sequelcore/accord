@@ -15,11 +15,22 @@ use std::time::{Duration, Instant};
 // a long-lived Solvers handles many files.
 pub(super) const CVC5_QUERIES: usize = 150;
 
+// Only reuse Z3 workers whose reset equivalence against fresh processes has
+// been established. Any other build falls back to a fresh process per query.
+pub(super) const VERIFIED_Z3_VERSION: &str = "5.4.1";
+
+pub(super) fn is_verified_z3_version(line: &str) -> bool {
+    line.strip_prefix("Z3 version ")
+        .and_then(|rest| rest.split_whitespace().next())
+        == Some(VERIFIED_Z3_VERSION)
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Pool {
     nonce: RandomState,
     slots: Arc<Slots>,
     idle: Arc<Mutex<Vec<Worker>>>,
+    z3_reusable: Mutex<HashMap<PathBuf, bool>>,
     watchdog: OnceLock<Result<Watchdog, String>>,
 }
 
@@ -197,6 +208,34 @@ impl Pool {
             .collect()
     }
 
+    fn can_reuse_z3(&self, solvers: &Solvers) -> bool {
+        if let Some(ledger) = solvers.ledger.as_ref() {
+            return is_verified_z3_version(ledger.z3_version());
+        }
+        if let Some(&ok) = self.z3_reusable.lock().unwrap().get(&solvers.z3) {
+            return ok;
+        }
+        let ok = std::process::Command::new(&solvers.z3)
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|text| {
+                text.lines()
+                    .next()
+                    .map(str::trim)
+                    .map(is_verified_z3_version)
+            })
+            .unwrap_or(false);
+        *self
+            .z3_reusable
+            .lock()
+            .unwrap()
+            .entry(solvers.z3.clone())
+            .or_insert(ok)
+    }
+
     pub(super) fn answers(
         &self,
         solvers: &Solvers,
@@ -233,7 +272,8 @@ impl Pool {
                 solvers.timeout,
             )
         };
-        let z3 = start(Kind::Z3, true);
+        let reuse_z3 = self.can_reuse_z3(solvers);
+        let z3 = start(Kind::Z3, reuse_z3);
         // After reset, cvc5 can spend a full budget on unfolding axioms
         // only to repeat the same expensive query in a fresh process.
         let reuse_cvc5 = !script.contains(".unfold ");

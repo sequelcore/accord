@@ -42,9 +42,11 @@ Only ledger hits count as reuse in the receipt.
 
 Callers sharing a solver pair can share raw replies when the script,
 parameters, solver paths and limits match. Concurrent callers wait for one
-query. The cache retains at most 16,384 completed queries, and only when
-both solvers returned `sat` or `unsat`. Each caller still applies its own
-polarity and replays models against its own code.
+query. The cache retains at most 16,384 completed queries and 64 MiB of
+cached scripts and replies, evicting the oldest completed entries first
+without disturbing in-flight queries, and caches only when both solvers
+returned `sat` or `unsat`. Each caller still applies its own polarity and
+replays models against its own code.
 
 Native checks also key replies by each executable's size and modification
 time. If either stamp has changed since the solver pair was created or
@@ -60,11 +62,14 @@ solver between queries and reapplies its limits. Each reply ends with
 an echo containing a pool-specific random value and a query number.
 A missing end marker invalidates the reply and retires the process.
 
-Accord uses Z3 5.4.1's reset replies directly. The [solver tests](../../crates/accord/src/solver.rs)
-compare fresh and reset models and `:rlimit-count` for integers, strings,
-sequences and datatypes, and check the resource cutoff with a small
-budget. A wall-clock timeout can interrupt the same work at different
-counts. It cannot establish a proof.
+Accord reuses Z3 processes and uses their reset replies directly only when
+`z3 --version` reports `5.4.1`; any other Z3 version falls back to a fresh
+process per query. The [solver tests](../../crates/accord/src/solver.rs)
+compare fresh and post-reset (`A`, reset, `B`, reset, `A`) models and
+`:rlimit-count` for integers, strings, sequences, datatypes, quantifiers,
+uninterpreted functions, `unknown`-with-model replies and the resource
+cutoff with a small budget. A wall-clock timeout can interrupt the same
+work at different counts. It cannot establish a proof.
 
 Accord retires cvc5
 after 150 queries to bound memory growth across resets. A reset can
@@ -76,13 +81,17 @@ so the first search starts without a reset.
 Accord asks a fresh cvc5 process once with the same limits before using
 a reused process's model, solver-reported `unknown` (including a timeout
 or resource limit), or unreadable counterexample. A `sat` model needs
-no replay if Z3's input already reproduced the result. The same rules
-and ledger keys apply to mutants. Transport failures and `sat`/`unsat`
-disagreements do not trigger retries.
+no replay if Z3's input already reproduced the result. The same retry
+rules apply to mutants; model-dependent mutant outcomes use a separate
+ledger key so they cannot supply an ordinary receipt, while `unsat`
+proofs remain shared. Transport failures and `sat`/`unsat` disagreements
+do not trigger retries.
 
 The [Wasm adapter](../../crates/accord/src/solver/browser.rs) asks the
-workers in sequence. Both paths use the same [reply parser](../../crates/accord/src/solver/reply.rs)
-and [decision rules](../../crates/accord/src/solver/combine.rs). A transport
+workers in sequence. The browser build currently runs cvc5 1.4.2 while
+native checks run cvc5 1.5.0 (both run Z3 5.4.1). Both paths use the same
+[reply parser](../../crates/accord/src/solver/reply.rs) and
+[decision rules](../../crates/accord/src/solver/combine.rs). A transport
 failure, timeout or disagreement cannot establish a proof.
 
 **The checker owns result order.** Native workers can finish obligations,

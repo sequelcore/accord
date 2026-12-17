@@ -12,7 +12,8 @@ tracks the delivery checks.
 
 ## Evaluation and evidence
 
-On Windows x64 with Z3 5.4.1 and cvc5 1.4.2, run
+On Windows x64 with Z3 5.4.1 and cvc5 1.4.2 (the baseline pin; native Accord
+now pins cvc5 1.5.0), run
 `accord check wrapper.accord --cross-check` on this input.
 
 ```accord

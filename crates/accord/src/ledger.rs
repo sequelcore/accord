@@ -30,6 +30,9 @@ pub(crate) struct Ledger {
     dir: PathBuf,
     /// The tools that decide obligations, as part of every key.
     tools: String,
+    /// The first line of `z3 --version` read when the ledger opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    z3_version: String,
     state: Arc<OnceLock<State>>,
 }
 
@@ -52,24 +55,34 @@ impl Ledger {
     /// nothing is reused.
     pub fn open(dir: &Path, z3: &Path, cvc5: &Path) -> Option<Ledger> {
         let program = std::fs::read(std::env::current_exe().ok()?).ok()?;
+        let z3_version = first_line(z3)?;
         let tools = format!(
             "accord {} {}\n{}\n{}\n",
             env!("CARGO_PKG_VERSION"),
             hash_bytes(&program),
-            first_line(z3)?,
+            z3_version,
             first_line(cvc5)?
         );
         Some(Ledger {
             dir: dir.join("evidence"),
             tools,
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version,
             state: Arc::default(),
         })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn z3_version(&self) -> &str {
+        &self.z3_version
     }
 
     pub fn for_check(&self) -> Self {
         Self {
             dir: self.dir.clone(),
             tools: self.tools.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version: self.z3_version.clone(),
             state: Arc::default(),
         }
     }
@@ -239,6 +252,8 @@ mod tests {
         Ledger {
             dir: std::env::temp_dir().join(format!("accord-{name}-{}", std::process::id())),
             tools: "test".to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version: String::new(),
             state: Default::default(),
         }
     }

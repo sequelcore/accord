@@ -161,8 +161,8 @@ enumerator tries stays undecided, never proved.
 emits, under four rules: baseline `=` (`now`), guarded equality (`G`), payloads
 compared at every key without the guard (`U`), and keys only (`K`, a planted
 fault). [`run.py`](probes/collection-equality/run.py) runs them with
-Accord's flags and budgets: Z3 5.4.1 `-t:30000 rlimit=15000000`, cvc5 1.4.2
-`--mbqi --tlimit-per=30000 --rlimit-per=1000000`, at most two solver
+Accord's flags and budgets at the time of the probe: Z3 5.4.1 `-t:30000 rlimit=15000000`, cvc5 1.4.2
+`--mbqi --tlimit-per=30000 --rlimit-per=1000000` (native Accord now pins cvc5 1.5.0), at most two solver
 processes. Results are in
 [`results.tsv`](probes/collection-equality/results.tsv). Z3 answer, then
 cvc5:
