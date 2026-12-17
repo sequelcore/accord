@@ -3,6 +3,10 @@
 
 use crate::syntax::quoted;
 
+pub(super) const RESOURCE_LIMIT: &str = "the solver reached its resource limit";
+pub(super) const NO_ANSWER: &str = "the solver gave no answer";
+pub(super) const TIMEOUT: &str = "the solver ran out of time";
+
 /// What one solver said about one obligation.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Answer {
@@ -37,10 +41,8 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
                 .and_then(|(_, r)| r.split(')').next())
                 .map(|r| r.trim().trim_matches('"'));
             let reason = match reason {
-                Some("timeout") => "the solver ran out of time".to_string(),
-                Some("canceled" | "resourceout") => {
-                    "the solver reached its resource limit".to_string()
-                }
+                Some("timeout") => TIMEOUT.to_string(),
+                Some("canceled" | "resourceout") => RESOURCE_LIMIT.to_string(),
                 Some(reason) if !reason.is_empty() => {
                     format!("the solver answered unknown ({reason})")
                 }
@@ -54,8 +56,8 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
                 None => Answer::Unknown(reason),
             }
         }
-        Some("timeout") => Answer::Unknown("the solver ran out of time".to_string()),
-        _ => Answer::Unknown("the solver gave no answer".to_string()),
+        Some("timeout") => Answer::Unknown(TIMEOUT.to_string()),
+        _ => Answer::Unknown(NO_ANSWER.to_string()),
     }
 }
 

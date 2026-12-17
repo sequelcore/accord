@@ -9,8 +9,9 @@
 //! two together: a call with one more unit of fuel is its unfolding, and the
 //! value doesn't depend on the fuel.
 //!
-//! cvc5 1.4.2 with `--mbqi` recurses without bound on a quantifier over a
-//! sequence (cvc5/cvc5#13161), so no axiom quantifies over a parameter that
+//! With `--mbqi`, cvc5 cannot settle a quantifier over a sequence (returning
+//! `unknown (incomplete)` on 1.5.0, and recursing without bound on 1.4.2,
+//! cvc5/cvc5#13161), so no axiom quantifies over a parameter that
 //! holds a list. [`ground_specs`] writes the axioms once for each list a
 //! script calls the function with, quantified only over the fuel and the
 //! other parameters, and only into scripts that call it. A parameter that
@@ -240,18 +241,20 @@ pub(crate) fn reveals(expr: &Expr, program: &Program) -> String {
 
 /// A recursive spec function as its `f.unfold` gives it: each parameter's
 /// name, sort and whether it holds a list.
-struct Unfold {
-    params: Vec<(String, Sexp, bool)>,
+struct Unfold<'a> {
+    params: Vec<(String, Sexp<'a>, bool)>,
 }
 
 /// Each list that a call to a recursive spec function names, where no
 /// quantifier binds it.
-type Grounds = Vec<(String, Vec<Sexp>)>;
+/// Store the rendered arguments. An unfolding can discover new grounds
+/// whose atoms borrow from the temporary script used to expand it.
+type Grounds = Vec<(String, Vec<String>)>;
 
 /// Whether `expr` mentions any of `bound`.
 fn mentions(expr: &Sexp, bound: &[String]) -> bool {
     match expr {
-        Sexp::Atom(atom) => bound.contains(atom),
+        Sexp::Atom(atom) => bound.iter().any(|n| n == atom),
         Sexp::List(items) => items.iter().any(|i| mentions(i, bound)),
     }
 }
@@ -259,11 +262,11 @@ fn mentions(expr: &Sexp, bound: &[String]) -> bool {
 /// Each call in `expr` to a function of `unfolds` whose lists are closed:
 /// they mention no name a quantifier binds, once each name a `let` binds is
 /// replaced by its value.
-fn calls(
-    expr: &Sexp,
+fn calls<'a>(
+    expr: &Sexp<'a>,
     unfolds: &BTreeMap<String, Unfold>,
     bound: &mut Vec<String>,
-    lets: &mut Vec<BTreeMap<String, Sexp>>,
+    lets: &mut Vec<BTreeMap<String, Sexp<'a>>>,
     fresh: &mut usize,
     found: &mut Grounds,
 ) {
@@ -274,7 +277,7 @@ fn calls(
                 .items()
                 .iter()
                 .filter_map(|b| match b.items().first() {
-                    Some(Sexp::Atom(n)) => Some(n.clone()),
+                    Some(Sexp::Atom(n)) => Some(n.to_string()),
                     _ => None,
                 })
                 .collect();
@@ -288,7 +291,7 @@ fn calls(
             for binding in bindings.items() {
                 if let [Sexp::Atom(name), value] = binding.items() {
                     calls(value, unfolds, bound, lets, fresh, found);
-                    env.insert(name.clone(), value.clone());
+                    env.insert(name.to_string(), value.clone());
                 }
             }
             lets.push(env);
@@ -313,9 +316,9 @@ fn calls(
                         .rev()
                         .fold(arg.clone(), |arg, env| substitute(&arg, env, fresh));
                     closed &= !mentions(&arg, bound);
-                    grounds.push(arg);
+                    grounds.push(arg.show());
                 }
-                if closed && !found.contains(&(name.to_string(), grounds.clone())) {
+                if closed && !found.iter().any(|(n, args)| n == name && *args == grounds) {
                     found.push((name.to_string(), grounds));
                 }
             }
@@ -351,7 +354,7 @@ pub(crate) fn ground_specs(script: &str) -> String {
                     .items()
                     .iter()
                     .filter_map(|p| match p.items() {
-                        [Sexp::Atom(n), s] => Some((n.clone(), s.clone())),
+                        [Sexp::Atom(n), s] => Some((n.to_string(), s.clone())),
                         _ => None,
                     })
                     .collect();
@@ -364,11 +367,11 @@ pub(crate) fn ground_specs(script: &str) -> String {
                     unfolds.insert(f.to_string(), Unfold { params });
                 }
                 definitions.insert(
-                    name.clone(),
-                    (params.into_iter().map(|(n, _)| n).collect(), body.clone()),
+                    name.to_string(),
+                    (params.into_iter().map(|(n, _)| n).collect(), body),
                 );
             }
-            (Some("assert"), [_, claim]) => claims.push(claim.clone()),
+            (Some("assert"), [_, claim]) => claims.push(claim),
             (Some("check-sat"), _) => {
                 check = Some(*start);
                 break;
@@ -381,7 +384,7 @@ pub(crate) fn ground_specs(script: &str) -> String {
     };
     let mut fresh = 0;
     let mut found = Grounds::new();
-    for claim in &claims {
+    for claim in claims {
         let expanded = expand(claim, &definitions, &mut fresh);
         calls(
             &expanded,
@@ -404,7 +407,7 @@ pub(crate) fn ground_specs(script: &str) -> String {
         let mut bound = vec![GIVEN.to_string()];
         for (param, sort, ground) in &unfold.params {
             if *ground {
-                args.push(grounds.next().map(|g| g.show()).unwrap_or_default());
+                args.push(grounds.next().unwrap_or_default());
             } else {
                 binders.push(format!("({param} {})", sort.show()));
                 args.push(param.clone());
@@ -448,4 +451,27 @@ pub(crate) fn ground_specs(script: &str) -> String {
         return script.to_string();
     }
     format!("{}{axioms}{}", &script[..at], &script[at..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ground_specs;
+
+    #[test]
+    fn grounds_let_arguments_once_and_follows_nested_unfoldings_in_order() {
+        let script =
+            "(define-fun f.unfold ((q!fuel Fuel) (g!xs (Seq Int))) Int (g.fuel q!fuel g!xs))
+(define-fun g.unfold ((q!fuel Fuel) (g!xs (Seq Int))) Int 0)
+(assert (let ((s xs)) (= (f.fuel Fuel.zero s) (f.fuel Fuel.zero xs))))
+";
+        let axioms = "(assert (forall ((q!fuel Fuel)) (! (= (f.fuel (Fuel.succ q!fuel) xs) (f.unfold q!fuel xs)) :pattern ((f.fuel (Fuel.succ q!fuel) xs)))))
+(assert (forall ((q!fuel Fuel)) (! (= (f.fuel q!fuel xs) (f.fuel Fuel.zero xs)) :pattern ((f.fuel q!fuel xs)))))
+(assert (forall ((q!fuel Fuel)) (! (= (g.fuel (Fuel.succ q!fuel) xs) (g.unfold q!fuel xs)) :pattern ((g.fuel (Fuel.succ q!fuel) xs)))))
+(assert (forall ((q!fuel Fuel)) (! (= (g.fuel q!fuel xs) (g.fuel Fuel.zero xs)) :pattern ((g.fuel q!fuel xs)))))
+";
+        assert_eq!(
+            ground_specs(&format!("{script}(check-sat)\n")),
+            format!("{script}{axioms}(check-sat)\n")
+        );
+    }
 }

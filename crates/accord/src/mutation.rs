@@ -64,61 +64,6 @@ pub struct Strength {
     pub survivors: Vec<Survivor>,
 }
 
-/// Runs every mutant of one normalized function, up to the cap.
-fn judge(unit: &Unit, solvers: &Solvers, start: &mut Option<impl FnOnce()>) -> Option<Strength> {
-    let original = unit.program.functions.first()?;
-    if !original
-        .clauses
-        .iter()
-        .any(|c| c.kind == ClauseKind::Ensures)
-    {
-        return None;
-    }
-    let datatypes = obligation::definitions(&unit.program);
-    let mut strength = Strength {
-        function: unit.source.name.clone(),
-        tried: 0,
-        caught: 0,
-        rejected: 0,
-        equivalent: 0,
-        undecided: 0,
-        not_tried: 0,
-        survivors: Vec::new(),
-    };
-    // Building a mutant walks the body to its change, so only the mutants
-    // tried are built, and the rest are counted in one walk.
-    let mut mutants = Vec::new();
-    for n in 0..CAP {
-        let mut mutant = original.clone();
-        let Some(change) = mutate(&mut mutant, &unit.program, n) else {
-            break;
-        };
-        mutants.push((change, mutant));
-    }
-    strength.tried = mutants.len();
-    if !mutants.is_empty()
-        && let Some(notify) = start.take()
-    {
-        notify();
-    }
-    if strength.tried == CAP {
-        strength.not_tried = count(original, &unit.program) - CAP;
-    }
-    let judged = with_solver_pairs(&mutants, |(change, mutant)| {
-        judge_one(original, mutant, change, unit, solvers, &datatypes)
-    });
-    for verdict in judged {
-        match verdict {
-            Judged::Caught => strength.caught += 1,
-            Judged::Rejected => strength.rejected += 1,
-            Judged::Undecided => strength.undecided += 1,
-            Judged::Equivalent => strength.equivalent += 1,
-            Judged::Survived(survivor) => strength.survivors.push(survivor),
-        }
-    }
-    Some(strength)
-}
-
 /// What became of one mutant.
 enum Judged {
     Caught,
@@ -130,18 +75,14 @@ enum Judged {
 
 /// Judges one mutant of `original`.
 fn judge_one(
-    original: &Function,
+    context: &obligation::MutantContext,
     mutant: &Function,
     change: &Change,
     unit: &Unit,
     solvers: &Solvers,
-    datatypes: &str,
 ) -> Judged {
-    let params: Vec<String> = original.params.iter().map(|(n, _)| n.clone()).collect();
-    let mut named = params.clone();
-    named.extend(["r0".to_string(), "r1".to_string()]);
-    let (survives, differs, calls) =
-        obligation::mutant_scripts(original, mutant, &unit.program, datatypes);
+    let original = context.original;
+    let scripts = context.scripts(mutant);
     let functions = &unit.program.functions;
     // A counterexample here must be an input on which the mutant breaks
     // the contract: as it runs, or, as the solvers judge it, with each
@@ -154,19 +95,17 @@ fn judge_one(
         {
             return Ok(Replay::Runs);
         }
-        let assumed = interpret::assumed(&calls, functions, inputs)?;
+        let assumed = interpret::assumed(&scripts.calls, functions, inputs)?;
         let result = interpret::result(mutant, &names, functions, Some(&assumed))?;
         match interpret::meets(original, &names, &result, functions)? {
             false => Ok(Replay::Assumed),
             true => Err("the mutant meets the contract there".to_string()),
         }
     };
-    let mut with_calls = params.clone();
-    with_calls.extend(calls.iter().map(|(constant, _)| constant.clone()));
-    let (judged, _) = solvers.decide_calls(
-        &survives,
+    let (judged, _) = solvers.decide_mutant(
+        &scripts.survives_script(),
         &unit.callee_bodies,
-        &with_calls,
+        &scripts.with_calls,
         Polarity::Universal,
         breaks,
     );
@@ -175,7 +114,7 @@ fn judge_one(
         Outcome::Proved { .. } => true,
         _ => false,
     };
-    if rejected(mutant, unit, datatypes, solvers) {
+    if rejected(&scripts, unit, solvers) {
         return Judged::Rejected;
     }
     if !contract_allows {
@@ -194,7 +133,12 @@ fn judge_one(
             Ok(())
         }
     };
-    let (separated, _) = solvers.decide(&differs, &named, Polarity::Existential, apart);
+    let (separated, _) = solvers.decide(
+        &scripts.differs_script(),
+        &context.named,
+        Polarity::Existential,
+        apart,
+    );
     match separated {
         Outcome::Refuted {
             evidence: Refutation::NoSuchInput,
@@ -204,7 +148,7 @@ fn judge_one(
         } => {
             let inputs: Inputs = witness
                 .iter()
-                .filter(|(n, _)| params.contains(n))
+                .filter(|(n, _)| context.params.contains(n))
                 .cloned()
                 .collect();
             let results = interpret::admitted(original, &inputs, functions).and_then(|names| {
@@ -230,32 +174,93 @@ fn judge_one(
 /// Whether the compiler would refuse `mutant` as a body of the unit's
 /// function, whatever its contract: one of its other obligations (a call's
 /// `requires`, termination, a value in range, an index) is refuted.
-fn rejected(mutant: &Function, unit: &Unit, datatypes: &str, solvers: &Solvers) -> bool {
-    obligation::mutant_obligations(mutant, &unit.program, datatypes)
-        .iter()
-        .any(|o| {
-            let (outcome, _) = solvers.decide_calls(
-                &o.script,
-                &unit.callee_bodies,
-                &o.params,
-                o.polarity,
-                |model| interpret::replay(o, model),
-            );
-            matches!(
-                outcome,
-                Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
-            )
-        })
+fn rejected(scripts: &obligation::MutantScripts, unit: &Unit, solvers: &Solvers) -> bool {
+    obligation::mutant_obligations(scripts).iter().any(|o| {
+        let (outcome, _) = solvers.decide_mutant(
+            &o.script,
+            &unit.callee_bodies,
+            &o.params,
+            o.polarity,
+            |model| interpret::replay(o, model),
+        );
+        matches!(
+            outcome,
+            Outcome::Refuted { .. } | Outcome::WeakCallee { .. }
+        )
+    })
 }
 
 /// The strength of every function with an `ensures`, in source order.
 pub(crate) fn strengths(
     units: &[Unit],
     solvers: &Solvers,
-    mut start: Option<impl FnOnce()>,
+    start: Option<impl FnOnce()>,
 ) -> Vec<Strength> {
-    units
-        .iter()
-        .filter_map(|unit| judge(unit, solvers, &mut start))
-        .collect()
+    let mut strengths = Vec::new();
+    let mut contracts = Vec::new();
+    let mut mutants = Vec::new();
+    for unit in units {
+        let Some(original) = unit.program.functions.first() else {
+            continue;
+        };
+        if !original
+            .clauses
+            .iter()
+            .any(|c| c.kind == ClauseKind::Ensures)
+        {
+            continue;
+        }
+        let index = strengths.len();
+
+        // Count in one walk. Only workers need a copy of the body.
+        let total = count(original, &unit.program);
+        let tried = total.min(CAP);
+        // A fold has no mutations and no SMT result term.
+        if tried > 0 {
+            let contract = contracts.len();
+            mutants.extend((0..tried).map(|n| (contract, n)));
+            contracts.push((
+                unit,
+                obligation::MutantContext::new(original, &unit.program),
+                index,
+            ));
+        }
+        strengths.push(Strength {
+            function: unit.source.name.clone(),
+            tried,
+            caught: 0,
+            rejected: 0,
+            equivalent: 0,
+            undecided: 0,
+            not_tried: total - tried,
+            survivors: Vec::new(),
+        });
+    }
+
+    if !mutants.is_empty()
+        && let Some(notify) = start
+    {
+        notify();
+    }
+    // A slow mutant doesn't hold up work on the next function. The queue
+    // records both function order and change order within a function.
+    let judged = with_solver_pairs(&mutants, |&(index, n)| {
+        let (unit, context, _) = &contracts[index];
+        let mut mutant = context.original.clone();
+        let Some(change) = mutate(&mut mutant, &unit.program, n) else {
+            unreachable!("count and mutate walk the same changes");
+        };
+        judge_one(context, &mutant, &change, unit, solvers)
+    });
+    for ((index, _), verdict) in mutants.into_iter().zip(judged) {
+        let strength = &mut strengths[contracts[index].2];
+        match verdict {
+            Judged::Caught => strength.caught += 1,
+            Judged::Rejected => strength.rejected += 1,
+            Judged::Undecided => strength.undecided += 1,
+            Judged::Equivalent => strength.equivalent += 1,
+            Judged::Survived(survivor) => strength.survivors.push(survivor),
+        }
+    }
+    strengths
 }
