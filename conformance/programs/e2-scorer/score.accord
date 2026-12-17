@@ -1,0 +1,120 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+record Identity { reviewer: Text, task: Text }
+record Target { task: Text, category: Text, domain: Text, clean: Bool, defect: Text }
+record Claim { defect: Text, valid: Bool, witnessed: Bool, adjudicated: Bool }
+record Row {
+    id: Identity, arm: Text, stratum: Text, target: Target,
+    seconds: Rat, confidence: Rat, first: Rat, finished: Bool,
+    disposition: Text, found: Bool, errors: Rat, valid: Bool
+}
+
+fn measured(seconds: Rat, confidence: Rat) -> Bool
+    ensures result == (seconds > rat(0) and seconds <= rat(480) and confidence > rat(-1) and confidence <= rat(100))
+{
+    seconds > rat(0) and seconds <= rat(480) and confidence > rat(-1) and confidence <= rat(100)
+}
+
+example measured(seconds: rat(0), confidence: rat(80)) == false
+example measured(seconds: rat(481), confidence: rat(80)) == false
+example measured(seconds: rat(480), confidence: rat(101)) == false
+example measured(seconds: rat(480), confidence: rat(100)) == true
+
+fn unique(ids: List<Identity>) -> Bool
+    ensures result == (all i in indices(ids): all j in indices(ids): ids[i] != ids[j] or i == j)
+{
+    all i in indices(ids): all j in indices(ids): ids[i] != ids[j] or i == j
+}
+
+example unique([Identity { reviewer: "P", task: "T" }, Identity { reviewer: "P", task: "T" }]) == false
+
+fn hit(c: Claim, t: Target) -> Bool {
+    not t.clean and c.defect == t.defect and c.valid and c.witnessed
+}
+
+fn observable(r: Row) -> Bool {
+    if r.arm == "code" { r.target.category in ["clean", "body", "wrong_complete"] }
+    else { r.arm != "specification" or r.target.category != "body" }
+}
+
+fn correct(r: Row) -> Text {
+    if not observable(r) or r.disposition in ["insufficient_information", "not_observable"] { "unscored" }
+    else if (if r.disposition == "accept" { r.target.clean } else { r.found }) { "correct" }
+    else { "incorrect" }
+}
+
+record Totals { tasks: Rat, seconds: Rat, found: Rat, errors: Rat }
+
+fn totals(rows: List<Row>) -> Totals {
+    Totals {
+        tasks: rat(length(rows)), seconds: sum r in rows: r.seconds,
+        found: rat(count r in rows: r.found), errors: sum r in rows: r.errors
+    }
+}
+
+// Undefined rates stay distinct from zero. A valid rate is nonnegative.
+fn rate(n: Rat, d: Rat) -> Rat
+    ensures d <= rat(0) implies result == rat(-1)
+    ensures d > rat(0) implies result == n / d
+{
+    if d > rat(0) { n / d } else { rat(-1) }
+}
+
+fn speed(t: Totals) -> Rat { rate(n: t.found * rat(60), d: t.seconds) }
+fn noise(t: Totals) -> Rat { rate(n: t.errors, d: t.tasks) }
+
+record Summary {
+    total: Totals, recall: Rat, wrong: i64, wrong_rate: Rat, precision: Rat,
+    rejected: Rat, accepted: Rat, first: List<Rat>, unfinished: i64, completed: List<Rat>
+}
+
+fn summarize(rows: List<Row>) -> Summary {
+    let t = totals(rows)
+    let clean = for r in rows where r.target.clean: r
+    let visible = for r in rows where not r.target.clean and observable(r): r
+    let accepted = for r in visible where r.disposition == "accept": r
+    let wrong = count r in accepted: r.confidence >= rat(80)
+    let n = rat(length(visible))
+    Summary {
+        total: t, recall: rate(n: rat(count r in visible: r.found), d: n),
+        wrong: wrong, wrong_rate: rate(n: rat(wrong), d: n),
+        precision: rate(n: t.found, d: t.found + t.errors),
+        rejected: rate(n: rat(count r in clean: r.disposition == "request_change"), d: rat(length(clean))),
+        accepted: rate(n: rat(length(accepted)), d: n),
+        first: for r in rows where r.found and r.first >= rat(0): r.first,
+        unfinished: count r in rows: not r.finished,
+        completed: for r in rows where r.finished: r.seconds
+    }
+}
+
+fn guard(ratio_value: Rat, lower: Rat, upper: Rat) -> Bool
+    ensures result == (ratio_value >= ratio(5, 4) and lower > rat(0) and upper <= ratio(1, 10))
+{
+    ratio_value >= ratio(5, 4) and lower > rat(0) and upper <= ratio(1, 10)
+}
+
+example guard(ratio_value: ratio(5, 4), lower: ratio(1, 100), upper: ratio(1, 10)) == true
+example guard(ratio_value: rat(2), lower: rat(0), upper: rat(0)) == false
+example guard(ratio_value: rat(2), lower: rat(1), upper: ratio(11, 100)) == false
+
+example hit(c: Claim { defect: "gate_body", valid: true, witnessed: false, adjudicated: true },
+    t: Target { task: "R02", category: "body", domain: "gate", clean: false, defect: "gate_body" }) == false
+example observable(Row {
+    id: Identity { reviewer: "P001", task: "R02" }, arm: "specification", stratum: "experienced",
+    target: Target { task: "R02", category: "body", domain: "gate", clean: false, defect: "gate_body" },
+    seconds: rat(30), confidence: rat(90), first: rat(20), finished: true,
+    disposition: "accept", found: false, errors: rat(0), valid: true
+}) == false
+example correct(Row {
+    id: Identity { reviewer: "P001", task: "R02" }, arm: "specification", stratum: "experienced",
+    target: Target { task: "R02", category: "body", domain: "gate", clean: false, defect: "gate_body" },
+    seconds: rat(30), confidence: rat(90), first: rat(20), finished: true,
+    disposition: "accept", found: false, errors: rat(0), valid: true
+}) == "unscored"
+example totals([]) == Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }
+example speed(Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }) == rat(-1)
+example noise(Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }) == rat(-1)
+example summarize([]) == Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}

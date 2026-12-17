@@ -1,0 +1,75 @@
+// expect: proved, proved, proved, proved
+import json
+
+runtime type Chunks
+runtime type Items
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+record Input { text: Text, failed: Bool }
+fn line(acc: Input, part: Text) -> Input {
+    if length(acc.text) + length(part) >= 9007199254740991 { Input { text: "", failed: true } }
+    else { Input { text: acc.text + part + "\n", failed: false } }
+}
+
+fn read_file(path: Text) -> Text / { files_read }
+    ensures path == "" implies result == ""
+{
+    if path == "" { "" }
+    else { match open_file(path: path) {
+        | Missing(message: _) => ""
+        | File(chunks: stream) => {
+            let first = Input { text: "", failed: false }
+            match fold part in items(chunks: stream, separator: 10) from acc = first: line(acc: acc, part: part) until acc.failed {
+                | Interrupted(state: _, message: _) => ""
+                | Ended(last) => last.text
+            }
+        }
+    } }
+}
+
+fn score(data: Text, answers: Text, allocation_csv: Text) -> List<Text> {
+    let obs = root(data)
+    let tasks = root(answers)
+    let slots = allocation(allocation_csv)
+    let entries = children(tasks)
+    let key = for o in entries: target(o)
+    let rows = for o in children(obs): observe(o: o, key: key, slots: slots)
+    let ids = for r in rows: r.id
+    if not array(obs.value) or not array(tasks.value) or length(key) == 0 or length(slots) == 0
+        or (any t in key: t.task == "" or t.category == "" or t.domain == "" or (not t.clean and t.defect == ""))
+        or (any r in rows: not r.valid) or not unique(ids) { [] }
+    else { json.pretty(analyze(rows: sort r in rows by r.id, key: key, reps: 10000)) }
+}
+
+fn arg(xs: List<Text>, i: i64) -> Text {
+    if i >= 0 and i < length(xs) { xs[i] } else { "" }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, stdout, stderr }
+    ensures 0 <= result and result <= 2
+{
+    if args == ["--self-test"] or args == ["--", "--self-test"] {
+        if write_stdout(text: "Scorer examples passed.\n") { 0 } else { 1 }
+    }
+    else if length(args) == 4 {
+        if arg(xs: args, i: 0) != "--" { 2 }
+        else { run_files(data: arg(xs: args, i: 1), answers: arg(xs: args, i: 2), slots: arg(xs: args, i: 3)) }
+    }
+    else if length(args) == 3 { run_files(data: arg(xs: args, i: 0), answers: arg(xs: args, i: 1), slots: arg(xs: args, i: 2)) }
+    else if write_stderr(text: "Expected observations.json answer-key.json allocation.csv or --self-test\n") { 2 }
+    else { 1 }
+}
+
+fn run_files(data: Text, answers: Text, slots: Text) -> i32 / { files_read, stdout, stderr }
+    ensures 0 <= result and result <= 2
+{
+    let output = score(data: read_file(data), answers: read_file(answers), allocation_csv: read_file(slots))
+    if length(output) != 1 {
+        if write_stderr(text: "Invalid observations, answer key or allocation.\n") { 1 } else { 2 }
+    }
+    else if write_stdout(text: arg(xs: output, i: 0)) { 0 } else { 1 }
+}

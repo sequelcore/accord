@@ -1,0 +1,107 @@
+// expect: proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// Cases use the same JSON decoding, allocation and adjudication as the CLI.
+fn synthetic(arm: Text, clean: Bool, disposition: Text, claims: Text) -> Row {
+    let data = cat(["{\"reviewer\":\"P001\",\"task\":\"R02\",\"arm\":\"", arm,
+        "\",\"stratum\":\"experienced\",\"seconds\":30,\"confidence\":90,",
+        "\"finished\":true,\"first_valid_seconds\":20,\"disposition\":\"", disposition,
+        "\",\"claims\":[", claims, "]}"])
+    let t = Target { task: "R02", category: if clean { "clean" } else { "body" },
+        domain: "gate", clean: clean, defect: if clean { "" } else { "gate_body" } }
+    observe(o: root(data), key: [t], slots: [["P001", arm, "experienced", "R01", "R02"]])
+}
+
+fn witness() -> Text { "{\"defect\":\"gate_body\",\"valid\":true,\"witness_valid\":true}" }
+
+fn duplicate_claim() -> Bool {
+    let r = synthetic(arm: "review", clean: false, disposition: "request_change", claims: commas([witness(), witness()]))
+    let s = summarize([r])
+    r.valid and s.total.found == rat(1) and s.total.errors == rat(0) and speed(s.total) == rat(2)
+        and s.precision == rat(1) and s.first == [rat(20)]
+}
+
+fn false_claims() -> Bool {
+    let r = synthetic(arm: "review", clean: false, disposition: "request_change", claims:
+        "{\"defect\":\"gate_body\",\"valid\":true,\"witness_valid\":false},{\"defect\":\"invented\",\"valid\":true,\"witness_valid\":true}")
+    r.valid and not r.found and r.errors == rat(2)
+}
+
+fn clean_control() -> Bool {
+    let r = synthetic(arm: "review", clean: true, disposition: "accept", claims: witness())
+    r.valid and not r.found and r.errors == rat(1) and summarize([r]).wrong == 0
+}
+
+fn wrong(arm: Text) -> i64 {
+    summarize([synthetic(arm: arm, clean: false, disposition: "accept", claims: "")]).wrong
+}
+
+fn unscored() -> Text {
+    correct(synthetic(arm: "specification", clean: false, disposition: "accept", claims: ""))
+}
+
+fn bad_claim() -> Bool {
+    synthetic(arm: "review", clean: false, disposition: "accept",
+        claims: "{\"defect\":\"gate_body\",\"valid\":true,\"witness_valid\":1}").valid
+}
+
+fn seeded() -> Bool {
+    let c = synthetic(arm: "code", clean: false, disposition: "accept", claims: "")
+    let s = synthetic(arm: "specification", clean: false, disposition: "accept", claims: "")
+    let r = synthetic(arm: "review", clean: false, disposition: "request_change", claims: witness())
+    let plan = Plan { code: strata([c]), specification: strata([s]), review: strata([r]) }
+    let a = resample(plan: plan, reps: 2)
+    let x = contrast(d: a.code, b: summarize([c]), r: summarize([r]), reps: 2)
+    a == resample(plan: plan, reps: 2) and x.gain < rat(0) and x.speeds == [rat(2), rat(2)]
+}
+
+fn decision(complete: Bool, upper: Rat) -> Text {
+    let r = synthetic(arm: "review", clean: false, disposition: "request_change", claims: witness())
+    let b = synthetic(arm: "code", clean: false, disposition: "insufficient_information", claims: "")
+    let a = Arms { code: summarize([b]), specification: summarize([b]), review: summarize([r]) }
+    let c = Contrast { gain: rat(50), speeds: [rat(1), rat(2)], errors: [rat(0), upper] }
+    verdict(complete: complete, a: a, gate: a, cedar: a, common: a, c: c, s: c)
+}
+
+example duplicate_claim() == true
+example false_claims() == true
+example clean_control() == true
+example wrong("specification") == 0
+example wrong("review") == 1
+example unscored() == "unscored"
+example bad_claim() == false
+example seeded() == true
+example decision(complete: true, upper: rat(0)) == "true"
+example decision(complete: true, upper: rat(1)) == "false"
+example decision(complete: false, upper: rat(0)) == "null"
+
+fn grouped(reviewer: Text, task: Text, stratum: Text) -> Row {
+    Row { id: Identity { reviewer: reviewer, task: task }, arm: "review", stratum: stratum,
+        target: Target { task: task, category: "clean", domain: "gate", clean: true, defect: "" },
+        seconds: rat(30), confidence: rat(90), first: rat(-1), finished: true,
+        disposition: "accept", found: false, errors: rat(0), valid: true }
+}
+
+fn clusters() -> List<List<Totals>> {
+    let rows = [grouped(reviewer: "A", task: "1", stratum: "z"),
+                grouped(reviewer: "A", task: "2", stratum: "z"),
+                grouped(reviewer: "B", task: "1", stratum: "a"),
+                grouped(reviewer: "C", task: "1", stratum: "z")]
+    for b in strata(rows): b.people
+}
+
+example clusters() == [
+    [Totals { tasks: rat(2), seconds: rat(60), found: rat(0), errors: rat(0) },
+     Totals { tasks: rat(1), seconds: rat(30), found: rat(0), errors: rat(0) }],
+    [Totals { tasks: rat(1), seconds: rat(30), found: rat(0), errors: rat(0) }]
+]
+
+example score(data: "[{}]", answers: "[{\"task\":\"R02\",\"category\":\"clean\",\"domain\":\"gate\",\"defect\":null}]",
+    allocation_csv: "reviewer,arm,stratum,first,second\nP001,review,experienced,R01,R02\n") == []
+example fixed(ratio(1, 60)) == "0.01666666666666666667"
+
+example synthetic(arm: "specification", clean: false, disposition: "accept", claims: "") == Row {
+    id: Identity { reviewer: "P001", task: "R02" }, arm: "specification", stratum: "experienced",
+    target: Target { task: "R02", category: "body", domain: "gate", clean: false, defect: "gate_body" },
+    seconds: rat(30), confidence: rat(90), first: rat(20), finished: true,
+    disposition: "accept", found: false, errors: rat(0), valid: true
+}
+example witness() == "{\"defect\":\"gate_body\",\"valid\":true,\"witness_valid\":true}"

@@ -1,0 +1,7 @@
+[package]
+name = "scorer"
+
+[dependencies]
+csv = { path = "../../packages/e2-data/csv" }
+json = { path = "../../packages/e2-data/json" }
+rng = { path = "../../packages/e2-data/rng" }

@@ -1,0 +1,235 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+import json
+
+fn join(parts: List<Text>, i: i64, out: Text, sep: Text) -> Text
+    decreases length(parts) - i
+{
+    if i < 0 or i >= length(parts) { out }
+    else {
+        let gap = if i == 0 { "" } else { sep }
+        if length(out) + length(gap) + length(parts[i]) > 9007199254740991 { "" }
+        else { join(parts: parts, i: i + 1, out: out + gap + parts[i], sep: sep) }
+    }
+}
+
+fn cat(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: "") }
+fn commas(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: ",") }
+fn flag(b: Bool) -> Text
+    ensures result == (if b { "true" } else { "false" })
+{ if b { "true" } else { "false" } }
+// Round only at publication. Twenty places retain the control's small rates.
+fn fixed(x: Rat) -> Text { format_rat(x, 20) }
+fn nullable(x: Rat) -> Text { if x < rat(0) { "null" } else { fixed(x) } }
+fn values(xs: List<Rat>) -> Text {
+    cat(["[", commas(for x in xs: fixed(x)), "]"])
+}
+
+fn summary(s: Summary) -> Text {
+    cat(["{\"tasks\":", format_rat(s.total.tasks, 0),
+        ",\"true_finds\":", format_rat(s.total.found, 0),
+        ",\"false_positives\":", format_rat(s.total.errors, 0),
+        ",\"active_minutes\":", fixed(s.total.seconds / rat(60)),
+        ",\"true_per_minute\":", nullable(speed(s.total)),
+        ",\"false_per_task\":", nullable(noise(s.total)),
+        ",\"observable_recall\":", nullable(s.recall),
+        ",\"high_confidence_wrong_acceptances\":", decimal(s.wrong),
+        ",\"high_confidence_wrong_acceptance_rate\":", nullable(s.wrong_rate),
+        ",\"precision\":", nullable(s.precision),
+        ",\"clean_control_rejection_rate\":", nullable(s.rejected),
+        ",\"false_acceptance_rate\":", nullable(s.accepted),
+        ",\"first_valid_seconds\":", values(s.first),
+        ",\"unfinished_tasks\":", decimal(s.unfinished),
+        ",\"completion_seconds\":", values(s.completed), "}"])
+}
+
+record Arms { code: Summary, specification: Summary, review: Summary }
+fn arm(rows: List<Row>, name: Text) -> List<Row> { for r in rows where r.arm == name: r }
+fn arms(rows: List<Row>) -> Arms {
+    Arms { code: summarize(arm(rows: rows, name: "code")),
+        specification: summarize(arm(rows: rows, name: "specification")),
+        review: summarize(arm(rows: rows, name: "review")) }
+}
+fn triple(c: Text, s: Text, r: Text) -> Text {
+    cat(["{\"code\":", c, ",\"specification\":", s, ",\"review\":", r, "}"])
+}
+fn summaries(a: Arms) -> Text {
+    triple(c: summary(a.code), s: summary(a.specification), r: summary(a.review))
+}
+
+fn confidence(rows: List<Row>) -> Text {
+    cat(["{\"correct\":", values(for r in rows where correct(r) == "correct": r.confidence),
+         ",\"incorrect\":", values(for r in rows where correct(r) == "incorrect": r.confidence),
+         ",\"unscored\":", values(for r in rows where correct(r) == "unscored": r.confidence), "}"])
+}
+
+fn category(rows: List<Row>, name: Text) -> Arms {
+    arms(for r in rows where r.target.category == name: r)
+}
+
+fn quoted(name: Text) -> Text {
+    let n = json.Node { value: Str(text: name), indent: "" }
+    let q = json.format_json(Tree(root: 0, nodes: insert(Map.empty, 0, n)))
+    if length(q) == 1 { q[0] } else { "" }
+}
+
+record Contrast { gain: Rat, speeds: List<Rat>, errors: List<Rat> }
+fn contrast(d: Distribution, b: Summary, r: Summary, reps: i64) -> Contrast {
+    Contrast { gain: rate(n: speed(r.total), d: speed(b.total)),
+        speeds: interval(m: d.speeds, reps: reps), errors: interval(m: d.errors, reps: reps) }
+}
+fn bounds(xs: List<Rat>) -> Text { if length(xs) == 0 { "null" } else { values(xs) } }
+fn comparison(c: Contrast) -> Text {
+    cat(["{\"rate_ratio\":", nullable(c.gain),
+        ",\"rate_difference_interval\":", bounds(c.speeds),
+        ",\"false_positive_difference_interval\":", bounds(c.errors), "}"])
+}
+fn passes(c: Contrast) -> Bool {
+    if length(c.speeds) != 2 or length(c.errors) != 2 { false }
+    else { guard(ratio_value: c.gain, lower: c.speeds[0], upper: c.errors[1]) }
+}
+fn available(a: Arms) -> Bool
+    ensures result == (a.review.total.seconds > rat(0) and a.code.total.seconds > rat(0) and a.specification.total.seconds > rat(0))
+{
+    a.review.total.seconds > rat(0) and a.code.total.seconds > rat(0) and a.specification.total.seconds > rat(0)
+}
+fn superior(a: Arms) -> Bool {
+    speed(a.review.total) > speed(a.code.total) and speed(a.review.total) > speed(a.specification.total)
+}
+
+fn verdict(complete: Bool, a: Arms, gate: Arms, cedar: Arms, common: Arms, c: Contrast, s: Contrast) -> Text
+    ensures result in ["null", "true", "false"]
+{
+    if not complete or c.gain < rat(0) or s.gain < rat(0) or not available(gate) or not available(cedar)
+        or common.review.recall < rat(0) or common.code.recall < rat(0) or common.specification.recall < rat(0) { "null" }
+    else { flag(passes(c) and passes(s) and superior(gate) and superior(cedar)
+        and common.review.recall >= common.code.recall and common.review.recall >= common.specification.recall
+        and a.review.wrong_rate <= a.code.wrong_rate and a.review.wrong_rate <= a.specification.wrong_rate) }
+}
+
+fn resample(plan: Plan, reps: i64) -> Pair {
+    let empty = Distribution { speeds: Map.empty, errors: Map.empty }
+    let initial = Pair { code: empty, specification: empty }
+    if reps <= 0 or reps > 10000 or length(plan.code) == 0 or length(plan.specification) == 0 or length(plan.review) == 0 { initial }
+    else { bootstrap(plan: plan, seed: 4607, left: reps, acc: initial) }
+}
+
+fn analyze(rows: List<Row>, key: List<Target>, reps: i64) -> Text
+    ensures reps <= 0 or reps > 10000 implies result == ""
+{
+    if reps <= 0 or reps > 10000 { "" }
+    else {
+        let a = arms(rows)
+        let code = arm(rows: rows, name: "code")
+        let spec_rows = arm(rows: rows, name: "specification")
+        let review = arm(rows: rows, name: "review")
+        let people = group r in rows by r.id.reviewer
+        let complete = length(rows) == 180 and length(people) == 90 and length(code) == 60
+            and length(spec_rows) == 60 and length(review) == 60
+        let plan = Plan { code: strata(code), specification: strata(spec_rows), review: strata(review) }
+        let d = resample(plan: plan, reps: reps)
+        let c = contrast(d: d.code, b: a.code, r: a.review, reps: reps)
+        let s = contrast(d: d.specification, b: a.specification, r: a.review, reps: reps)
+        let gate = arms(for r in rows where r.target.domain == "gate": r)
+        let cedar = arms(for r in rows where r.target.domain == "cedar": r)
+        let common = category(rows: rows, name: "wrong_complete")
+        let categories = group t in key by t.category
+        let entries = for k in keys(categories): cat([quoted(k), ":", summaries(category(rows: rows, name: k))])
+        cat(["{\"status\":\"analysis_only_protocol_not_registered\",\"arms\":", summaries(a),
+            ",\"bootstrap\":{\"seed\":4607,\"nominal_simultaneous_coverage\":0.95,\"repetitions\":", decimal(reps),
+            "},\"categories\":{", commas(entries), "},\"common_observability\":", summaries(common),
+            ",\"complete\":", flag(complete), ",\"confidence_by_correct_disposition\":",
+            triple(c: confidence(code), s: confidence(spec_rows), r: confidence(review)),
+            ",\"contrasts\":{\"code\":", comparison(c), ",\"specification\":", comparison(s),
+            "},\"domains\":{\"gate\":", summaries(gate), ",\"cedar\":", summaries(cedar),
+            "},\"pass_mark_met\":", verdict(complete: complete, a: a, gate: gate, cedar: cedar, common: common, c: c, s: s), "}"])
+    }
+}
+
+example cat(["a", "b"]) == "ab"
+example commas(["a", "b"]) == "a,b"
+example nullable(rat(-1)) == "null"
+example values([]) == "[]"
+example arm(rows: [], name: "review") == []
+example triple(c: "1", s: "2", r: "3") == "{\"code\":1,\"specification\":2,\"review\":3}"
+example confidence([]) == "{\"correct\":[],\"incorrect\":[],\"unscored\":[]}"
+example bounds([]) == "null"
+example comparison(Contrast { gain: rat(-1), speeds: [], errors: [] }) ==
+    "{\"rate_ratio\":null,\"rate_difference_interval\":null,\"false_positive_difference_interval\":null}"
+example contrast(d: Distribution { speeds: Map.empty, errors: Map.empty },
+    b: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}, r: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}, reps: 100) == Contrast { gain: rat(-1), speeds: [], errors: [] }
+example arms([]) == Arms {
+    code: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    specification: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    review: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}
+}
+example category(rows: [], name: "body") == Arms {
+    code: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    specification: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    review: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}
+}
+example superior(Arms {
+    code: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    specification: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    review: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}
+}) == false
+example summaries(Arms {
+    code: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    specification: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+},
+    review: Summary {
+    total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) },
+    recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1),
+    accepted: rat(-1), first: [], unfinished: 0, completed: []
+}
+}) == "{\"code\":{\"tasks\":0,\"true_finds\":0,\"false_positives\":0,\"active_minutes\":0.00000000000000000000,\"true_per_minute\":null,\"false_per_task\":null,\"observable_recall\":null,\"high_confidence_wrong_acceptances\":0,\"high_confidence_wrong_acceptance_rate\":null,\"precision\":null,\"clean_control_rejection_rate\":null,\"false_acceptance_rate\":null,\"first_valid_seconds\":[],\"unfinished_tasks\":0,\"completion_seconds\":[]},\"specification\":{\"tasks\":0,\"true_finds\":0,\"false_positives\":0,\"active_minutes\":0.00000000000000000000,\"true_per_minute\":null,\"false_per_task\":null,\"observable_recall\":null,\"high_confidence_wrong_acceptances\":0,\"high_confidence_wrong_acceptance_rate\":null,\"precision\":null,\"clean_control_rejection_rate\":null,\"false_acceptance_rate\":null,\"first_valid_seconds\":[],\"unfinished_tasks\":0,\"completion_seconds\":[]},\"review\":{\"tasks\":0,\"true_finds\":0,\"false_positives\":0,\"active_minutes\":0.00000000000000000000,\"true_per_minute\":null,\"false_per_task\":null,\"observable_recall\":null,\"high_confidence_wrong_acceptances\":0,\"high_confidence_wrong_acceptance_rate\":null,\"precision\":null,\"clean_control_rejection_rate\":null,\"false_acceptance_rate\":null,\"first_valid_seconds\":[],\"unfinished_tasks\":0,\"completion_seconds\":[]}}"
