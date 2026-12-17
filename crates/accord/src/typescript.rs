@@ -896,7 +896,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         _ => None,
     };
     let waits = expr::suspends(function);
-    let mut out = format!(
+    let out = format!(
         "{}function {} {{\n",
         if waits { "async " } else { "" },
         signature(function, &name, &|t| inner(t, program), waits)
@@ -911,17 +911,19 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         _ => None,
     };
     if tail::loops(function) {
-        return out + &tail::looped(&code, function, want, no_row) + "}\n";
+        let looped = tail::looped(&code, function, want, no_row);
+        return out + &expr::owned(function, &looped) + "}\n";
     }
+    let mut body = String::new();
     match &function.body {
         Body::Runtime | Body::Fold(_) => {
             unreachable!("`accord build` refuses a program with a runtime declaration")
         }
-        Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),
+        Body::Expr(expr) => body += &format!("  return {};\n", code.bare(expr, want)),
         Body::Decide(rows, _) => {
             for row in rows {
                 let result = code.bare(&row.result, want);
-                out += &match &row.condition {
+                body += &match &row.condition {
                     Some(condition) => {
                         format!("  if ({}) return {result};\n", code.bare(condition, None))
                     }
@@ -929,9 +931,9 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
                 };
             }
             if let Some(no_row) = no_row {
-                out += &format!("  {no_row}\n");
+                body += &format!("  {no_row}\n");
             }
         }
     }
-    out + "}\n"
+    out + &expr::owned(function, &body) + "}\n"
 }

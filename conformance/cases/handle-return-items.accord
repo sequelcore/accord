@@ -1,0 +1,12 @@
+// expect: error
+// `Items` read an open input, so a function can't give them back either.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+fn lines() -> Items / { stdin }
+{
+    items(chunks: stdin_chunks(), separator: 10)
+}

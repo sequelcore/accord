@@ -206,3 +206,35 @@ state the call returns to the next call.
 - Open the file again to read its current contents from the beginning.
   Stopping early with `until` does not by itself mean a read reached the
   end.
+
+### Who owns an open input
+
+The function that calls `open_file` owns the file it opens. There is no
+syntax for it.
+
+- `Chunks` and `Items` can be passed down as arguments, to any depth, but
+  no function gives one back: a function whose result type holds `Chunks`
+  or `Items`, directly or inside a record, an enum such as `Opened`, a
+  list, a map or a set, is an error. Only the runtime's own functions,
+  such as `open_file` and `items`, give them. A machine's state can't hold
+  them either, since it holds only integers, `Bool`s and enums without
+  fields.
+- While the owning function runs, every copy of its `Chunks` shares one
+  read position, and a read that observes the end closes the file at once,
+  as above.
+- When the owning function returns, the files it opened that are still
+  open are closed: the ones it never read, the ones `until` stopped
+  before their end and the ones whose read failed with `Interrupted`. A
+  file already closed at its end isn't closed again, and standard input is
+  never closed.
+- A call the function makes to itself in tail position ends that run of
+  its body, so it closes the files that run opened too, unless a parameter
+  of the function can hold `Chunks` or `Items` and so carry one on. Then
+  they close when the function finally returns.
+- The file is only read, so closing it can't lose anything: a failure to
+  close it is ignored, and an error the function is already giving, such
+  as an item that isn't UTF-8, stays the one it gives.
+- Every executor closes files this way: `accord run`, the TypeScript that
+  `accord build` writes and native code. A program that opens a file many
+  times, in a function that returns each time, holds no more of the
+  system's handles than one that opens it once.

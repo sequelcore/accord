@@ -1,0 +1,13 @@
+// expect: error
+// A record that holds `Chunks`, even in a nested field, can't be given back.
+runtime type Chunks
+
+record Source { name: Text, chunks: Chunks }
+record Named { source: Source }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+fn named() -> Named / { stdin }
+{
+    Named { source: Source { name: "stdin", chunks: stdin_chunks() } }
+}

@@ -1,8 +1,9 @@
-//! A file read to its end is closed in every executor: a program that opens
-//! and reads a file many times holds no more of the system's handles than
-//! one that does so once. A second read of the same `Chunks`, through any
-//! copy of it, still finds the input ended. Where handles can't be counted,
-//! what each run gives is still checked.
+//! A file read to its end is closed in every executor, and so is one the
+//! function that opened it doesn't read to its end, once that function
+//! returns: a program that opens a file many times holds no more of the
+//! system's handles than one that does so once. A second read of the same
+//! `Chunks`, through any copy of it, still finds the input ended. Where
+//! handles can't be counted, what each run gives is still checked.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -26,12 +27,33 @@ enum Read {
     /// To its end, then again through the same `Chunks`, which gives
     /// nothing more.
     Twice,
+    /// Not at all, in the function that calls itself and in a helper that
+    /// opens the file again: each is closed when its function returns.
+    Unused,
+    /// As items, until the first one, so no read observes the end.
+    Until,
+    /// Until a read fails: the file is locked, or a folder.
+    Interrupted,
 }
 
-/// A program that opens `small.txt` `n` times and reads it as `read` says,
+/// What a program that reads as [`Read::Interrupted`] opens: a file this
+/// test holds locked, where a lock stops another process's reads, or else a
+/// folder, which opens but can't be read.
+const BLOCKED: &str = "blocked";
+
+/// The file the program opens for `read`.
+fn opened_path(read: Read) -> &'static str {
+    match read {
+        Read::Interrupted => BLOCKED,
+        _ => "small.txt",
+    }
+}
+
+/// A program that opens a file `n` times and reads it as `read` says,
 /// writes how many reads gave what they should, then reads standard input,
 /// so it waits while its handles are counted. A first read gives all six
-/// bytes, and a second none.
+/// bytes, and a second none. The function that opens the file calls itself
+/// in tail position, with no parameter that can carry the file on.
 fn program(n: u32, read: Read) -> String {
     let arm = match read {
         Read::Once => {
@@ -49,15 +71,52 @@ fn program(n: u32, read: Read) -> String {
                 | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
             }"
         }
+        Read::Unused => "many(n: n - 1, path: path, ok: ok + opened(path: path))",
+        Read::Until => {
+            "match fold name in items(chunks: chunks, separator: 10) from r = Seen { names: 0 }: seen(r: r, name: name) until r.names >= 1 {
+                | Ended(s) => many(n: n - 1, path: path, ok: if s.names == 1 { ok + 1 } else { ok })
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
+            }"
+        }
+        Read::Interrupted => {
+            "match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+                | Ended(s) => many(n: n - 1, path: path, ok: ok)
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok + 1)
+            }"
+        }
     };
+    let path = opened_path(read);
     format!(
         "runtime type Chunks
+runtime type Items
 
 enum Opened {{ File(chunks: Chunks), Missing(message: Text) }}
 
 runtime fn stdin_chunks() -> Chunks / {{ stdin }}
 runtime fn open_file(path: Text) -> Opened / {{ files }}
 runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Seen {{
+    names: i64,
+}}
+
+fn seen(r: Seen, name: Text) -> Seen / {{ files }}
+    requires 0 <= r.names and r.names < 1000000
+    ensures 0 <= result.names and result.names < 1000000
+{{
+    Seen {{ names: if r.names < 999999 {{ r.names + 1 }} else {{ r.names }} }}
+}}
+
+/// Opens `path` and leaves it unread: 1 when it opened.
+fn opened(path: Text) -> i64 / {{ files }}
+    ensures result == 0 or result == 1
+{{
+    match open_file(path: path) {{
+        | File(chunks) => 1
+        | Missing(message: e) => 0
+    }}
+}}
 
 machine Counter {{
     state {{
@@ -91,7 +150,7 @@ fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files }}
 
 fn main(args: List<Text>) -> i32 / {{ stdin, files, stdout }}
 {{
-    let read = many(n: {n}, path: \"small.txt\", ok: 0)
+    let read = many(n: {n}, path: \"{path}\", ok: 0)
     let said = write_stdout(text: decimal(read))
     let line = write_stdout(text: \"\\n\")
     match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {{
@@ -227,6 +286,23 @@ fn folder(what: &str, source: &str) -> PathBuf {
     dir
 }
 
+/// Makes [`BLOCKED`] in `dir` a file whose reads fail: on Windows, one this
+/// test holds locked until what it gives is dropped.
+#[cfg(windows)]
+fn blocked(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::create(dir.join(BLOCKED)).expect("created");
+    std::io::Write::write_all(&mut &file, SMALL.as_bytes()).expect("written");
+    file.lock().expect("locked");
+    Some(file)
+}
+
+/// Makes [`BLOCKED`] in `dir` a folder, which opens but can't be read.
+#[cfg(not(windows))]
+fn blocked(dir: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir(dir.join(BLOCKED)).expect("created");
+    None
+}
+
 fn accord(dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
     command.current_dir(dir);
@@ -290,6 +366,7 @@ fn bounded(read: Read, what: &str) {
     const SLACK: u64 = 16;
     let one = folder(&format!("{what}-1"), &program(1, read));
     let many = folder(&format!("{what}-{MANY}"), &program(MANY, read));
+    let locks = matches!(read, Read::Interrupted).then(|| [blocked(&one), blocked(&many)]);
     for ((name, once), (_, repeated)) in executors(&one).into_iter().zip(executors(&many)) {
         let base = counted(once, name, "1", || {});
         let after = counted(repeated, name, &MANY.to_string(), || {});
@@ -301,6 +378,7 @@ fn bounded(read: Read, what: &str) {
             _ => eprintln!("{name}, {what}: handles can't be counted on this system"),
         }
     }
+    drop(locks);
     std::fs::remove_dir_all(one).ok();
     std::fs::remove_dir_all(many).ok();
 }
@@ -313,6 +391,21 @@ fn a_file_read_to_its_end_is_closed() {
 #[test]
 fn a_file_read_again_after_its_end_is_closed_and_still_ended() {
     bounded(Read::Twice, "twice");
+}
+
+#[test]
+fn a_file_left_unread_is_closed_when_its_function_returns() {
+    bounded(Read::Unused, "unused");
+}
+
+#[test]
+fn a_file_until_stops_before_its_end_is_closed_when_its_function_returns() {
+    bounded(Read::Until, "until");
+}
+
+#[test]
+fn a_file_whose_read_fails_is_closed_when_its_function_returns() {
+    bounded(Read::Interrupted, "interrupted");
 }
 
 #[test]

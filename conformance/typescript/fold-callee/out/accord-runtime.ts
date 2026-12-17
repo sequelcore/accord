@@ -171,11 +171,28 @@ function failure$(error: unknown): string {
   }
 }
 
+// The files one call of a function opened. The function closes those still
+// open when it returns, however it returns: none of its inputs can outlive
+// it, since no function gives one back. A file read only can't lose
+// anything when it closes, so a failure to close one is ignored, and an
+// error the call is already giving stays the one it gives.
+export class Files$ {
+  readonly open$: (() => Promise<void>)[] = [];
+
+  async close(): Promise<void> {
+    for (const close of this.open$.splice(0)) {
+      await close();
+    }
+  }
+}
+
 export type Opened$ =
   | { readonly $kind: "file"; readonly chunks: Chunks }
   | { readonly $kind: "missing"; readonly message: string };
 
-export async function openFile$(path: string): Promise<Opened$> {
+// Opens `path` for the call that owns `files`, which closes it when it
+// returns unless a read has already reached its end and closed it.
+export async function openFile$(path: string, files: Files$): Promise<Opened$> {
   let handle;
   try {
     handle = await open(path, "r");
@@ -185,6 +202,17 @@ export async function openFile$(path: string): Promise<Opened$> {
   const file = handle;
   const buffer = new Uint8Array(CHUNK$);
   let ended = false;
+  const close = async (): Promise<void> => {
+    if (!ended) {
+      ended = true;
+      try {
+        await file.close();
+      } catch {
+        // Nothing was written, so nothing is lost.
+      }
+    }
+  };
+  files.open$.push(close);
   return {
     $kind: "file",
     chunks: {
@@ -199,8 +227,7 @@ export async function openFile$(path: string): Promise<Opened$> {
           throw new Error(failure$(error));
         }
         if (bytesRead === 0) {
-          ended = true;
-          await file.close();
+          await close();
           return undefined;
         }
         return buffer.slice(0, bytesRead);

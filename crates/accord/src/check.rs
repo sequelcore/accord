@@ -18,7 +18,9 @@ pub(crate) use calls::{body_callees, callees};
 use expr::Scope;
 
 use crate::Diagnostic;
-use crate::syntax::{Body, ClauseKind, Enum, Function, Machine, Program, Record, Type, Width};
+use crate::syntax::{
+    Body, ClauseKind, Effect, Enum, Function, Machine, Program, Record, Type, Width,
+};
 
 fn type_name(ty: &Type) -> String {
     ty.name()
@@ -236,6 +238,36 @@ fn check_enums(enums: &[Enum]) -> Result<(), Diagnostic> {
         }
     }
     Ok(())
+}
+
+/// The runtime types whose values are open inputs, which the function that
+/// opened them owns: none can be given back from an Accord function.
+const HANDLES: [&str; 2] = ["Chunks", "Items"];
+
+fn is_handle(ty: &Type, handle: &str) -> bool {
+    matches!(ty, Type::Runtime(name) if name == handle)
+}
+
+/// Whether a call of `function` owns the files it opens: it may open one,
+/// and every executor closes those still open when it returns.
+pub(crate) fn owns_files(function: &Function) -> bool {
+    function.effects.contains(&Effect::Files) && !function.is_runtime()
+}
+
+/// Whether a value of `ty` can hold an open input, `Chunks` or `Items`,
+/// anywhere inside. An executor closes the files a function opened when it
+/// returns, and when it calls itself in tail position only if no parameter
+/// can carry one of them on.
+pub(crate) fn holds_handle(ty: &Type, enums: &[Enum], records: &[Record]) -> bool {
+    let types = Types {
+        instances: None,
+        enums,
+        records,
+        machines: &[],
+    };
+    HANDLES
+        .into_iter()
+        .any(|handle| types.holds(ty, &|t| is_handle(t, handle)))
 }
 
 /// A list of bytes is `Bytes`; a list, map or set holds no value only the
@@ -710,6 +742,25 @@ fn check_function(
                 ),
             ));
         }
+    }
+    if !function.is_runtime()
+        && let Some(handle) = HANDLES
+            .into_iter()
+            .find(|handle| types.holds(&function.ret, &|t| is_handle(t, handle)))
+    {
+        let ret = type_name(&function.ret);
+        let what = if ret == handle {
+            format!("`{ret}`, an open input")
+        } else {
+            format!("`{ret}`, which holds `{handle}`, an open input")
+        };
+        return Err(Diagnostic::new(
+            function.line,
+            format!(
+                "`{}` gives {what}: an input stays in the function that opened it, which closes it when it returns, so pass it down to the functions that read it instead of giving it back",
+                function.name
+            ),
+        ));
     }
     if function.spec {
         check_spec(types, function)?;

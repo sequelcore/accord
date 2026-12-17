@@ -37,6 +37,35 @@ pub(super) struct Scope<'a> {
     pub indices: &'a [String],
 }
 
+/// The runtime function that opens a file.
+const OPEN_FILE: &str = "open_file";
+
+/// The files the running call of a function that may open them owns, a
+/// runtime `Files$`: [`owned`] makes it, and each `openFile$` is given it.
+pub(super) const FILES: &str = "files$";
+
+/// `statements`, the body of `function`'s core, indented two spaces: when
+/// the function may open files, in a `try` that makes [`FILES`] first and
+/// closes those still open however the body ends.
+pub(super) fn owned(function: &Function, statements: &str) -> String {
+    if !crate::check::owns_files(function) {
+        return statements.to_string();
+    }
+    let indented: String = statements
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                "\n".to_string()
+            } else {
+                format!("  {line}\n")
+            }
+        })
+        .collect();
+    format!(
+        "  const {FILES} = new Files$();\n  try {{\n{indented}  }} finally {{\n    await {FILES}.close();\n  }}\n"
+    )
+}
+
 /// Whether `function` waits on the world, so its TypeScript is `async`: it
 /// declares effects, or the runtime provides it (a runtime function, or a
 /// `fold`'s traversal). By the effect rule, every function that calls one
@@ -317,6 +346,12 @@ impl Scope<'_> {
                         self.bare(arg, want)
                     })
                     .collect();
+                let mut args = args;
+                // The call that opens a file owns it, and closes it when it
+                // returns.
+                if name == OPEN_FILE && self.callee(name).is_some_and(Function::is_runtime) {
+                    args.push(FILES.to_string());
+                }
                 let call = format!("{}$({})", camel(name), args.join(", "));
                 if self.callee(name).is_some_and(suspends) {
                     format!("(await {call})")

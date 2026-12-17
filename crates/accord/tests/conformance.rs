@@ -93,6 +93,37 @@ fn a_runtime_map_key_is_rejected_at_the_signature() {
 }
 
 #[test]
+fn an_escaping_handle_is_rejected_with_what_to_do_instead() {
+    let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
+    for (source, line, message) in [
+        (
+            include_str!("../../../conformance/cases/handle-return-chunks.accord"),
+            8,
+            "`input` gives `Chunks`, an open input",
+        ),
+        (
+            include_str!("../../../conformance/cases/handle-return-opened.accord"),
+            11,
+            "`opened` gives `Opened`, which holds `Chunks`, an open input",
+        ),
+        (
+            include_str!("../../../conformance/cases/handle-return-items.accord"),
+            9,
+            "`lines` gives `Items`, an open input",
+        ),
+    ] {
+        let diagnostic = verify(source, &solvers).expect_err("an escaping handle");
+        assert_eq!(diagnostic.line, line);
+        assert_eq!(
+            diagnostic.message,
+            format!(
+                "{message}: an input stays in the function that opened it, which closes it when it returns, so pass it down to the functions that read it instead of giving it back"
+            )
+        );
+    }
+}
+
+#[test]
 fn every_case_gives_its_declared_outcomes() {
     // Cross-checking, every run from an init is also judged against what
     // the solvers proved, so a disagreement between them fails a case here.

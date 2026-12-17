@@ -3,7 +3,8 @@
 //! the same frame, so such calls take no stack however many there are, as
 //! in the interpreter.
 
-use super::expr::{Scope, camel, reference, replace};
+use super::expr::{FILES, Scope, camel, reference, replace};
+use crate::check::{holds_handle, owns_files};
 use crate::syntax::{Body, Expr, Function, Type, Width};
 
 /// Whether `function` makes a call to itself in tail position.
@@ -167,5 +168,16 @@ fn again(
             )
         }
     };
-    assign + &format!("{indent}continue;\n")
+    // The call ends this run of the body, so the files it opened close,
+    // unless a parameter can carry one on.
+    let carries = function
+        .params
+        .iter()
+        .any(|(_, ty)| holds_handle(ty, code.enums, code.records));
+    let close = if owns_files(function) && !carries {
+        format!("{indent}await {FILES}.close();\n")
+    } else {
+        String::new()
+    };
+    assign + &close + &format!("{indent}continue;\n")
 }

@@ -1,0 +1,11 @@
+// expect: error
+// An enum that holds `Chunks` in any variant can't be given back, even from
+// a variant without them.
+runtime type Chunks
+
+enum Input { Stream(chunks: Chunks), Nothing }
+
+fn nothing() -> Input
+{
+    Nothing
+}

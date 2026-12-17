@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::machine::traverse;
 use super::value::insert;
 use super::{Host, Value, broken_requires, meets};
+use crate::check::owns_files;
 use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
     Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH, Op,
@@ -697,7 +698,29 @@ enum Tail {
 /// The function's value. A call it makes to itself in tail position runs
 /// the body again with the call's arguments, in this same frame: such calls
 /// take no stack, however many there are.
+///
+/// A function that may open files owns those it opens: the host closes
+/// them when it returns, however it returns, and when it calls itself in
+/// tail position if no parameter can carry them on.
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
+    let Some(host) = env.host.filter(|_| owns_files(function)) else {
+        return frame(function, env, &mut || {});
+    };
+    let mut mark = host.mark();
+    let ends = !host.carries(&function.name);
+    let value = frame(function, env, &mut || {
+        if ends {
+            host.release(mark);
+            mark = host.mark();
+        }
+    });
+    host.release(mark);
+    value
+}
+
+/// [`body`], calling `again` before each call the function makes to
+/// itself in tail position runs, once its arguments are computed.
+fn frame(function: &Function, env: &Env, again: &mut dyn FnMut()) -> Result<Value, String> {
     let mut names = env.names.to_vec();
     loop {
         if let Some(budget) = env.budget {
@@ -722,7 +745,10 @@ pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
         };
         match here.tail(function, start)? {
             Tail::Value(value) => return Ok(value),
-            Tail::Again(next) => names = next,
+            Tail::Again(next) => {
+                again();
+                names = next;
+            }
         }
     }
 }

@@ -623,7 +623,7 @@ fn compare(
                 let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
                 (ran, None)
             } else {
-                let host = Std::new(Scripted::new(stdin.clone()));
+                let host = Std::new(Scripted::new(stdin.clone()), program);
                 let ran =
                     interpret::launch(function, &given, &program.functions, Some(&budget), &host);
                 (ran, Some(host.into_streams()))

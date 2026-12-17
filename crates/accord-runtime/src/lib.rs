@@ -140,12 +140,20 @@ pub fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
 /// system's handles than one that reads one. A `Chunks` can be copied, and
 /// a read after the end, through any copy, finds the input ended still, as
 /// the TypeScript runtime does. A file not read to its end stays open
-/// until the run ends, since a copy of its `Chunks` may read on.
+/// until the function that opened it returns, since a copy of its `Chunks`
+/// may read on until then, and is closed with [`OpenFile::close`].
 pub struct OpenFile(Option<File>);
 
 impl OpenFile {
     pub fn new(file: File) -> Self {
         OpenFile(Some(file))
+    }
+
+    /// Closes the file if it is still open; a read after gives `None`.
+    /// Closing a file only read can't lose anything, so a failure to close
+    /// it is ignored, as dropping a [`File`] ignores it.
+    pub fn close(&mut self) {
+        self.0 = None;
     }
 
     /// [`next_chunk`] of the file; `None` at its end and after.
@@ -363,6 +371,23 @@ pub unsafe extern "C" fn accord_open_file(path: *const Header, message: *mut *mu
             -1
         }
     }
+}
+
+/// Where the files opened from now on start in [`FILES`]: compiled code
+/// takes it when a function that may open files starts, and gives it to
+/// [`accord_files_release`] when it returns.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_files_mark() -> i64 {
+    FILES.lock().unwrap_or_else(PoisonError::into_inner).len() as i64
+}
+
+/// Closes every file opened since `mark` that is still open: the function
+/// that opened them has returned, and no function gives an input back.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_files_release(mark: i64) {
+    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    let start = usize::try_from(mark).unwrap_or(0).min(files.len());
+    files[start..].iter_mut().for_each(OpenFile::close);
 }
 
 /// [`file_size`] for compiled code: a regular file's size, -1 for

@@ -123,6 +123,23 @@ pub(crate) trait Host: Sync {
     fn item(&self, items: &Value) -> Result<Option<Vec<u8>>, String> {
         Err(format!("no items `{}` to read", items.source()))
     }
+
+    /// Where the files opened from now on start: a call of a function that
+    /// may open files takes it when it starts, and gives it to
+    /// [`Host::release`] when it returns.
+    fn mark(&self) -> usize {
+        0
+    }
+
+    /// Closes every file opened since `mark` that is still open. Nothing
+    /// can read one of them any more: no function gives an input back.
+    fn release(&self, _mark: usize) {}
+
+    /// Whether a parameter of `function` can hold an open input, so that
+    /// calling itself in tail position may carry the files it opened on.
+    fn carries(&self, _function: &str) -> bool {
+        true
+    }
 }
 
 /// Runs `function` in code on `names`, with `host` giving each runtime

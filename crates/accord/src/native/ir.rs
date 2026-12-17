@@ -54,6 +54,7 @@
 //! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
 //! the code that runs.
 
+use crate::check::holds_handle;
 use crate::syntax::{
     Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
     Ordered, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type, Width,
@@ -482,6 +483,8 @@ declare i8 @accord_write_stderr(ptr)
 declare ptr @accord_environment(ptr)
 declare i64 @accord_stdin_chunks()
 declare i64 @accord_open_file(ptr, ptr)
+declare i64 @accord_files_mark()
+declare void @accord_files_release(i64)
 declare i64 @accord_file_size(ptr)
 declare ptr @accord_chunk(i64, ptr)
 declare void @accord_within(ptr, i64)
@@ -773,6 +776,10 @@ struct Emitter<'m, 'a> {
     machine: Option<usize>,
     /// Stack slots, made once on entry so a loop doesn't grow the stack.
     allocas: Vec<String>,
+    /// For a function that may open files, the slot holding where the
+    /// files it opens start, and whether a call it makes to itself in tail
+    /// position closes them, since no parameter can carry one on.
+    files: Option<(&'static str, bool)>,
 }
 
 impl<'m, 'a> Emitter<'m, 'a> {
@@ -812,9 +819,22 @@ impl<'m, 'a> Emitter<'m, 'a> {
             block: "start".to_string(),
             machine,
             allocas: Vec::new(),
+            files: None,
         };
-        let mut params = Vec::new();
+        // A function that may open files owns them: it takes where they
+        // start on entry and closes those still open when it returns.
         let mut entry = Vec::new();
+        if crate::check::owns_files(function) {
+            let carries = function
+                .params
+                .iter()
+                .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
+            entry.push("  %files.slot = alloca i64".to_string());
+            entry.push("  %files.mark = call i64 @accord_files_mark()".to_string());
+            entry.push("  store i64 %files.mark, ptr %files.slot".to_string());
+            emitter.files = Some(("%files.slot", !carries));
+        }
+        let mut params = Vec::new();
         let mut loads = Vec::new();
         let mut given = Vec::new();
         for (position, (name, ty)) in function.params.iter().enumerate() {
@@ -1030,6 +1050,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     values.push(self.value(arg, want)?);
                 }
                 self.release_names();
+                if let Some((slot, true)) = self.files {
+                    self.close_files(slot);
+                    let mark = self.temp();
+                    self.emit(format!("{mark} = call i64 @accord_files_mark()"));
+                    self.emit(format!("store i64 {mark}, ptr {slot}"));
+                }
                 for (position, (value, ty)) in values.into_iter().enumerate() {
                     if let Some((slot, _)) = &self.slots[position] {
                         let slot = slot.clone();
@@ -1043,10 +1069,20 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let ret = self.ret.clone();
                 let (value, _) = self.value(expr, Some(ret.clone()))?;
                 self.release_names();
+                if let Some((slot, _)) = self.files {
+                    self.close_files(slot);
+                }
                 self.emit(format!("ret {} {value}", ret.llvm()));
                 Ok(())
             }
         }
+    }
+
+    /// Closes the files opened since the mark in `slot` that are still open.
+    fn close_files(&mut self, slot: &str) {
+        let mark = self.temp();
+        self.emit(format!("{mark} = load i64, ptr {slot}"));
+        self.emit(format!("call void @accord_files_release(i64 {mark})"));
     }
 
     /// Branches to the code for `arm` when it holds, and gives the block

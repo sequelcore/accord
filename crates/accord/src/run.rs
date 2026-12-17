@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use accord_runtime::{OpenFile, Splitting};
 
+use crate::check::holds_handle;
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
@@ -276,21 +277,40 @@ impl Streams for Scripted {
 }
 
 /// The runtime's functions, on `streams`. It also holds the files
-/// `open_file` opened, which a `Chunks` names by its index here, and what
-/// each `Items` has read.
+/// `open_file` opened, which a `Chunks` names by its index here, what
+/// each `Items` has read, and the functions of the program a parameter of
+/// which can hold an open input.
 pub(crate) struct Std<S: Streams> {
     streams: Mutex<S>,
     files: Mutex<Vec<OpenFile>>,
     items: Mutex<Vec<(Value, Splitting)>>,
+    carriers: Vec<String>,
 }
 
 impl<S: Streams> Std<S> {
-    pub(crate) fn new(streams: S) -> Std<S> {
+    pub(crate) fn new(streams: S, program: &Program) -> Std<S> {
+        let carriers = program
+            .functions
+            .iter()
+            .filter(|f| {
+                f.params
+                    .iter()
+                    .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records))
+            })
+            .map(|f| f.name.clone())
+            .collect();
         Std {
             streams: Mutex::new(streams),
             files: Mutex::new(Vec::new()),
             items: Mutex::new(Vec::new()),
+            carriers,
         }
+    }
+
+    fn files(&self) -> std::sync::MutexGuard<'_, Vec<OpenFile>> {
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The streams, once the run is over.
@@ -326,10 +346,7 @@ impl<S: Streams> Host for Std<S> {
         if which == "stdin" {
             return self.streams().stdin_chunk();
         }
-        let mut files = self
-            .files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut files = self.files();
         let index = which
             .strip_prefix(FILE)
             .and_then(|n| n.parse::<usize>().ok());
@@ -390,10 +407,7 @@ impl<S: Streams> Host for Std<S> {
             };
             return Ok(match File::open(path) {
                 Ok(file) => {
-                    let mut files = self
-                        .files
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut files = self.files();
                     let which = file_chunks(files.len());
                     files.push(OpenFile::new(file));
                     variant(
@@ -451,6 +465,20 @@ impl<S: Streams> Host for Std<S> {
             }
         };
         Ok(Value::Bool(written))
+    }
+
+    fn mark(&self) -> usize {
+        self.files().len()
+    }
+
+    fn release(&self, mark: usize) {
+        let mut files = self.files();
+        let start = mark.min(files.len());
+        files[start..].iter_mut().for_each(OpenFile::close);
+    }
+
+    fn carries(&self, function: &str) -> bool {
+        self.carriers.iter().any(|name| name == function)
     }
 }
 
@@ -599,7 +627,13 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
         Err(reason) => return Ok(Execution::Stopped(reason)),
     }
     Ok(
-        match launch(main, &given, &program.functions, None, &Std::new(Process)) {
+        match launch(
+            main,
+            &given,
+            &program.functions,
+            None,
+            &Std::new(Process, &program),
+        ) {
             Ok(Value::Int(code)) => match i32::try_from(code)
                 .map_err(|_| {
                     format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")

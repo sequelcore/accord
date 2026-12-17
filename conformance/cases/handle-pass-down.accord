@@ -1,0 +1,44 @@
+// expect: proved, proved, proved, proved, proved, proved, proved
+// The function that opens a file owns it: it may pass the `Chunks` down to
+// a helper, which reads them, and give back what the helper counted.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files }
+
+machine Counter {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant nonneg: 0 <= bytes
+}
+
+fn total(chunks: Chunks) -> i64 / { files }
+    ensures result >= 0
+{
+    match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+        | Ended(s)                          => s.bytes
+        | Interrupted(state: s, message: _) => s.bytes
+    }
+}
+
+fn size(path: Text) -> i64 / { files }
+    ensures result >= 0 - 1
+{
+    match open_file(path: path) {
+        | File(chunks)        => total(chunks: chunks)
+        | Missing(message: _) => 0 - 1
+    }
+}
