@@ -146,8 +146,8 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
 
 /// The openness of every function with an `ensures`, in source order.
 pub(crate) fn determinacy(units: &[Unit], solvers: &Solvers) -> Vec<Determinacy> {
-    units
-        .iter()
-        .filter_map(|unit| search(unit, solvers))
+    crate::parallel::with_solver_pairs(units, |unit| search(unit, solvers))
+        .into_iter()
+        .flatten()
         .collect()
 }

@@ -1,0 +1,623 @@
+//! Native solver sessions. Each process has its own worker so both solvers
+//! work concurrently and no caller waits on another caller's pipes.
+
+use super::{Answer, Solvers, command, parse_answer};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::thread::{self, JoinHandle, ThreadId};
+use std::time::{Duration, Instant};
+
+// cvc5 retains memory across resets. Bound that growth even when
+// a long-lived Solvers handles many files.
+pub(super) const CVC5_QUERIES: usize = 150;
+
+// Only reuse Z3 workers whose reset equivalence against fresh processes has
+// been established. Any other build falls back to a fresh process per query.
+pub(super) const VERIFIED_Z3_VERSION: &str = "5.4.1";
+
+pub(super) fn is_verified_z3_version(line: &str) -> bool {
+    line.strip_prefix("Z3 version ")
+        .and_then(|rest| rest.split_whitespace().next())
+        == Some(VERIFIED_Z3_VERSION)
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Pool {
+    nonce: RandomState,
+    slots: Arc<Slots>,
+    idle: Arc<Mutex<Vec<Worker>>>,
+    z3_reusable: Mutex<HashMap<PathBuf, bool>>,
+    watchdog: OnceLock<Result<Watchdog, String>>,
+}
+
+/// Reserve capacity before checkout. The worker releases its own slot
+/// without waiting for the caller to dispatch or collect the other solver.
+#[derive(Debug)]
+struct Slots {
+    available: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self {
+            available: Mutex::new(crate::parallel::threads().max(2)),
+            ready: Condvar::new(),
+        }
+    }
+}
+
+impl Slots {
+    fn acquire(self: &Arc<Self>) -> Permit {
+        let available = self.available.lock().unwrap();
+        let mut available = self.ready.wait_while(available, |n| *n == 0).unwrap();
+        *available -= 1;
+        Permit(self.clone())
+    }
+}
+
+struct Permit(Arc<Slots>);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        *self.0.available.lock().unwrap() += 1;
+        self.0.ready.notify_one();
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        // Disconnect and join the workers (reaping their processes) before
+        // shutting down the thread that guards their pipes.
+        self.idle.lock().unwrap().clear();
+        self.watchdog.take();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Kind {
+    Z3,
+    Cvc5,
+}
+
+#[derive(Debug, PartialEq)]
+struct Key {
+    kind: Kind,
+    open_case: bool,
+    program: PathBuf,
+    ms: u128,
+    units: u64,
+}
+
+impl Key {
+    fn new(solvers: &Solvers, kind: Kind, script: &str) -> Self {
+        let (program, units) = match kind {
+            Kind::Z3 => (&solvers.z3, solvers.z3_units),
+            Kind::Cvc5 => (&solvers.cvc5, solvers.cvc5_units),
+        };
+        Self {
+            kind,
+            // Open-case searches can exhaust cvc5's entire budget even
+            // without unfolding. Start the first one without a reset,
+            // then reuse that worker for subsequent open cases.
+            open_case: kind == Kind::Cvc5 && script.contains("(define-fun contract "),
+            program: program.clone(),
+            ms: solvers.timeout.as_millis().max(1),
+            units,
+        }
+    }
+
+    fn command(&self) -> std::process::Command {
+        let Self {
+            kind,
+            program,
+            ms,
+            units,
+            ..
+        } = self;
+        match kind {
+            Kind::Z3 => command(
+                program,
+                &[
+                    "-in",
+                    "-smt2",
+                    &format!("-t:{ms}"),
+                    &format!("rlimit={units}"),
+                ],
+            ),
+            // Model-based quantifier instantiation finds inputs for claims
+            // with quantifiers. Keep cvc5's non-incremental preprocessing.
+            Kind::Cvc5 => command(
+                program,
+                &[
+                    "--lang",
+                    "smt2",
+                    "--mbqi",
+                    &format!("--tlimit-per={ms}"),
+                    &format!("--rlimit-per={units}"),
+                    "-",
+                ],
+            ),
+        }
+    }
+
+    fn options(&self) -> String {
+        let Self {
+            kind, ms, units, ..
+        } = self;
+        match kind {
+            Kind::Z3 => format!("(set-option :timeout {ms})\n(set-option :rlimit {units})\n"),
+            Kind::Cvc5 => format!(
+                "(set-option :mbqi true)\n(set-option :tlimit-per {ms})\n(set-option :rlimit-per {units})\n"
+            ),
+        }
+    }
+}
+
+struct Query {
+    permit: Permit,
+    worker: Worker,
+    recycle: Option<Arc<Mutex<Vec<Worker>>>>,
+    script: Arc<str>,
+    params: Arc<[String]>,
+    timeout: Duration,
+    reply: mpsc::Sender<Result<(Answer, usize), String>>,
+}
+
+#[derive(Debug)]
+struct Worker {
+    key: Key,
+    requests: Option<mpsc::Sender<Query>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.requests.take();
+        // Retiring workers drop their own handle after reaping the child.
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != thread::current().id()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Pool {
+    #[cfg(test)]
+    pub(super) fn set_slots(&self, slots: usize) {
+        *self.slots.available.lock().unwrap() = slots;
+    }
+
+    pub(super) fn nonce(&self) -> u64 {
+        self.nonce.hash_one(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn workers(&self, kind: Kind) -> Vec<ThreadId> {
+        self.idle
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|w| w.key.kind == kind)
+            .map(|w| w.thread.as_ref().unwrap().thread().id())
+            .collect()
+    }
+
+    fn can_reuse_z3(&self, solvers: &Solvers) -> bool {
+        if let Some(ledger) = solvers.ledger.as_ref() {
+            return is_verified_z3_version(ledger.z3_version());
+        }
+        if let Some(&ok) = self.z3_reusable.lock().unwrap().get(&solvers.z3) {
+            return ok;
+        }
+        let ok = std::process::Command::new(&solvers.z3)
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|text| {
+                text.lines()
+                    .next()
+                    .map(str::trim)
+                    .map(is_verified_z3_version)
+            })
+            .unwrap_or(false);
+        *self
+            .z3_reusable
+            .lock()
+            .unwrap()
+            .entry(solvers.z3.clone())
+            .or_insert(ok)
+    }
+
+    pub(super) fn answers(
+        &self,
+        solvers: &Solvers,
+        script: &str,
+        params: &[String],
+    ) -> (Answer, Answer, bool) {
+        let script = Arc::<str>::from(script);
+        let params = Arc::<[String]>::from(params);
+        let start = |kind, reuse| {
+            #[cfg(test)]
+            let reuse = reuse && !solvers.one_shot;
+            let permit = self.slots.acquire();
+            let key = Key::new(solvers, kind, &script);
+            let worker = if reuse {
+                let mut idle = self.idle.lock().unwrap();
+                idle.iter()
+                    .position(|w| w.key == key)
+                    .map(|i| idle.swap_remove(i))
+            } else {
+                None
+            };
+            let worker = match worker {
+                Some(worker) => worker,
+                None => {
+                    let command = key.command();
+                    self.spawn(key, command)?
+                }
+            };
+            worker.start(
+                permit,
+                reuse.then(|| self.idle.clone()),
+                script.clone(),
+                params.clone(),
+                solvers.timeout,
+            )
+        };
+        let reuse_z3 = self.can_reuse_z3(solvers);
+        let z3 = start(Kind::Z3, reuse_z3);
+        // After reset, cvc5 can spend a full budget on unfolding axioms
+        // only to repeat the same expensive query in a fresh process.
+        let reuse_cvc5 = !script.contains(".unfold ");
+        let cvc5 = start(Kind::Cvc5, reuse_cvc5);
+        let (z3, _) = finish(z3);
+        let (cvc5, reused) = finish(cvc5);
+        (z3, cvc5, reused)
+    }
+
+    pub(super) fn fresh_cvc5(&self, solvers: &Solvers, script: &str, params: &[String]) -> Answer {
+        let permit = self.slots.acquire();
+        let key = Key::new(solvers, Kind::Cvc5, script);
+        let command = key.command();
+        let pending = self
+            .spawn(key, command)
+            .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers.timeout));
+        finish(pending).0
+    }
+
+    fn spawn(&self, key: Key, mut command: std::process::Command) -> Result<Worker, String> {
+        let schedule = self
+            .watchdog
+            .get_or_init(Watchdog::new)
+            .as_ref()
+            .map_err(Clone::clone)?
+            .schedule
+            .clone();
+        let failed = |error| format!("{} didn't start: {error}", key.program.display());
+        let mut process = Process(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(failed)?,
+        );
+        let mut input = process.0.stdin.take().expect("stdin is piped");
+        let mut output = BufReader::new(process.0.stdout.take().expect("stdout is piped"));
+        let mut process = Some(process);
+        let options = key.options();
+        let nonce = self.nonce();
+        let program = key.program.clone();
+        let (requests, queries) = mpsc::channel::<Query>();
+        let thread = thread::Builder::new()
+            .spawn(move || {
+                for (id, query) in queries.into_iter().enumerate() {
+                    let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
+                    let result = schedule.guard(&mut process, deadline, &program, || {
+                        exchange(
+                            &mut input,
+                            &mut output,
+                            &options,
+                            id,
+                            nonce,
+                            &query,
+                            &program,
+                        )
+                    });
+                    // Publish the idle worker before a waiting caller can
+                    // take this slot, even if the first caller is still
+                    // blocked starting its other solver.
+                    let reusable = result.is_ok()
+                        && (query.worker.key.kind != Kind::Cvc5 || id + 1 < CVC5_QUERIES);
+                    if let Some(idle) = query.recycle.filter(|_| reusable) {
+                        idle.lock().unwrap().push(query.worker);
+                    } else {
+                        drop(process.take());
+                        drop(query.worker);
+                    }
+                    drop(query.permit);
+                    let _ = query.reply.send(result.map(|a| (a, id)));
+                }
+            })
+            .map_err(failed)?;
+        Ok(Worker {
+            key,
+            requests: Some(requests),
+            thread: Some(thread),
+        })
+    }
+}
+
+fn finish(pending: Result<Pending, String>) -> (Answer, bool) {
+    let reply = match pending {
+        Ok(pending) => pending,
+        Err(reason) => return (Answer::Unknown(reason), false),
+    };
+    match reply.recv() {
+        Ok(Ok((answer, id))) => (answer, id > 0),
+        Ok(Err(reason)) => (Answer::Unknown(reason), false),
+        Err(_) => (parse_answer("", &[]), false),
+    }
+}
+
+type Pending = mpsc::Receiver<Result<(Answer, usize), String>>;
+
+impl Worker {
+    fn start(
+        self,
+        permit: Permit,
+        recycle: Option<Arc<Mutex<Vec<Worker>>>>,
+        script: Arc<str>,
+        params: Arc<[String]>,
+        timeout: Duration,
+    ) -> Result<Pending, String> {
+        let (reply, receive) = mpsc::channel();
+        self.requests
+            .as_ref()
+            .unwrap()
+            .clone()
+            .send(Query {
+                permit,
+                worker: self,
+                recycle,
+                script,
+                params,
+                timeout,
+                reply,
+            })
+            .map_err(|e| {
+                format!(
+                    "{} didn't take the script",
+                    e.0.worker.key.program.display()
+                )
+            })?;
+        Ok(receive)
+    }
+}
+
+fn exchange(
+    input: &mut ChildStdin,
+    output: &mut BufReader<ChildStdout>,
+    options: &str,
+    id: usize,
+    nonce: u64,
+    query: &Query,
+    program: &std::path::Path,
+) -> Result<Answer, String> {
+    let mut marker = format!("__ACCORD_SENTINEL_{nonce:016x}_{id}__");
+    // Even an explicit echo of the candidate marker is part of the reply.
+    while query.script.contains(&marker) {
+        marker.push('_');
+    }
+    let quoted = format!("\"{marker}\"");
+    let write_error = |_| format!("{} didn't take the script", program.display());
+    let mut write = || {
+        // The command line supplies the first query's options.
+        if id > 0 {
+            input.write_all(b"(reset)\n")?;
+            input.write_all(options.as_bytes())?;
+        }
+        input.write_all(query.script.as_bytes())?;
+        input.write_all(format!("\n(echo {quoted})\n").as_bytes())?;
+        input.flush()
+    };
+    let mut read = || {
+        let mut reply = String::new();
+        loop {
+            let start = reply.len();
+            let read = output.read_line(&mut reply).map_err(|error| {
+                format!("{}'s reply couldn't be read: {error}", program.display())
+            })?;
+            if read == 0 || !reply.ends_with('\n') {
+                // Even an apparent proof is incomplete without its closing echo.
+                return Err("the solver gave no answer".to_string());
+            }
+            let line = reply[start..].trim_end_matches(['\r', '\n']);
+            if line == marker || line == quoted {
+                return Ok(parse_answer(&reply[..start], &query.params));
+            }
+        }
+    };
+    // On large inputs even an early error can fill stdout while the
+    // script still fills stdin. The watchdog covers both directions.
+    if query.script.len() > 32 * 1024 {
+        thread::scope(|scope| {
+            let writer = thread::Builder::new()
+                .spawn_scoped(scope, write)
+                .map_err(write_error)?;
+            let result = read();
+            writer
+                .join()
+                .expect("solver writer panicked")
+                .map_err(write_error)?;
+            result
+        })
+    } else {
+        write().map_err(write_error)?;
+        read()
+    }
+}
+
+#[derive(Debug)]
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[derive(Debug)]
+struct Watchdog {
+    schedule: Arc<Schedule>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Debug, Default)]
+struct Schedule {
+    active: Mutex<Option<HashMap<ThreadId, (Instant, Process)>>>,
+    changed: Condvar,
+}
+
+impl Watchdog {
+    fn new() -> Result<Self, String> {
+        let schedule = Arc::new(Schedule {
+            active: Mutex::new(Some(HashMap::new())),
+            ..Default::default()
+        });
+        let watcher = schedule.clone();
+        let thread = thread::Builder::new()
+            .spawn(move || watcher.watch())
+            .map_err(|error| format!("solver watchdog didn't start: {error}"))?;
+        Ok(Self {
+            schedule,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.schedule.active.lock().unwrap().take();
+        self.schedule.changed.notify_one();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Schedule {
+    fn guard(
+        &self,
+        process: &mut Option<Process>,
+        deadline: Instant,
+        program: &std::path::Path,
+        exchange: impl FnOnce() -> Result<Answer, String>,
+    ) -> Result<Answer, String> {
+        let id = thread::current().id();
+        self.active
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .insert(id, (deadline, process.take().unwrap()));
+        self.changed.notify_one();
+        let result = exchange();
+        // A timed-out process was removed and killed by the watchdog.
+        let entry = self.active.lock().unwrap().as_mut().unwrap().remove(&id);
+        if let Some((_, child)) = entry {
+            *process = Some(child);
+            if Instant::now() < deadline {
+                return result;
+            }
+        }
+        Err(format!("{} ran out of time", program.display()))
+    }
+
+    fn watch(&self) {
+        let mut active = self.active.lock().unwrap();
+        while let Some(entries) = active.as_mut() {
+            let Some(deadline) = entries.values().map(|(deadline, _)| *deadline).min() else {
+                active = self.changed.wait(active).unwrap();
+                continue;
+            };
+            let now = Instant::now();
+            if deadline <= now {
+                let expired: Vec<_> = entries
+                    .extract_if(|_, (deadline, _)| *deadline <= now)
+                    .collect();
+                drop(active);
+                drop(expired);
+                active = self.active.lock().unwrap();
+            } else {
+                active = self.changed.wait_timeout(active, deadline - now).unwrap().0;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn run(
+    program: &PathBuf,
+    args: &[&str],
+    script: &str,
+    timeout: Duration,
+    params: &[String],
+) -> Answer {
+    let pool = Pool::default();
+    let key = Key {
+        kind: Kind::Z3,
+        open_case: false,
+        program: program.clone(),
+        ms: timeout.as_millis(),
+        units: super::Z3_UNITS,
+    };
+    let permit = pool.slots.acquire();
+    let pending = pool
+        .spawn(key, command(program, args))
+        .and_then(|w| w.start(permit, None, script.into(), params.into(), timeout));
+    finish(pending).0
+}
+
+#[cfg(test)]
+#[test]
+fn concurrent_pairs_make_progress_even_with_one_slot() {
+    use std::sync::Barrier;
+
+    let solvers = Solvers::from_env().unwrap();
+    solvers.pool.set_slots(1);
+    let start = Arc::new(Barrier::new(4));
+    let (send, receive) = mpsc::channel();
+    let mut callers = Vec::new();
+    for _ in 0..4 {
+        let (solvers, start, send) = (solvers.clone(), start.clone(), send.clone());
+        callers.push(thread::spawn(move || {
+            start.wait();
+            let script = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
+            send.send(solvers.answers(script, &[])).unwrap();
+        }));
+    }
+    drop(send);
+    for _ in &callers {
+        assert_eq!(
+            receive.recv_timeout(Duration::from_secs(15)).unwrap(),
+            (Answer::Unsat, Answer::Unsat)
+        );
+    }
+    for caller in callers {
+        caller.join().unwrap();
+    }
+    assert_eq!(*solvers.pool.slots.available.lock().unwrap(), 1);
+    for kind in [Kind::Z3, Kind::Cvc5] {
+        assert_eq!(solvers.pool.workers(kind).len(), 1);
+    }
+}

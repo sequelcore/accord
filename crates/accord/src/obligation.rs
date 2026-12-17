@@ -38,7 +38,7 @@ mod scripts;
 mod smt;
 mod specs;
 
-use calls::{call_facts, declarations};
+use calls::{CallFacts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
 pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_decimal, takes_text_length};
@@ -49,13 +49,13 @@ use operations::{
     Operation, assumption, body_operations, decimal_assumption, for_some, guard_term,
     range_assumption, spec_indexes,
 };
-pub(crate) use scripts::{mutant_scripts, open_script};
+pub(crate) use scripts::{MutantContext, MutantScripts, open_script};
 pub(crate) use smt::{all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
 pub(crate) use specs::{ground_specs, recursive, spec_definitions};
 
 /// Whether an obligation is about every input or about some input.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Polarity {
     Universal,
     Existential,
@@ -85,22 +85,42 @@ fn obligations_of<'a>(
     program: &'a Program,
     datatypes: &str,
 ) -> Vec<Obligation<'a>> {
+    let (body, covered) = value(function);
+    collect_obligations(
+        function,
+        program,
+        &prelude(function, program, datatypes),
+        &body,
+        covered.as_deref(),
+        true,
+    )
+}
+
+fn collect_obligations<'a>(
+    function: &'a Function,
+    program: &'a Program,
+    prefix: &str,
+    body: &str,
+    covered: Option<&str>,
+    include_ensures: bool,
+) -> Vec<Obligation<'a>> {
     let ops = body_operations(function);
     let calls: Vec<Operation> = ops
         .iter()
         .filter(|op| matches!(op.expr, Expr::Call(..)))
         .cloned()
         .collect();
-    let (facts, named_calls) = call_facts(program, &calls);
+    let facts = CallFacts::new(program, &calls);
+    let named_calls = facts.names;
     let mut callees = Vec::new();
     for call in &calls {
         crate::check::callees(call.expr, &mut callees);
     }
     let prelude = format!(
-        "{}{}{}{facts}",
-        prelude(function, program, datatypes),
+        "{prefix}{}{}{}",
         list_facts(&[function]),
-        declarations(program, &callees)
+        declarations(program, &callees),
+        facts.script
     );
     let mut params: Vec<String> = function
         .params
@@ -155,7 +175,6 @@ fn obligations_of<'a>(
         }
     };
     let result = format!("(declare-const result {})\n", sort(&function.ret));
-    let (body, covered) = value(function);
     // A claim about `result`, where `result` is the body's value.
     let of_result = |claim: String| match &covered {
         Some(covered) => format!("(and {covered} (and (= result {body}) {claim}))"),
@@ -219,17 +238,19 @@ fn obligations_of<'a>(
         .clauses
         .iter()
         .filter(|c| c.kind == ClauseKind::Ensures);
-    for clause in ensures.clone() {
-        out.push(obligation(
-            &clause.text,
-            clause.line,
-            Polarity::Universal,
-            Claim::Ensures(&clause.expr),
-            &result,
-            &every,
-            &[],
-            of_result(format!("(not {})", term(&clause.expr))),
-        ));
+    if include_ensures {
+        for clause in ensures.clone() {
+            out.push(obligation(
+                &clause.text,
+                clause.line,
+                Polarity::Universal,
+                Claim::Ensures(&clause.expr),
+                &result,
+                &every,
+                &[],
+                of_result(format!("(not {})", term(&clause.expr))),
+            ));
+        }
     }
     if let (Body::Decide(rows, line), Some(covered)) = (&function.body, &covered) {
         out.push(obligation(
@@ -355,15 +376,16 @@ pub(crate) fn obligations(program: &Program) -> Vec<Obligation<'_>> {
 /// `program`, other than its `ensures`: what the compiler requires of any
 /// body, whatever its contract. A call it makes, to itself too, runs the
 /// program's functions.
-pub(crate) fn mutant_obligations<'a>(
-    mutant: &'a Function,
-    program: &'a Program,
-    datatypes: &str,
-) -> Vec<Obligation<'a>> {
-    obligations_of(mutant, program, datatypes)
-        .into_iter()
-        .filter(|o| !matches!(o.claim, Claim::Ensures(_)))
-        .collect()
+pub(crate) fn mutant_obligations<'a>(scripts: &MutantScripts<'a>) -> Vec<Obligation<'a>> {
+    // Indexes in postconditions still need their own bounds checks.
+    collect_obligations(
+        scripts.mutant,
+        scripts.context.program,
+        &scripts.context.prelude,
+        &scripts.theirs,
+        scripts.their_cover.as_deref(),
+        false,
+    )
 }
 /// Whether some input meets every `requires` of a unit's function, the first
 /// in its program, as its parameters' types allow: an existential question

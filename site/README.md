@@ -105,6 +105,8 @@ uses shared memory, so the server supplies the
 The [cvc5 1.4.2 build script](https://github.com/cvc5/cvc5/blob/cvc5-1.4.2/configure.sh)
 targets the page for its standard browser build. Accord builds the same
 source for a dedicated worker using [Emscripten modules](https://emscripten.org/docs/compiling/Modularized-Output.html).
+The browser build currently runs cvc5 1.4.2 while native `accord` pins
+cvc5 1.5.0 (both run Z3 5.4.1).
 The checker and both solvers run in separate workers so edits can cancel a
 slow check.
 Keep this experimental server local and use trusted inputs.

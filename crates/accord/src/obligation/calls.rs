@@ -101,42 +101,52 @@ pub(crate) fn declarations(program: &Program, names: &[String]) -> String {
 /// range. A call outside any quantifier also has a constant equal to its
 /// value, returned with the call; inside one, the facts hold for every index
 /// in range, and its value at each has no constant.
-pub(crate) fn call_facts<'a>(
-    program: &Program,
-    calls: &[Operation<'a>],
-) -> (String, Vec<(String, &'a Expr)>) {
-    let (mut out, mut names, mut seen) = (String::new(), Vec::new(), Vec::<String>::new());
-    for op in calls {
-        let call = op.expr;
-        let Some((f, args)) = callee(program, call) else {
-            continue;
-        };
-        let value = term(call);
-        if seen.contains(&value) {
-            continue;
-        }
-        let constant = format!("c!{}", names.len());
-        let mut holds = vec![apply(&format!("{}.ensures", f.name), {
-            let mut with_result = args.clone();
-            with_result.push(value.clone());
-            with_result
-        })];
-        holds.extend(fits(&value, &f.ret, program));
-        let fact = format!(
-            "(=> {} {})",
-            apply(&format!("{}.requires", f.name), args),
-            all("and", holds, "true")
-        );
-        if op.bound.is_empty() {
-            out += &format!(
-                "(declare-const {constant} {})\n(assert (= {constant} {value}))\n(assert {fact})\n",
-                sort(&f.ret)
-            );
-            names.push((constant, call));
-        } else {
-            out += &format!("(assert {})\n", for_every(&op.bound, fact));
-        }
-        seen.push(value);
+#[derive(Clone, Default)]
+pub(super) struct CallFacts<'a> {
+    pub(super) script: String,
+    pub(super) names: Vec<(String, &'a Expr)>,
+    seen: Vec<String>,
+}
+
+impl<'a> CallFacts<'a> {
+    pub(super) fn new(program: &Program, calls: &[Operation<'a>]) -> Self {
+        let mut facts = Self::default();
+        facts.extend(program, calls);
+        facts
     }
-    (out, names)
+
+    pub(super) fn extend(&mut self, program: &Program, calls: &[Operation<'a>]) {
+        for op in calls {
+            let call = op.expr;
+            let Some((f, args)) = callee(program, call) else {
+                continue;
+            };
+            let value = term(call);
+            if self.seen.contains(&value) {
+                continue;
+            }
+            let constant = format!("c!{}", self.names.len());
+            let mut holds = vec![apply(&format!("{}.ensures", f.name), {
+                let mut with_result = args.clone();
+                with_result.push(value.clone());
+                with_result
+            })];
+            holds.extend(fits(&value, &f.ret, program));
+            let fact = format!(
+                "(=> {} {})",
+                apply(&format!("{}.requires", f.name), args),
+                all("and", holds, "true")
+            );
+            if op.bound.is_empty() {
+                self.script += &format!(
+                    "(declare-const {constant} {})\n(assert (= {constant} {value}))\n(assert {fact})\n",
+                    sort(&f.ret)
+                );
+                self.names.push((constant, call));
+            } else {
+                self.script += &format!("(assert {})\n", for_every(&op.bound, fact));
+            }
+            self.seen.push(value);
+        }
+    }
 }

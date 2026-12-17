@@ -15,7 +15,8 @@
 //! into one beyond it, which is what a join's own obligation is about. The
 //! limit is stated of each text the join is made of instead.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::syntax::{Body, Expr, Function, Program};
 
@@ -75,19 +76,38 @@ pub(crate) fn takes_text_length(program: &Program) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Sexp {
-    Atom(String),
-    List(Vec<Sexp>),
+pub(super) enum Sexp<'a> {
+    Atom(Cow<'a, str>),
+    List(Vec<Sexp<'a>>),
 }
 
-impl Sexp {
+impl<'a> Sexp<'a> {
     pub(super) fn show(&self) -> String {
+        let mut out = String::new();
+        self.write_to(&mut out);
+        out
+    }
+
+    fn write_to(&self, out: &mut String) {
         match self {
-            Sexp::Atom(atom) => atom.clone(),
+            Sexp::Atom(atom) => out.push_str(atom),
             Sexp::List(items) => {
-                let inner: Vec<String> = items.iter().map(Sexp::show).collect();
-                format!("({})", inner.join(" "))
+                out.push('(');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(' ');
+                    }
+                    item.write_to(out);
+                }
+                out.push(')');
             }
+        }
+    }
+
+    fn mentions(&self, test: &impl Fn(&str) -> bool) -> bool {
+        match self {
+            Sexp::Atom(atom) => test(atom),
+            Sexp::List(items) => items.iter().any(|i| i.mentions(test)),
         }
     }
 
@@ -101,7 +121,7 @@ impl Sexp {
         }
     }
 
-    pub(super) fn items(&self) -> &[Sexp] {
+    pub(super) fn items(&self) -> &[Sexp<'a>] {
         match self {
             Sexp::List(items) => items,
             Sexp::Atom(_) => &[],
@@ -111,7 +131,7 @@ impl Sexp {
 
 /// The script's top-level commands, each with the byte offset it starts at,
 /// or `None` if the script doesn't parse.
-pub(super) fn parse(script: &str) -> Option<Vec<(usize, Sexp)>> {
+pub(super) fn parse(script: &str) -> Option<Vec<(usize, Sexp<'_>)>> {
     let bytes = script.as_bytes();
     let mut commands = Vec::new();
     let mut stack: Vec<(usize, Vec<Sexp>)> = Vec::new();
@@ -167,19 +187,23 @@ pub(super) fn parse(script: &str) -> Option<Vec<(usize, Sexp)>> {
                 &script[start..i]
             }
         };
-        stack.last_mut()?.1.push(Sexp::Atom(atom.to_string()));
+        stack.last_mut()?.1.push(Sexp::Atom(Cow::Borrowed(atom)));
     }
     stack.is_empty().then_some(commands)
 }
 
 /// `define-fun`s by name: their parameters and body.
-pub(super) type Definitions = BTreeMap<String, (Vec<String>, Sexp)>;
+pub(super) type Definitions<'a> = BTreeMap<String, (Vec<String>, &'a Sexp<'a>)>;
 
 /// `expr` with every use of a definition replaced by its body, each name the
 /// body binds renamed so that no argument is captured.
-pub(super) fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) -> Sexp {
+pub(super) fn expand<'a>(
+    expr: &Sexp<'a>,
+    definitions: &Definitions<'a>,
+    fresh: &mut usize,
+) -> Sexp<'a> {
     match expr {
-        Sexp::Atom(name) => match definitions.get(name) {
+        Sexp::Atom(name) => match definitions.get(name.as_ref()) {
             Some((params, body)) if params.is_empty() => expand(body, definitions, fresh),
             _ => expr.clone(),
         },
@@ -189,7 +213,7 @@ pub(super) fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) 
                 .map(|i| expand(i, definitions, fresh))
                 .collect();
             if let Some(Sexp::Atom(name)) = items.first()
-                && let Some((params, body)) = definitions.get(name)
+                && let Some((params, body)) = definitions.get(name.as_ref())
                 && !params.is_empty()
             {
                 let env: BTreeMap<String, Sexp> = params
@@ -205,36 +229,46 @@ pub(super) fn expand(expr: &Sexp, definitions: &Definitions, fresh: &mut usize) 
 }
 
 /// `expr` with each name in `env` replaced, renaming what `expr` binds.
-pub(super) fn substitute(expr: &Sexp, env: &BTreeMap<String, Sexp>, fresh: &mut usize) -> Sexp {
+pub(super) fn substitute<'a>(
+    expr: &Sexp<'a>,
+    env: &BTreeMap<String, Sexp<'a>>,
+    fresh: &mut usize,
+) -> Sexp<'a> {
     let items = match expr {
-        Sexp::Atom(name) => return env.get(name).cloned().unwrap_or_else(|| expr.clone()),
+        Sexp::Atom(name) => {
+            return env
+                .get(name.as_ref())
+                .cloned()
+                .unwrap_or_else(|| expr.clone());
+        }
         Sexp::List(items) => items,
     };
-    let mut rename = |bindings: &Sexp, env: &mut BTreeMap<String, Sexp>| -> Vec<(String, Sexp)> {
-        bindings
-            .items()
-            .iter()
-            .filter_map(|binding| {
-                let Some(Sexp::Atom(name)) = binding.items().first() else {
-                    return None;
-                };
-                *fresh += 1;
-                let renamed = format!("{name}!x{fresh}");
-                env.insert(name.clone(), Sexp::Atom(renamed.clone()));
-                Some((renamed, binding.items().get(1)?.clone()))
-            })
-            .collect()
-    };
+    let mut rename =
+        |bindings: &Sexp<'a>, env: &mut BTreeMap<String, Sexp<'a>>| -> Vec<(String, Sexp<'a>)> {
+            bindings
+                .items()
+                .iter()
+                .filter_map(|binding| {
+                    let Some(Sexp::Atom(name)) = binding.items().first() else {
+                        return None;
+                    };
+                    *fresh += 1;
+                    let renamed = format!("{name}!x{fresh}");
+                    env.insert(name.to_string(), Sexp::Atom(renamed.clone().into()));
+                    Some((renamed, binding.items().get(1)?.clone()))
+                })
+                .collect()
+        };
     match (expr.head(), items.get(1), items.get(2)) {
-        (Some(q @ ("forall" | "exists")), Some(bindings), Some(body)) => {
+        (Some("forall" | "exists"), Some(bindings), Some(body)) => {
             let mut inner = env.clone();
             let renamed = rename(bindings, &mut inner);
             let bindings = renamed
                 .into_iter()
-                .map(|(name, sort)| Sexp::List(vec![Sexp::Atom(name), sort]))
+                .map(|(name, sort)| Sexp::List(vec![Sexp::Atom(name.into()), sort]))
                 .collect();
             Sexp::List(vec![
-                Sexp::Atom(q.to_string()),
+                items[0].clone(),
                 Sexp::List(bindings),
                 substitute(body, &inner, fresh),
             ])
@@ -245,11 +279,14 @@ pub(super) fn substitute(expr: &Sexp, env: &BTreeMap<String, Sexp>, fresh: &mut 
             let bindings = renamed
                 .into_iter()
                 .map(|(name, value)| {
-                    Sexp::List(vec![Sexp::Atom(name), substitute(&value, env, fresh)])
+                    Sexp::List(vec![
+                        Sexp::Atom(name.into()),
+                        substitute(&value, env, fresh),
+                    ])
                 })
                 .collect();
             Sexp::List(vec![
-                Sexp::Atom("let".to_string()),
+                items[0].clone(),
                 Sexp::List(bindings),
                 substitute(body, &inner, fresh),
             ])
@@ -261,13 +298,17 @@ pub(super) fn substitute(expr: &Sexp, env: &BTreeMap<String, Sexp>, fresh: &mut 
 /// What a length is inside: a quantifier, with the guard that keeps its
 /// index in range, or a `let`.
 #[derive(Clone)]
-enum Frame {
-    Quantifier { bindings: Sexp, guard: Sexp },
-    Let(Sexp),
+enum Frame<'a> {
+    Quantifier { bindings: Sexp<'a>, guard: Sexp<'a> },
+    Let(Sexp<'a>),
 }
 
 /// Each `(str.len X)` in `expr`, with the frames around it, outermost first.
-fn sites(expr: &Sexp, frames: &mut Vec<Frame>, found: &mut Vec<(Sexp, Vec<Frame>)>) {
+fn sites<'a>(
+    expr: &Sexp<'a>,
+    frames: &mut Vec<Frame<'a>>,
+    found: &mut Vec<(Sexp<'a>, Vec<Frame<'a>>)>,
+) {
     let items = expr.items();
     match (expr.head(), items.get(1), items.get(2)) {
         (Some("str.len"), Some(text), None) => {
@@ -316,7 +357,11 @@ fn sites(expr: &Sexp, frames: &mut Vec<Frame>, found: &mut Vec<(Sexp, Vec<Frame>
 /// a `let` binds to one of those, the lengths of the texts it is made of. A
 /// join anywhere else inside `text`, such as in a field read of a record
 /// built from one, leaves its length unlimited.
-fn measured(text: &Sexp, frames: &[Frame], found: &mut Vec<(Sexp, Vec<Frame>)>) {
+fn measured<'a>(
+    text: &Sexp<'a>,
+    frames: &[Frame<'a>],
+    found: &mut Vec<(Sexp<'a>, Vec<Frame<'a>>)>,
+) {
     let items = text.items();
     if let Some((at, value)) = bound(text, frames)
         && joins(value, &frames[..at])
@@ -339,7 +384,7 @@ fn measured(text: &Sexp, frames: &[Frame], found: &mut Vec<(Sexp, Vec<Frame>)>) 
 
 /// The value the innermost `let` of `frames` binds `name` to, if any, with
 /// the number of frames outside that `let`.
-fn bound<'a>(name: &Sexp, frames: &'a [Frame]) -> Option<(usize, &'a Sexp)> {
+fn bound<'a, 's>(name: &Sexp, frames: &'s [Frame<'a>]) -> Option<(usize, &'s Sexp<'a>)> {
     let Sexp::Atom(name) = name else {
         return None;
     };
@@ -363,14 +408,18 @@ fn joins(expr: &Sexp, frames: &[Frame]) -> bool {
     expr.head() == Some("str.++") || expr.items().iter().any(|e| joins(e, frames))
 }
 
-fn length_of(text: &Sexp) -> Sexp {
-    Sexp::List(vec![Sexp::Atom("str.len".to_string()), text.clone()])
+fn length_of<'a>(text: &Sexp<'a>) -> Sexp<'a> {
+    Sexp::List(vec![Sexp::Atom("str.len".into()), text.clone()])
 }
 
 /// That `length` is at most the limit, under `frames`.
-fn limit(length: Sexp, frames: &[Frame]) -> Sexp {
-    let atom = |s: &str| Sexp::Atom(s.to_string());
-    let fact = Sexp::List(vec![atom("<="), length, atom(&MAX_TEXT_LENGTH.to_string())]);
+fn limit<'a>(length: Sexp<'a>, frames: &[Frame<'a>]) -> Sexp<'a> {
+    let atom = |s: &'static str| Sexp::Atom(s.into());
+    let fact = Sexp::List(vec![
+        atom("<="),
+        length,
+        Sexp::Atom(MAX_TEXT_LENGTH.to_string().into()),
+    ]);
     frames.iter().rev().fold(fact, |fact, frame| match frame {
         Frame::Let(bindings) => Sexp::List(vec![atom("let"), bindings.clone(), fact]),
         Frame::Quantifier { bindings, guard } => Sexp::List(vec![
@@ -392,7 +441,8 @@ pub(crate) fn limit_lengths(script: &str) -> String {
         return script.to_string();
     };
     let mut definitions = Definitions::new();
-    let mut facts: Vec<String> = Vec::new();
+    let mut facts = String::new();
+    let mut seen = HashSet::new();
     let mut fresh = 0;
     let mut check = None;
     for (start, command) in &commands {
@@ -403,23 +453,33 @@ pub(crate) fn limit_lengths(script: &str) -> String {
                     .items()
                     .iter()
                     .filter_map(|p| match p.items().first() {
-                        Some(Sexp::Atom(n)) => Some(n.clone()),
+                        Some(Sexp::Atom(n)) => Some(n.to_string()),
                         _ => None,
                     })
                     .collect();
-                definitions.insert(name.clone(), (names, body.clone()));
+                definitions.insert(name.to_string(), (names, body));
             }
             (Some("assert"), [_, claim]) => {
                 let mut found = Vec::new();
-                sites(
-                    &expand(claim, &definitions, &mut fresh),
-                    &mut Vec::new(),
-                    &mut found,
-                );
+                // Even a definition without lengths can consume fresh names
+                // or wrap a length in its argument. Skip expansion only when
+                // there is no definition to substitute, including constants.
+                let expanded;
+                let claim = if !definitions.is_empty()
+                    && claim.mentions(&|name| definitions.contains_key(name))
+                {
+                    expanded = expand(claim, &definitions, &mut fresh);
+                    &expanded
+                } else if claim.mentions(&|name| name == "str.len") {
+                    claim
+                } else {
+                    continue;
+                };
+                sites(claim, &mut Vec::new(), &mut found);
                 for (length, frames) in found {
                     let fact = format!("(assert {})\n", limit(length, &frames).show());
-                    if !facts.contains(&fact) {
-                        facts.push(fact);
+                    if seen.insert(fact.clone()) {
+                        facts.push_str(&fact);
                     }
                 }
             }
@@ -432,7 +492,7 @@ pub(crate) fn limit_lengths(script: &str) -> String {
     }
     match check {
         Some(at) if !facts.is_empty() => {
-            format!("{}{}{}", &script[..at], facts.concat(), &script[at..])
+            format!("{}{facts}{}", &script[..at], &script[at..])
         }
         _ => script.to_string(),
     }
@@ -443,6 +503,26 @@ mod tests {
     use super::limit_lengths;
 
     const LIMIT: &str = "9007199254740991";
+
+    #[test]
+    fn preserves_renaming_across_assertions_and_first_seen_order() {
+        let script = "(define-fun skip ((n Int)) Bool (let ((k n)) (> k 0)))
+(define-fun size ((t String)) Int (let ((w t)) (str.len w)))
+(define-fun positive ((s String)) Bool (> (size s) 0))
+(assert (skip 1))
+(assert (positive a))
+(assert (= (str.len b) (str.len a)))
+(assert (> (str.len b) 0))
+";
+        let facts = "(assert (let ((w!x2 a)) (<= (str.len w!x2) 9007199254740991)))
+(assert (<= (str.len b) 9007199254740991))
+(assert (<= (str.len a) 9007199254740991))
+";
+        assert_eq!(
+            limit_lengths(&format!("{script}(check-sat)\n")),
+            format!("{script}{facts}(check-sat)\n")
+        );
+    }
 
     #[test]
     fn limits_a_ground_length_before_check_sat() {
