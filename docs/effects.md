@@ -14,12 +14,16 @@ fn status(ok: Bool) -> i32 / { stderr }
 ```
 
 - An effect is one of `stdin`, `stdout`, `stderr`, `files_read`,
-  `files_write`, `env` and `exit`, each listed once. Nothing is inferred,
+  `files_write`, `process`, `env` and `exit`, each listed once. Nothing is inferred,
   and there are no handlers.
 - `files_read` covers opening, reading, listing and inspecting files and
   folders. `files_write` covers writing, making and deleting them. A
   function that does both lists both: one never permits the other.
-  `accord run` provides no operation that writes yet.
+- `process` permits launching a child program. The child runs outside
+  Accord's effect restrictions with the host user's permissions. It can
+  read and write files, inspect its environment and start other programs
+  even when the caller declares only `process`. Run only trusted programs
+  and arguments. See [runtime operations](run.md#what-the-runtime-provides).
 - A function calls only functions whose effects are within its own list. A
   pure function is within every list. A call outside that is an error that
   names the missing effect, in a body, a decision table or a clause.

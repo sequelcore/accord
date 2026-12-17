@@ -4,7 +4,11 @@
 // declarations `accord run` provides, as `accord run` does.
 
 import { fstatSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { sep } from "node:path";
+import { open, stat, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 
 // An input, read one chunk at a time by a `fold`: each `next` gives the
 // next chunk, at most 64 KiB, or `undefined` at the end of the input, and
@@ -262,6 +266,122 @@ export async function environment$(name: string): Promise<Variable$> {
   }
   const value = process.env[name];
   return value === undefined ? "unset" : { $kind: "set", value };
+}
+
+export function sha256$(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export async function writeFile$(path: string, content: Uint8Array): Promise<"written" | "write_failed"> {
+  try {
+    await writeFile(path, content);
+    return "written";
+  } catch {
+    return "write_failed";
+  }
+}
+
+export async function makeDir$(path: string): Promise<"created" | "create_failed"> {
+  try {
+    await mkdir(path, { recursive: true });
+    return "created";
+  } catch {
+    return "create_failed";
+  }
+}
+
+export async function removeDir$(path: string): Promise<"deleted" | "delete_failed"> {
+  try {
+    const info = await lstat(path);
+    if (!info.isDirectory() && !info.isSymbolicLink()) return "delete_failed";
+    await rm(path, { recursive: true });
+    return "deleted";
+  } catch {
+    return "delete_failed";
+  }
+}
+
+function decoded$(bytes: Uint8Array): string {
+  const text = utf8$.decode(bytes);
+  if (/[^\u{0}-\u{2ffff}]/u.test(text)) throw new RangeError("outside Text");
+  return text;
+}
+
+export async function tempDir$(prefix: string): Promise<{ $kind: "ready"; path: string } | "temp_failed"> {
+  try {
+    if (/[\\/:]/.test(prefix)) return "temp_failed";
+    const base = tmpdir() + sep + prefix;
+    if (reason$(base) !== base) return "temp_failed";
+    return { $kind: "ready", path: await mkdtemp(base) };
+  } catch {
+    return "temp_failed";
+  }
+}
+
+type Listing$ = { $kind: "entries"; names: string[] } | "missing" | "list_failed";
+
+export async function listDir$(path: string): Promise<Listing$> {
+  try {
+    const entries = await readdir(path, { withFileTypes: true, encoding: "buffer" });
+    const files = entries.filter(entry => entry.isFile()).map(entry => entry.name);
+    return { $kind: "entries", names: files.sort(Buffer.compare).map(decoded$) };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "list_failed";
+  }
+}
+
+type ProcessResult$ =
+  | { $kind: "exited"; code: bigint; output: string; errors: string }
+  | "launch_failed" | "timed_out" | "decode_failed" | "capture_failed";
+
+export async function runProcess$(
+  program: string, args: readonly string[], cwd: string, timeoutMs: bigint,
+): Promise<ProcessResult$> {
+  if (process.platform === "win32" && /\.(cmd|bat)[ .]*$/i.test(program)) return "launch_failed";
+  if (!cwd || timeoutMs < 1n || timeoutMs > 2147483647n) return "launch_failed";
+  try {
+    const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    return await new Promise<ProcessResult$>((resolve) => {
+      let failure: ProcessResult$ | undefined;
+      function stop(reason: ProcessResult$) {
+        failure ??= reason;
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
+      const timer = setTimeout(() => stop("timed_out"), Number(timeoutMs));
+      function capture(stream: NodeJS.ReadableStream) {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        stream.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 16 * 1024 * 1024) stop("capture_failed");
+          else chunks.push(chunk);
+        });
+        stream.on("error", () => stop("capture_failed"));
+        return chunks;
+      }
+      const out = capture(child.stdout);
+      const err = capture(child.stderr);
+      child.on("error", () => { failure ??= "launch_failed"; });
+      // close follows exit and drainage of both pipes, including after a kill.
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (failure !== undefined || code === null) {
+          resolve(failure ?? "capture_failed");
+          return;
+        }
+        try {
+          resolve({ $kind: "exited", code: BigInt(code),
+            output: decoded$(Buffer.concat(out)), errors: decoded$(Buffer.concat(err)) });
+        } catch {
+          resolve("decode_failed");
+        }
+      });
+    });
+  } catch {
+    return "launch_failed";
+  }
 }
 
 // Runs a program's `main` with the command line's arguments and exits with

@@ -20,7 +20,7 @@ pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, and the reason a failed read gives.
-pub(super) const EXPORTS: [&str; 9] = [
+pub(super) const EXPORTS: [&str; 16] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
@@ -30,6 +30,13 @@ pub(super) const EXPORTS: [&str; 9] = [
     "fileSize$",
     "environment$",
     "reason$",
+    "writeFile$",
+    "makeDir$",
+    "removeDir$",
+    "listDir$",
+    "tempDir$",
+    "runProcess$",
+    "sha256$",
 ];
 
 /// `accord-main.ts`: runs `main`, which `stem`'s module exports, with the

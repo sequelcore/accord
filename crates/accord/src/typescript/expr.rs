@@ -71,7 +71,7 @@ pub(super) fn owned(function: &Function, statements: &str) -> String {
 /// `fold`'s traversal). By the effect rule, every function that calls one
 /// declares effects too.
 pub(super) fn suspends(function: &Function) -> bool {
-    !function.effects.is_empty() || function.is_runtime()
+    !function.effects.is_empty() || (function.is_runtime() && function.name != "sha256")
 }
 
 /// `snake_case` as `camelCase`. A name the checker made, such as a `fold`'s

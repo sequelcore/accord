@@ -170,6 +170,9 @@ proved:
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 | `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
+| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes |
+| `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
+| `sha256` | A synchronous digest from `node:crypto` |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a

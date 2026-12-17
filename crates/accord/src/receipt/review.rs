@@ -112,7 +112,9 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     if !provided.is_empty() {
         out.push((
             "runtime_trusted",
-            "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call. Each is trusted to return, to touch only its declared effects and to give a valid value of its result type; `runtime_dependencies` lists them.",
+            if d.runtime_dependencies.iter().any(|dep| dep.effects.iter().any(|e| e == "process")) {
+                "Runtime calls are trusted to return valid values and respect their declared effects. A child launched with process runs outside Accord's effect restrictions. It can read or write files and launch other programs. See runtime_dependencies."
+            } else { "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call. Each is trusted to return, to touch only its declared effects and to give a valid value of its result type; `runtime_dependencies` lists them." },
         ));
     }
     if !trusted_axioms(d).is_empty() {

@@ -376,6 +376,75 @@ fn every_case_runs_as_expected() {
     eprintln!("{native} cases ran natively");
 }
 
+#[test]
+fn whole_values_and_child_processes() {
+    let dir = folder_for(Path::new("os-runtime"), "os-runtime");
+    let input = Input {
+        args: vec![std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into())],
+        stdin: String::new(),
+        env: vec![],
+    };
+    let want = Expected {
+        exit: 0,
+        stdout: "ok".into(),
+        stderr: String::new(),
+    };
+    let source = dir.join("main.accord");
+    fs::write(&source, include_str!("os-runtime.accord")).unwrap();
+    fs::write(
+        dir.join("child.cjs"),
+        r#"
+const fs = require("node:fs");
+const arg = process.argv[2];
+if (arg === "hang") {
+  fs.writeFileSync("pid", String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (arg === "check") {
+  try { process.kill(Number(fs.readFileSync("pid")), 0); process.exit(9); }
+  catch (error) { if (error.code !== "ESRCH") throw error; }
+} else if (arg === "large") {
+  process.stderr.write(Buffer.alloc(16 * 1024 * 1024 + 1));
+} else if (arg === "bad") {
+  process.stdout.write(Buffer.from([255]));
+} else {
+  if (process.argv[3] !== "a & b") process.exit(8);
+  process.stdout.write("out");
+  process.stderr.write("err");
+  process.exitCode = Number(arg);
+}
+"#,
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
+    command.args(["run", "main.accord"]).args(&input.args);
+    let output = run_with(command, &dir, &input);
+    assert_eq!(difference(output, &want), None);
+    assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
+    fs::remove_file(dir.join("bytes")).unwrap();
+    fs::remove_file(dir.join("pid")).unwrap();
+    check_typescript("os-runtime", &dir, &input, &want);
+    assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
+    let native = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(&dir)
+        .args([
+            "build",
+            "main.accord",
+            "--target",
+            "native",
+            "--out",
+            "native",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !native.status.success()
+            && String::from_utf8_lossy(&native.stderr).contains("[ACC0018]")
+            && !dir.join("native").exists(),
+        "{native:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What `output` gave that `want` doesn't, if anything.
 fn difference(output: Output, want: &Expected) -> Option<String> {
     let stdout = text(output.stdout, "output");

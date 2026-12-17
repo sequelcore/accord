@@ -158,17 +158,19 @@ pub(crate) enum Effect {
     FilesRead,
     /// Writing, making and deleting files and folders.
     FilesWrite,
+    Process,
     Env,
     Exit,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 7] = [
+    pub const ALL: [Effect; 8] = [
         Effect::Stdin,
         Effect::Stdout,
         Effect::Stderr,
         Effect::FilesRead,
         Effect::FilesWrite,
+        Effect::Process,
         Effect::Env,
         Effect::Exit,
     ];
@@ -181,6 +183,7 @@ impl Effect {
             Effect::Stderr => "stderr",
             Effect::FilesRead => "files_read",
             Effect::FilesWrite => "files_write",
+            Effect::Process => "process",
             Effect::Env => "env",
             Effect::Exit => "exit",
         }

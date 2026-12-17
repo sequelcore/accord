@@ -1,0 +1,69 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// Apply each scanner at a line start. A body may cross a line break after decide.
+fn receipt_code(line: Text) -> Text
+    ensures length(result) == 0 or length(result) == 7
+{
+    if length(line) >= 11 {
+        if starts_with(line, "| ACC") and slice(line, 9, 11) == " |" and
+            "0" <= line[5] and line[5] <= "9" and "0" <= line[6] and line[6] <= "9" and
+            "0" <= line[7] and line[7] <= "9" and "0" <= line[8] and line[8] <= "9" {
+            slice(line, 2, 9)
+        } else { "" }
+    } else { "" }
+}
+
+fn brace(rest: Text) -> Bool
+    decreases length(rest)
+{
+    if length(rest) == 0 { false } else if rest[0] in [" ", "\t", "\r", "\n"] {
+        brace(rest: slice(rest, 1, length(rest)))
+    } else { starts_with(rest, "{") }
+}
+
+fn decision(source: Text) -> Bool
+{
+    if starts_with(source, "decide") { brace(rest: slice(source, 6, length(source))) } else { false }
+}
+
+fn body(source: Text) -> Bool
+{
+    starts_with(source, "{") or decision(source: source)
+}
+
+// Split immediately before each matching line, retaining the header.
+fn section(line: Text) -> Bool
+{
+    starts_with(line, "function     ")
+}
+
+// Return the split position after a section begins, keeping the next header.
+fn next_section(text: Text, k: i64) -> i64
+    requires 0 <= k and k <= length(text)
+    decreases length(text) - k
+    ensures k <= result and result <= length(text)
+{
+    if k == length(text) { k }
+    else if starts_with(slice(text, k, length(text)), "\nfunction     ") { k + 1 }
+    else { next_section(text: text, k: k + 1) }
+}
+
+fn header(line: Text, name: Text) -> Bool
+    requires length(name) < 10000
+{
+    starts_with(line, "function     fn " + name + "(")
+}
+
+example receipt_code(line: "| ACC0123 | reason |") == "ACC0123"
+example receipt_code(line: "| ACC01234 |") == ""
+example receipt_code(line: "| ACC01x3 |") == ""
+example receipt_code(line: "| ACC") == ""
+example decision(source: "decide \n\t{") == true
+example decision(source: "{") == false
+example body(source: "{ return") == true
+example body(source: "decided {") == false
+example section(line: "function     fn go()") == true
+example section(line: " function     fn go()") == false
+example header(line: "function     fn a.b()", name: "a.b") == true
+example header(line: "function     fn axb()", name: "a.b") == false
+example next_section(text: "fn a\nfunction     fn b(", k: 0) == 5
+example next_section(text: "a function     ", k: 0) == 15

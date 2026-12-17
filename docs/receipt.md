@@ -80,6 +80,10 @@ type and effects, whether its own code calls it, and what each call is
 trusted for, then each order law only one solver proves; JSON gives the same
 as `runtime_dependencies` and `trusted_axioms`.
 
+For a dependency with [`process`](effects.md#effects), the trust boundary
+ends at launch. A child runs outside Accord's effect restrictions and may
+read or write files and launch further programs.
+
 The signature and clauses describe the admitted domain and guarantees without
 requiring the implementation body. Text describes row reachability as an
 existential check, with a concrete input when proved, rather than printing the

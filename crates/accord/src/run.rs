@@ -11,6 +11,7 @@ use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
 
+mod os;
 #[cfg(test)]
 mod substitution;
 
@@ -55,8 +56,58 @@ const FILE_SIZE: &str = "FileSize";
 /// The enum `environment` gives.
 const VARIABLE: &str = "Variable";
 
-fn given() -> [Given; 3] {
+fn given() -> [Given; 9] {
     [
+        Given {
+            name: "WriteResult",
+            by: "write_file",
+            variants: vec![("Written", vec![]), ("WriteFailed", vec![])],
+        },
+        Given {
+            name: "Made",
+            by: "make_dir",
+            variants: vec![("Created", vec![]), ("CreateFailed", vec![])],
+        },
+        Given {
+            name: "Removed",
+            by: "remove_dir",
+            variants: vec![("Deleted", vec![]), ("DeleteFailed", vec![])],
+        },
+        Given {
+            name: "Temporary",
+            by: "temp_dir",
+            variants: vec![
+                ("Ready", vec![("path", Type::Text)]),
+                ("TempFailed", vec![]),
+            ],
+        },
+        Given {
+            name: "Listing",
+            by: "list_dir",
+            variants: vec![
+                ("Entries", vec![("names", Type::List(Box::new(Type::Text)))]),
+                ("Missing", vec![]),
+                ("ListFailed", vec![]),
+            ],
+        },
+        Given {
+            name: "ProcessResult",
+            by: "run_process",
+            variants: vec![
+                (
+                    "Exited",
+                    vec![
+                        ("code", Type::Int(Width::I64)),
+                        ("output", Type::Text),
+                        ("errors", Type::Text),
+                    ],
+                ),
+                ("LaunchFailed", vec![]),
+                ("TimedOut", vec![]),
+                ("DecodeFailed", vec![]),
+                ("CaptureFailed", vec![]),
+            ],
+        },
         Given {
             name: OPENED,
             by: "open_file",
@@ -85,8 +136,55 @@ fn given() -> [Given; 3] {
     ]
 }
 
-fn provided() -> [Provided; 7] {
+fn provided() -> [Provided; 14] {
     [
+        Provided {
+            name: "write_file",
+            params: vec![("path", Type::Text), ("content", Type::Bytes)],
+            ret: Type::Enum("WriteResult".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "make_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Made".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "remove_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Removed".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "temp_dir",
+            params: vec![("prefix", Type::Text)],
+            ret: Type::Enum("Temporary".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "list_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Listing".into()),
+            effects: &[Effect::FilesRead],
+        },
+        Provided {
+            name: "run_process",
+            params: vec![
+                ("program", Type::Text),
+                ("args", Type::List(Box::new(Type::Text))),
+                ("cwd", Type::Text),
+                ("timeout_ms", Type::Int(Width::I64)),
+            ],
+            ret: Type::Enum("ProcessResult".into()),
+            effects: &[Effect::Process],
+        },
+        Provided {
+            name: "sha256",
+            params: vec![("bytes", Type::Bytes)],
+            ret: Type::Text,
+            effects: &[],
+        },
         Provided {
             name: "items",
             params: vec![
@@ -196,6 +294,9 @@ impl Provided {
             .map(|(name, ty)| format!("{name}: {}", ty.name()))
             .collect::<Vec<_>>()
             .join(", ");
+        if self.effects.is_empty() {
+            return format!("runtime fn {}({params}) -> {}", self.name, self.ret.name());
+        }
         let effects = self
             .effects
             .iter()
@@ -397,6 +498,9 @@ impl<S: Streams> Host for Std<S> {
                 format!("{ITEMS}{}", all.len() - 1),
             ));
         }
+        if let Some(value) = os::call(name, args) {
+            return Ok(value);
+        }
         if name == "open_file" {
             let [(_, Value::Text(path))] = args else {
                 return Err("`open_file` was given the wrong arguments".to_string());
@@ -576,10 +680,12 @@ pub(crate) fn check_provided(
             Some(_) => {}
         }
     }
-    // The result of `open_file`, `file_size` or `environment` is an enum the program
-    // declares, so it must be the one the runtime gives.
+    // An enum declared for a runtime result must match the provider exactly.
     for given in given() {
-        let calls = program.functions.iter().any(|f| f.name == given.by);
+        let calls = program
+            .functions
+            .iter()
+            .any(|f| f.is_runtime() && f.name == given.by);
         let declared = program.enums.iter().find(|e| e.name == given.name);
         if let (true, Some(declared)) = (calls, declared)
             && !given.matches(declared)
