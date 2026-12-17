@@ -364,7 +364,8 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
 /// function, which is never written, or it is the program's `main`, which
 /// the entry point calls.
 fn exported(function: &Function) -> bool {
-    (function.public && !function.spec) || crate::run::is_main(function)
+    !function.generic.abstract_definition()
+        && ((function.public && !function.spec) || crate::run::is_main(function))
 }
 
 /// The modules for `program`'s files, named after `names`, in their order;

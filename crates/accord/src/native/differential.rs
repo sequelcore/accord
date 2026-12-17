@@ -266,7 +266,7 @@ fn stdins() -> Vec<Vec<u8>> {
 /// the runtime makes, so that no input of it can be written.
 fn holds_runtime(ty: &Type, program: &Program) -> bool {
     match ty {
-        Type::Runtime(_) => true,
+        Type::Apply(..) | Type::Parameter(_) | Type::Runtime(_) => true,
         Type::List(element) | Type::Set(element) => holds_runtime(element, program),
         Type::Map(key, value) => holds_runtime(key, program) || holds_runtime(value, program),
         Type::Record(name) => program
@@ -327,6 +327,7 @@ fn with_states(program: &Program) -> Program {
     for machine in &program.machines {
         if !program.records.iter().any(|r| r.name == machine.name) {
             program.records.push(Record {
+                generic: Default::default(),
                 name: machine.name.clone(),
                 public: machine.public,
                 fields: machine.state.clone(),

@@ -30,7 +30,7 @@ pub use openness::{Determinacy, Openness};
 pub use package::{MANIFEST, Package, Sources, load};
 pub use run::{Execution, run};
 pub use solver::Solvers;
-pub use syntax::{Type, Width};
+pub use syntax::{Binder, Bound, Type, Width};
 pub use typescript::{Build, Module, build};
 
 /// The stack a check or a build needs. Every pass recurses into each
@@ -238,6 +238,8 @@ impl ObligationKind {
 /// The outcome of one obligation, with where it comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
+    /// Concrete substitution used only for a replayed generic refutation.
+    pub stand_in: Vec<(String, Type)>,
     /// What was checked; row reachability is existential, all others universal.
     pub kind: ObligationKind,
     /// The function the obligation belongs to.
@@ -333,6 +335,8 @@ impl DefinitionKind {
 /// One function's or machine's identity, unchecked intent, and standing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {
+    /// Empty for a concrete definition, otherwise the scope of its proof.
+    pub type_parameters: Vec<Binder>,
     /// Whether it is a function or a machine.
     pub kind: DefinitionKind,
     /// The function's or machine's name.

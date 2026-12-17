@@ -1,6 +1,6 @@
 # Verification results
 
-**Status: version 16, unstable until the first release.** `accord check <file or
+**Status: version 17, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes
 ([Receipt JSON](receipt-json.md)), and `--cross-check` to also run each
@@ -9,6 +9,24 @@ performed; neither records human approval.
 
 See [what Accord can prove](checking.md#what-accord-can-prove) to tell
 which questions a check, a contract comparison or a test can answer.
+
+## Generic proofs
+
+Accord checks a generic function once. Each type parameter denotes a fresh
+nonempty sort, a set of values whose representation the solvers cannot
+inspect. For `Ord`, the solvers assume a strict total order agreeing with
+equality. This relies on the compiler's built-in comparisons. The order
+tests check the primitive comparisons and how records and enums combine
+them. Z3 proves the text laws. A cvc5 unknown on text transitivity or
+totality leaves that law without a second proof.
+
+A concrete input can disprove a universal claim. Accord tries small inputs
+at concrete types, starting with `i64` and `Bool`, and reports the
+substitution only when the interpreter reproduces the failure. An
+unsuccessful search leaves the claim undecided. A row reachable with two
+distinct Boolean values may be unreachable for a one-variant enum. A
+witness for one substitution cannot establish generic reachability,
+openness or mutant survival.
 
 ## Break a contract
 
@@ -91,7 +109,7 @@ definitions.
 The table uses paths relative to each entry in `definitions`, except for
 the top-level `accord` and `native` fields. For a limit, a tool can match
 `not_proved[].kind` directly. Its `message` is prose. The proposals in the
-last column are possible additions, **not fields in version 16**.
+last column are possible additions, **not fields in version 17**.
 
 | What the proof or build relies on | What a tool can read today | Gap and proposed treatment |
 | --- | --- | --- |

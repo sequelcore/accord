@@ -1,0 +1,2 @@
+// expect: error
+fn grow<T>(x: T, n: i64) -> Bool decreases n { if n > 0 { grow(x: [x], n: n - 1) } else { true } }

@@ -78,7 +78,18 @@ def check(binary, path):
 
 
 def validate_wire(report):
-    assert report["receipt"] == 16 and report["status"] == "checked", "unknown receipt contract"
+    assert report["receipt"] == 17 and report["status"] == "checked", "unknown receipt contract"
+    for definition in report["definitions"]:
+        scope = definition.get("scope", {})
+        assert scope.get("kind") in {"concrete", "parametric"}, "unknown proof scope"
+        parameters = scope.get("parameters", [])
+        assert bool(parameters) == (scope["kind"] == "parametric")
+        assert all(p["bound"] in (None, "Eq", "Ord") for p in parameters)
+        for obligation in definition.get("obligations", []):
+            if parameters and "counterexample" in obligation:
+                assert set(obligation.get("stand_in", {})) == {p["name"] for p in parameters}
+            else:
+                assert "stand_in" not in obligation
     for finding in report["diagnostics"]:
         assert finding["code"] in KNOWN_CODES, "unknown diagnostic code"
         assert report_pointer(report, finding["evidence"]) is not None

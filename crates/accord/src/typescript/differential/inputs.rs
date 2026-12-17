@@ -89,6 +89,9 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             .collect()
     };
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Runtime(_) => unreachable!("`accord build` refuses a runtime declaration"),
         Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],

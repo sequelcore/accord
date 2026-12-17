@@ -251,6 +251,7 @@ fn check_spec_recursion(types: Types, function: &Function) -> Result<(), Diagnos
 /// that call each other, whose termination isn't proved.
 pub(super) fn check_recursion(program: &Program) -> Result<(), Diagnostic> {
     let types = Types {
+        instances: None,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,

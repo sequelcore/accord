@@ -158,6 +158,9 @@ fn value_check(
         return (out, text, value);
     }
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => {
             out += &throw(

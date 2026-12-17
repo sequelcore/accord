@@ -207,7 +207,7 @@ fn the_receipt_records_the_clang_that_built_the_executable() {
     );
     let receipt: serde_json::Value =
         serde_json::from_str(&read(&dir.join("bin/main.receipt.json"))).expect("JSON");
-    assert_eq!(receipt["receipt"], 16);
+    assert_eq!(receipt["receipt"], 17);
     // The check's record, as `accord check --json` gives it: `main` has no
     // obligation, so nothing is proved of it.
     assert_eq!(receipt["standing"], "unverified");

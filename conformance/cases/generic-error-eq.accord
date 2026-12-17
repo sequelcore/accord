@@ -1,0 +1,9 @@
+// expect: error
+enum Maybe<V> { Absent, Present(value: V) }
+
+fn find<K: Ord, V>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}

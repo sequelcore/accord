@@ -1,0 +1,33 @@
+// expect: proved, proved, proved, proved, refuted, proved, proved, proved, refuted, proved, refuted, proved, refuted
+enum Maybe<V> { Absent, Present(value: V) }
+
+fn find<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+fn wrong_key_read<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+{
+    if k in m { Present(value: m[keys(m)[0]]) } else { Absent }
+}
+
+fn wrong_missing_branch<K: Ord, V: Eq>(m: Map<K, V>, k: K, other: V) -> Maybe<V>
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Present(value: other) }
+}
+
+fn find_or<K: Ord, V: Eq>(m: Map<K, V>, k: K, fallback: V) -> V
+    ensures result == fallback implies not (k in m)
+{
+    if k in m { m[k] } else { fallback }
+}
+
+fn caller_assumes_present<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Bool
+    ensures result
+{
+    find(m: m, k: k) != Absent
+}

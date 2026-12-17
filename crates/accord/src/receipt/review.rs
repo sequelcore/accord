@@ -26,8 +26,9 @@ pub(super) fn signature(d: &Definition) -> String {
         format!(" / {{ {} }}", d.effects.join(", "))
     };
     format!(
-        "{spec}fn {}({params}) -> {}{effects}",
+        "{spec}fn {}{}({params}) -> {}{effects}",
         d.name,
+        crate::syntax::parameter_list(&d.type_parameters),
         result_type.name()
     )
 }

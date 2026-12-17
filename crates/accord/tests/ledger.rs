@@ -375,3 +375,40 @@ fn positive() -> Bool / { stdin }
     );
     assert_eq!(warm_json, cold_json);
 }
+
+#[test]
+fn generic_binders_are_positional_and_bounds_bind_evidence() {
+    let dir = std::env::temp_dir().join(format!("accord-binders-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+    let original = "fn keep<K: Eq>(x: K) -> K ensures result == x { x }";
+    let check = |s: &str| verify(s, &solvers).unwrap().verdicts.remove(0);
+    let first = check(original);
+    let renamed = check(&original.replace('K', "Key"));
+    assert_eq!(first.definition, renamed.definition);
+    assert!(renamed.reused);
+    let changed = check(&original.replace("Eq", "Ord"));
+    assert_ne!(first.definition, changed.definition);
+    assert!(!changed.reused);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn generic_data_order_and_bounds_bind_evidence() {
+    let dir = std::env::temp_dir().join(format!("accord-generic-data-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+    let source = "record Pair<T: Eq> { x: T, y: Bool }
+        fn keep<K: Ord>(p: Pair<K>) -> Pair<K> ensures result == p { p }";
+    let check = |s: &str| verify(s, &solvers).unwrap().verdicts.remove(0);
+    let first = check(source);
+    for change in [
+        source.replace("x: T, y: Bool", "y: Bool, x: T"),
+        source.replace("T: Eq", "T: Ord"),
+    ] {
+        let other = check(&change);
+        assert_ne!(first.definition, other.definition, "{change}");
+        assert!(!other.reused);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

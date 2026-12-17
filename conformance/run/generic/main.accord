@@ -1,0 +1,25 @@
+enum Maybe<V> { Absent, Present(value: V) }
+record Pair<A, B> { first: A, second: B }
+
+fn pair<A, B>(a: A, b: B) -> Pair<A, B> {
+    Pair { first: a, second: b }
+}
+
+fn wrap<T: Eq>(x: T) -> Maybe<T>
+    ensures result == Present(value: x)
+{
+    Present(value: x)
+}
+
+fn unwrap<T>(m: Maybe<T>, fallback: T) -> T {
+    match m {
+        | Absent => fallback
+        | Present(value) => value
+    }
+}
+
+fn main(args: List<Text>) -> i32 {
+    let p = pair(a: wrap("yes"), b: wrap(false))
+    let ok = unwrap(m: p.first, fallback: "no") == "yes"
+    if ok and not unwrap(m: p.second, fallback: true) { 7 } else { 1 }
+}

@@ -6,6 +6,7 @@ mod calls;
 mod example;
 mod expr;
 mod fold;
+mod generics;
 mod keyed;
 mod lists;
 mod machine;
@@ -26,6 +27,7 @@ fn type_name(ty: &Type) -> String {
 /// The types a program declares.
 #[derive(Clone, Copy)]
 pub(super) struct Types<'a> {
+    instances: Option<&'a generics::Instances<'a>>,
     pub enums: &'a [Enum],
     pub records: &'a [Record],
     /// The machines a `fold` may feed.
@@ -56,7 +58,12 @@ impl Types<'_> {
                 .enumeration(name)
                 .map(|e| e.fields.iter().flatten().map(|(_, t)| t.clone()).collect())
                 .unwrap_or_default(),
-            Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => Vec::new(),
+            Type::Parameter(_)
+            | Type::Apply(..)
+            | Type::Bool
+            | Type::Int(_)
+            | Type::Text
+            | Type::Runtime(_) => Vec::new(),
         }
     }
 
@@ -116,9 +123,15 @@ fn resolve_records(program: &mut Program) {
         .collect();
     let mut slots: Vec<&mut Type> = Vec::new();
     for e in &mut program.enums {
+        if let Some((_, args)) = &mut e.generic.instance {
+            slots.extend(args);
+        }
         slots.extend(e.fields.iter_mut().flatten().map(|(_, t)| t));
     }
     for r in &mut program.records {
+        if let Some((_, args)) = &mut r.generic.instance {
+            slots.extend(args);
+        }
         slots.extend(r.fields.iter_mut().map(|(_, t)| t));
     }
     let mut functions: Vec<&mut Function> = program.functions.iter_mut().collect();
@@ -249,6 +262,9 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
                     ),
                 ));
             }
+            if types.instances.is_some() {
+                generics::require(types, key, crate::Bound::Ord, line)?;
+            }
             // Maps and sets have no order, including inside records and
             // enums, so none can be a key.
             if types.holds(key, &|t| matches!(t, Type::Map(..) | Type::Set(_))) {
@@ -275,6 +291,10 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
             }
             Ok(())
         }
+        Type::Apply(name, _) => Err(Diagnostic::new(
+            line,
+            format!("unknown generic type `{name}`"),
+        )),
         Type::Enum(name) if types.enumeration(name).is_none() => Err(fold::unknown(name, line)
             .unwrap_or_else(|| Diagnostic::new(line, format!("unknown type `{name}`")))),
         _ => Ok(()),
@@ -304,6 +324,14 @@ fn check_names(program: &Program) -> Result<(), Diagnostic> {
 /// variants. A diagnostic's line is in the file of the declaration it names,
 /// which `files` gives by index.
 pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
+    generics::expand(program, files)
+}
+
+fn check_program(
+    program: &mut Program,
+    files: &[String],
+    instances: Option<&generics::Instances>,
+) -> Result<(), Diagnostic> {
     let name = |file: usize| files.get(file).cloned().unwrap_or_default();
     let type_file = |line: usize, p: &Program| {
         p.enums
@@ -316,12 +344,14 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     fold::declare(program);
     resolve_records(program);
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
     };
     check_runtime_types(program)?;
     check_declared(types)
+        .and_then(|()| generics::validate(types))
         .and_then(|()| check_enums(&program.enums))
         .map_err(|d| {
             let file = type_file(d.line, program);
@@ -345,6 +375,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
         d.in_file(&name(file))
     })?;
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
@@ -361,9 +392,15 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             effectful: !f.effects.is_empty() || f.is_runtime(),
         })
         .collect();
-    for function in &mut program.functions {
+    for (index, function) in program.functions.iter_mut().enumerate() {
+        if let Some(ctx) = instances {
+            ctx.current.set(Some(index));
+        }
         let file = name(function.file);
         check_function(types, &signatures, function).map_err(|d| d.in_file(&file))?;
+    }
+    if let Some(ctx) = instances {
+        ctx.current.set(None);
     }
     check_recursion(program).map_err(|d| {
         let file = program
@@ -388,6 +425,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     }
     // A machine's members can't hold a `fold` (`fold::check_members`).
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &[],
@@ -400,12 +438,25 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     check_effects(program).map_err(|(d, file)| d.in_file(&name(file)))?;
     fold::lower(program);
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
     };
     let functions = &program.functions;
     for example in &mut program.examples {
+        if instances.is_some() {
+            let scope = Scope {
+                types,
+                params: &[],
+                result: None,
+                spec: false,
+                functions: None,
+                indexing: false,
+                bound: false,
+            };
+            scope.specialize(&mut example.function, &example.args, None, example.line)?;
+        }
         let file = name(example.file);
         example::check(types, functions, example).map_err(|d| d.in_file(&file))?;
     }

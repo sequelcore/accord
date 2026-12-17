@@ -385,7 +385,7 @@ impl Checked {
 /// Functions called by the Node runner. Native-only calls must not advance
 /// the sequence of inputs shared with these functions.
 pub(crate) fn sampled_in_node(function: &Function) -> bool {
-    function.public && !function.spec && !super::expr::suspends(function)
+    super::exported(function) && function.public && !super::expr::suspends(function)
 }
 
 /// Each program `programs` finds, checked, or its name when it doesn't

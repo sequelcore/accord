@@ -487,6 +487,14 @@ fn type_names(
     visit: &mut dyn FnMut(&mut String) -> Result<(), Rejected>,
 ) -> Result<(), Rejected> {
     match ty {
+        Type::Apply(name, args) => {
+            visit(name)?;
+            for arg in args {
+                type_names(arg, visit)?;
+            }
+            Ok(())
+        }
+        Type::Parameter(_) => Ok(()),
         Type::Enum(name) | Type::Record(name) | Type::Runtime(name) => visit(name),
         Type::List(inner) | Type::Set(inner) => type_names(inner, visit),
         Type::Map(key, value) => {

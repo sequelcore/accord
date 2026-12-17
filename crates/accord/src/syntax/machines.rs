@@ -100,6 +100,7 @@ impl Parser<'_> {
             Body::Expr(body)
         };
         Ok(Function {
+            generic: Default::default(),
             name,
             public: false,
             spec: false,

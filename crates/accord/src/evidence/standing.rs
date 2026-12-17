@@ -118,6 +118,7 @@ mod tests {
 
     fn verdict(outcome: Outcome) -> Verdict {
         Verdict {
+            stand_in: Vec::new(),
             kind: crate::ObligationKind::Postcondition,
             function: "f".to_string(),
             clause: "ensures result".to_string(),
@@ -277,6 +278,7 @@ mod tests {
             let definitions: Vec<Definition> = standings
                 .iter()
                 .map(|&standing| Definition {
+                    type_parameters: Vec::new(),
                     kind: crate::DefinitionKind::Function,
                     support: Vec::new(),
                     intent: None,

@@ -14,13 +14,22 @@ pub(super) fn wrapper_name(name: &str) -> String {
 pub(super) fn type_name(name: &str) -> String {
     match name.strip_prefix("Fed<").and_then(|n| n.strip_suffix('>')) {
         Some(machine) => format!("Fed${}", type_name(machine)),
-        None => name.replace('.', "$"),
+        None => name
+            .replace('.', "$")
+            .replace('<', "$of$")
+            .replace(", ", "$and$")
+            .replace('>', "$end$"),
     }
 }
 
 /// `program` with every type the checker named as TypeScript spells it.
 pub(super) fn spelled(program: &Program) -> Program {
     let mut program = program.clone();
+    program
+        .functions
+        .retain(|f| !f.generic.abstract_definition());
+    program.enums.retain(|e| !e.generic.abstract_definition());
+    program.records.retain(|r| !r.generic.abstract_definition());
     for e in &mut program.enums {
         e.name = type_name(&e.name);
         e.fields.iter_mut().flatten().for_each(|(_, t)| ty(t));
@@ -81,6 +90,12 @@ fn expr(e: &mut Expr) {
             *owner = type_name(owner);
         }
         Expr::List(_, Some(t), _) | Expr::Let(_, Some(t), ..) => ty(t),
+        Expr::Order(_, _, _, o) => {
+            ty(&mut o.ty);
+            for (name, _) in &mut o.ranks {
+                *name = type_name(name);
+            }
+        }
         _ => {}
     }
     for child in e.children_mut() {

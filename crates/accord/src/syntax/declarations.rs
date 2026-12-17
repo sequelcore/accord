@@ -7,6 +7,49 @@ use super::{Body, Clause, ClauseKind, Effect, Enum, Example, Function, Record, R
 use crate::Diagnostic;
 
 impl Parser<'_> {
+    fn binders(&mut self, owner: &str) -> Result<super::Generics, Diagnostic> {
+        use super::{Binder, Bound, Generics};
+        let mut generic = Generics::default();
+        if !self.at_sym("<") {
+            return Ok(generic);
+        }
+        self.pos += 1;
+        loop {
+            let name = self.name()?;
+            if matches!(
+                name.as_str(),
+                "Bool" | "Text" | "Bytes" | "List" | "Map" | "Set" | "u8" | "i32" | "i64"
+            ) {
+                return self.error(format!("the type `{name}` is already defined"));
+            }
+            if generic.params.iter().any(|p| p.name == name) {
+                return self.error(format!("type parameter `{name}` is declared twice"));
+            }
+            let bound = if self.at_sym(":") {
+                self.pos += 1;
+                Some(match self.name()?.as_str() {
+                    "Eq" => Bound::Eq,
+                    "Ord" => Bound::Ord,
+                    other => return self.error(format!("unknown bound `{other}`: use Eq or Ord")),
+                })
+            } else {
+                None
+            };
+            generic.params.push(Binder {
+                name,
+                bound,
+                owner: owner.to_owned(),
+                index: generic.params.len(),
+            });
+            if !self.at_sym(",") {
+                break;
+            }
+            self.pos += 1;
+        }
+        self.expect_sym(">")?;
+        Ok(generic)
+    }
+
     pub(super) fn ty(&mut self) -> Result<Type, Diagnostic> {
         let name = self.name()?;
         Ok(match name.as_str() {
@@ -51,6 +94,18 @@ impl Parser<'_> {
                 self.expect_sym(">")?;
                 Type::Enum(super::fed(&machine))
             }
+            _ if self.at_sym("<") => {
+                self.pos += 1;
+                self.enter()?;
+                let mut args = vec![self.ty()?];
+                while self.at_sym(",") {
+                    self.pos += 1;
+                    args.push(self.ty()?);
+                }
+                self.nesting -= 1;
+                self.expect_sym(">")?;
+                Type::Apply(name, args)
+            }
             _ => Type::Enum(name),
         })
     }
@@ -59,6 +114,7 @@ impl Parser<'_> {
         let line = self.line();
         self.expect_word("enum")?;
         let name = self.name()?;
+        let generic = self.binders(&name)?;
         self.expect_sym("{")?;
         let (mut variants, mut values, mut fields) = (Vec::new(), Vec::new(), Vec::new());
         while !self.at_sym("}") {
@@ -89,6 +145,7 @@ impl Parser<'_> {
             return Err(Diagnostic::new(line, format!("`{name}` has no variants")));
         }
         Ok(Enum {
+            generic,
             name,
             public: false,
             variants,
@@ -104,11 +161,13 @@ impl Parser<'_> {
         let line = self.line();
         self.expect_word("record")?;
         let name = self.name()?;
+        let generic = self.binders(&name)?;
         let fields = self.fields()?;
         if fields.is_empty() {
             return Err(Diagnostic::new(line, format!("`{name}` has no fields")));
         }
         Ok(Record {
+            generic,
             name,
             public: false,
             fields,
@@ -257,6 +316,7 @@ impl Parser<'_> {
             return self.error("a runtime function has no contract: a caller knows only its type");
         }
         Ok(Function {
+            generic: Default::default(),
             name,
             public: false,
             spec: false,
@@ -280,6 +340,7 @@ impl Parser<'_> {
         self.expect_word("fn")?;
         self.record_function(self.pos);
         let name = self.name()?;
+        let generic = self.binders(&name)?;
         let params = self.parameters()?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
@@ -294,6 +355,7 @@ impl Parser<'_> {
         };
         let written = spec.then(|| (first, self.text_since(start)));
         Ok(Function {
+            generic,
             name,
             public: false,
             spec,

@@ -1,0 +1,2 @@
+// expect: error
+fn find<K, V>(m: Map<K, V>, k: K) -> Bool { k in m }

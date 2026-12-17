@@ -115,6 +115,7 @@ pub(super) fn declare(program: &mut Program) {
             if let Some(record) = program.records.iter().find(|r| r.name == name) {
                 let (line, file, public) = (record.line, record.file, record.public);
                 program.enums.push(Enum {
+                    generic: Default::default(),
                     name: fed(&name),
                     public,
                     variants: vec![ENDED.to_string(), INTERRUPTED.to_string()],
@@ -131,6 +132,7 @@ pub(super) fn declare(program: &mut Program) {
             continue;
         };
         program.records.push(Record {
+            generic: Default::default(),
             name: name.clone(),
             public: machine.public,
             fields: machine.state.clone(),
@@ -138,6 +140,7 @@ pub(super) fn declare(program: &mut Program) {
             file: machine.file,
         });
         program.enums.push(Enum {
+            generic: Default::default(),
             name: fed(&name),
             public: machine.public,
             variants: vec![ENDED.to_string(), INTERRUPTED.to_string()],
@@ -515,6 +518,7 @@ fn traversal(name: &str, fold: &Fold, machine: &Machine, init: &str, event: &str
         });
     }
     Function {
+        generic: Default::default(),
         name: name.to_string(),
         public: false,
         spec: false,
@@ -636,6 +640,7 @@ fn stepped_traversal(
     let mut site = fold.site.clone();
     site.call = None;
     Function {
+        generic: Default::default(),
         name: name.to_string(),
         public: false,
         spec: false,

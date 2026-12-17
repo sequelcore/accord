@@ -232,6 +232,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Record(index))
         }
+        Type::Apply(..) | Type::Parameter(_) => Err("an unspecialized type".into()),
         Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
         Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),

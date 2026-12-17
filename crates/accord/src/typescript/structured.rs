@@ -89,6 +89,9 @@ pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
 /// A type as the exported function's caller sees it.
 pub(super) fn outer(ty: &Type) -> String {
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Bool => "boolean".to_string(),
         Type::Int(_) => "number".to_string(),
         Type::Text => "string".to_string(),
@@ -396,6 +399,9 @@ pub(super) fn outer_copy(s: &Structured, program: &Program) -> String {
 /// or for a field, a comparison.
 pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Bool => format!("!{a} && {b}"),
         Type::Int(_) => format!("{a} < {b}"),
         Type::Text => format!("textLess$({a}, {b})"),

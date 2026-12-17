@@ -1,11 +1,11 @@
 # Receipt JSON
 
-**Status: version 16, unstable until the first release.** `accord check
+**Status: version 17, unstable until the first release.** `accord check
 --json` writes one JSON document on stdout. [Verification results](receipt.md)
 explains the terminal view and the exit codes.
 
 Object keys have no fixed order; arrays keep source order. There is no
-legacy-format switch ([changes from version 15](#changes-from-version-15)).
+legacy-format switch ([changes from version 16](#changes-from-version-16)).
 `accord diff` retains its separately versioned
 [comparison format](diff.md).
 
@@ -13,7 +13,7 @@ legacy-format switch ([changes from version 15](#changes-from-version-15)).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 16 |
+| `receipt` | Schema version, now 17 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
@@ -42,6 +42,7 @@ Each definition has these fields:
 | --- | --- |
 | `name`, `kind` | Name, and `function`, `spec_function` or `machine`; an imported package's is named after its package, as `review.name` |
 | `file`, `line` | Source file within a folder, or null for a single file, and an imported package's after its package, as `review/review.accord`; 1-based declaration line |
+| `scope` | `{"kind":"concrete"}` or `{"kind":"parametric","parameters":[{"name":"K","bound":"Ord"},{"name":"V","bound":null}]}`. Parameters keep declaration order. Each bound is `"Eq"`, `"Ord"` or null. |
 | `signature` | Function name, labeled parameters, and result type, as `spec fn …` for a spec function; no body |
 | `parameters[]` | Parameter name and structured type; a machine's are its state's fields |
 | `result_type` | Structured result type; null for a machine |
@@ -68,6 +69,11 @@ result was withheld even if the ledger supplied it.
 
 An obligation carries `kind`, `polarity`, `clause`, `line`, `key`, `reused`,
 and `outcome`. Its key hashes the exact normalized SMT-LIB script.
+
+A [generic refutation](receipt.md#generic-proofs) replayed on concrete
+types carries `stand_in`, for example `{"K":"i64","V":"Bool"}`. It maps
+every parameter to its concrete type. The counterexample values use these
+concrete types. A proof with parametric scope covers every allowed substitution.
 
 | `kind` | What must hold |
 | --- | --- |
@@ -187,6 +193,8 @@ function's runtime calls: `read_byte() #2`. A `fold` is one of them, with the
 `Fed<M>` it gives as its value.
 Result values use the same shape without name. Types are:
 
+- `{"kind":"parameter","name":"K"}` refers to a parameter in `scope`.
+  Applied enum and record names include their arguments, as in `Maybe<V>`.
 - `{"kind":"bool"}`: value is a JSON Boolean.
 - `{"kind":"integer","width":"i32"}`, `u8` or `i64`: value is an exact decimal string,
   avoiding loss in clients with floating-point JSON numbers.
@@ -316,6 +324,13 @@ and standing verified, inspect warnings and limits, and reject unknown schema
 versions or unknown codes before automatic acceptance. Empty diagnostics alone
 is not proof of anything. Human acceptance remains a separate decision.
 
+
+## Changes from version 16
+
+Version 17 adds the definition's `scope`, the `parameter` type and a
+`stand_in` object on replayed generic counterexamples. The review hash
+includes scope. Specialized copies used for execution have no separate
+proof in the receipt.
 
 ## Changes from version 15
 

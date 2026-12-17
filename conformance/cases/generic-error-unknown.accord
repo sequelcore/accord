@@ -1,0 +1,2 @@
+// expect: error
+fn f<T: Hash>(x: T) -> T { x }

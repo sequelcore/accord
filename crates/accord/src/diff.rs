@@ -115,7 +115,8 @@ fn same_signature(old: &Unit, new: &Unit) -> bool {
     let shape =
         |u: &Unit| -> Vec<usize> { u.program.enums.iter().map(|e| e.variants.len()).collect() };
     let types = |f: &Function| -> Vec<Type> { f.params.iter().map(|(_, t)| t.clone()).collect() };
-    types(a) == types(b)
+    a.generic.params == b.generic.params
+        && types(a) == types(b)
         && a.ret == b.ret
         && shape(old) == shape(new)
         && old.program.records.iter().map(|r| &r.fields).eq(new

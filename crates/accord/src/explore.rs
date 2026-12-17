@@ -298,6 +298,8 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
             | Type::Map(..)
             | Type::Set(_)
             | Type::Record(_)
+            | Type::Apply(..)
+            | Type::Parameter(_)
             | Type::Runtime(_) => None,
         };
         (name.as_str(), domain)

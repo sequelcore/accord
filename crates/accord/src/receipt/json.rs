@@ -22,11 +22,13 @@ pub fn rejection(diagnostic: &crate::Diagnostic, file: &str) -> String {
 
 fn type_json(ty: &Type) -> Value {
     match ty {
+        Type::Parameter(b) => json!({"kind":"parameter","name":b.name}),
+        Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => json!({"kind": "bool"}),
         Type::Int(width) => json!({"kind": "integer", "width": width.name()}),
         Type::Text => json!({"kind": "text"}),
-        Type::Enum(name) => json!({"kind": "enum", "name": name}),
-        Type::Record(name) => json!({"kind": "record", "name": name}),
+        Type::Enum(_) => json!({"kind": "enum", "name": ty.name()}),
+        Type::Record(_) => json!({"kind": "record", "name": ty.name()}),
         Type::List(element) => json!({"kind": "list", "element": type_json(element)}),
         Type::Bytes => json!({"kind": "bytes"}),
         Type::Map(key, value) => {
@@ -68,7 +70,29 @@ fn fields_json(fields: Vec<(String, crate::interpret::Value)>) -> Value {
 }
 
 fn typed(source: &str, ty: &Type) -> Value {
-    match crate::interpret::read(source, ty) {
+    // The source constructor is written `Maybe.Present(...)`, while the
+    // concrete type on the receipt includes its arguments.
+    fn constructor_type(ty: &Type) -> Type {
+        match ty {
+            Type::Enum(n) if !n.starts_with("Fed<") => Type::Enum(
+                n.split_once('<')
+                    .map_or(n.as_str(), |(base, _)| base)
+                    .to_string(),
+            ),
+            Type::Record(n) => Type::Record(
+                n.split_once('<')
+                    .map_or(n.as_str(), |(base, _)| base)
+                    .to_string(),
+            ),
+            Type::List(t) => Type::List(Box::new(constructor_type(t))),
+            Type::Set(t) => Type::Set(Box::new(constructor_type(t))),
+            Type::Map(k, v) => {
+                Type::Map(Box::new(constructor_type(k)), Box::new(constructor_type(v)))
+            }
+            _ => ty.clone(),
+        }
+    }
+    match crate::interpret::read(source, &constructor_type(ty)) {
         Some(value) => {
             json!({"type": type_json(ty), "value": value_json(value), "source": source, "valid": true})
         }
@@ -115,6 +139,15 @@ fn verdict_json(verdict: &Verdict, definition: &Definition) -> Value {
         "key": verdict.key,
         "reused": verdict.reused,
     });
+    if !verdict.stand_in.is_empty() {
+        out["stand_in"] = Value::Object(
+            verdict
+                .stand_in
+                .iter()
+                .map(|(name, t)| (name.clone(), json!(t.name())))
+                .collect(),
+        );
+    }
     let params = if verdict.parameters.is_empty() {
         &definition.params
     } else {
@@ -287,8 +320,21 @@ fn record(report: &Report, file: &str) -> Value {
     })
 }
 
+fn scope_json(definition: &Definition) -> Value {
+    if definition.type_parameters.is_empty() {
+        return json!({"kind":"concrete"});
+    }
+    let parameters: Vec<_> = definition
+        .type_parameters
+        .iter()
+        .map(|b| json!({"name":b.name,"bound":b.bound.map(|k|format!("{k:?}"))}))
+        .collect();
+    json!({"kind":"parametric","parameters":parameters})
+}
+
 pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value {
     let mut value = json!({
+        "scope": scope_json(definition),
         "signature": review::signature(definition),
         "line": definition.line,
         "parameters": definition.params.iter().map(|(name, ty)| json!({"name": name, "type": type_json(ty)})).collect::<Vec<_>>(),

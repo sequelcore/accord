@@ -326,3 +326,117 @@ fn traversing_one_stream_twice_can_return_different_counts() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn generic_lookup_has_one_proof_and_concrete_witnesses() {
+    let solvers = Solvers::from_env().unwrap();
+    for (source, faults) in [
+        (
+            include_str!("../../../conformance/cases/generic-find.accord"),
+            0,
+        ),
+        (
+            include_str!("../../../conformance/cases/generic-find-fault.accord"),
+            4,
+        ),
+    ] {
+        let report = verify(source, &solvers).unwrap();
+        assert_eq!(outcomes(&report), expected(source));
+        let json: serde_json::Value =
+            serde_json::from_str(&accord::receipt::json(&report, "find.accord")).unwrap();
+        assert_eq!(json["receipt"], 17);
+        let defs = json["definitions"].as_array().unwrap();
+        assert_eq!(defs[0]["scope"]["kind"], "parametric");
+        assert_eq!(defs[0]["scope"]["parameters"][0]["bound"], "Ord");
+        let mut count = 0;
+        for d in defs {
+            for o in d["obligations"].as_array().unwrap() {
+                if o["outcome"] == "refuted" {
+                    count += 1;
+                    assert_eq!(o["stand_in"]["K"], "i64");
+                    assert_eq!(o["stand_in"]["V"], "Bool");
+                    assert!(
+                        o["counterexample"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|i| i["valid"] == true)
+                    );
+                }
+            }
+        }
+        assert_eq!(count, faults);
+    }
+}
+
+#[test]
+fn generic_diagnostics_explain_the_repair() {
+    let solvers = Solvers::from_env().unwrap();
+    for (case, message) in [
+        ("ord", "Declare K: Ord in find's type parameters"),
+        ("eq", "Declare V: Eq in find's type parameters"),
+        ("unknown", "unknown bound"),
+        ("duplicate", "twice"),
+        ("arity", "type argument"),
+        ("growth", "recursive"),
+    ] {
+        let source = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../conformance/cases/generic-error-{case}.accord"
+        )))
+        .unwrap();
+        let d = verify(&source, &solvers).unwrap_err();
+        assert!(d.message.contains(message), "{case}: {d:?}");
+    }
+}
+
+#[test]
+fn nested_generic_witnesses_are_readable_and_concrete() {
+    let solvers = Solvers::from_env().unwrap();
+    let report = verify(
+        "enum Maybe<T> { Absent, Present(value: T) }
+        fn wrong<T: Eq>(m: Maybe<T>) -> Bool ensures result { m == Absent }",
+        &solvers,
+    )
+    .unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_str(&accord::receipt::json(&report, "test")).unwrap();
+    let input = &receipt["definitions"][0]["obligations"][0]["counterexample"][0];
+    assert_eq!(input["valid"], true, "{input}");
+    assert_eq!(input["type"]["name"], "Maybe<i64>");
+    assert_eq!(input["value"]["variant"], "Present");
+}
+
+#[test]
+fn generic_bounds_propagate_through_calls_and_data() {
+    let solvers = Solvers::from_env().unwrap();
+    for source in [
+        "fn less<T: Ord>(a: T, b: T) -> Bool { a < b } fn bad<K: Eq>(x: K) -> Bool { less(a: x, b: x) }",
+        "record Key<T: Ord> { value: T } fn bad<K>(x: Key<K>) -> Bool { true }",
+        "record Key<A> { value: A } fn bad<K>(x: Key<K>) -> Bool { x < x }",
+    ] {
+        let d = verify(source, &solvers).unwrap_err();
+        assert!(
+            d.message
+                .contains("Declare K: Ord in bad's type parameters"),
+            "{d:?}"
+        );
+    }
+    for source in [
+        "record Key<T: Ord> { value: T } fn bad(x: Key<List<Bool>>) -> Bool { true }",
+        "record Growing<T> { next: Growing<List<T>> }",
+        "fn f<T>(a: T) -> Bool { g([a]) } fn g<T>(b: T) -> Bool { f([b]) }",
+    ] {
+        assert!(verify(source, &solvers).is_err(), "{source}");
+    }
+    let source = include_str!("../../../conformance/cases/generic-find.accord");
+    let unconstrained = source
+        .lines()
+        .filter(|l| !l.contains("ensures"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("V: Eq", "V");
+    assert_eq!(
+        outcomes(&verify(&unconstrained, &solvers).unwrap()),
+        ["proved", "passed", "passed", "passed", "passed"]
+    );
+}

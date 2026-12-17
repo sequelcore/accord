@@ -5,6 +5,14 @@ use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, Ordered, Owner, Program, Record, Type,
 };
 
+fn normalized(b: &crate::Binder) -> crate::Binder {
+    crate::Binder {
+        name: format!("T{}", b.index),
+        owner: String::new(),
+        ..b.clone()
+    }
+}
+
 /// The name of the field at `index`, normalized.
 fn field_name(index: usize) -> String {
     format!("x{index}")
@@ -70,6 +78,10 @@ impl<'a> Renamer<'a> {
     pub(super) fn enumeration(&mut self, index: usize) -> Enum {
         let e = self.enums[index];
         Enum {
+            generic: crate::syntax::Generics {
+                params: e.generic.params.iter().map(normalized).collect(),
+                instance: None,
+            },
             name: format!("E{index}"),
             public: false,
             variants: (0..e.variants.len()).map(|v| format!("v{v}")).collect(),
@@ -84,6 +96,10 @@ impl<'a> Renamer<'a> {
     pub(super) fn record(&mut self, index: usize) -> Record {
         let r = self.records[index];
         Record {
+            generic: crate::syntax::Generics {
+                params: r.generic.params.iter().map(normalized).collect(),
+                instance: None,
+            },
             name: format!("R{index}"),
             public: false,
             fields: self.fields(&r.fields),
@@ -113,6 +129,7 @@ impl<'a> Renamer<'a> {
 
     fn ty(&mut self, ty: &Type) -> Type {
         match ty {
+            Type::Parameter(b) => Type::Parameter(Box::new(normalized(b))),
             Type::Enum(name) => Type::Enum(format!("E{}", self.enum_index(name))),
             Type::Record(name) => Type::Record(format!("R{}", self.record_index(name))),
             Type::List(element) => Type::List(Box::new(self.ty(element))),
@@ -294,6 +311,7 @@ impl<'a> Renamer<'a> {
     /// body as written.
     pub(super) fn contract(&mut self, source: &Function) -> Function {
         let mut function = source.clone();
+        function.generic.params = source.generic.params.iter().map(normalized).collect();
         function.params = source
             .params
             .iter()
@@ -328,6 +346,9 @@ impl<'a> Renamer<'a> {
 /// or of its contract alone.
 pub(super) fn canonical(function: &Function, with_body: bool) -> String {
     let mut out = String::new();
+    for binder in &function.generic.params {
+        out += &format!(" (type {} {:?})", binder.name, binder.bound);
+    }
     for (_, ty) in &function.params {
         out += &format!(" (param {ty:?})");
     }

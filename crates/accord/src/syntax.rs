@@ -16,9 +16,50 @@ mod token;
 pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
 
+/// The closed comparison capabilities of a type parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Bound {
+    Eq,
+    Ord,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binder {
+    pub name: String,
+    pub bound: Option<Bound>,
+    pub(crate) index: usize,
+    pub(crate) owner: String,
+}
+
+pub(crate) fn parameter_list(params: &[Binder]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let written = params
+        .iter()
+        .map(|b| match b.bound {
+            Some(bound) => format!("{}: {bound:?}", b.name),
+            None => b.name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("<{written}>")
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Generics {
+    pub params: Vec<Binder>,
+    /// The source declaration and the arguments of a specialized copy.
+    pub instance: Option<(String, Vec<Type>)>,
+}
+
 /// A type supported by Accord's checked functions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
+    /// An abstract value, with only the comparisons its binder declares.
+    Parameter(Box<Binder>),
+    /// A parsed application, resolved to an enum or record before checking.
+    Apply(String, Vec<Type>),
     /// A Boolean.
     Bool,
     /// A signed fixed-width integer.
@@ -87,6 +128,11 @@ impl Type {
     /// The type as written in a function signature.
     pub fn name(&self) -> String {
         match self {
+            Self::Parameter(b) => b.name.clone(),
+            Self::Apply(name, args) => format!(
+                "{name}<{}>",
+                args.iter().map(Type::name).collect::<Vec<_>>().join(", ")
+            ),
             Self::Bool => "Bool".to_string(),
             Self::Int(width) => width.name().to_string(),
             Self::Text => "Text".to_string(),
@@ -94,7 +140,10 @@ impl Type {
             Self::Bytes => "Bytes".to_string(),
             Self::Map(key, value) => format!("Map<{}, {}>", key.name(), value.name()),
             Self::Set(element) => format!("Set<{}>", element.name()),
-            Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name.clone(),
+            Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name
+                .split_once('!')
+                .map_or(name.as_str(), |(base, _)| base)
+                .to_string(),
         }
     }
 }
@@ -719,6 +768,7 @@ pub(crate) struct Member {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages, and exported from its
     /// file's generated module.
@@ -750,6 +800,13 @@ pub(crate) struct Function {
 pub(crate) const MAX_DEPTH: usize = 1000;
 
 impl Function {
+    pub fn origin(&self) -> &str {
+        self.generic
+            .instance
+            .as_ref()
+            .map_or(&self.name, |(name, _)| name)
+    }
+
     /// Whether the runtime provides it: a `runtime fn`, or the traversal a
     /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
@@ -867,6 +924,7 @@ pub(crate) struct MachineExample {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Enum {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages.
     pub public: bool,
@@ -905,6 +963,7 @@ pub(crate) struct RuntimeType {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages.
     pub public: bool,

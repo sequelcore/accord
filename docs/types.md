@@ -1,7 +1,8 @@
 # Types and values
 
-Built-in types can take type arguments, as in `List<Text>`. A function can't
-declare its own type parameters: the compiler rejects `fn largest<T>`.
+Built-in and declared types can take type arguments, as in `List<Text>` and
+`Maybe<Bool>`. A [type parameter](#type-parameters) names a type that can
+vary from one call to another.
 
 | Type | Holds | Written |
 | --- | --- | --- |
@@ -18,6 +19,55 @@ You declare the rest as [records and enums](#records-enums-and-match).
 [Semantics and limits](semantics.md) has the rules a proof relies on: how
 large each value can be, what the solvers assume, and where a proof can stay
 undecided.
+
+## Type parameters
+
+A function, enum or record declares its parameters between `<` and `>`.
+Give each type argument in declaration order when naming a type. At a
+function call, Accord infers the arguments from the values and expected
+result. A bare variant or an empty collection needs a known type. If a
+literal leaves the call ambiguous, a function with concrete parameter
+types can supply the context.
+
+```accord
+enum Maybe<V> { Absent, Present(value: V) }
+
+fn find<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+fn flag(m: Map<i64, Bool>, k: i64) -> Maybe<Bool> {
+    find(m: m, k: k)
+}
+
+example flag(m: Map.empty, k: 0) == Absent
+example flag(m: insert(Map.empty, 0, false), k: 0) == Present(value: false)
+```
+
+`K: Ord` gives map keys their built-in order. The clauses compare values of
+`Maybe<V>`, so they need `V: Eq`. The body alone needs no bound on `V`.
+Returning `Present(value: false)` distinguishes a stored flag from a missing
+key. The same distinction holds for a stored empty list.
+
+- `Eq` allows `==`, `!=` and membership in a list. Equality of a composite
+  value needs equality of the components it compares.
+- `Ord` includes `Eq` and allows ordered comparisons, map keys and set
+  elements. Lists, bytes, maps and sets have no order. Record and variant
+  fields must themselves have an order for their enclosing type to have one.
+- These are the only bounds. The compiler supplies the comparisons. A
+  program cannot declare its own instances. Runtime handles cannot serve
+  as type arguments.
+- A recursive call preserves its type arguments. A call that replaces
+  `T` with `List<T>` would require an unbounded family of functions.
+  Concrete calls use specialized copies in the interpreter, TypeScript
+  and native code. The [TypeScript](typescript.md) and [native](native.md)
+  backends still refuse maps and sets.
+
+See [verification results](receipt.md#generic-proofs) for what a single
+proof says about all these calls.
 
 ## Integers
 

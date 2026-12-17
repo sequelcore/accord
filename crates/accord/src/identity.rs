@@ -65,7 +65,7 @@ pub(crate) fn units(program: &Program) -> Vec<Unit<'_>> {
     program
         .functions
         .iter()
-        .filter(|source| !source.is_runtime())
+        .filter(|source| !source.is_runtime() && source.generic.instance.is_none())
         .map(|source| unit(program, source))
         .collect()
 }
@@ -122,6 +122,9 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     let mut text = String::from("(fn");
     for e in &enums {
         text += &format!(" (enum {} {}", e.name, e.variants.len());
+        if !e.generic.params.is_empty() {
+            text += &format!(" (parameters {:?})", e.generic.params);
+        }
         if e.has_fields() {
             text += &format!(" {:?}", e.fields);
         }
@@ -129,6 +132,9 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     }
     for r in &records {
         text += &format!(" (record {} {:?})", r.name, r.fields);
+        if !r.generic.params.is_empty() {
+            text += &format!(" (parameters {:?})", r.generic.params);
+        }
     }
     text += &canonical(&function, true);
     for callee in &callees[..direct] {
@@ -140,7 +146,11 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         text += &format!(" (spec {}{})", callee.name, canonical(callee, true));
     }
     let hash = hash(&(text + ")"));
-    let callee_names = renamer.functions.iter().map(|f| f.name.clone()).collect();
+    let callee_names = renamer
+        .functions
+        .iter()
+        .map(|f| f.origin().to_owned())
+        .collect();
     let callee_bodies = if callees.is_empty() {
         String::new()
     } else {

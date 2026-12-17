@@ -79,6 +79,18 @@ impl Scope<'_> {
         expr: &mut Expr,
         expected: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
+        match (expected, &mut *expr) {
+            (Some(Type::Record(target)), Expr::Record(owner, ..))
+            | (Some(Type::Enum(target)), Expr::Variant(owner, ..) | Expr::Construct(owner, ..))
+                if target
+                    .split_once('<')
+                    .is_some_and(|(base, _)| base == owner)
+                    && self.param(owner).is_none() =>
+            {
+                owner.clone_from(target)
+            }
+            _ => {}
+        }
         match expr {
             Expr::Bool(_) => Ok(Type::Bool),
             Expr::Text(..) => Ok(Type::Text),
@@ -351,6 +363,7 @@ impl Scope<'_> {
                         ),
                     ));
                 }
+                self.specialize(name, args, expected, line)?;
                 self.call(name, args, line)
             }
             Expr::Construct(owner, variant, args, line) => {

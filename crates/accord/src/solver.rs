@@ -463,7 +463,7 @@ impl Solvers {
         polarity: Polarity,
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
     ) -> (Outcome, bool) {
-        self.decide_with_scope(
+        let (outcome, reused, _) = self.decide_with_scope(
             &self.script(script),
             callees,
             params,
@@ -471,7 +471,8 @@ impl Solvers {
             replay,
             None,
             true,
-        )
+        );
+        (outcome, reused)
     }
 
     /// As [`Solvers::decide_calls`], and where neither solver answered
@@ -487,7 +488,28 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
         enumerate: Option<&dyn Fn() -> Enumeration>,
     ) -> (Outcome, bool) {
-        self.decide_with_scope(script, callees, params, polarity, replay, enumerate, false)
+        let (outcome, reused, _) =
+            self.decide_with_scope(script, callees, params, polarity, replay, enumerate, false);
+        (outcome, reused)
+    }
+
+    /// An abstract model is never an executable input. Permit a separate
+    /// concrete search only when neither solver returned unsat.
+    pub(crate) fn parametric(
+        &self,
+        script: &Script,
+        params: &[String],
+        polarity: Polarity,
+    ) -> (Outcome, bool, bool) {
+        self.decide_with_scope(
+            script,
+            "",
+            params,
+            polarity,
+            |_| Err("an abstract model is not a concrete witness".into()),
+            None,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -500,7 +522,7 @@ impl Solvers {
         replay: impl Fn(&Inputs) -> Result<Replay, String>,
         enumerate: Option<&dyn Fn() -> Enumeration>,
         mutant: bool,
-    ) -> (Outcome, bool) {
+    ) -> (Outcome, bool, bool) {
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
@@ -532,7 +554,7 @@ impl Solvers {
                 if mutant && index == 0 && rests_on_model(&outcome) {
                     continue;
                 }
-                return (outcome, true);
+                return (outcome, true, false);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -565,7 +587,7 @@ impl Solvers {
             };
             ledger.put(polarity, key, &outcome);
         }
-        (outcome, false)
+        (outcome, false, !unsat)
     }
 
     /// An identity over arbitrary spec values, without runtime length limits
@@ -727,6 +749,61 @@ mod tests {
     #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::Duration;
+
+    /// Exercise the actual generated comparisons. A two-field product is
+    /// the induction step for lexicographic order. The sum also tests the
+    /// variant tag and ordering within one tag.
+    #[test]
+    fn primitive_and_structural_order_laws() {
+        let solvers = Solvers::from_env().unwrap();
+        for (decl, binders, ty) in [
+            ("", "", "Bool"),
+            ("", "", "u8"),
+            ("", "", "i32"),
+            ("", "", "i64"),
+            ("", "", "Text"),
+            (
+                "record Pair<A, B> { first: A, second: B }",
+                "<A: Ord, B: Ord>",
+                "Pair<A, B>",
+            ),
+            (
+                "enum Sum<A, B> { Zero, One(a: A), Two(a: A, b: B) }",
+                "<A: Ord, B: Ord>",
+                "Sum<A, B>",
+            ),
+        ] {
+            let source = format!(
+                "{decl}\nfn law{binders}(x: {ty}, y: {ty}, z: {ty}) -> Bool
+                ensures not (x < x)
+                ensures (x < y and y < z) implies x < z
+                ensures x < y or x == y or y < x
+                {{ true }}"
+            );
+            let mut p = crate::syntax::parse(&source).unwrap();
+            crate::check::check(&mut p, &[]).unwrap();
+            let units = crate::identity::units(&p);
+            let laws = crate::obligation::unit_obligations(&units[0].program);
+            assert_eq!(laws.len(), 3);
+            for (i, law) in laws.iter().enumerate() {
+                let (z3, cvc5) = solvers.answers(&law.script, &law.params);
+                assert_eq!(z3, Answer::Unsat, "{ty}: {}", law.clause);
+                match cvc5 {
+                    Answer::Unsat => {}
+                    Answer::Unknown(ref reason) | Answer::Guess(ref reason, _)
+                        if ty == "Text"
+                            && i > 0
+                            && (reason.contains("unknown")
+                                || reason == super::reply::RESOURCE_LIMIT
+                                || reason == super::reply::TIMEOUT) =>
+                    {
+                        eprintln!("Z3 alone proved Text {}. cvc5: {reason}", law.clause);
+                    }
+                    other => panic!("{ty}: {}: cvc5 {other:?}", law.clause),
+                }
+            }
+        }
+    }
 
     const UNSAT: &str = "(set-logic ALL)\n(assert false)\n(check-sat)\n";
 

@@ -11,6 +11,8 @@ use crate::syntax::{
 
 pub(crate) fn sort(ty: &Type) -> String {
     match ty {
+        Type::Parameter(b) => b.name.clone(),
+        Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => "Bool".to_string(),
         Type::Int(_) => "Int".to_string(),
         Type::Text => "String".to_string(),
@@ -220,7 +222,7 @@ fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<Str
     let fits = |term: &str, ty: &Type, program: &Program| fits_at(term, ty, program, depth);
     let conjunction = |parts: Vec<String>| (!parts.is_empty()).then(|| all("and", parts, "true"));
     match ty {
-        Type::Runtime(_) => None,
+        Type::Parameter(_) | Type::Apply(..) | Type::Runtime(_) => None,
         Type::Int(width) => Some(in_range(term, *width)),
         Type::List(element) => {
             let length = format!("(<= (seq.len {term}) {MAX_LENGTH})");
@@ -438,12 +440,52 @@ pub(crate) fn definitions(program: &Program) -> String {
 /// Declarations shared by ordinary queries and comparisons that abstract
 /// spec calls instead of unfolding them.
 pub(super) fn data_definitions(program: &Program) -> String {
-    keyed::sorts(program) + &datatypes(program) + &orders(program) + &keyed::operations(program)
+    let mut declarations = String::new();
+    // A declaration's bounds affect which substitutions a proof covers,
+    // even when its instantiated fields have the same SMT sorts.
+    for (name, g) in program
+        .enums
+        .iter()
+        .map(|e| (&e.name, &e.generic))
+        .chain(program.records.iter().map(|r| (&r.name, &r.generic)))
+        .chain(
+            program
+                .functions
+                .iter()
+                .skip(1)
+                .map(|f| (&f.name, &f.generic)),
+        )
+    {
+        if !g.params.is_empty() {
+            declarations += &format!("; {name} {}\n", crate::syntax::parameter_list(&g.params));
+        }
+    }
+    if let Some(f) = program.functions.first() {
+        for binder in &f.generic.params {
+            let t = &binder.name;
+            declarations += &format!("; {t} {:?}\n(declare-sort {t} 0)\n", binder.bound);
+            if binder.bound == Some(crate::Bound::Ord) {
+                declarations += &format!(
+                    "(declare-fun {t}.< ({t} {t}) Bool)\n\
+                     (assert (forall ((x {t})) (not ({t}.< x x))))\n\
+                     (assert (forall ((x {t}) (y {t}) (z {t})) (=> (and ({t}.< x y) ({t}.< y z)) ({t}.< x z))))\n\
+                     (assert (forall ((x {t}) (y {t})) (or (= x y) ({t}.< x y) ({t}.< y x))))\n"
+                );
+            }
+        }
+    }
+    declarations
+        + &keyed::sorts(program)
+        + &datatypes(program)
+        + &orders(program)
+        + &keyed::operations(program)
 }
 
 /// That `a` comes before `b` in the built-in order, both values of `ty`.
 pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {
+        Type::Parameter(binder) => format!("({}.< {a} {b})", binder.name),
+        Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => format!("(and (not {a}) {b})"),
         Type::Int(_) => format!("(< {a} {b})"),
         Type::Text => format!("(str.< {a} {b})"),
@@ -475,6 +517,8 @@ fn fields_less(fields: &[(String, &Type)], a: &str, b: &str) -> String {
 /// value.
 fn orderable(ty: &Type, program: &Program) -> bool {
     match ty {
+        Type::Parameter(b) => b.bound == Some(crate::Bound::Ord),
+        Type::Apply(..) => false,
         Type::Bool | Type::Int(_) | Type::Text => true,
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => false,
         Type::Record(name) => program

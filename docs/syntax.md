@@ -66,6 +66,8 @@ block body, see [Count seats](run.md#count-seats).
 | Form | Meaning |
 | --- | --- |
 | `fn name(params) -> Type clauses body` | A pure, total function, with its [clauses](contracts.md#clauses) |
+| `fn name<K: Ord, V>(params) -> Type clauses body` | A [generic function](types.md#type-parameters), with the type arguments inferred at each call |
+| `record Name<T> { field: T }`, `enum Name<T> { A, B(value: T) }` | A generic type, used as `Name<Bool>` or with another argument |
 | `spec fn name(params) -> Type body` | A [spec function](contracts.md#spec-functions): a definition that only specifications call, never run as code |
 | `record Name { field: Type, … }` | A type whose values have every one of the named fields |
 | `enum Name { A, B, … }` | A type whose values are exactly the listed variants. A variant may carry fields: `B(field: Type, …)` ([records, enums and `match`](types.md#records-enums-and-match)) |

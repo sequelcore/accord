@@ -56,7 +56,12 @@ fn holds_list(ty: &Type, program: &Program) -> bool {
                     .flatten()
                     .any(|(_, t)| holds_list(t, program))
             }),
-        Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => false,
+        Type::Bool
+        | Type::Int(_)
+        | Type::Text
+        | Type::Parameter(_)
+        | Type::Apply(..)
+        | Type::Runtime(_) => false,
     }
 }
 

@@ -283,7 +283,47 @@ pub(super) fn parse_with_names(
             program.functions.push(function);
         }
     }
+    // Bind before package qualification, so a local parameter never names
+    // a declaration in this or an imported package.
+    for e in &mut program.enums {
+        for (_, ty) in e.fields.iter_mut().flatten() {
+            bind(ty, &e.generic.params);
+        }
+    }
+    for r in &mut program.records {
+        for (_, ty) in &mut r.fields {
+            bind(ty, &r.generic.params);
+        }
+    }
+    for f in &mut program.functions {
+        for (_, ty) in &mut f.params {
+            bind(ty, &f.generic.params);
+        }
+        bind(&mut f.ret, &f.generic.params);
+    }
     Ok((program, imports))
+}
+
+fn bind(ty: &mut super::Type, params: &[super::Binder]) {
+    use super::Type;
+    match ty {
+        Type::Enum(n) => {
+            if let Some(b) = params.iter().find(|b| b.name == *n) {
+                *ty = Type::Parameter(Box::new(b.clone()));
+            }
+        }
+        Type::Map(k, v) => {
+            bind(k, params);
+            bind(v, params);
+        }
+        Type::List(t) | Type::Set(t) => bind(t, params),
+        Type::Apply(_, args) => {
+            for t in args {
+                bind(t, params);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Takes the `import name` lines that begin a file from `tokens`, and joins

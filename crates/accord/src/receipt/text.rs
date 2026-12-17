@@ -55,6 +55,18 @@ fn exploration_text(verdict: &Verdict) -> Option<String> {
 }
 
 fn verdict_text(verdict: &Verdict) -> String {
+    if !verdict.stand_in.is_empty() {
+        let args = verdict
+            .stand_in
+            .iter()
+            .map(|(n, t)| format!("{n} = {}", t.name()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            "{}\n             concrete stand-in {args}",
+            outcome_text(verdict)
+        );
+    }
     match exploration_text(verdict) {
         Some(note) => format!("{}\n{note}", outcome_text(verdict)),
         None => outcome_text(verdict),
