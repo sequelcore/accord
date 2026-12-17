@@ -80,7 +80,8 @@ pub(super) fn is_structured(ty: &Type, program: &Program) -> bool {
 pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
     match ty {
         Type::Int(Width::I64) => true,
-        Type::List(element) => holds_i64(element, program),
+        Type::List(element) | Type::Set(element) => holds_i64(element, program),
+        Type::Map(key, value) => holds_i64(key, program) || holds_i64(value, program),
         other => Structured::of(other, program)
             .is_some_and(|s| s.field_types().iter().any(|t| holds_i64(t, program))),
     }
@@ -98,15 +99,25 @@ pub(super) fn outer(ty: &Type) -> String {
         Type::Text => "string".to_string(),
         Type::List(element) => array(&outer(element), element),
         Type::Bytes => "Uint8Array".to_string(),
-        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
+        Type::Map(key, value) => map(&outer(key), &outer(value)),
+        Type::Set(element) => array(&outer(element), element),
         Type::Runtime(name) | Type::Enum(name) | Type::Record(name) => name.clone(),
     }
+}
+
+/// A map as an array of its entries, each a key, written `key`, and its
+/// value, written `value`, in the built-in order of the keys. A set is an
+/// array of its values in that order. Either holds no key twice, so two
+/// equal maps or sets are equal arrays, whatever order their keys were
+/// inserted in.
+fn map(key: &str, value: &str) -> String {
+    format!("readonly (readonly [{key}, {value}])[]")
 }
 
 /// A `readonly` array of `written`, the element type `element` written; an
 /// array of arrays needs parentheses.
 fn array(written: &str, element: &Type) -> String {
-    if matches!(element, Type::List(_)) {
+    if matches!(element, Type::List(_) | Type::Map(..) | Type::Set(_)) {
         format!("readonly ({written})[]")
     } else {
         format!("readonly {written}[]")
@@ -118,7 +129,8 @@ fn array(written: &str, element: &Type) -> String {
 pub(super) fn inner(ty: &Type, program: &Program) -> String {
     match ty {
         Type::Int(Width::I64) => "bigint".to_string(),
-        Type::List(element) => array(&inner(element, program), element),
+        Type::List(element) | Type::Set(element) => array(&inner(element, program), element),
+        Type::Map(key, value) => map(&inner(key, program), &inner(value, program)),
         Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => format!("{name}$"),
         other => outer(other),
     }
@@ -185,7 +197,8 @@ pub(super) fn reached<'a>(types: &[&Type], program: &'a Program) -> Vec<Structur
     let mut pending: Vec<Type> = types.iter().map(|t| (*t).clone()).collect();
     while let Some(ty) = pending.pop() {
         match &ty {
-            Type::List(element) => pending.push((**element).clone()),
+            Type::List(element) | Type::Set(element) => pending.push((**element).clone()),
+            Type::Map(key, value) => pending.extend([(**key).clone(), (**value).clone()]),
             other => {
                 if let Some(s) = Structured::of(other, program)
                     && !names.iter().any(|n| n == s.name())

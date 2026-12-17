@@ -173,7 +173,7 @@ fn again(
     let carries = function
         .params
         .iter()
-        .any(|(_, ty)| holds_handle(ty, code.enums, code.records));
+        .any(|(_, ty)| holds_handle(ty, &code.program.enums, &code.program.records));
     let close = if owns_files(function) && !carries {
         format!("{indent}await {FILES}.close();\n")
     } else {

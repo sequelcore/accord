@@ -136,12 +136,18 @@ The compiler refuses a module if the names of exported functions or their
 bodies would collide, or if exported types share a name. It also refuses
 a `requires` that calls a spec function.
 
-The module cannot represent a map or set in a field or function signature.
-It also cannot run a map or set operation, `group` included, even in a check such as an
-exported function's `requires`. The compiler reports these uses before
-writing any files. An operation used only in a proof, such as an `ensures`,
-can still be checked without generating TypeScript for it. Spec functions
-are never written to the module.
+Spec functions are never written to the module.
+
+## Maps and sets
+
+A `Map<K, V>` is a `readonly (readonly [K, V])[]` and a `Set<T>` is a
+`readonly T[]`. Pass keys in strictly increasing [Accord order](semantics.md#the-built-in-order).
+The boundary copies and checks each entry, including nested values, and
+rejects malformed pairs, duplicate keys and keys out of order. Rational
+keys compare by exact value.
+
+Lookup uses binary search. Insertion leaves the input unchanged. Equality
+compares contents, and `group` keeps the original order within each key.
 
 ## Effects and the runtime
 

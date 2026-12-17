@@ -10,6 +10,7 @@ mod boundary;
 #[cfg(test)]
 pub(crate) mod differential;
 mod expr;
+mod keyed;
 mod lists;
 mod names;
 mod runtime;
@@ -81,9 +82,10 @@ pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> 
     Ok(Build { report, modules })
 }
 
-/// Rejects a program with a `requires` that calls a spec function, which
-/// isn't written as TypeScript yet. A spec function is never written, so its
-/// body is no obstacle.
+/// Rejects a program with a `requires` that calls a spec function, or with a
+/// machine whose state holds a map or a set, which aren't written as
+/// TypeScript yet. A spec function is never written, so its body is no
+/// obstacle.
 fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
     let refuse = |what: &str, line: usize, file: usize| {
         Err(Diagnostic::new(
@@ -105,32 +107,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             .in_file(names.get(file).map_or("", String::as_str)));
         }
     }
-    let fields = program
-        .records
-        .iter()
-        .flat_map(|r| r.fields.iter().map(move |(_, t)| (t, r.line, r.file)))
-        .chain(program.enums.iter().flat_map(|e| {
-            e.fields
-                .iter()
-                .flatten()
-                .map(move |(_, t)| (t, e.line, e.file))
-        }));
-    let signatures = program.functions.iter().filter(|f| !f.spec).flat_map(|f| {
-        f.params
-            .iter()
-            .map(|(_, t)| t)
-            .chain([&f.ret])
-            .map(move |t| (t, f.line, f.file))
-    });
-    if let Some((_, line, file)) = fields.chain(signatures).find(|(t, ..)| keyed(t)) {
-        return refuse("a map or a set", line, file);
-    }
-    if let Some((line, file)) = checked(program)
-        .into_iter()
-        .find_map(|(expr, file)| keyed_operation(expr).map(|line| (line, file)))
-    {
-        return refuse("a map or a set", line, file);
-    }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
     for function in program.functions.iter().filter(|f| !f.spec) {
@@ -138,8 +114,7 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             params: &function.params,
             context: Context::Code,
             functions: &program.functions,
-            enums: &program.enums,
-            records: &program.records,
+            program,
             renamed: &[],
             indices: &[],
         };
@@ -188,85 +163,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
         }
     }
     Ok(())
-}
-
-/// Every expression a module runs or checks, with its file: each written
-/// function's body; the `requires` of each exported function and of each
-/// public machine's members, and each public machine's invariants and helper
-/// invariants, which the boundary checks; and what a `fold` checks of each
-/// item, its step's or event's `requires`, and its `until`. A specification
-/// only the proofs read, such as an `ensures`, is not among them.
-fn checked(program: &Program) -> Vec<(&Expr, usize)> {
-    fn requires(function: &Function) -> impl Iterator<Item = (&Expr, usize)> {
-        function
-            .clauses
-            .iter()
-            .filter(|c| c.kind == ClauseKind::Requires)
-            .map(|c| (&c.expr, function.file))
-    }
-    let mut out = Vec::new();
-    for function in program.functions.iter().filter(|f| !f.spec) {
-        match &function.body {
-            Body::Expr(body) => out.push((body, function.file)),
-            Body::Decide(rows, _) => out.extend(
-                rows.iter()
-                    .flat_map(|r| r.condition.iter().chain([&r.result]))
-                    .map(|e| (e, function.file)),
-            ),
-            Body::Fold(traversal) => match traversal.as_ref() {
-                Traversal::State(stepped) => {
-                    out.extend(
-                        [Some(&stepped.call), stepped.until.as_ref()]
-                            .into_iter()
-                            .flatten()
-                            .map(|e| (e, function.file)),
-                    );
-                    let step = program.functions.iter().find(|f| f.name == stepped.step);
-                    out.extend(step.into_iter().flat_map(requires));
-                }
-                Traversal::Machine(feed) => {
-                    let event = feed.machine.events.iter().find(|e| e.name == feed.event);
-                    out.extend(event.into_iter().flat_map(requires));
-                }
-            },
-            Body::Runtime => {}
-        }
-        if exported(function) {
-            out.extend(requires(function));
-        }
-    }
-    for machine in program.machines.iter().filter(|m| m.public) {
-        out.extend(machine.members().flat_map(requires));
-        out.extend(machine.invariants.iter().map(|c| (&c.expr, machine.file)));
-    }
-    out
-}
-
-/// The line of the first operation on a map or a set in `expr`, a `group`
-/// included, if it has one.
-fn keyed_operation(expr: &Expr) -> Option<usize> {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        match expr {
-            Expr::Keyed(.., site) => return Some(site.line),
-            Expr::Build(build) if build.form == crate::syntax::Form::Group => {
-                return Some(build.site.line);
-            }
-            _ => {}
-        }
-        pending.extend(expr.children());
-    }
-    None
-}
-
-/// Whether `ty` is or holds a map or a set, which no TypeScript is written
-/// for yet; a record or enum that holds one is refused where it is declared.
-fn keyed(ty: &Type) -> bool {
-    match ty {
-        Type::Map(..) | Type::Set(_) => true,
-        Type::List(element) => keyed(element),
-        _ => false,
-    }
 }
 
 /// The public machines declared in `file`.
@@ -622,7 +518,11 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     // A name ending in `$` is never an Accord name, so only a call the
     // writer made spells a helper's.
-    for (call, helper) in TEXT_HELPERS.iter().chain(&structured::HELPERS) {
+    for (call, helper) in TEXT_HELPERS
+        .iter()
+        .chain(&structured::HELPERS)
+        .chain(&keyed::HELPERS)
+    {
         if items.iter().any(|item| item.contains(call)) {
             items.push(helper.to_string());
         }
@@ -723,11 +623,17 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
 /// Types used by signatures, copied bodies and structured fields.
 fn imports(program: &Program, names: &[String], file: usize, types: &[&Type]) -> String {
     let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for mut ty in types.iter().copied() {
-        while let Type::List(element) = ty {
-            ty = element;
-        }
+    let mut pending: Vec<&Type> = types.to_vec();
+    while let Some(ty) = pending.pop() {
         let (name, owner) = match ty {
+            Type::List(element) | Type::Set(element) => {
+                pending.push(element);
+                continue;
+            }
+            Type::Map(key, value) => {
+                pending.extend([&**key, &**value]);
+                continue;
+            }
             Type::Enum(name) => (name, enumeration(program, name).map(|e| e.file)),
             Type::Record(name) => (
                 name,
@@ -810,8 +716,7 @@ fn transition_core(
         params: &function.params,
         context: Context::Code,
         functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -914,8 +819,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         params: &function.params,
         context: Context::Code,
         functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };

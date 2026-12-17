@@ -200,22 +200,8 @@ fn every_program_gives_its_declared_outcomes() {
     assert!(!folders.is_empty(), "no conformance programs found");
     let mut checks = Vec::new();
     for folder in folders {
-        let mut files: Vec<(String, String)> = fs::read_dir(&folder)
-            .expect("readable folder")
-            .map(|entry| entry.expect("readable entry").path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "accord"))
-            .map(|path| {
-                let name = path
-                    .file_name()
-                    .expect("a name")
-                    .to_string_lossy()
-                    .into_owned();
-                (name, fs::read_to_string(&path).expect("readable file"))
-            })
-            .collect();
-        files.sort();
-        let sources = accord::Sources::files(files.clone());
-        for (name, source) in files {
+        let sources = accord::load(&folder).expect("load program and its dependencies");
+        for (name, source) in sources.packages[0].files.clone() {
             checks.push((folder.clone(), sources.clone(), name, source));
         }
     }

@@ -60,6 +60,7 @@ fn reproduces(
         Claim::Ensures(clause) => {
             let result = body(function, &env)?;
             let with_result = Env {
+                mode: Mode::Spec,
                 result: Some(&result),
                 ..env
             };

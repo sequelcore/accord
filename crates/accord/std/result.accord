@@ -1,0 +1,3 @@
+/// What an operation that can fail gives: its value, or the error that
+/// stopped it.
+pub enum Result<T, E> { Ok(value: T), Err(error: E) }

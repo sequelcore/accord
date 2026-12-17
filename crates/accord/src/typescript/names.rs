@@ -2,7 +2,7 @@
 //! gives, `Fed<M>`, is written `Fed$M`. No Accord name holds a `$`, so the
 //! new name collides with none of the program's.
 
-use crate::syntax::{Body, Expr, Function, Owner, Program, Type};
+use crate::syntax::{Body, Expr, Function, Ordered, Owner, Program, Type};
 
 /// A checked wrapper keeps its local name. Its private body keeps the
 /// package qualifier wherever the writer copies it.
@@ -75,8 +75,19 @@ fn function(f: &mut Function) {
 fn ty(t: &mut Type) {
     match t {
         Type::Enum(name) | Type::Record(name) => *name = type_name(name),
-        Type::List(element) => ty(element),
+        Type::List(element) | Type::Set(element) => ty(element),
+        Type::Map(key, value) => {
+            ty(key);
+            ty(value);
+        }
         _ => {}
+    }
+}
+
+fn ordered(o: &mut Ordered) {
+    ty(&mut o.ty);
+    for (name, _) in &mut o.ranks {
+        *name = type_name(name);
     }
 }
 
@@ -90,12 +101,8 @@ fn expr(e: &mut Expr) {
             *owner = type_name(owner);
         }
         Expr::List(_, Some(t), _) | Expr::Let(_, Some(t), ..) => ty(t),
-        Expr::Order(_, _, _, o) => {
-            ty(&mut o.ty);
-            for (name, _) in &mut o.ranks {
-                *name = type_name(name);
-            }
-        }
+        Expr::Order(_, _, _, o) => ordered(o),
+        Expr::Keyed(_, _, o, _) => ordered(o),
         _ => {}
     }
     for child in e.children_mut() {

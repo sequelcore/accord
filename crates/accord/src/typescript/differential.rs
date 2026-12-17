@@ -91,8 +91,19 @@ fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
                 .into()
         }
         (Value::List(_), other) => unreachable!("a list given as a `{}`", other.name()),
-        (Value::Map(_) | Value::Set(_), _) => {
-            unreachable!("`accord build` refuses maps and sets")
+        // A map is an array of its entries and a set an array of its
+        // values, both in the built-in order the interpreter keeps them in.
+        (Value::Map(entries), Type::Map(key, value)) => Json::Array(
+            entries
+                .iter()
+                .map(|(k, v)| json!([to_json(k, key, program), to_json(v, value, program)]))
+                .collect(),
+        ),
+        (Value::Set(items), Type::Set(element)) => {
+            Json::Array(items.iter().map(|v| to_json(v, element, program)).collect())
+        }
+        (Value::Map(_) | Value::Set(_), other) => {
+            unreachable!("a map or a set given as a `{}`", other.name())
         }
         (Value::Runtime(..), _) => {
             unreachable!("no module the differential test runs takes a runtime value")
@@ -106,11 +117,13 @@ fn holds_unsafe(value: &Value) -> bool {
     match value {
         Value::Rat(_) => false,
         Value::Int(n) => n.abs() > SAFE,
-        Value::List(items) => items.iter().any(holds_unsafe),
+        Value::List(items) | Value::Set(items) => items.iter().any(holds_unsafe),
+        Value::Map(entries) => entries
+            .iter()
+            .any(|(k, v)| holds_unsafe(k) || holds_unsafe(v)),
         Value::Variant(_, _, fields) | Value::Record(_, fields) => {
             fields.iter().any(|(_, v)| holds_unsafe(v))
         }
-        Value::Map(_) | Value::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Value::Bool(_) | Value::Text(_) | Value::Runtime(..) => false,
     }
 }
@@ -385,6 +398,57 @@ impl Checked {
     pub(crate) fn builds_typescript(&self) -> bool {
         self.report.permits_execution() && super::check_writable(&self.program, &self.names).is_ok()
     }
+
+    /// Whether native code must compare every function Node does: the
+    /// program builds as TypeScript and uses no map or set, which native
+    /// code doesn't write yet.
+    pub(crate) fn native_matches_typescript(&self) -> bool {
+        self.builds_typescript() && !uses_keyed(&self.program)
+    }
+}
+
+/// Whether a program declares or uses a map or a set anywhere.
+fn uses_keyed(program: &Program) -> bool {
+    fn ty(t: &Type) -> bool {
+        match t {
+            Type::Map(..) | Type::Set(_) => true,
+            Type::List(element) => ty(element),
+            _ => false,
+        }
+    }
+    fn expr(e: &crate::syntax::Expr) -> bool {
+        matches!(e, crate::syntax::Expr::Keyed(..))
+            || matches!(e, crate::syntax::Expr::Build(build) if build.form == crate::syntax::Form::Group)
+            || e.children().into_iter().any(expr)
+    }
+    let types = program
+        .records
+        .iter()
+        .flat_map(|r| r.fields.iter().map(|(_, t)| t))
+        .chain(
+            program
+                .enums
+                .iter()
+                .flat_map(|e| e.fields.iter().flatten().map(|(_, t)| t)),
+        )
+        .chain(
+            program
+                .functions
+                .iter()
+                .flat_map(|f| f.params.iter().map(|(_, t)| t).chain([&f.ret])),
+        );
+    let bodies = program.functions.iter().flat_map(|f| {
+        let body: Vec<&crate::syntax::Expr> = match &f.body {
+            crate::syntax::Body::Expr(e) => vec![e],
+            crate::syntax::Body::Decide(rows, _) => rows
+                .iter()
+                .flat_map(|r| r.condition.iter().chain([&r.result]))
+                .collect(),
+            crate::syntax::Body::Runtime | crate::syntax::Body::Fold(_) => Vec::new(),
+        };
+        body.into_iter().chain(f.clauses.iter().map(|c| &c.expr))
+    });
+    types.into_iter().any(ty) || bodies.into_iter().any(expr)
 }
 
 /// Functions called by the Node runner. Native-only calls must not advance
@@ -414,7 +478,12 @@ pub(crate) fn checked() -> &'static [Result<Checked, String>] {
                                 .all(|item| matches!(item.trim(), "" | "proved" | "passed"))
                         })
                 });
-            let sources = crate::Sources::files(files.clone());
+            let root = Path::new(name);
+            let sources = if root.is_absolute() && root.join(crate::MANIFEST).is_file() {
+                crate::load(root).expect("load program and its dependencies")
+            } else {
+                crate::Sources::files(files.clone())
+            };
             let (program, names) = crate::package::program_of(&sources).map_err(|diagnostic| {
                 assert!(!expected, "{name}: {}", diagnostic.message);
                 name.clone()
@@ -431,6 +500,32 @@ pub(crate) fn checked() -> &'static [Result<Checked, String>] {
                 names,
                 report,
             })
+        })
+    })
+}
+
+/// Each program in `conformance/packages` whose root package is `main`, with
+/// every package it imports, the standard library included, checked; or its
+/// name when it doesn't load or check, as some are written not to.
+fn package_programs() -> Vec<Result<Checked, String>> {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let mut roots: Vec<PathBuf> = std::fs::read_dir(conformance().join("packages"))
+        .expect("conformance/packages")
+        .map(|e| e.expect("an entry").path().join("main"))
+        .filter(|p| p.is_dir())
+        .collect();
+    roots.sort();
+    with_solver_pairs(&roots, |root| {
+        let name = root.display().to_string();
+        let sources = crate::package::load(root).map_err(|_| name.clone())?;
+        let (program, names) = crate::package::program_of(&sources).map_err(|_| name.clone())?;
+        let report = crate::report(&program, None, &names, &solvers);
+        Ok(Checked {
+            name,
+            program,
+            names,
+            report,
         })
     })
 }
@@ -454,8 +549,11 @@ fn program_calls(
     let (mut calls, mut wanted) = (Vec::new(), Vec::new());
     let dir = root.join(index.to_string());
     std::fs::create_dir_all(&dir).expect("a module folder");
+    // An imported package's modules sit in a folder named after it.
     for (module, source) in super::modules(program, names, &report.openness) {
-        std::fs::write(dir.join(module), source).expect("written");
+        let path = dir.join(module);
+        std::fs::create_dir_all(path.parent().expect("a module's folder")).expect("a folder");
+        std::fs::write(path, source).expect("written");
     }
     // A function with effects reads and writes the world, so it isn't
     // called with generated inputs; the run cases run those in Node.
@@ -479,7 +577,7 @@ fn program_calls(
             wanted.push((checked.name.clone(), function.name.clone(), want));
             calls.push(json!({
                 "module": module.display().to_string(),
-                "name": camel(&function.name),
+                "name": super::names::wrapper_name(&function.name),
                 "args": args
                     .iter()
                     .zip(&function.params)
@@ -516,7 +614,7 @@ fn program_calls(
                 );
                 calls.push(json!({
                     "module": module.display().to_string(),
-                    "name": camel(&member.name),
+                    "name": super::names::wrapper_name(&member.name),
                     "args": given,
                 }));
             }
@@ -531,8 +629,17 @@ fn generated_modules_agree_with_the_interpreter() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a temporary folder");
     std::fs::write(root.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    let packages = package_programs();
+    assert!(
+        packages
+            .iter()
+            .flatten()
+            .any(|c| c.names.iter().any(|n| n.starts_with("std/")) && c.builds_typescript()),
+        "no package program that imports the standard library was built"
+    );
     let chosen: Vec<(usize, &Checked)> = checked()
         .iter()
+        .chain(&packages)
         .enumerate()
         .filter_map(|(index, checked)| Some((index, checked.as_ref().ok()?)))
         // What `accord build` refuses, it never writes.
@@ -556,6 +663,33 @@ fn generated_modules_agree_with_the_interpreter() {
     assert!(met > 0, "no sampled result was held to an `ensures`");
     eprintln!("{met} sampled results met every proved `ensures`; {unjudged} too deep to judge");
     compare_modules(root, built, calls, wanted);
+}
+
+#[test]
+fn keyed_modules_agree_with_the_interpreter() {
+    let root = std::env::temp_dir().join(format!("accord-keyed-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("a temporary folder");
+    std::fs::write(root.join("package.json"), r#"{"type":"module"}"#).expect("written");
+    let solvers = Solvers::from_env().expect("solvers");
+    let cases = ["typescript/maps/src", "packages/standard/main"];
+    let (mut calls, mut wanted) = (Vec::new(), Vec::new());
+    for (index, case) in cases.iter().enumerate() {
+        let sources = crate::load(&conformance().join(case)).expect("load keyed fixture");
+        let (program, names) = crate::package::program_of(&sources).expect("checked fixture");
+        let report = crate::report(&program, None, &names, &solvers);
+        let checked = Checked {
+            name: case.to_string(),
+            program,
+            names,
+            report,
+        };
+        assert!(checked.builds_typescript(), "{case}");
+        let (some, more) = program_calls(&root, index, &checked);
+        assert!(!some.is_empty(), "{case}");
+        calls.extend(some);
+        wanted.extend(more);
+    }
+    compare_modules(root, cases.len(), calls, wanted);
 }
 
 #[test]

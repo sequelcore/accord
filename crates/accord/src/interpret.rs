@@ -24,6 +24,8 @@ use eval::{Env, Mode, body};
 pub(crate) use eval::{too_deep, too_long};
 pub(crate) use machine::{broken_invariant, fields, run as run_machine, transition};
 pub(crate) use replay::{Replay, assumed, fails, replay};
+#[cfg(test)]
+pub(crate) use value::insert;
 pub(crate) use value::{Value, read};
 
 use crate::Inputs;

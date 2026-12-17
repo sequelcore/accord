@@ -1,0 +1,7 @@
+// expect: error
+import std
+
+pub fn found(k: i64) -> i64
+{
+    std.find(k: k)
+}

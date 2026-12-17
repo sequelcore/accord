@@ -3,6 +3,11 @@
 //! every package it imports, checked together: each imported declaration is
 //! named after its package, as `review.name`, and only a `pub` one can be
 //! reached from another package.
+//!
+//! The standard library is a package too, `std`, which any file may import
+//! without listing it. Its source is part of Accord, so it is found by that
+//! place, never by a name: no package may be named `std`, so none can stand
+//! in for it, and it is checked with the program like any package.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +16,27 @@ use crate::{Diagnostic, DiagnosticCode};
 
 /// The file that names a package and the packages it imports.
 pub const MANIFEST: &str = "accord.toml";
+
+/// The name `import` reaches the standard library by.
+pub(crate) const STANDARD: &str = "std";
+
+/// The standard library's files, each with its source, in name order.
+const STANDARD_FILES: [(&str, &str); 2] = [
+    ("maybe.accord", include_str!("../std/maybe.accord")),
+    ("result.accord", include_str!("../std/result.accord")),
+];
+
+/// The standard library as a package.
+fn standard() -> Package {
+    Package {
+        name: STANDARD.to_string(),
+        dependencies: Vec::new(),
+        files: STANDARD_FILES
+            .iter()
+            .map(|(name, source)| ((*name).to_string(), (*source).to_string()))
+            .collect(),
+    }
+}
 
 /// A program's source: its root package, then each package it imports.
 #[derive(Clone, Debug, PartialEq)]
@@ -232,14 +258,23 @@ fn manifest(text: &str) -> Result<Manifest, Diagnostic> {
     })
 }
 
+/// Why no package can be named `std`.
+fn standard_name_taken() -> String {
+    format!(
+        "`{STANDARD}` can't name a package: it is the standard library's, which ships with Accord and is imported without listing it"
+    )
+}
+
 /// A package's name: lowercase letters, digits and `_`, starting with a
-/// letter, and not a keyword.
+/// letter, not a keyword, and not the standard library's.
 fn valid_name(name: &str) -> Result<(), Diagnostic> {
     let well_formed = name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if well_formed && !syntax::is_keyword(name) {
+    if name == STANDARD {
+        Err(Diagnostic::new(0, standard_name_taken()))
+    } else if well_formed && !syntax::is_keyword(name) {
         Ok(())
     } else {
         Err(Diagnostic::new(
@@ -257,7 +292,15 @@ fn valid_name(name: &str) -> Result<(), Diagnostic> {
 pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Diagnostic> {
     let mut names = Vec::new();
     let mut parsed = Vec::new();
-    for (index, package) in sources.packages.iter().enumerate() {
+    if sources.packages.iter().any(|p| p.name == STANDARD) {
+        return Err(Diagnostic::new(0, standard_name_taken()));
+    }
+    let standard = standard();
+    // The program's packages, then the standard library once a file
+    // imports it.
+    let mut packages: Vec<&Package> = sources.packages.iter().collect();
+    let mut index = 0;
+    while let Some(&package) = packages.get(index) {
         let mut part = empty();
         for (name, source) in &package.files {
             let file = if index == 0 {
@@ -267,9 +310,14 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
             };
             let (mut declared, imports) =
                 syntax::parse_file(source, &package.dependencies).map_err(|d| d.in_file(&file))?;
+            if imports.iter().any(|(import, _)| import == STANDARD)
+                && !packages.iter().any(|p| p.name == STANDARD)
+            {
+                packages.push(&standard);
+            }
             if let Some((import, line)) = imports
                 .iter()
-                .find(|(import, _)| !package.dependencies.contains(import))
+                .find(|(import, _)| import != STANDARD && !package.dependencies.contains(import))
             {
                 return Err(Diagnostic::new(
                     *line,
@@ -303,17 +351,17 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
             append(&mut part, declared);
         }
         parsed.push(part);
+        index += 1;
     }
     let publics: Vec<Vec<String>> = parsed.iter().map(publics).collect();
     for part in &mut parsed {
-        reachable(part, &sources.packages, &publics)
-            .map_err(|(d, file)| d.in_file(&names[file]))?;
+        reachable(part, &packages, &publics).map_err(|(d, file)| d.in_file(&names[file]))?;
         public_types(part).map_err(|(d, file)| d.in_file(&names[file]))?;
     }
     let mut program = empty();
     for (index, mut part) in parsed.into_iter().enumerate() {
         if index > 0 {
-            qualify(&mut part, &sources.packages[index].name);
+            qualify(&mut part, &packages[index].name);
         }
         append(&mut program, part);
     }
@@ -529,7 +577,7 @@ fn expr_names(expr: &mut Expr, file: usize, visit: &mut Visit) -> Result<(), Rej
 /// declaration of that package, and that no declaration is named so.
 fn reachable(
     program: &mut Program,
-    packages: &[Package],
+    packages: &[&Package],
     publics: &[Vec<String>],
 ) -> Result<(), Rejected> {
     names(program, &mut |name, used, file, line| {

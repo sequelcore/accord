@@ -8,6 +8,7 @@
 
 use super::enumeration;
 use super::expr::{Context, Scope, camel, string, suspends};
+use super::keyed::comparator;
 use super::structured::{Structured, holds_i64, indent, outer};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
@@ -161,7 +162,6 @@ fn value_check(
         Type::Apply(..) | Type::Parameter(_) => {
             unreachable!("only concrete types reach TypeScript")
         }
-        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
         Type::Bool => {
             out += &throw(
                 &format!("typeof {p} !== \"boolean\""),
@@ -238,7 +238,58 @@ fn value_check(
                 &must(&format!("a {name}")),
             );
         }
-        Type::List(element) => {
+        Type::Map(key, entry_value) => {
+            out += &throw(
+                &format!("!Array.isArray({p})"),
+                "TypeError",
+                &must(&format!("a {}", ty.name())),
+            );
+            let index = format!("index{depth}$");
+            let entry = format!("entry{depth}$");
+            let place = (words.place)(&p, Some(&index));
+            let subject = inside(&place);
+            let mut body = format!("  const {entry} = {p}[{index}] as unknown;\n");
+            body += &throw(
+                &format!("!Array.isArray({entry}) || {entry}.length !== 2"),
+                "TypeError",
+                &format!("`{subject} must be a key and its value`"),
+            );
+            let mut parts = Vec::new();
+            for (at, (part, part_ty)) in [("key", &**key), ("value", &**entry_value)]
+                .into_iter()
+                .enumerate()
+            {
+                let variable = format!("{part}{depth}$");
+                let written = if Structured::of(part_ty, program).is_some() {
+                    "unknown".to_string()
+                } else {
+                    outer(part_ty)
+                };
+                body += &format!("  const {variable} = {entry}[{at}] as {written};\n");
+                let own = format!("{subject}[{at}]");
+                let part_words = Words {
+                    subject: &|_| own.clone(),
+                    render: &|message| format!("`{message}`"),
+                    place: &|_, i| match i {
+                        None => format!("`{own}`"),
+                        Some(i) => format!("`{own}[${{{i}}}]`"),
+                    },
+                };
+                let (checks, uses_text, converted) =
+                    value_check(program, &variable, part_ty, &part_words, depth + 1);
+                text |= uses_text;
+                body += &checks;
+                parts.push(converted);
+            }
+            body += &format!("  return [{}] as const;\n", parts.join(", "));
+            value = format!(
+                "keyed$checked({}, Array.from({{ length: {p}.length }}, (_, {index}) => {{\n{}  }}), (entry$) => entry$[0], {})",
+                (words.place)(&p, None),
+                indent(&body),
+                comparator(key, program)
+            );
+        }
+        Type::List(element) | Type::Set(element) => {
             out += &throw(
                 &format!("!Array.isArray({p})"),
                 "TypeError",
@@ -266,6 +317,14 @@ fn value_check(
                 "Array.from({{ length: {p}.length }}, (_, {index}) => {{\n{}  }})",
                 indent(&body)
             );
+            // A set's values must also come in the built-in order, each once.
+            if let Type::Set(_) = ty {
+                value = format!(
+                    "keyed$checked({}, {value}, (item$) => item$, {})",
+                    (words.place)(&p, None),
+                    comparator(element, program)
+                );
+            }
         }
     }
     (out, text, value)
@@ -310,11 +369,33 @@ pub(super) fn outer_value(
         Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => {
             Some(format!("outer{name}$({place}, {value})"))
         }
-        Type::List(element) => {
+        Type::List(element) | Type::Set(element) => {
             let item = format!("item{depth}$");
             let at = format!("`{}[${{index{depth}$}}]`", inside(place));
             outer_value(program, element, &item, &at, depth + 1)
                 .map(|converted| mapped(value, depth, &converted))
+        }
+        // Each entry copied, its key and its value each as the caller
+        // takes it; the order of the keys stays.
+        Type::Map(key, entry_value) => {
+            if !holds_i64(ty, program) {
+                return None;
+            }
+            let entry = format!("item{depth}$");
+            let parts: Vec<String> = [&**key, &**entry_value]
+                .into_iter()
+                .enumerate()
+                .map(|(at, part_ty)| {
+                    let read = format!("{entry}[{at}]");
+                    let place = format!("`{}[${{index{depth}$}}][{at}]`", inside(place));
+                    outer_value(program, part_ty, &read, &place, depth + 1).unwrap_or(read)
+                })
+                .collect();
+            Some(mapped(
+                value,
+                depth,
+                &format!("[{}] as const", parts.join(", ")),
+            ))
         }
         _ => None,
     }
@@ -382,8 +463,7 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         params: &machine.state,
         context: Context::Spec,
         functions: &[],
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -459,7 +539,8 @@ pub(super) fn wrapper(
         out += &check;
         text |= uses_text;
         if Structured::of(ty, program).is_some()
-            || matches!(ty, Type::Rat | Type::List(_)) && value != camel(param)
+            || matches!(ty, Type::Rat | Type::List(_) | Type::Map(..) | Type::Set(_))
+                && value != camel(param)
         {
             out += &format!("  const {}$ = {value};\n", camel(param));
             values.push(format!("{}$", camel(param)));
@@ -472,8 +553,7 @@ pub(super) fn wrapper(
         params: &function.params,
         context: Context::Spec,
         functions: &[],
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &renamed,
         indices: &[],
     };

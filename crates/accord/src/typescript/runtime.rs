@@ -134,8 +134,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         params: &names,
         context: Context::Code,
         functions: &program.functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -158,8 +157,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         params: &step.params,
         context: Context::Spec,
         functions: &program.functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &renamed,
         indices: &[],
     };
@@ -264,8 +262,7 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
         params: &event.params,
         context: Context::Spec,
         functions: &[],
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };

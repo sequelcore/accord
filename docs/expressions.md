@@ -22,6 +22,10 @@ Operators group from the loosest to the tightest: `implies`, `or`, `and`,
   `(not ready) or ((retries > 3) and stopped)`.
 - `implies` groups to the right: `a implies b implies c` is
   `a implies (b implies c)`.
+- In contracts the left side guards the right. For `and` and `implies`
+  the right side is needed only when the left is true, and for `or` only
+  when it is false. This lets `k in m implies m[k] == v` guard a lookup.
+  Executable `and` and `or` evaluate both sides.
 - A comparison takes one operator, so `a < b < c` is an error. Write
   `a < b and b < c`.
 

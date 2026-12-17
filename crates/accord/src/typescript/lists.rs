@@ -56,7 +56,7 @@ impl Scope<'_> {
 
     /// `for` as `map`, or `flatMap` when it has a `where`, so an index keeps
     /// its element's place; `sum` as `reduce`; `sort` as the stable
-    /// `sortBy$`. `group` builds a map, which `accord build` refuses.
+    /// `sortBy$`. `group` builds a map, with stable buckets.
     pub(super) fn build(&self, build: &Build) -> String {
         let (Some(element), Some(body_type)) = (&build.element, &build.body_type) else {
             unreachable!("`check` types every value-building form")
@@ -68,12 +68,12 @@ impl Scope<'_> {
         params.push((build.name.clone(), element.clone()));
         let by_index = matches!(build.range, Range::Indices(_));
         // `sort` gives its indices back, so they are `bigint`s from the start.
-        if by_index && build.form == Form::Sort {
+        if by_index && matches!(build.form, Form::Sort | Form::Group) {
             list = format!("{list}.map((_, {name}) => BigInt({name}))");
         } else if by_index {
             indices.push(build.name.clone());
         }
-        let binding = if by_index && build.form != Form::Sort {
+        let binding = if by_index && !matches!(build.form, Form::Sort | Form::Group) {
             format!("_, {name}")
         } else {
             name
@@ -117,18 +117,22 @@ impl Scope<'_> {
                 };
                 format!("{list}.reduce((sum$, {binding}) => {added}, {zero})")
             }
-            Form::Sort => {
+            Form::Sort | Form::Group => {
                 let key = arrow_body(inner.bare(&build.body, width));
                 let kept = match filter {
                     None => list,
                     Some(kept) => format!("{list}.filter(({binding}) => {kept})"),
                 };
                 format!(
-                    "sortBy$({kept}, ({binding}) => {key}, (a$, b$) => {})",
+                    "{}({kept}, ({binding}) => {key}, (a$, b$) => {})",
+                    if build.form == Form::Sort {
+                        "sortBy$"
+                    } else {
+                        "groupBy$"
+                    },
                     less(body_type, "a$", "b$")
                 )
             }
-            Form::Group => unreachable!("`accord build` refuses maps and sets"),
         }
     }
 

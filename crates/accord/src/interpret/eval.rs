@@ -17,6 +17,8 @@ use crate::syntax::{
 pub(super) enum Mode {
     Code,
     Math,
+    /// Mathematical integers and guarded indexes in contracts.
+    Spec,
 }
 
 pub(super) struct Env<'a> {
@@ -129,7 +131,7 @@ impl<'a> Env<'a> {
     ) -> Env<'a> {
         Env {
             functions,
-            ..Env::plain(names, result, Mode::Math)
+            ..Env::plain(names, result, Mode::Spec)
         }
     }
 }
@@ -346,8 +348,18 @@ impl Env<'_> {
                 .ok_or(format!("`{name}` has no value")),
             Expr::Not(inner) => Ok(Value::Bool(!self.boolean(inner)?)),
             Expr::Binary(op, left, right) => {
-                // Both operands are evaluated, as overflow is checked in both.
-                let (l, r) = (self.eval(left)?, self.eval(right)?);
+                let l = self.eval(left)?;
+                // Specification indexes are proved only under the matching
+                // guard in spec_indexes. Executable code evaluates both sides.
+                if self.mode == Mode::Spec {
+                    match (op, &l) {
+                        (Op::Implies, Value::Bool(false)) => return Ok(Value::Bool(true)),
+                        (Op::Or, Value::Bool(true)) => return Ok(Value::Bool(true)),
+                        (Op::And, Value::Bool(false)) => return Ok(Value::Bool(false)),
+                        _ => {}
+                    }
+                }
+                let r = self.eval(right)?;
                 let ints = || match (&l, &r) {
                     (Value::Int(a), Value::Int(b)) => Ok((*a, *b)),
                     _ => Err("an ordering needs integers".to_string()),
@@ -500,7 +512,7 @@ impl Env<'_> {
                 }
                 // A spec function's integers are mathematical, wherever
                 // it is called from.
-                let mode = if callee.spec { Mode::Math } else { self.mode };
+                let mode = if callee.spec { Mode::Spec } else { self.mode };
                 let env = Env {
                     names: &names,
                     result: None,

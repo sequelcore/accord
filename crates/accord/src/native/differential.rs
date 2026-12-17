@@ -423,7 +423,7 @@ fn functions_and_machines_agree_with_the_interpreter() {
                 let name = match checked {
                     Ok(checked) => {
                         assert!(
-                            !checked.builds_typescript()
+                            !checked.native_matches_typescript()
                                 || checked.program.functions.iter().any(crate::run::is_main),
                             "{}: no native comparison for a buildable library: {why}",
                             checked.name
@@ -560,7 +560,7 @@ fn compare(
     let program = &with_states(&checked.program);
     let chosen = callable(program);
     let chosen_members = callable_members(program);
-    if checked.builds_typescript() {
+    if checked.native_matches_typescript() {
         for (at, function) in program.functions.iter().enumerate() {
             if sampled_in_node(function) {
                 assert!(

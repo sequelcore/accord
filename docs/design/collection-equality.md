@@ -20,9 +20,9 @@ budget: the axioms have models in which those two terms differ.
 
 ## What the program means
 
-The interpreter is the only executor of maps and sets: `accord build`
-refuses them ([TypeScript](../typescript.md#unsupported-programs)) and
-native code does not reach them ([native](../native.md)).
+The interpreter and [generated TypeScript](../typescript.md#maps-and-sets)
+use the same canonical order. [Native code](../native.md) still refuses
+maps and sets.
 
 - A map value is `Value::Map(Vec<(key, value)>)`, each key once, sorted by
   the built-in order; a set is `Value::Set(Vec<key>)` likewise

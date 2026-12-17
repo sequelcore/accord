@@ -6,7 +6,7 @@
 //! is mathematical.
 
 use crate::syntax::{
-    Arith, Enum, Expr, Form, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
+    Arith, Expr, Form, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
 };
 
 use super::structured::less;
@@ -26,10 +26,9 @@ pub(super) struct Scope<'a> {
     pub context: Context,
     /// The functions a call may name.
     pub functions: &'a [Function],
-    /// The enums a variant may belong to.
-    pub enums: &'a [Enum],
-    /// The records a value may be.
-    pub records: &'a [Record],
+    /// The program: the enums a variant may belong to and the records a
+    /// value may be.
+    pub program: &'a Program,
     /// The parameters that a check copied into a variable named with a `$`,
     /// which is what a `requires` reads.
     pub renamed: &'a [String],
@@ -126,7 +125,7 @@ impl Scope<'_> {
 
     /// This scope in code, where a byte is a `number` even in a
     /// specification, since a `Uint8Array` holds `number`s.
-    fn code(&self) -> Scope<'_> {
+    pub(super) fn code(&self) -> Scope<'_> {
         Scope {
             context: Context::Code,
             ..*self
@@ -155,10 +154,20 @@ impl Scope<'_> {
     /// The type of a field of a value that `owner` says it belongs to.
     fn field_type(&self, owner: Option<&Owner>, field: &str) -> Option<&Type> {
         let fields = match owner? {
-            Owner::Record(name) => &self.records.iter().find(|r| r.name == *name)?.fields,
-            Owner::Variant(e, variant) => {
-                self.enums.iter().find(|x| x.name == *e)?.fields_of(variant)
+            Owner::Record(name) => {
+                &self
+                    .program
+                    .records
+                    .iter()
+                    .find(|r| r.name == *name)?
+                    .fields
             }
+            Owner::Variant(e, variant) => self
+                .program
+                .enums
+                .iter()
+                .find(|x| x.name == *e)?
+                .fields_of(variant),
         };
         fields.iter().find(|(f, _)| f == field).map(|(_, t)| t)
     }
@@ -190,16 +199,22 @@ impl Scope<'_> {
                 .with(|scope| scope.ty(rest)),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.ty(&arm.result)),
             Expr::Build(build) => build.built(),
+            Expr::Keyed(op, _, ordered, _) => Scope::keyed_type(*op, ordered),
             _ => None,
         }
     }
 
-    /// Whether `ty` is a record or a variant with fields, or a list of one.
+    /// Whether `ty` is a record, a variant with fields, a map or a set, or a
+    /// list of one: what `equal$` compares by contents.
     fn structured(&self, ty: &Type) -> bool {
         match ty {
             Type::List(element) => self.structured(element),
-            Type::Rat | Type::Record(_) => true,
-            Type::Enum(name) => self.enums.iter().any(|e| e.name == *name && e.has_fields()),
+            Type::Rat | Type::Record(_) | Type::Map(..) | Type::Set(_) => true,
+            Type::Enum(name) => self
+                .program
+                .enums
+                .iter()
+                .any(|e| e.name == *name && e.has_fields()),
             _ => false,
         }
     }
@@ -223,6 +238,10 @@ impl Scope<'_> {
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
             Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
             Expr::Build(build) if build.form == Form::Sum => build.site.width,
+            Expr::Keyed(op, _, ordered, _) => match Scope::keyed_type(*op, ordered) {
+                Some(Type::Int(width)) => Some(width),
+                _ => None,
+            },
             Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
             Expr::Let(name, ty, _, rest, _) => self
                 .binding(name, ty.as_ref())
@@ -276,7 +295,7 @@ impl Scope<'_> {
     pub(super) fn bare(&self, expr: &Expr, want: Option<Width>) -> String {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
-            Expr::Keyed(..) => unreachable!("`accord build` refuses maps and sets"),
+            Expr::Keyed(op, operands, ordered, _) => self.keyed(*op, operands, ordered),
             Expr::Bool(b) => b.to_string(),
             Expr::Int(n, _) => match (self.context, want) {
                 (Context::Spec, _) | (Context::Code, Some(Width::I64)) => format!("{n}n"),
@@ -302,7 +321,7 @@ impl Scope<'_> {
                 _ => camel(name),
             },
             Expr::Variant(owner, variant, _) => {
-                let e = self.enums.iter().find(|e| e.name == *owner);
+                let e = self.program.enums.iter().find(|e| e.name == *owner);
                 string(&e.expect("`check` resolves every variant").text(variant))
             }
             Expr::Not(inner) => format!("!{}", self.wrapped(inner, None)),
@@ -420,8 +439,20 @@ impl Scope<'_> {
                 )
             }
             Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
-            // Equality between maps or sets is equality as elsewhere.
-            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => self.binary(*op, left, right),
+            // Two equal maps or sets hold the same keys in the same order,
+            // so their arrays are equal by contents.
+            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
+                let equal = format!(
+                    "equal$({}, {})",
+                    self.bare(left, None),
+                    self.bare(right, None)
+                );
+                if *op == Op::Eq {
+                    equal
+                } else {
+                    format!("!{equal}")
+                }
+            }
             // `false` comes before `true`.
             Expr::Order(op, left, right, ordered) if ordered.ty == Type::Bool => {
                 let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));
@@ -449,7 +480,7 @@ impl Scope<'_> {
                 unreachable!("a `next` is written by a machine's body, never as a value")
             }
             Expr::Construct(owner, variant, args, _) => {
-                let e = self.enums.iter().find(|e| e.name == *owner);
+                let e = self.program.enums.iter().find(|e| e.name == *owner);
                 let e = e.expect("`check` resolves every variant");
                 let fields: Vec<(String, Expr)> = args
                     .iter()
@@ -535,7 +566,7 @@ impl Scope<'_> {
     /// Whether `value` is the variant: its string, or an object whose
     /// `$kind` is its value.
     fn is(&self, value: &Expr, owner: &str, variant: &str) -> String {
-        let e = self.enums.iter().find(|e| e.name == owner);
+        let e = self.program.enums.iter().find(|e| e.name == owner);
         let e = e.expect("`check` resolves every variant");
         let text = string(&e.text(variant));
         let v = self.wrapped(value, None);
