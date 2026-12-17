@@ -62,6 +62,8 @@ pub enum Type {
     Apply(String, Vec<Type>),
     /// A Boolean.
     Bool,
+    /// An exact, arbitrary-precision rational number.
+    Rat,
     /// A signed fixed-width integer.
     Int(Width),
     /// A sequence of characters.
@@ -135,6 +137,7 @@ impl Type {
             ),
             Self::Bool => "Bool".to_string(),
             Self::Int(width) => width.name().to_string(),
+            Self::Rat => "Rat".into(),
             Self::Text => "Text".to_string(),
             Self::List(element) => format!("List<{}>", element.name()),
             Self::Bytes => "Bytes".to_string(),
@@ -210,10 +213,11 @@ pub(crate) enum Arith {
     Add,
     Sub,
     Mul,
+    Div,
 }
 
 /// Where an arithmetic operation is and what it is, for its overflow
-/// obligation. The checker sets `width`; the parser leaves it `None`.
+/// obligation. The checker sets `width` for integers and leaves it unset for rationals.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Site {
     pub width: Option<Width>,
@@ -290,6 +294,8 @@ pub(crate) enum Expr {
     /// one, from a `+` whose operands are `Text`; it keeps the `+`'s site
     /// for the obligation that the text it makes fits in a `Text`.
     Concat(Box<Expr>, Box<Expr>, Site),
+    /// A rational constructor, parser or formatter resolved by the checker.
+    Rational(String, Vec<Expr>, Site),
     /// `decimal(n)`: an integer's decimal text, and where it is. The checker
     /// sets the width of `n`, which bounds how long the text is.
     Decimal(Box<Expr>, Site),
@@ -589,6 +595,7 @@ impl Expr {
             | Expr::TextLength(_, line) => *line,
             Expr::Arith(.., site)
             | Expr::Concat(.., site)
+            | Expr::Rational(.., site)
             | Expr::Decimal(_, site)
             | Expr::Slice(.., site)
             | Expr::Neg(_, site)
@@ -611,7 +618,9 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter().collect(),
+            Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+                items.iter().collect()
+            }
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
@@ -680,7 +689,9 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter_mut().collect(),
+            Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+                items.iter_mut().collect()
+            }
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)

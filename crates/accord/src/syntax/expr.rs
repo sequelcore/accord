@@ -136,18 +136,20 @@ impl Parser<'_> {
     fn multiplicative(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.pos;
         let mut left = self.negation()?;
-        while self.at_sym("*") {
+        while self.at_sym("*") || self.at_sym("/") {
+            let op = if self.at_sym("*") {
+                Arith::Mul
+            } else {
+                Arith::Div
+            };
             self.pos += 1;
             let right = self.negation()?;
             left = self.within(Expr::Arith(
-                Arith::Mul,
+                op,
                 Box::new(left),
                 Box::new(right),
                 self.site(start),
             ))?;
-        }
-        if self.at_sym("/") {
-            return self.error("`/` isn't supported yet");
         }
         Ok(left)
     }

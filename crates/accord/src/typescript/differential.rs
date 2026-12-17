@@ -57,6 +57,10 @@ fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
             Json::Array(items.iter().map(|v| to_json(v, element, program)).collect())
         }
         (Value::Bool(b), _) => json!(b),
+        (Value::Rat(x), _) => {
+            let (num, den) = x.parts();
+            json!({"num":{"$bigint":num},"den":{"$bigint":den}})
+        }
         (Value::Int(n), _) => i64::try_from(*n).map_or_else(|_| json!(n.to_string()), |n| json!(n)),
         (Value::Text(t), _) => json!(t),
         (Value::Variant(owner, name, fields), _) => {
@@ -100,6 +104,7 @@ fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
 /// integer, which the boundary refuses to return.
 fn holds_unsafe(value: &Value) -> bool {
     match value {
+        Value::Rat(_) => false,
         Value::Int(n) => n.abs() > SAFE,
         Value::List(items) => items.iter().any(holds_unsafe),
         Value::Variant(_, _, fields) | Value::Record(_, fields) => {
@@ -550,6 +555,73 @@ fn generated_modules_agree_with_the_interpreter() {
     // without being counted.
     assert!(met > 0, "no sampled result was held to an `ensures`");
     eprintln!("{met} sampled results met every proved `ensures`; {unjudged} too deep to judge");
+    compare_modules(root, built, calls, wanted);
+}
+
+#[test]
+fn rational_modules_agree_with_the_interpreter() {
+    let root = std::env::temp_dir().join(format!("accord-rationals-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("a temporary folder");
+    std::fs::write(root.join("package.json"), r#"{"type":"module"}"#).expect("written");
+    let solvers = Solvers::from_env().expect("solvers");
+    let cases = ["rat", "rat-values", "rat-operators"];
+    let (mut calls, mut wanted) = (Vec::new(), Vec::new());
+    for (index, case) in cases.iter().enumerate() {
+        let name = format!("{case}.accord");
+        let source =
+            std::fs::read_to_string(conformance().join("cases").join(&name)).expect("case");
+        let sources = crate::Sources::files(vec![(name.clone(), source)]);
+        let (program, names) = crate::package::program_of(&sources).expect("checked rational case");
+        let report = crate::report(&program, None, &names, &solvers);
+        let checked = Checked {
+            name,
+            program,
+            names,
+            report,
+        };
+        assert!(checked.builds_typescript(), "{}", checked.name);
+        let (some, more) = program_calls(&root, index, &checked);
+        assert!(!some.is_empty(), "{}", checked.name);
+        calls.extend(some);
+        wanted.extend(more);
+    }
+    let script = r#"
+        import assert from "node:assert/strict";
+        import { rounded } from "./1/rat-values.ts";
+        assert.throws(() => rounded({num: 1, den: 2}), TypeError);
+        assert.throws(() => rounded({num: 1n, den: 2n, extra: 0}), TypeError);
+        for (const den of [0n, -1n, 4n]) {
+          assert.throws(() => rounded({num: 2n, den}), RangeError);
+        }
+        let reads = 0;
+        assert.equal(rounded({num: 1n, get den() { return ++reads === 1 ? 8n : 0n; }}), "0.12");
+        assert.equal(reads, 1);
+    "#;
+    let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into());
+    let result = Command::new(node)
+        .current_dir(&root)
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            script,
+        ])
+        .output()
+        .expect("Node runs");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    compare_modules(root, cases.len(), calls, wanted);
+}
+
+fn compare_modules(
+    root: PathBuf,
+    built: usize,
+    calls: Vec<Json>,
+    wanted: Vec<(String, String, Json)>,
+) {
     typecheck(&root);
     let runner = root.join("runner.mjs");
     std::fs::write(&runner, RUNNER).expect("written");
@@ -625,9 +697,9 @@ const RUNNER: &str = r#"import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 // A `Bytes` travels as `{"$bytes": [...]}`, which JSON can hold.
-const revive = (key, value) =>
+const revive = (key, value) => value?.$bigint !== undefined ? BigInt(value.$bigint) :
   value !== null && typeof value === "object" && Array.isArray(value.$bytes) ? new Uint8Array(value.$bytes) : value;
-const encode = (key, value) => (value instanceof Uint8Array ? { $bytes: Array.from(value) } : value);
+const encode = (key, value) => typeof value === "bigint" ? { $bigint: String(value) } : (value instanceof Uint8Array ? { $bytes: Array.from(value) } : value);
 
 const calls = JSON.parse(readFileSync(process.argv[2], "utf8"), revive);
 const results = [];

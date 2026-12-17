@@ -9,6 +9,7 @@ vary from one call to another.
 | `Bool` | `true` or `false` | `true` |
 | `i32`, `i64` | a signed integer of that width | `42`, `-7` |
 | `u8` | a byte, from 0 to 255 | `255` |
+| `Rat` | an exact rational number | `ratio(1, 3)` |
 | `Text` | a sequence of characters (code points) | `"read"` |
 | `List<T>` | a sequence of values of type `T` | `["read", "grep"]`, `[]` |
 | `Bytes` | an immutable sequence of `u8` | `[104, 105]` |
@@ -83,6 +84,31 @@ proof says about all these calls.
 - In `requires` and `ensures`, integer arithmetic is mathematical: it never
   overflows, so a specification can state `a + b > a` without caring about
   width, and its literals needn't fit a width.
+
+## Exact rationals
+
+A `Rat` has an arbitrary-precision numerator and a positive denominator.
+They have no common factor greater than one. Zero is always `0/1`.
+Equality and order are mathematical, so `ratio(1, 2)` and `ratio(2, 4)`
+are the same key in a map or set.
+
+- `rat(n)` converts an `i64` exactly. `ratio(num, den)` divides two
+  `i64` values exactly, including when the denominator is negative.
+- `parse_rat(text)` returns a `List<Rat>` with one value on success and
+  an empty list on failure. It accepts an optional minus sign followed by
+  ASCII digits, optionally followed by a decimal point or slash and more
+  digits. A zero denominator, whitespace, exponents and extra characters
+  fail. No conversion uses floating point.
+- `format_rat(value, places)` returns fixed-point `Text` with exactly
+  `places` decimal places. It rounds to nearest, breaking ties toward the
+  even last digit. At two places, `1/8` gives `"0.12"` and `3/8` gives
+  `"0.38"`. Rounded zero has no minus sign.
+
+The checker proves that each divisor is nonzero and that `places` is an
+`i64` between 0 and 1000 inclusive. Use division, `ratio` and `format_rat`
+in bodies and `ensures`, where these obligations can be checked.
+Solvers reason about arithmetic over the reals. A witness must replay
+with exact rational values. Parsing and formatting are opaque to proofs.
 
 ## Text
 
@@ -223,6 +249,7 @@ values.
 | --- | --- |
 | Integers | By value. |
 | `Bool` | `false` before `true`. |
+| `Rat` | By numerical value. |
 | `Text` | By code point, one character at a time; a text comes before any longer one it begins. |
 | Enums | Variants in the order they are declared; two values of the same variant by their fields, the first that differ deciding. |
 | Records | By their fields in the order declared. |

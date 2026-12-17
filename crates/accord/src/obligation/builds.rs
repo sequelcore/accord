@@ -207,7 +207,8 @@ pub(crate) fn build_facts(build: &Build) -> String {
                 "(=> {} (>= {c} 0))",
                 every(&format!("(=> {kept} (>= {body} 0))"))
             ));
-            format!("(declare-const {c} Int)\n(declare-fun {c}.at (Int) Int)\n")
+            let ty = sort(body_type);
+            format!("(declare-const {c} {ty})\n(declare-fun {c}.at (Int) {ty})\n")
         }
         Form::Group => {
             let map = Type::Map(

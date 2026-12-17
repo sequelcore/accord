@@ -20,6 +20,19 @@ pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, and the reason a failed read gives.
+pub(super) const RAT_EXPORTS: [&str; 10] = [
+    "checkRat$",
+    "rat$",
+    "ratLess$",
+    "ratNeg$",
+    "ratAdd$",
+    "ratSub$",
+    "ratMul$",
+    "ratDiv$",
+    "parseRat$",
+    "formatRat$",
+];
+
 pub(super) const EXPORTS: [&str; 16] = [
     "writeStdout$",
     "writeStderr$",

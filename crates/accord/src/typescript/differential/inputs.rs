@@ -32,7 +32,9 @@ impl Seeded {
 fn texts(expr: &Expr, found: &mut Vec<String>) {
     match expr {
         Expr::Text(text, _) if !found.contains(text) => found.push(text.clone()),
-        Expr::List(items, ..) => items.iter().for_each(|i| texts(i, found)),
+        Expr::Rational(_, items, _) | Expr::List(items, ..) => {
+            items.iter().for_each(|i| texts(i, found))
+        }
         Expr::Not(inner)
         | Expr::Neg(inner, _)
         | Expr::TextLength(inner, _)
@@ -107,6 +109,11 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             ints.retain(|n| (low..=high).contains(n));
             ints.into_iter().map(Value::Int).collect()
         }
+        Type::Rat => ["0", "-1/2", "3/8", "1/100000000000000000000"]
+            .into_iter()
+            .filter_map(crate::rat::Rat::parse)
+            .map(Value::Rat)
+            .collect(),
         Type::Text => words.iter().cloned().map(Value::Text).collect(),
         // The empty input, a line, each end of the byte range and a seeded
         // sample of bytes.
@@ -323,6 +330,21 @@ fn literal(expr: &Expr) -> Option<Value> {
             _ => None,
         },
         Expr::Text(text, _) => Some(Value::Text(text.clone())),
+        Expr::Rational(name, args, _) if name == "rat" || name == "ratio" => {
+            let Value::Int(n) = literal(&args[0])? else {
+                return None;
+            };
+            let mut x = crate::rat::Rat::integer(n);
+            if name == "ratio" {
+                let Value::Int(d) = literal(&args[1])? else {
+                    return None;
+                };
+                x = x
+                    .calc(crate::syntax::Arith::Div, &crate::rat::Rat::integer(d))
+                    .ok()?;
+            }
+            Some(Value::Rat(x))
+        }
         Expr::List(items, ..) => items
             .iter()
             .map(literal)

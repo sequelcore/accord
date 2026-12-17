@@ -26,6 +26,7 @@ fn type_json(ty: &Type) -> Value {
         Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => json!({"kind": "bool"}),
         Type::Int(width) => json!({"kind": "integer", "width": width.name()}),
+        Type::Rat => json!({"kind":"rat"}),
         Type::Text => json!({"kind": "text"}),
         Type::Enum(_) => json!({"kind": "enum", "name": ty.name()}),
         Type::Record(_) => json!({"kind": "record", "name": ty.name()}),
@@ -43,6 +44,10 @@ fn value_json(value: crate::interpret::Value) -> Value {
     use crate::interpret::Value as V;
     match value {
         V::Bool(b) => json!(b),
+        V::Rat(x) => {
+            let (num, den) = x.parts();
+            json!({"num":num,"den":den})
+        }
         V::Int(n) => json!(n.to_string()),
         V::Text(s) => json!(s),
         V::Variant(_, variant, fields) if fields.is_empty() => json!(variant),

@@ -15,6 +15,7 @@ pub(crate) fn sort(ty: &Type) -> String {
         Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => "Bool".to_string(),
         Type::Int(_) => "Int".to_string(),
+        Type::Rat => "Real".into(),
         Type::Text => "String".to_string(),
         Type::List(element) => format!("(Seq {})", sort(element)),
         Type::Bytes => "(Seq Int)".to_string(),
@@ -68,6 +69,7 @@ pub(crate) fn term(expr: &Expr) -> String {
                 Arith::Add => "+",
                 Arith::Sub => "-",
                 Arith::Mul => "*",
+                Arith::Div => "/",
             };
             format!("({symbol} {} {})", term(left), term(right))
         }
@@ -92,6 +94,16 @@ pub(crate) fn term(expr: &Expr) -> String {
         Expr::Length(list, _) => format!("(seq.len {})", term(list)),
         Expr::TextLength(text, _) => format!("(str.len {})", term(text)),
         Expr::Concat(left, right, _) => format!("(str.++ {} {})", term(left), term(right)),
+        Expr::Rational(name, args, _) => {
+            let x = term(&args[0]);
+            match name.as_str() {
+                "rat" => format!("(to_real {x})"),
+                "ratio" => format!("(/ (to_real {x}) (to_real {}))", term(&args[1])),
+                "parse_rat" => format!("(rat.parse {x})"),
+                "format_rat" => format!("(rat.format {x} {})", term(&args[1])),
+                _ => unreachable!(),
+            }
+        }
         // `str.from_int` gives "" for a negative, so a negative is `-`
         // followed by the text of its absolute value.
         Expr::Decimal(value, _) => {
@@ -285,7 +297,7 @@ fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<Str
                     .collect(),
             )
         }
-        Type::Bool | Type::Text => None,
+        Type::Rat | Type::Bool | Type::Text => None,
     }
 }
 /// What every script about `function` starts with: the types it uses, its
@@ -442,6 +454,23 @@ pub(crate) fn definitions(program: &Program) -> String {
 /// spec calls instead of unfolding them.
 pub(super) fn data_definitions(program: &Program) -> String {
     let mut declarations = String::new();
+    // Parsing and formatting are deterministic but otherwise opaque to proofs.
+    fn converts(e: &Expr) -> bool {
+        matches!(e, Expr::Rational(n, ..) if n == "parse_rat" || n == "format_rat")
+            || e.children().into_iter().any(converts)
+    }
+    if program.functions.iter().any(|f| {
+        f.clauses.iter().any(|c| converts(&c.expr))
+            || match &f.body {
+                Body::Expr(e) => converts(e),
+                Body::Decide(rows, _) => rows.iter().any(|row| {
+                    row.condition.as_ref().is_some_and(converts) || converts(&row.result)
+                }),
+                _ => false,
+            }
+    }) {
+        declarations.push_str("(declare-fun rat.parse (String) (Seq Real))\n(declare-fun rat.format (Real Int) String)\n");
+    }
     // A declaration's bounds affect which substitutions a proof covers,
     // even when its instantiated fields have the same SMT sorts.
     for (name, g) in program
@@ -505,7 +534,7 @@ pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
         Type::Parameter(binder) => format!("({}.< {a} {b})", binder.name),
         Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => format!("(and (not {a}) {b})"),
-        Type::Int(_) => format!("(< {a} {b})"),
+        Type::Rat | Type::Int(_) => format!("(< {a} {b})"),
         Type::Text => format!("(str.< {a} {b})"),
         Type::Enum(name) | Type::Record(name) => format!("({name}.< {a} {b})"),
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
@@ -537,7 +566,7 @@ fn orderable(ty: &Type, program: &Program) -> bool {
     match ty {
         Type::Parameter(b) => b.bound == Some(crate::Bound::Ord),
         Type::Apply(..) => false,
-        Type::Bool | Type::Int(_) | Type::Text => true,
+        Type::Rat | Type::Bool | Type::Int(_) | Type::Text => true,
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => false,
         Type::Record(name) => program
             .records

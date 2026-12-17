@@ -138,6 +138,13 @@ fn reproduces(
             };
             runs(&env, guards)?
                 && match index {
+                    Expr::Arith(crate::syntax::Arith::Div, _, right, _) => {
+                        matches!(env.eval(right)?,Value::Rat(x) if x.zero())
+                    }
+                    Expr::Rational(name, args, _) if name == "ratio" => env.int(&args[1])? == 0,
+                    Expr::Rational(name, args, _) if name == "format_rat" => {
+                        !(0..=1000).contains(&env.int(&args[1])?)
+                    }
                     Expr::Index(list, at, _) => {
                         let length = env.list(list)?.len() as i128;
                         !(0..length).contains(&env.int(at)?)

@@ -111,7 +111,7 @@ impl Scope<'_> {
         }
         let hint = match (form, expected) {
             (Form::For, Some(Type::List(element))) => Some((**element).clone()),
-            (Form::Sum, Some(ty @ Type::Int(_))) => Some(ty.clone()),
+            (Form::Sum, Some(ty @ (Type::Int(_) | Type::Rat))) => Some(ty.clone()),
             _ => None,
         };
         let body = inner.infer(&mut build.body, hint.as_ref())?;
@@ -130,12 +130,16 @@ impl Scope<'_> {
                 Type::List(Box::new(body.clone()))
             }
             Form::Sum => match body {
+                Type::Rat => Type::Rat,
                 Type::Int(width) => {
                     build.site.width = Some(width);
                     body.clone()
                 }
                 ref other => {
-                    return refuse(format!("`sum` adds integers, not a `{}`", type_name(other)));
+                    return refuse(format!(
+                        "`sum` adds integers or rationals, not a `{}`",
+                        type_name(other)
+                    ));
                 }
             },
             Form::Group | Form::Sort => {

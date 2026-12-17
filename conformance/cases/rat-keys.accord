@@ -1,0 +1,5 @@
+// expect: passed, passed
+fn member(s: Set<Rat>, key: Rat) -> Bool { key in s }
+fn present(m: Map<Rat, Bool>, key: Rat) -> Bool { key in m }
+example member(s: insert(Set.empty, ratio(1, 2)), key: ratio(2, 4)) == true
+example present(m: insert(Map.empty, ratio(2, 4), true), key: ratio(1, 2)) == true

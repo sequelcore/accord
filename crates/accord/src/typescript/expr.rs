@@ -167,6 +167,8 @@ impl Scope<'_> {
     /// a record or a variant, or to read a list.
     pub(super) fn ty(&self, expr: &Expr) -> Option<Type> {
         match expr {
+            Expr::Rational(name, ..) => Some(crate::rat::signature(name).1),
+            Expr::Arith(.., site) | Expr::Neg(_, site) if site.width.is_none() => Some(Type::Rat),
             Expr::Name(name, _) => self.param(name).cloned(),
             Expr::Field(_, owner, field, _) => self.field_type(owner.as_ref(), field).cloned(),
             Expr::Index(list, ..) => match self.ty(list)? {
@@ -196,7 +198,7 @@ impl Scope<'_> {
     fn structured(&self, ty: &Type) -> bool {
         match ty {
             Type::List(element) => self.structured(element),
-            Type::Record(_) => true,
+            Type::Rat | Type::Record(_) => true,
             Type::Enum(name) => self.enums.iter().any(|e| e.name == *name && e.has_fields()),
             _ => false,
         }
@@ -304,12 +306,36 @@ impl Scope<'_> {
                 string(&e.expect("`check` resolves every variant").text(variant))
             }
             Expr::Not(inner) => format!("!{}", self.wrapped(inner, None)),
+            Expr::Rational(name, args, _) => {
+                let helper = match name.as_str() {
+                    "rat" | "ratio" => "rat$",
+                    "parse_rat" => "parseRat$",
+                    "format_rat" => "formatRat$",
+                    _ => unreachable!(),
+                };
+                let values = args
+                    .iter()
+                    .zip(crate::rat::signature(name).0)
+                    .map(|(arg, (_, ty))| {
+                        self.bare(arg, if let Type::Int(w) = ty { Some(w) } else { None })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{helper}({values})")
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                format!("ratNeg$({})", self.bare(inner, None))
+            }
+            Expr::Arith(op, l, r, site) if site.width.is_none() => {
+                format!("rat{op:?}$({}, {})", self.bare(l, None), self.bare(r, None))
+            }
             Expr::Neg(inner, site) => format!("-{}", self.wrapped(inner, site.width)),
             Expr::Arith(arith, left, right, site) => {
                 let symbol = match arith {
                     Arith::Add => "+",
                     Arith::Sub => "-",
                     Arith::Mul => "*",
+                    Arith::Div => unreachable!(),
                 };
                 let (l, r) = (
                     self.wrapped(left, site.width),

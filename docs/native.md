@@ -115,6 +115,10 @@ evaluates a contract on unbounded integers.
 
 ## When it writes
 
+The native backend refuses `Rat`. Use the interpreter or TypeScript for
+[exact rational arithmetic](types.md#exact-rationals).
+
+
 It writes only when every obligation is proved and every example passes,
 and only a program native code can build; otherwise it writes nothing.
 

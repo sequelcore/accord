@@ -16,6 +16,7 @@ mod obligation;
 mod openness;
 mod package;
 mod parallel;
+mod rat;
 pub mod receipt;
 mod run;
 mod solver;

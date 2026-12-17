@@ -42,7 +42,8 @@ fn arm_guards<'a>(guards: &[Guard<'a>], arm: &'a Arm) -> Vec<Guard<'a>> {
 /// `decimal`, a call, an index or a slice.
 fn carries_obligation(expr: &Expr) -> bool {
     match expr {
-        Expr::Arith(..)
+        Expr::Rational(..)
+        | Expr::Arith(..)
         | Expr::Concat(..)
         | Expr::Decimal(..)
         | Expr::Neg(..)
@@ -142,7 +143,7 @@ fn operations<'a>(
                 .into_iter()
                 .for_each(|child| each(child, out));
         }
-        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+        Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
             items.iter().for_each(|item| each(item, out))
         }
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
@@ -200,7 +201,7 @@ fn operations<'a>(
         });
     }
 }
-/// Every index in a specification, with the conditions under which it is
+/// Every partial operation in a specification, with the conditions under which it is
 /// evaluated: the right of `implies` and `and` where the left holds, the
 /// right of `or` where it doesn't, the branch of an `if` that runs, and a
 /// quantifier's condition for each index in range.
@@ -272,7 +273,7 @@ pub(super) fn spec_indexes<'a>(
         | Expr::StartsWith(left, right, _) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, guards, bound, out);
-            false
+            matches!(expr, Expr::Arith(crate::syntax::Arith::Div, ..))
         }
         Expr::Neg(inner, _)
         | Expr::Not(inner)
@@ -282,7 +283,7 @@ pub(super) fn spec_indexes<'a>(
             spec_indexes(inner, guards, bound, out);
             false
         }
-        Expr::Slice(..) => {
+        Expr::Rational(..) | Expr::Slice(..) => {
             for child in expr.children() {
                 spec_indexes(child, guards, bound, out);
             }

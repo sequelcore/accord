@@ -373,6 +373,14 @@ fn exported(function: &Function) -> bool {
         && ((function.public && !function.spec) || crate::run::is_main(function))
 }
 
+/// A complete helper name, so a user function such as toolMayChangeFiles$
+/// does not cause an import of Files$.
+fn calls_helper(source: &str, name: &str) -> bool {
+    source.match_indices(&format!("{name}(")).any(|(at, _)| {
+        !source[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    })
+}
+
 /// The modules for `program`'s files, named after `names`, in their order;
 /// then the runtime, when a module calls it or the program has a `main`;
 /// then the entry point, which runs `main`.
@@ -387,11 +395,22 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
         })
         .collect();
     let main = program.functions.iter().find(|f| crate::run::is_main(f));
-    if main.is_some() || program.functions.iter().any(Function::is_runtime) {
-        out.push((
-            format!("{}.ts", runtime::RUNTIME_MODULE),
-            runtime::RUNTIME.to_string(),
-        ));
+    let rats = out.iter().any(|(_, s)| {
+        s.contains("import type { Rat$ }")
+            || runtime::RAT_EXPORTS
+                .iter()
+                .any(|name| calls_helper(s, name))
+    });
+    let effects = main.is_some() || program.functions.iter().any(Function::is_runtime);
+    if rats || effects {
+        let mut code = String::new();
+        if effects {
+            code.push_str(runtime::RUNTIME);
+        }
+        if rats {
+            code.push_str(include_str!("typescript/rat.ts"));
+        }
+        out.push((format!("{}.ts", runtime::RUNTIME_MODULE), code));
     }
     if let Some(main) = main {
         let file = &names[main.file];
@@ -611,11 +630,15 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     // What the module takes from the runtime, first.
     let mut used: Vec<&str> = runtime::EXPORTS
         .iter()
-        .filter(|name| items.iter().any(|item| item.contains(&format!("{name}("))))
+        .chain(&runtime::RAT_EXPORTS)
+        .filter(|name| items.iter().any(|item| calls_helper(item, name)))
         .copied()
         .collect();
     used.sort_unstable();
     let mut from_runtime = String::new();
+    if items.iter().any(|s| s.contains("Rat$")) {
+        from_runtime += "import type { Rat$ } from \"./accord-runtime.ts\";\n";
+    }
     if program
         .runtime_types
         .iter()

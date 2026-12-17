@@ -197,6 +197,7 @@ fn value_check(
                 }
             };
         }
+        Type::Rat => value = format!("checkRat$({p})"),
         Type::Text => {
             text = true;
             out += &throw(
@@ -325,7 +326,10 @@ fn param_checks(program: &Program, params: &[(String, Type)], words: &Words) -> 
     let mut out = String::new();
     let mut text = false;
     for (param, ty) in params {
-        let (check, uses_text, _) = field_check(program, param, ty, words);
+        let (check, uses_text, value) = field_check(program, param, ty, words);
+        if *ty == Type::Rat {
+            out += &format!("  {} = {value};\n", camel(param));
+        }
         out += &check;
         text |= uses_text;
     }
@@ -358,7 +362,12 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         "TypeError",
         &template(&format!("state must be a {name}")),
     );
-    out += &format!("  const {{ {} }} = state$;\n", field_names(machine));
+    let binding = if machine.state.iter().any(|(_, t)| *t == Type::Rat) {
+        "let"
+    } else {
+        "const"
+    };
+    out += &format!("  {binding} {{ {} }} = state$;\n", field_names(machine));
     let (checks, text) = param_checks(
         program,
         &machine.state,
@@ -450,7 +459,7 @@ pub(super) fn wrapper(
         out += &check;
         text |= uses_text;
         if Structured::of(ty, program).is_some()
-            || matches!(ty, Type::List(_)) && value != camel(param)
+            || matches!(ty, Type::Rat | Type::List(_)) && value != camel(param)
         {
             out += &format!("  const {}$ = {value};\n", camel(param));
             values.push(format!("{}$", camel(param)));

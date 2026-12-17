@@ -136,6 +136,11 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
                 .collect();
             lists(&elements, MAX_LIST)
         }
+        Type::Rat => ["0", "-1", "1/2", "2"]
+            .into_iter()
+            .filter_map(crate::rat::Rat::parse)
+            .map(Value::Rat)
+            .collect(),
         Type::Text => TEXTS
             .iter()
             .map(|t| Value::Text((*t).to_string()))

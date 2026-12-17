@@ -179,6 +179,7 @@ impl Scope<'_> {
                     (inner, _) => self.infer(inner, expected)?,
                 };
                 match ty {
+                    Type::Rat => Ok(ty),
                     Type::Int(width) => {
                         site.width = Some(width);
                         Ok(ty)
@@ -190,6 +191,16 @@ impl Scope<'_> {
                 }
             }
             Expr::Arith(arith, left, right, site) => match self.pair(left, right, expected)? {
+                (Type::Rat, Type::Rat) if *arith == Arith::Div && self.spec && !self.indexing => {
+                    Err(Diagnostic::new(
+                        site.line,
+                        "division needs a body or ensures clause",
+                    ))
+                }
+                (Type::Rat, Type::Rat) => Ok(Type::Rat),
+                (_, _) if *arith == Arith::Div => {
+                    Err(Diagnostic::new(site.line, "division needs two Rat values"))
+                }
                 (Type::Int(l), Type::Int(r)) if l == r => {
                     site.width = Some(l);
                     Ok(Type::Int(l))
@@ -216,7 +227,7 @@ impl Scope<'_> {
                 }
                 _ => Err(Diagnostic::new(
                     site.line,
-                    format!("both sides of `{}` need the same integer type", site.text),
+                    format!("both sides of `{}` need the same numeric type", site.text),
                 )),
             },
             Expr::Concat(left, right, site) => {
@@ -334,6 +345,37 @@ impl Scope<'_> {
                 Ok(ty)
             }
             Expr::Order(op, left, right, _) => self.binary(*op, left, right).map(|(ty, _)| ty),
+            Expr::Rational(name, ..) => Ok(crate::rat::signature(name).1),
+            Expr::Call(name, args, site) if crate::rat::BUILT_INS.contains(&name.as_str()) => {
+                if self.spec && !self.indexing && matches!(name.as_str(), "ratio" | "format_rat") {
+                    return Err(Diagnostic::new(
+                        site.line,
+                        "a partial operation needs a body or ensures clause",
+                    ));
+                }
+                let (params, ret) = crate::rat::signature(name);
+                if args.len() != params.len() {
+                    return Err(Diagnostic::new(
+                        site.line,
+                        format!("{} takes {} arguments", name, params.len()),
+                    ));
+                }
+                for ((label, arg), (param, ty)) in args.iter_mut().zip(params) {
+                    if label.as_ref().is_some_and(|l| l != param) {
+                        return Err(Diagnostic::new(
+                            site.line,
+                            format!("expected argument {param}"),
+                        ));
+                    }
+                    self.value(arg, &ty, &format!("{} needs {}", name, ty.name()))?;
+                }
+                *expr = Expr::Rational(
+                    name.clone(),
+                    std::mem::take(args).into_iter().map(|(_, v)| v).collect(),
+                    site.clone(),
+                );
+                Ok(ret)
+            }
             Expr::Call(name, args, site) if super::keyed::BUILT_IN.contains(&name.as_str()) => {
                 let (keyed, ty) = self.keyed_call(name, args, expected, site)?;
                 *expr = keyed;

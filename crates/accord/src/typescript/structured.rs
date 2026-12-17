@@ -94,6 +94,7 @@ pub(super) fn outer(ty: &Type) -> String {
         }
         Type::Bool => "boolean".to_string(),
         Type::Int(_) => "number".to_string(),
+        Type::Rat => "Rat$".into(),
         Type::Text => "string".to_string(),
         Type::List(element) => array(&outer(element), element),
         Type::Bytes => "Uint8Array".to_string(),
@@ -404,6 +405,7 @@ pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
         }
         Type::Bool => format!("!{a} && {b}"),
         Type::Int(_) => format!("{a} < {b}"),
+        Type::Rat => format!("ratLess$({a}, {b})"),
         Type::Text => format!("textLess$({a}, {b})"),
         Type::Enum(name) | Type::Record(name) => format!("less{name}$({a}, {b})"),
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
@@ -422,7 +424,7 @@ fn fields_less(fields: &[(String, Type)], program: &Program) -> String {
         if index + 1 == fields.len() {
             return out + &format!("return {here};\n");
         }
-        let differ = if is_structured(ty, program) {
+        let differ = if *ty == Type::Rat || is_structured(ty, program) {
             format!("!equal$({x}, {y})")
         } else {
             format!("{x} !== {y}")

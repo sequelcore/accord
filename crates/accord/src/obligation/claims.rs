@@ -53,7 +53,7 @@ pub(crate) enum Claim<'a> {
     /// The function's `decreases` measure is below `MAX_DEPTH`, so the
     /// calls it makes to itself, which nest, nest no deeper.
     Depth { measure: &'a Expr },
-    /// Where the guards hold, `index`'s index is in range; in an `ensures`,
+    /// Where the guards hold, the index, divisor or formatting precision is valid. In an `ensures`,
     /// with `result` the body's value.
     InBounds {
         index: &'a Expr,
@@ -155,11 +155,43 @@ pub(super) fn claim_of<'a>(
 ) -> Option<(String, usize, Claim<'a>, String)> {
     let Operation { expr, guards, .. } = op;
     Some(match expr {
+        Expr::Rational(name, args, site) if name == "format_rat" => {
+            let p = term(&args[1]);
+            (
+                format!("{} uses 0 to 1000 places", site.text),
+                site.line,
+                Claim::InBounds {
+                    index: expr,
+                    guards,
+                    ensures,
+                },
+                format!("(or (< {p} 0) (> {p} 1000))"),
+            )
+        }
+        Expr::Rational(name, args, site) if name == "ratio" => (
+            format!("{} has a nonzero denominator", site.text),
+            site.line,
+            Claim::InBounds {
+                index: expr,
+                guards,
+                ensures,
+            },
+            format!("(= {} 0)", term(&args[1])),
+        ),
+        Expr::Arith(crate::syntax::Arith::Div, _, right, site) => (
+            format!("{} has a nonzero divisor", site.text),
+            site.line,
+            Claim::InBounds {
+                index: expr,
+                guards,
+                ensures,
+            },
+            format!("(= {} 0.0)", term(right)),
+        ),
+        Expr::Rational(..) => return None,
         Expr::Arith(.., site) | Expr::Neg(_, site) => {
-            let Some(width) = site.width else {
-                // `check` sets every width before obligations are generated.
-                unreachable!("arithmetic without a width: `{}`", site.text)
-            };
+            // Exact rational arithmetic has no overflow obligation.
+            let width = site.width?;
             (
                 format!("`{}` stays within `{}`", site.text, width.name()),
                 site.line,

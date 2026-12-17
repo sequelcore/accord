@@ -501,7 +501,7 @@ fn type_names(
             type_names(key, visit)?;
             type_names(value, visit)
         }
-        Type::Bool | Type::Int(_) | Type::Text | Type::Bytes => Ok(()),
+        Type::Bool | Type::Int(_) | Type::Rat | Type::Text | Type::Bytes => Ok(()),
     }
 }
 

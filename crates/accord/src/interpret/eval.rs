@@ -379,12 +379,48 @@ impl Env<'_> {
                     self.eval(otherwise)
                 }
             }
+            Expr::Rational(name, args, _) => {
+                use crate::rat::Rat;
+                match name.as_str() {
+                    "rat" => Ok(Value::Rat(Rat::integer(self.int(&args[0])?))),
+                    "ratio" => Ok(Value::Rat(
+                        Rat::integer(self.int(&args[0])?)
+                            .calc(Arith::Div, &Rat::integer(self.int(&args[1])?))?,
+                    )),
+                    "parse_rat" => Ok(Value::list(
+                        Rat::parse(&self.text(&args[0])?)
+                            .into_iter()
+                            .map(Value::Rat)
+                            .collect(),
+                    )),
+                    "format_rat" => {
+                        let Value::Rat(x) = self.eval(&args[0])? else {
+                            unreachable!()
+                        };
+                        Ok(Value::Text(x.format(self.int(&args[1])?)?))
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            Expr::Arith(op, left, right, site) if site.width.is_none() => {
+                let (Value::Rat(a), Value::Rat(b)) = (self.eval(left)?, self.eval(right)?) else {
+                    unreachable!()
+                };
+                Ok(Value::Rat(a.calc(*op, &b)?))
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                let Value::Rat(x) = self.eval(inner)? else {
+                    unreachable!()
+                };
+                Ok(Value::Rat(x.neg()))
+            }
             Expr::Arith(op, left, right, site) => {
                 let (a, b) = (self.int(left)?, self.int(right)?);
                 let value = match op {
                     Arith::Add => a.checked_add(b),
                     Arith::Sub => a.checked_sub(b),
                     Arith::Mul => a.checked_mul(b),
+                    Arith::Div => unreachable!(),
                 }
                 .ok_or(format!("`{}` is too large to evaluate", site.text))?;
                 self.fits(value, site)
@@ -658,6 +694,14 @@ impl Env<'_> {
         };
         Ok(match build.form {
             Form::For => Value::list(self.kept(build)?.into_iter().map(|(_, v)| v).collect()),
+            Form::Sum if build.body_type == Some(crate::Type::Rat) => {
+                let mut total = crate::rat::Rat::integer(0);
+                for (_, x) in self.kept(build)? {
+                    let Value::Rat(x) = x else { unreachable!() };
+                    total = total.calc(Arith::Add, &x)?;
+                }
+                Value::Rat(total)
+            }
             Form::Sum => {
                 let totals = self.running_totals(build)?;
                 for total in &totals {

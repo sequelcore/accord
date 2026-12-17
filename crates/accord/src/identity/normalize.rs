@@ -221,6 +221,11 @@ impl<'a> Renamer<'a> {
                 self.expr(right, params);
                 self.ordered(ordered);
             }
+            Expr::Rational(_, args, _) => {
+                for arg in args {
+                    self.expr(arg, params);
+                }
+            }
             Expr::Keyed(_, operands, ordered, _) => {
                 for operand in operands {
                     self.expr(operand, params);

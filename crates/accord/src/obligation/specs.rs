@@ -58,6 +58,7 @@ fn holds_list(ty: &Type, program: &Program) -> bool {
             }),
         Type::Bool
         | Type::Int(_)
+        | Type::Rat
         | Type::Text
         | Type::Parameter(_)
         | Type::Apply(..)

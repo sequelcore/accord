@@ -293,7 +293,8 @@ fn domains<'a>(member: &'a Member) -> impl Iterator<Item = (&'a str, Option<Vec<
                     .map(|bytes| Value::list(bytes.iter().map(|b| Value::Int(*b)).collect()))
                     .collect(),
             ),
-            Type::Text
+            Type::Rat
+            | Type::Text
             | Type::List(_)
             | Type::Map(..)
             | Type::Set(_)

@@ -8,6 +8,7 @@ use crate::syntax::{Ordered, Type, literal, quoted};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Value {
     Bool(bool),
+    Rat(crate::rat::Rat),
     Int(i128),
     Text(String),
     /// Shared, so reading or passing a list never copies it.
@@ -46,6 +47,10 @@ impl Value {
     pub fn source(&self) -> String {
         match self {
             Value::Bool(b) => b.to_string(),
+            Value::Rat(x) => {
+                let (n, d) = x.parts();
+                format!("{n}/{d}")
+            }
             Value::Int(n) => n.to_string(),
             Value::Text(t) => quoted(t),
             Value::List(items) => format!(
@@ -83,6 +88,7 @@ pub(crate) fn order(a: &Value, b: &Value, ordered: &Ordered) -> Ordering {
     };
     match (a, b) {
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Rat(x), Value::Rat(y)) => x.cmp(y),
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Text(x), Value::Text(y)) => x.cmp(y),
         (Value::Record(_, x), Value::Record(_, y)) => fields(x, y),
@@ -250,6 +256,14 @@ impl Reader<'_> {
             }
             _ => {}
         }
+        if word.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+            && self.rest().starts_with(['.', '/'])
+        {
+            let separator = self.rest().chars().next()?;
+            self.at += 1;
+            let digits = self.word()?;
+            return crate::rat::Rat::parse(&format!("{word}{separator}{digits}")).map(Value::Rat);
+        }
         if let Ok(n) = word.parse() {
             return Some(Value::Int(n));
         }
@@ -274,6 +288,7 @@ impl Reader<'_> {
 fn shaped(value: &Value, ty: &Type) -> bool {
     match (value, ty) {
         (Value::Bool(_), Type::Bool)
+        | (Value::Rat(_), Type::Rat)
         | (Value::Int(_), Type::Int(_))
         | (Value::Text(_), Type::Text) => true,
         (Value::List(items), Type::List(element)) | (Value::Set(items), Type::Set(element)) => {
@@ -296,6 +311,9 @@ fn shaped(value: &Value, ty: &Type) -> bool {
 /// [`Value::source`] writes it.
 pub(crate) fn read(value: &str, ty: &Type) -> Option<Value> {
     // A text is everything between its quotes, whatever it holds.
+    if *ty == Type::Rat {
+        return crate::rat::Rat::parse(value).map(Value::Rat);
+    }
     if *ty == Type::Text {
         return value
             .strip_prefix('"')

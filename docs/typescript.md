@@ -203,6 +203,13 @@ that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
 
 ## The boundary
 
+A [rational](types.md#exact-rationals) crosses as an object with exactly
+two `bigint` fields, `num` and `den`. The boundary rejects malformed objects
+with `TypeError` and unreduced fractions or nonpositive denominators with
+`RangeError`. The generated `accord-runtime.ts` uses bigint arithmetic for
+normalization, comparison, parsing and rounding.
+
+
 The proofs assume the caller is checked code. A TypeScript caller isn't, so
 each exported function checks, in order, before it runs:
 

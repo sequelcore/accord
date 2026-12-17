@@ -275,6 +275,19 @@ mod tests {
     use super::{ir, version_of};
 
     #[test]
+    fn native_refuses_rational_expressions() {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            "fn main(args: List<Text>) -> i32 { if rat(1) == rat(1) { 0 } else { 1 } }".into(),
+        )]);
+        let Err(d) = super::program(&sources) else {
+            panic!("native accepted a rational")
+        };
+        assert_eq!(d.code, crate::DiagnosticCode::TargetUnsupported);
+        assert!(d.message.contains("Rat"), "{d:?}");
+    }
+
+    #[test]
     fn the_version_is_read_from_each_distribution_s_first_line() {
         for (line, version) in [
             ("clang version 20.1.8", Some("20.1.8")),

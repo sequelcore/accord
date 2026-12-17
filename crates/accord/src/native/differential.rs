@@ -281,7 +281,7 @@ fn holds_runtime(ty: &Type, program: &Program) -> bool {
             .filter(|e| e.name == *name)
             .flat_map(|e| e.fields.iter().flatten())
             .any(|(_, field)| holds_runtime(field, program)),
-        Type::Bool | Type::Int(_) | Type::Text | Type::Bytes => false,
+        Type::Bool | Type::Int(_) | Type::Rat | Type::Text | Type::Bytes => false,
     }
 }
 

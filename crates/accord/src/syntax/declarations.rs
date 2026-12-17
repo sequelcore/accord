@@ -18,7 +18,7 @@ impl Parser<'_> {
             let name = self.name()?;
             if matches!(
                 name.as_str(),
-                "Bool" | "Text" | "Bytes" | "List" | "Map" | "Set" | "u8" | "i32" | "i64"
+                "Bool" | "Rat" | "Text" | "Bytes" | "List" | "Map" | "Set" | "u8" | "i32" | "i64"
             ) {
                 return self.error(format!("the type `{name}` is already defined"));
             }
@@ -57,6 +57,7 @@ impl Parser<'_> {
             "u8" => Type::Int(Width::U8),
             "i32" => Type::Int(Width::I32),
             "i64" => Type::Int(Width::I64),
+            "Rat" => Type::Rat,
             "Text" => Type::Text,
             "Bytes" => Type::Bytes,
             "List" => {

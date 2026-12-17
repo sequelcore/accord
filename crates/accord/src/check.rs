@@ -64,6 +64,7 @@ impl Types<'_> {
             | Type::Apply(..)
             | Type::Bool
             | Type::Int(_)
+            | Type::Rat
             | Type::Text
             | Type::Runtime(_) => Vec::new(),
         }
@@ -169,7 +170,7 @@ fn check_declared(types: Types) -> Result<(), Diagnostic> {
         .chain(types.records.iter().map(|r| (&r.name, r.line)))
         .collect();
     for (index, (name, line)) in declared.iter().enumerate() {
-        if ["Bool", "Map", "Set"].contains(&name.as_str())
+        if ["Bool", "Rat", "Map", "Set"].contains(&name.as_str())
             || declared[..index].iter().any(|(other, _)| other == name)
         {
             return Err(Diagnostic::new(
@@ -336,7 +337,9 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
 /// Every function's name once across the folder.
 fn check_names(program: &Program) -> Result<(), Diagnostic> {
     for (index, f) in program.functions.iter().enumerate() {
-        if keyed::BUILT_IN.contains(&f.name.as_str()) {
+        if keyed::BUILT_IN.contains(&f.name.as_str())
+            || crate::rat::BUILT_INS.contains(&f.name.as_str())
+        {
             return Err(Diagnostic::new(
                 f.line,
                 format!("`{}` is a built-in function", f.name),

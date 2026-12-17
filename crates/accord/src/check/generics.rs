@@ -460,7 +460,7 @@ fn prepare(source: &Program, program: &mut Program) -> Result<(), Diagnostic> {
         .map(|e| (&e.name, &e.generic, e.line))
         .chain(source.records.iter().map(|r| (&r.name, &r.generic, r.line)))
     {
-        if names.contains(&name) || matches!(name.as_str(), "Bool" | "Set" | "Map") {
+        if names.contains(&name) || matches!(name.as_str(), "Bool" | "Rat" | "Set" | "Map") {
             return Err(Diagnostic::new(
                 line,
                 format!("the type `{name}` is already defined"),

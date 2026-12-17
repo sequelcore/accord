@@ -96,6 +96,15 @@ impl Scope<'_> {
                     Some(kept) => format!("{list}.flatMap(({binding}) => {kept} ? [{value}] : [])"),
                 }
             }
+            Form::Sum if build.body_type == Some(Type::Rat) => {
+                let value = inner.bare(&build.body, None);
+                let added = format!("ratAdd$(sum$, {value})");
+                let body = match filter {
+                    None => added,
+                    Some(kept) => format!("{kept} ? {added} : sum$"),
+                };
+                format!("{list}.reduce((sum$, {binding}) => {body}, rat$(0n))")
+            }
             Form::Sum => {
                 let value = inner.wrapped(&build.body, width);
                 let zero = match width {

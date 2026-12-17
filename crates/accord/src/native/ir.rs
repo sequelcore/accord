@@ -220,6 +220,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Variant(index))
         }
+        Type::Rat => Err("Rat".into()),
         Type::Text => Ok(Ty::Text),
         Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
         Type::Bytes => Ok(Ty::Bytes),
@@ -1327,6 +1328,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     Arith::Add => "add",
                     Arith::Sub => "sub",
                     Arith::Mul => "mul",
+                    Arith::Div => return Err(self.unsupported(site.line, "Rat")),
                 };
                 Ok((self.checked(op, width, &l, &r, site), Ty::Int(width)))
             }
@@ -1497,6 +1499,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 self.emit(format!("{out} = icmp ne i8 {answer}, 0"));
                 Ok((out, Ty::Bool))
             }
+            Expr::Rational(.., site) => Err(self.unsupported(site.line, "Rat")),
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
             Expr::Build(build) => Err(self.unsupported(
                 build.site.line,
@@ -1673,8 +1676,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     fn width(&self, site: &Site) -> Result<Width, Unsupported> {
-        site.width
-            .ok_or_else(|| self.unsupported(site.line, format!("`{}` without a width", site.text)))
+        site.width.ok_or_else(|| self.unsupported(site.line, "Rat"))
     }
 
     /// `l op r` in `width`, stopping the run when it overflows.

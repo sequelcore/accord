@@ -4,7 +4,7 @@
 | --- | --- |
 | Logic | `and`, `or`, `not`; in `requires` and `ensures`, also `implies` |
 | Comparison | `==` and `!=` on types that neither are nor contain runtime types. `<`, `<=`, `>` and `>=` also exclude lists, bytes, maps, sets and types containing them ([the built-in order](types.md#the-built-in-order)). Use `in` for list elements, map keys and set members |
-| Arithmetic | `+`, `-`, `*`, and `-` before a value. Division and remainder are unsupported |
+| Arithmetic | `+`, `-`, `*`, and `-` before a value. `/` divides two [rational numbers](types.md#exact-rationals) exactly. Integer division and remainder are unsupported |
 | Choice | `if condition { a } else { b }` ([conditions](#conditions)) |
 | Quantifier | `all`, `any` and `count` over a list ([quantifiers](#quantifiers)) |
 | Building | `for`, `sum`, `group` and `sort` over a list ([building values](#building-values)) |
@@ -16,7 +16,7 @@
 ## How operators group
 
 Operators group from the loosest to the tightest: `implies`, `or`, `and`,
-`not`, a comparison or `in`, `+` and `-`, `*`, then `-` before a value.
+`not`, a comparison or `in`, `+` and `-`, `*` and `/`, then `-` before a value.
 
 - `not ready or retries > 3 and stopped` reads as
   `(not ready) or ((retries > 3) and stopped)`.
@@ -62,7 +62,7 @@ example grade(score: 72, pass: 50, merit: 70) == "merit"
 | --- | --- |
 | `for x in list: value` | A list holding `value` for each element, in order. |
 | `for x in list where condition: value` | The same, for only the elements that meet the condition. |
-| `sum x in list: value` | The total of an integer `value` over the elements, of the value's type. |
+| `sum x in list: value` | The total of an integer or `Rat` value over the elements, of the value's type. |
 | `group x in list by key` | A `Map<K, List<T>>` from each key to the elements that give it, in their order. |
 | `sort x in list by key` | The elements ordered by their keys, keeping elements with equal keys in their order. |
 
@@ -74,7 +74,8 @@ example grade(score: 72, pass: 50, merit: 70) == "merit"
   only with an `Ord` bound.
 - The condition and the value can't have effects, so they can't open a
   handle either.
-- `sum` is an obligation that every running total stays within its type. It
+- A rational `sum` starts at `rat(0)` and has no width limit.
+- An integer `sum` carries an obligation that every running total stays within its type. It
   needs induction, which the solvers don't do, so it stays undecided
   ([Lists in Semantics and limits](semantics.md#lists)).
 - A form can't be inside a quantifier or another form, or in a

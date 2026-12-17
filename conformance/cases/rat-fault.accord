@@ -1,0 +1,6 @@
+// expect: refuted, refuted, proved, refuted, refuted
+fn divide(x: Rat) -> Rat { rat(1) / x }
+fn fraction(d: i64) -> Rat { ratio(1, d) }
+
+fn negative_places(x: Rat) -> Text { format_rat(x, -1) }
+fn too_many_places(x: Rat) -> Text { format_rat(x, 1001) }

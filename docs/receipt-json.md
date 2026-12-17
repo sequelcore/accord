@@ -240,6 +240,8 @@ Result values use the same shape without name. Types are:
 - `{"kind":"bool"}`: value is a JSON Boolean.
 - `{"kind":"integer","width":"i32"}`, `u8` or `i64`: value is an exact decimal string,
   avoiding loss in clients with floating-point JSON numbers.
+- `{"kind":"rat"}` has a reduced numerator and denominator as decimal strings,
+  for example `{"num":"-1","den":"3"}`. See [exact rationals](types.md#exact-rationals).
 - `{"kind":"text"}`: value is a JSON string without Accord quotes.
 - `{"kind":"enum","name":"Light"}`: value is a variant name; declared variants
   are in the definition's types inventory. A variant with fields is an object
