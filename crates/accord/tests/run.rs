@@ -143,7 +143,9 @@ fn cases(kind: &str) -> Vec<PathBuf> {
 }
 
 /// A fresh temporary folder named for `what`, holding the files in `case`'s
-/// `files` folder.
+/// `files` folder. Tests in this file run at once and share a process id, so
+/// each prefixes `what` with its own kind: `run/wc-file` and `wc/file` must
+/// not land in the same folder.
 fn folder_for(case: &Path, what: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("accord-run-{}-{what}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -292,7 +294,7 @@ fn every_case_runs_as_expected() {
     let ran = parallel::in_parallel(&cases("run"), |case| {
         let name = case.file_name().expect("a name").to_string_lossy();
         // A copy, so the ledger a run keeps lands outside the repository.
-        let dir = folder_for(case, &name);
+        let dir = folder_for(case, &format!("run-{name}"));
         fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
         let input = Input::of(case, &[]);
         let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
