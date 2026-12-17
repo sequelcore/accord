@@ -516,9 +516,9 @@ fn needs_fresh_answer(answer: &Answer) -> bool {
     }
 }
 
-/// After reset cvc5 1.4.2 can choose a different model, even swapping
-/// two strings in a witness. Use a fresh process when the model can
-/// reach a receipt. Keep its whole answer for enumeration too.
+/// After reset cvc5 can choose a different model, even swapping
+/// two strings in a witness (observed on 1.4.2). Use a fresh process when
+/// the model can reach a receipt. Keep its whole answer for enumeration too.
 #[cfg(not(target_arch = "wasm32"))]
 fn settle_reused(
     z3: &Answer,
@@ -571,11 +571,12 @@ pub(crate) fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("`{program}` not found: put it on the PATH or set {variable}"))
 }
 
-/// The most stack a solver may take, in KiB. cvc5 1.4.2 raises its own
-/// limit and then, on a quantifier over a sequence, recurses without bound
-/// (cvc5/cvc5#13161), growing its stack until it is killed. With the hard
-/// limit capped it crashes within seconds instead, which is undecided like
-/// any crash (docs/design/measurements/2026-11-13-semver-contract).
+/// The most stack a solver may take, in KiB. Prior to cvc5 1.5.0, cvc5
+/// raised its own limit and then, on a quantifier over a sequence, recursed
+/// without bound (cvc5/cvc5#13161), growing its stack until it was killed.
+/// Keeping the hard limit capped bounds any runaway recursion to a quick
+/// crash, which is undecided like any crash
+/// (docs/design/measurements/2026-11-13-semver-contract).
 #[cfg(unix)]
 const STACK_KIB: u32 = 256 * 1024;
 
@@ -1308,10 +1309,10 @@ mod tests {
         assert_eq!(capped, expected, "the limit was {before}");
     }
 
-    /// cvc5 1.4.2 with `--mbqi` recurses without bound on a quantifier over
-    /// a sequence (cvc5/cvc5#13161): on Windows its stack overflows, and on
-    /// Linux, uncapped, it raises its own limit and grows its stack until it
-    /// is killed, about 0.7 GB a second.
+    /// Prior to cvc5 1.5.0, cvc5 with `--mbqi` recursed without bound on a
+    /// quantifier over a sequence (cvc5/cvc5#13161), overflowing its stack.
+    /// cvc5 1.5.0 answers `unknown (incomplete)` cleanly instead, and the
+    /// obligation stays undecided rather than proved.
     const RUNAWAY: &str = "(set-logic ALL)
 (declare-fun f ((Seq Int)) Int)
 (assert (forall ((s (Seq Int))) (= (f s) (seq.len s))))
@@ -1331,11 +1332,13 @@ mod tests {
             solvers.decide(RUNAWAY, &[], Universal, |_| Err("not replayed".to_string()));
         let elapsed = start.elapsed();
         assert!(matches!(outcome, Outcome::Undecided { .. }), "{outcome:?}");
-        // Uncapped, cvc5 would run until the 30-second limit.
+        // Uncapped on 1.4.2, cvc5 ran until the 30-second limit; 1.5.0 stops
+        // cleanly with `unknown (incomplete)` well within half the limit.
         assert!(elapsed < limit / 2, "{elapsed:?}");
-        assert!(solvers.pool.workers(Cvc5).is_empty());
+        let before = solvers.pool.workers(Cvc5);
+        assert_eq!(before.len(), 1);
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
-        assert_eq!(solvers.pool.workers(Cvc5).len(), 1);
+        assert_eq!(solvers.pool.workers(Cvc5), before);
     }
 
     #[test]

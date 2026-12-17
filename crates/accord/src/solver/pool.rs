@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-// cvc5 1.4.2 retains memory across resets. Bound that growth even when
+// cvc5 retains memory across resets. Bound that growth even when
 // a long-lived Solvers handles many files.
 pub(super) const CVC5_QUERIES: usize = 150;
 

@@ -9,24 +9,24 @@ set -euo pipefail
 
 dir="${1:?usage: scripts/install-solvers.sh <folder>}"
 z3_tag="z3-5.4.1"
-cvc5_tag="cvc5-1.4.2"
+cvc5_tag="cvc5-1.5.0"
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     z3_asset="z3-5.4.1-x64-glibc-2.39.zip"; z3_sum="b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"
-    cvc5_asset="cvc5-Linux-x86_64-static.zip"; cvc5_sum="7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8"
+    cvc5_asset="cvc5-Linux-x86_64-static.zip"; cvc5_sum="1627d6a1debbb64d1f7ae3659233d8e14e1ac53db22c1f4e5663da8972ddd6a6"
     exe=""
     # Ubuntu ships unzip; GNU tar doesn't read zip archives.
     unpack=(unzip -q -o) ;;
   Darwin-arm64)
     z3_asset="z3-5.4.1-arm64-osx-13.3.zip"; z3_sum="a4a878121e81dfc297d027dd0b51dc4f08feb4296d6ecace42bfbc87a29d6d58"
-    cvc5_asset="cvc5-macOS-arm64-static.zip"; cvc5_sum="24397f7d022e755876ca836193d4c5f9c1d4326f0f6c01f7d7fc1ddd6bc5096c"
+    cvc5_asset="cvc5-macOS-arm64-static.zip"; cvc5_sum="6958a0816f2dffda05ba1fa576e4614fceeaf58651132c5e5100860f304694de"
     exe=""
     # macOS's own tar is bsdtar, which reads zip archives.
     unpack=(/usr/bin/tar -xf) ;;
   MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64)
     z3_asset="z3-5.4.1-x64-win.zip"; z3_sum="f16e991e1c883b0cee30c78eb445343e1a3f49c142aa7dead7d6c35f9cc44934"
-    cvc5_asset="cvc5-Win64-x86_64-static.zip"; cvc5_sum="9055de9b724724890ba5a19cfdc98f68a8c0653284afa843096dec432a0f88c3"
+    cvc5_asset="cvc5-Win64-x86_64-static.zip"; cvc5_sum="0a7a62acbe96f09834ff1b537594a7d459ad96db0cd722eaf85456515ad80043"
     exe=".exe"
     # Windows' own tar is bsdtar, which reads zip archives. Git's tar, first
     # on Git Bash's PATH, is GNU tar, which doesn't, and the runner images

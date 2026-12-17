@@ -9,8 +9,9 @@
 //! two together: a call with one more unit of fuel is its unfolding, and the
 //! value doesn't depend on the fuel.
 //!
-//! cvc5 1.4.2 with `--mbqi` recurses without bound on a quantifier over a
-//! sequence (cvc5/cvc5#13161), so no axiom quantifies over a parameter that
+//! With `--mbqi`, cvc5 cannot settle a quantifier over a sequence (returning
+//! `unknown (incomplete)` on 1.5.0, and recursing without bound on 1.4.2,
+//! cvc5/cvc5#13161), so no axiom quantifies over a parameter that
 //! holds a list. [`ground_specs`] writes the axioms once for each list a
 //! script calls the function with, quantified only over the fuel and the
 //! other parameters, and only into scripts that call it. A parameter that
