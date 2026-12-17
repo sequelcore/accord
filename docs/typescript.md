@@ -26,9 +26,15 @@ one. A machine is written only when all its obligations are proved: one that is
 ## What a module holds
 
 Each Accord file becomes one module with the same base name: `gate.accord`
-becomes `gate.ts`. In a folder, a module imports each enum its signatures use
-from the module of the file that declares it, as `import type { … } from
-"./<file>.js"`. The modules use only TypeScript that type stripping erases, so
+becomes `gate.ts`. Root files go directly into the output folder. Each
+dependency, including a dependency of another package, gets a folder named
+after its package. For example, the root's `gate.ts` and `geo/gate.ts` can
+coexist. Import `geo.double` as `double` from the module that declares it.
+It checks its arguments and `requires` like any other exported function.
+
+Modules import record and enum types from the files that declare them with
+`import type`. A qualified type such as `geo.Point` becomes `geo$Point`.
+The modules use only TypeScript that type stripping erases, so
 Node runs them directly.
 
 | Accord | TypeScript |
@@ -126,7 +132,7 @@ contract, as for lists.
 
 The compiler refuses a module if the names of exported functions or their
 bodies would collide, or if exported types share a name. It also refuses
-package imports and a `requires` that calls a spec function.
+a `requires` that calls a spec function.
 
 The module cannot represent a map or set in a field or function signature.
 It also cannot run a map or set operation, even in a check such as an

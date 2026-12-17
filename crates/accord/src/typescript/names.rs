@@ -4,11 +4,17 @@
 
 use crate::syntax::{Body, Expr, Function, Owner, Program, Type};
 
-/// `name` as TypeScript spells a type: `Fed<M>` as `Fed$M`.
+/// A checked wrapper keeps its local name. Its private body keeps the
+/// package qualifier wherever the writer copies it.
+pub(super) fn wrapper_name(name: &str) -> String {
+    super::camel(name.rsplit('.').next().unwrap_or(name))
+}
+
+/// Write `geo.Point` as `geo$Point` and `Fed<M>` as `Fed$M`.
 pub(super) fn type_name(name: &str) -> String {
     match name.strip_prefix("Fed<").and_then(|n| n.strip_suffix('>')) {
-        Some(machine) => format!("Fed${machine}"),
-        None => name.to_string(),
+        Some(machine) => format!("Fed${}", type_name(machine)),
+        None => name.replace('.', "$"),
     }
 }
 
@@ -25,6 +31,7 @@ pub(super) fn spelled(program: &Program) -> Program {
     }
     program.functions.iter_mut().for_each(function);
     for machine in &mut program.machines {
+        machine.name = type_name(&machine.name);
         machine.state.iter_mut().for_each(|(_, t)| ty(t));
         machine
             .inits

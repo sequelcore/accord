@@ -397,7 +397,7 @@ pub(super) fn wrapper(
     function: &Function,
     machine: Option<&Machine>,
 ) -> (String, bool) {
-    let name = camel(&function.name);
+    let name = super::names::wrapper_name(&function.name);
     let role = function.machine.map(|m| m.role);
     let state = function.machine.map_or(0, |m| m.state);
     let reads_state = role.is_some_and(|r| r != Role::Init);
@@ -491,7 +491,7 @@ pub(super) fn wrapper(
         })
         .collect();
     args.extend(values);
-    let call = format!("{name}$({})", args.join(", "));
+    let call = format!("{}$({})", camel(&function.name), args.join(", "));
     let call = if waits { format!("await {call}") } else { call };
     let unsafe_fields: Vec<String> = match (role, machine) {
         (Some(Role::Init | Role::Event), Some(machine)) => machine

@@ -60,7 +60,7 @@ impl<'a> Structured<'a> {
     }
 
     /// Every field's type, in every variant.
-    fn field_types(&self) -> Vec<&'a Type> {
+    pub(super) fn field_types(&self) -> Vec<&'a Type> {
         match self {
             Structured::Record(r) => r.fields.iter().map(|(_, t)| t).collect(),
             Structured::Enum(e) => e.fields.iter().flatten().map(|(_, t)| t).collect(),

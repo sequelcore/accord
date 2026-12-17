@@ -180,7 +180,7 @@ fn typecheck(name: &str, out: &Path) {
     let settings =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typecheck/tsconfig.json");
     let config = format!(
-        "{{\"extends\": {:?}, \"include\": [\"*.ts\"]}}",
+        "{{\"extends\": {:?}, \"include\": [\"**/*.ts\"]}}",
         settings.display().to_string()
     );
     fs::write(out.join("tsconfig.json"), config).expect("written");
@@ -194,6 +194,58 @@ fn typecheck(name: &str, out: &Path) {
         "{name}: the modules don't typecheck:\n{}",
         String::from_utf8_lossy(&checked.stdout)
     );
+}
+
+#[test]
+fn qualified_packages_export_only_checked_functions() {
+    let case =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/packages/qualified/main");
+    let out = folder_for(&case, "qualified");
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .arg("build")
+        .arg(&case)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    typecheck("qualified", &out);
+    let ran = Command::new(std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into()))
+        .current_dir(&out)
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from "node:assert/strict";
+            import * as main from "./same.ts";
+            import * as geo from "./geo/same.ts";
+            import * as base from "./base/same.ts";
+            assert.deepEqual(Object.keys(main), ["quadruple"]);
+            assert.deepEqual(Object.keys(geo), ["double", "point"]);
+            assert.deepEqual(Object.keys(base), ["same"]);
+            assert.equal(main.quadruple(50), 200);
+            assert.equal(geo.double(100), 200);
+            assert.throws(() => geo.double(101), RangeError);
+            assert.throws(() => geo.double("1"), TypeError);
+            const p = { side: "left", x: 42 };
+            assert.deepEqual(geo.point(p), p);
+            assert.throws(() => geo.point({ ...p, side: "bad" }), TypeError);
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    fs::remove_dir_all(out).unwrap();
 }
 
 /// Builds the case in `dir` as TypeScript and, when it is written, runs it

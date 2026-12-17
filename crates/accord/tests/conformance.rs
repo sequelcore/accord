@@ -81,6 +81,18 @@ fn kind(outcome: &Outcome) -> &'static str {
 }
 
 #[test]
+fn a_runtime_map_key_is_rejected_at_the_signature() {
+    let source = include_str!("../../../conformance/cases/map-key-runtime.accord");
+    let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
+    let diagnostic = verify(source, &solvers).expect_err("runtime handle as a key");
+    assert_eq!(diagnostic.line, 5);
+    assert_eq!(
+        diagnostic.message,
+        "`Map<Chunks, Bool>` can't hold a runtime type's value"
+    );
+}
+
+#[test]
 fn every_case_gives_its_declared_outcomes() {
     // Cross-checking, every run from an init is also judged against what
     // the solvers proved, so a disagreement between them fails a case here.

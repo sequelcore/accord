@@ -48,7 +48,7 @@ const EFFECTS_HEADER: &str =
 /// One generated TypeScript module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
-    /// The module's file name: its Accord file's base name with `.ts`.
+    /// The relative module path, including the package directory for dependencies.
     pub name: String,
     /// Its source.
     pub source: String,
@@ -68,12 +68,6 @@ pub struct Build {
 /// proved and every example passes. An open case doesn't block it: each
 /// module's header names the functions that have one.
 pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> {
-    if sources.imports() {
-        return Err(Diagnostic::new(
-            0,
-            "`accord build` doesn't write a program that imports a package as TypeScript yet",
-        ));
-    }
     let (program, names) = crate::package::program_of(sources)?;
     check_writable(&program, &names)?;
     check_exports(&program, &names)?;
@@ -291,8 +285,8 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         let mut declared: Vec<(String, usize)> = Vec::new();
         let mut members: Vec<&Function> = Vec::new();
         for function in &functions {
-            let exported = camel(&function.name);
-            declared.push((format!("{exported}$"), function.line));
+            let exported = names::wrapper_name(&function.name);
+            declared.push((format!("{}$", camel(&function.name)), function.line));
             declared.push((exported, function.line));
         }
         for e in program.enums.iter().filter(|e| e.file == file) {
@@ -428,13 +422,13 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
             Some(Openness::Open { .. }) => {
                 out += &format!(
                     "// Open case in {}: its contract allows more than one result for some inputs.\n",
-                    camel(&function.name)
+                    names::wrapper_name(&function.name)
                 )
             }
             Some(Openness::Undecided { .. }) => {
                 out += &format!(
                     "// Open-case search undecided in {}: whether its contract allows more than one result wasn't settled.\n",
-                    camel(&function.name)
+                    names::wrapper_name(&function.name)
                 )
             }
             None | Some(Openness::Determined | Openness::Blocked) => {}
@@ -442,7 +436,23 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     let mut items = Vec::new();
     let everything: Vec<&Function> = functions.iter().chain(&members).copied().collect();
-    let imports = imports(program, names, file, &everything);
+    let mut written = everything.clone();
+    written.extend(called(program, &everything));
+    let mut types = signature_types(&written);
+    for record in program.records.iter().filter(|r| r.file == file) {
+        types.extend(record.fields.iter().map(|(_, t)| t));
+    }
+    for e in program.enums.iter().filter(|e| e.file == file) {
+        types.extend(e.fields.iter().flatten().map(|(_, t)| t));
+    }
+    for machine in &machines {
+        types.extend(machine.state.iter().map(|(_, t)| t));
+    }
+    let structures = reached(&types, program);
+    for s in &structures {
+        types.extend(s.field_types());
+    }
+    let imports = imports(program, names, file, &types);
     if !imports.is_empty() {
         items.push(imports);
     }
@@ -463,9 +473,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     // Another file's type that holds an `i64` gets its body's declaration
     // here too, unexported.
-    let mut written: Vec<&Function> = everything.clone();
-    written.extend(called(program, &everything));
-    for s in reached(&signature_types(&written), program) {
+    for s in structures {
         if s.declared_at().2 != file {
             items.extend(declarations(&s, program, false));
         }
@@ -683,45 +691,50 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
         .collect()
 }
 
-/// `import type` lines for the enums `functions`' signatures use that
-/// another file declares.
-fn imports(program: &Program, names: &[String], file: usize, functions: &[&Function]) -> String {
+/// Types used by signatures, copied bodies and structured fields.
+fn imports(program: &Program, names: &[String], file: usize, types: &[&Type]) -> String {
     let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for function in functions {
-        let types = function
-            .params
-            .iter()
-            .map(|(_, ty)| ty)
-            .chain([&function.ret]);
-        for ty in types {
-            let name = match ty {
-                Type::Enum(name) => name,
-                Type::List(element) => match element.as_ref() {
-                    Type::Enum(name) => name,
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let Some(e) = enumeration(program, name) else {
-                continue;
-            };
-            if e.file != file {
-                let stem = names[e.file]
-                    .strip_suffix(".accord")
-                    .unwrap_or(&names[e.file]);
-                let entry = by_file.entry(stem).or_default();
-                if !entry.contains(&e.name.as_str()) {
-                    entry.push(&e.name);
-                }
-            }
+    for mut ty in types.iter().copied() {
+        while let Type::List(element) = ty {
+            ty = element;
+        }
+        let (name, owner) = match ty {
+            Type::Enum(name) => (name, enumeration(program, name).map(|e| e.file)),
+            Type::Record(name) => (
+                name,
+                program
+                    .records
+                    .iter()
+                    .find(|r| r.name == *name)
+                    .map(|r| r.file),
+            ),
+            _ => continue,
+        };
+        if let Some(owner) = owner
+            && owner != file
+        {
+            let stem = names[owner]
+                .strip_suffix(".accord")
+                .unwrap_or(&names[owner]);
+            by_file.entry(stem).or_default().push(name);
         }
     }
     let mut out = String::new();
     for (stem, mut types) in by_file {
         types.sort_unstable();
+        types.dedup();
+        // Each imported package sits one level below the root.
+        let path = match names[file].split_once('/') {
+            Some((package, _)) => match stem.split_once('/') {
+                Some((other, local)) if package == other => format!("./{local}"),
+                _ => format!("../{stem}"),
+            },
+            None => format!("./{stem}"),
+        };
         out += &format!(
-            "import type {{ {} }} from \"./{stem}.js\";\n",
-            types.join(", ")
+            "import type {{ {} }} from {};\n",
+            types.join(", "),
+            string(&format!("{path}.js"))
         );
     }
     out
