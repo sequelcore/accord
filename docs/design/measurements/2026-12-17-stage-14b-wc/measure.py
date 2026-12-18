@@ -1,4 +1,4 @@
-"""Replay the Windows wc comparison in a fresh directory. See README.md."""
+"""Replay the wc comparisons in a fresh directory. See README.md."""
 
 import ctypes as ct
 from ctypes import wintypes
@@ -12,8 +12,12 @@ import subprocess
 import sys
 import time
 
+if sys.platform == "linux":
+    import resource
+
 
 VARIANTS = ("native", "rust-o2", "rust-checked", "rust-stock")
+INDEXING = ("native", "optimized", "rust-o2", "rust-checked")
 MIB = 1024 * 1024
 DISABLE = "glibc.cpu.hwcaps=-AVX2,-SSE2"
 
@@ -54,7 +58,13 @@ def environment(variant):
     return env
 
 
-def counters(process):
+def counters(process, before):
+    if sys.platform == "linux":
+        # The runner waits for one child at a time. Linux block I/O counts
+        # exclude cache hits, so they cannot check the number of bytes read.
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return dict(user_ms=(after.ru_utime - before.ru_utime) * 1000,
+                    kernel_ms=(after.ru_stime - before.ru_stime) * 1000)
     # CPython on Windows retains its process handle after communicate().
     handle = wintypes.HANDLE(int(process._handle))
     kernel = ct.WinDLL("kernel32", use_last_error=True)
@@ -75,6 +85,7 @@ def run(exe, folder, log, item, phase, index, slot):
     expected = f"{lines:{width}} {size:{width}} {name}\n".encode("ascii")
     args = [str(exe), "-lc", name]
     env = environment(variant)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN) if sys.platform == "linux" else None
     start = time.perf_counter_ns()
     process = subprocess.Popen(args, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -89,23 +100,25 @@ def run(exe, folder, log, item, phase, index, slot):
     row = dict(variant=variant, input=name, phase=phase, round=index, slot=slot,
                wall_ns=elapsed, code=process.returncode, timeout=timeout,
                stdout=out.decode("ascii", "backslashreplace"),
-               stderr=err.decode("ascii", "backslashreplace"), **counters(process))
+               stderr=err.decode("ascii", "backslashreplace"), **counters(process, before))
     print(json.dumps(row), file=log, flush=True)
-    if timeout or process.returncode or err or out != expected or row["read_bytes"] < size:
+    short_read = sys.platform == "win32" and row["read_bytes"] < size
+    if timeout or process.returncode or err or out != expected or short_read:
         raise RuntimeError(f"invalid run, see {log.name}")
     return elapsed / 1e6
 
 
-def main(root, folder):
+def main(root, folder, variants):
     inventory = json.loads(Path(__file__).with_name("inventory.json").read_text())
     cases = inventory["fixtures"]
     folder.mkdir()
     fixtures(folder, cases)
-    binaries = [root / name / "wc.exe" for name in VARIANTS]
+    program = "wc.exe" if sys.platform == "win32" else "wc"
+    binaries = [root / name / program for name in variants]
     for exe in binaries:
         name = exe.parent.name
         print(name, digest(exe))
-        if name != "native":
+        if name.startswith("rust-"):
             debug = subprocess.run([exe, "--debug", "-lc", "edge.bin"], cwd=folder,
                                    env=environment(name), capture_output=True, check=True,
                                    timeout=30).stderr.decode().strip()
@@ -154,8 +167,9 @@ def main(root, folder):
 
 
 if __name__ == "__main__":
-    if sys.platform != "win32" or sys.implementation.name != "cpython" or sys.version_info < (3, 11):
-        sys.exit("Use CPython 3.11 or newer on Windows.")
-    if len(sys.argv) != 3:
-        sys.exit("Usage: python measure.py <build-folder> <new-results-folder>")
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    if sys.platform not in ("win32", "linux") or sys.implementation.name != "cpython" or sys.version_info < (3, 11):
+        sys.exit("Use CPython 3.11 or newer on Windows or Linux.")
+    if len(sys.argv) < 3 or sys.argv[3:] not in ([], ["--indexing"]):
+        sys.exit("Usage: python measure.py <build-folder> <new-results-folder> [--indexing]")
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(),
+         INDEXING if sys.argv[3:] else VARIANTS)

@@ -5,6 +5,9 @@ commands take to count newlines and bytes in a cached regular file?
 This is a local diagnostic for [stage 14b](../../../../ROADMAP.md).
 Publication and independent reproduction remain open.
 
+The [follow-up on indexing](indexing.md) compares two compiler revisions
+on Windows and on Ubuntu under WSL using the same fixtures.
+
 ## Elapsed time
 
 Each cell gives the median in milliseconds and the full range for 24
