@@ -1,7 +1,9 @@
 // Values on the heap held inside records, inside variants and inside lists
-// of both. A field read outlives the value it was read from, a value taken
-// from a list outlives the list, and a value built from another's fields
-// shares them. The runtime checks at exit that every value was freed once.
+// of both: a list of records and a list of variants whose fields hold
+// records and lists. A field read outlives the value it was read from, a
+// value taken from a list outlives the list, and a value built from
+// another's fields shares them. The runtime checks at exit that every value
+// was freed once.
 pub record Tag { label: Text, parts: List<Text> }
 
 pub enum Slot { Empty, Held(tag: Tag), Pair(left: Tag, right: List<Tag>) }
@@ -54,7 +56,10 @@ fn main(args: List<Text>) -> i32
     let pair = Slot.Pair(left: a, right: tags)
     let held = swapped(slot: pair)
     let back = swapped(slot: held)
+    let slots = [Slot.Empty, held, back, swapped(slot: Slot.Held(tag: fresh("z")))]
     if parts_of(tag: a) == ["a", "aa"] and parts_of(tag: fresh("x")) == ["x", "xx"]
+        and length(slots) == 4 and label_of(slot: slots[3]) == "z!" and slots[1] == held
+        and label_of(slot: slots[0]) == "" and slots[2] != slots[1]
         and taken(tags: tags, at: 2).label == "c!" and taken(tags: [fresh("y")], at: 0).parts == ["y", "yy"]
         and label_of(slot: pair) == "a!" and label_of(slot: held) == "a!"
         and label_of(slot: back) == "a!" and label_of(slot: Slot.Empty) == ""
