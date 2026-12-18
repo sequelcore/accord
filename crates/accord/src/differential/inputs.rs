@@ -7,7 +7,7 @@ use crate::syntax::{Body, Expr, Function, Keyed, Machine, Ordered, Program, Role
 use crate::{Outcome, Report};
 
 pub(super) const LIMIT: usize = 4096;
-pub(super) const SAFE: i128 = 9_007_199_254_740_991;
+pub(crate) const SAFE: i128 = 9_007_199_254_740_991;
 
 /// A deterministic sequence, so a failure reproduces.
 pub(crate) struct Seeded(u64);

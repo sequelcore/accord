@@ -8,8 +8,8 @@
 
 mod boundary;
 #[cfg(test)]
-pub(crate) mod differential;
-mod expr;
+mod differential;
+pub(crate) mod expr;
 mod keyed;
 mod lists;
 mod names;
@@ -86,7 +86,7 @@ pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> 
 /// machine whose state holds a map or a set, which aren't written as
 /// TypeScript yet. A spec function is never written, so its body is no
 /// obstacle.
-fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
+pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
     let refuse = |what: &str, line: usize, file: usize| {
         Err(Diagnostic::new(
             line,
@@ -264,7 +264,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
 /// Whether a module exports `function`: it is `pub` and not a spec
 /// function, which is never written, or it is the program's `main`, which
 /// the entry point calls.
-fn exported(function: &Function) -> bool {
+pub(crate) fn exported(function: &Function) -> bool {
     !function.generic.abstract_definition()
         && ((function.public && !function.spec) || crate::run::is_main(function))
 }

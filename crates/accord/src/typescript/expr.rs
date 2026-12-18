@@ -69,7 +69,7 @@ pub(super) fn owned(function: &Function, statements: &str) -> String {
 /// declares effects, or the runtime provides it (a runtime function, or a
 /// `fold`'s traversal). By the effect rule, every function that calls one
 /// declares effects too.
-pub(super) fn suspends(function: &Function) -> bool {
+pub(crate) fn suspends(function: &Function) -> bool {
     !function.effects.is_empty()
         || (function.is_runtime() && !matches!(function.name.as_str(), "sha256" | "utf8"))
 }
