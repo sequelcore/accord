@@ -16,11 +16,13 @@
 //! a block a branch enters, for what is needed on the other side of the
 //! branch only.
 //!
-//! The function must contain no `retain` or `release`, a block a branch
-//! enters must have no other predecessor, and an owned value still needed
-//! after a jump must be passed as one of the target's parameters. Lowering
-//! writes functions of this shape. If one isn't, the verifier finds the
-//! counts unbalanced.
+//! A value still needed after a jump is held across it: a join keeps in
+//! scope what was defined before the branch that leads to it, and takes as
+//! parameters only what its predecessors make.
+//!
+//! The function must contain no `retain` or `release`, and a block a
+//! branch enters must have no other predecessor. Lowering writes functions
+//! of this shape. If one isn't, the verifier finds the counts unbalanced.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -537,13 +539,15 @@ mod tests {
     }
 
     /// Writes random functions without counts: straight lines of the test
-    /// operations, branches, joins whose parameters carry what flows into
-    /// them, loops back to the entry, returns and stops.
+    /// operations, branches, joins whose parameters carry what the sides
+    /// make and that keep what came before in scope, loops back to the
+    /// entry, returns and, if `stops`, stops.
     struct Random {
         draws: Draws,
         b: Builder,
         entry: Vec<(Value, Kind)>,
         blocks: usize,
+        stops: bool,
     }
 
     type Scope = Vec<(Value, Kind)>;
@@ -604,11 +608,11 @@ mod tests {
             }
             let room = depth > 0 && self.blocks < 40;
             match self.draws.below(if room { 7 } else { 3 }) {
-                0 => {
+                1 if self.stops => self.b.end(Terminator::Stop("stop".to_string())),
+                0 | 1 => {
                     let value = self.value(&mut scope, Kind::Text);
                     self.b.end(Terminator::Return(value));
                 }
-                1 => self.b.end(Terminator::Stop("stop".to_string())),
                 2 => {
                     let Some(_) = self.pick(&scope, Kind::Record) else {
                         let value = self.value(&mut scope, Kind::Text);
@@ -657,12 +661,9 @@ mod tests {
                         self.b.end(Terminator::Jump { target: join, args });
                     }
                     self.b.at(join);
-                    // What dominates the join and holds no reference, and
-                    // the join's parameters.
-                    let mut after: Scope = scope
-                        .into_iter()
-                        .filter(|(_, k)| matches!(k, Kind::Int | Kind::Bool))
-                        .collect();
+                    // What dominates the join stays in scope, with the
+                    // join's parameters.
+                    let mut after = scope;
                     after.extend(params.into_iter().zip(kinds));
                     self.region(after, depth - 1);
                 }
@@ -670,7 +671,7 @@ mod tests {
         }
     }
 
-    fn random(seed: u64) -> Function<Op> {
+    fn random(seed: u64, stops: bool) -> Function<Op> {
         let mut b = Builder::new("random", text());
         let entry = vec![
             (b.param(record()), Kind::Record),
@@ -682,6 +683,7 @@ mod tests {
             b,
             entry: entry.clone(),
             blocks: 1,
+            stops,
         };
         random.region(entry, 4);
         random.b.finish()
@@ -690,10 +692,11 @@ mod tests {
     #[test]
     fn counts_inserted_into_random_functions_always_balance() {
         // How many functions held each feature, so the draws are known to
-        // reach them: retains, releases, joins and loops.
-        let mut seen = [0; 4];
+        // reach them: retains, releases, joins, loops, and a join that uses
+        // a counted value from before it.
+        let mut seen = [0; 5];
         for seed in 0..2000 {
-            let function = random(seed);
+            let function = random(seed, true);
             assert!(
                 function.blocks.iter().all(|b| b
                     .instructions
@@ -706,14 +709,60 @@ mod tests {
                 .blocks
                 .iter()
                 .any(|b| matches!(b.end, Terminator::Jump { target, .. } if target == ENTRY));
+            let kept = kept_across_a_join(&function);
             let function = counted(function);
             let instructions = || function.blocks.iter().flat_map(|b| &b.instructions);
             let retains = instructions().any(|i| matches!(i, Instruction::Retain(_)));
             let releases = instructions().any(|i| matches!(i, Instruction::Release(_)));
-            for (count, held) in seen.iter_mut().zip([retains, releases, joins, loops]) {
+            let held = [retains, releases, joins, loops, kept];
+            for (count, held) in seen.iter_mut().zip(held) {
                 *count += usize::from(held);
             }
         }
         assert!(seen.iter().all(|&n| n >= 100), "{seen:?}");
+    }
+
+    /// Whether a join (a block other than the entry, with parameters) uses
+    /// a counted value it neither takes nor defines.
+    fn kept_across_a_join(function: &Function<Op>) -> bool {
+        function.blocks.iter().skip(1).any(|block| {
+            let defined: Vec<Value> = block
+                .instructions
+                .iter()
+                .filter_map(|i| match i {
+                    Instruction::Define { value, .. } => Some(*value),
+                    _ => None,
+                })
+                .collect();
+            !block.params.is_empty()
+                && block.instructions.iter().any(|i| match i {
+                    Instruction::Define { operands, .. } => operands.iter().any(|v| {
+                        function.values[v.0].counted
+                            && !block.params.contains(v)
+                            && !defined.contains(v)
+                    }),
+                    _ => false,
+                })
+        })
+    }
+
+    #[test]
+    fn without_stops_every_inserted_count_is_needed() {
+        for seed in 0..500 {
+            let function = counted(random(seed, false));
+            for (at, block) in function.blocks.iter().enumerate() {
+                for (k, instruction) in block.instructions.iter().enumerate() {
+                    if matches!(instruction, Instruction::Define { .. }) {
+                        continue;
+                    }
+                    let mut broken = function.clone();
+                    broken.blocks[at].instructions.remove(k);
+                    assert!(
+                        verify(&broken).is_err(),
+                        "seed {seed}: {instruction:?} in b{at} isn't needed:\n{function}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -2457,35 +2457,25 @@ impl<'m, 'a> Emitter<'m, 'a> {
 #[cfg(test)]
 mod tests {
     use super::{Ty, settled};
-    use crate::native::flow::{Block, BlockData, Function, Terminator, Value, ValueInfo};
+    use crate::native::flow::{BlockData, Function, Terminator, Value, ValueInfo};
 
     #[test]
     #[should_panic(expected = "compiler fault: ownership fault in `held`, b0: %0")]
     fn a_function_the_verifier_rejects_stops_the_build() {
-        // A value on the heap carried across a jump outside the target's
-        // parameters: no counts can balance it.
+        // A value on the heap returned as a `Bool`: no counts can make
+        // that balance.
         let function = Function {
             name: "held".to_string(),
-            result: Ty::Text,
+            result: Ty::Bool,
             values: vec![ValueInfo {
                 ty: Ty::Text,
                 counted: true,
             }],
-            blocks: vec![
-                BlockData {
-                    params: vec![Value(0)],
-                    instructions: Vec::new(),
-                    end: Terminator::Jump {
-                        target: Block(1),
-                        args: Vec::new(),
-                    },
-                },
-                BlockData {
-                    params: Vec::new(),
-                    instructions: Vec::new(),
-                    end: Terminator::Return(Value(0)),
-                },
-            ],
+            blocks: vec![BlockData {
+                params: vec![Value(0)],
+                instructions: Vec::new(),
+                end: Terminator::Return(Value(0)),
+            }],
         };
         settled(function);
     }
