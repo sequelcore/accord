@@ -10,17 +10,19 @@
 //! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, and the
 //! runtime's `write_stdout`, `write_stderr` and `environment` ([`ir`]).
+//! Functions whose values are all scalars go through the IR with explicit
+//! ownership (`flow`): lowered (`lower`), their reference counts
+//! inserted (`counts`) and checked (`ownership`) on every build, then
+//! written as LLVM (`emit`). A check that fails is a fault of the
+//! compiler: the build stops and writes nothing.
 
-#[cfg(test)]
 mod counts;
 #[cfg(test)]
 mod differential;
-// The IR with explicit ownership and its verifier are built and tested on
-// their own until lowering produces the IR (stage 14c.0c).
-#[cfg(test)]
+mod emit;
 mod flow;
 mod ir;
-#[cfg(test)]
+mod lower;
 mod ownership;
 
 use std::path::{Path, PathBuf};

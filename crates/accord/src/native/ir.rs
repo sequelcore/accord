@@ -1,4 +1,14 @@
-//! A program's functions as LLVM IR: `Bool`, `u8`, `i32`, `i64`, enums,
+//! A program's functions as LLVM IR, written by one of two paths while the
+//! backend moves to the IR with explicit ownership ([`route`]). A function
+//! whose values are all scalars is lowered ([`super::lower`]), has its
+//! reference counts inserted ([`super::counts`]) and verified
+//! ([`super::ownership`]), and is written from that IR
+//! ([`super::emit`]). Every other function is written by [`Emitter`], as
+//! the rest of this page describes. Both give a function the same symbol,
+//! signature, runtime calls, messages and counting of calls, so each calls
+//! the other's functions.
+//!
+//! The emitter builds `Bool`, `u8`, `i32`, `i64`, enums,
 //! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
 //! calls, calls to the runtime's `write_stdout`, `write_stderr`,
 //! `environment`, `stdin_chunks`, `items`, `open_file` and `file_size`, and
@@ -54,6 +64,7 @@
 //! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
 //! the code that runs.
 
+use super::flow::Function as Flow;
 use crate::check::holds_handle;
 use crate::syntax::{
     Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
@@ -298,7 +309,7 @@ pub(crate) enum Code {
 impl Code {
     /// The function's symbol. Symbols are numbered, so no name in the
     /// source can spell an LLVM keyword.
-    fn symbol(self) -> String {
+    pub(super) fn symbol(self) -> String {
         match self {
             Code::Function(index) => format!("@accord.fn.{index}"),
             Code::Member { machine, member } => format!("@accord.machine.{machine}.{member}"),
@@ -306,7 +317,7 @@ impl Code {
     }
 
     /// The function it is, and the machine it belongs to, if any.
-    fn of(self, program: &Program) -> (&Function, Option<usize>) {
+    pub(super) fn of(self, program: &Program) -> (&Function, Option<usize>) {
         match self {
             Code::Function(index) => (&program.functions[index], None),
             Code::Member { machine, member } => (
@@ -318,6 +329,39 @@ impl Code {
             ),
         }
     }
+}
+
+/// Which of the two writers builds a function, while both exist.
+#[derive(Debug)]
+pub(crate) enum Route {
+    /// Lowered to the IR with explicit ownership, its counts inserted and
+    /// verified, and written from that IR.
+    Flow(Flow<super::lower::Op>),
+    /// Written by [`Emitter`].
+    Emitter,
+}
+
+/// A function takes the new path when every value it holds is a scalar
+/// (`Bool`, an integer or an enum without fields, none of which holds a
+/// reference to count) and its body calls no runtime function and holds
+/// no `fold`: exactly when lowering accepts it. The emitter writes every
+/// other function.
+pub(crate) fn route(program: &Program, code: Code) -> Route {
+    match super::lower::function(program, code) {
+        Ok(function) => Route::Flow(function),
+        Err(_) => Route::Emitter,
+    }
+}
+
+/// `function` with its reference counts inserted, once the verifier has
+/// accepted them. A function it rejects is a fault of the compiler: the
+/// build stops, and nothing is written.
+fn settled(function: Flow<super::lower::Op>) -> Flow<super::lower::Op> {
+    let function = super::counts::insert(function);
+    if let Err(fault) = super::ownership::verify(&function) {
+        panic!("compiler fault: {fault}");
+    }
+    function
 }
 
 /// The functions written so far, the messages they stop with, and the
@@ -367,14 +411,17 @@ impl<'a> Module<'a> {
 
     /// The symbol of `code`, which is written along with every function it
     /// calls.
-    fn code(&mut self, code: Code) -> Result<String, Unsupported> {
+    pub(super) fn code(&mut self, code: Code) -> Result<String, Unsupported> {
         if !self.order.contains(&code) {
             self.order.push(code);
         }
         while self.written < self.order.len() {
             let next = self.order[self.written];
             self.written += 1;
-            let definition = Emitter::define(self, next)?;
+            let definition = match route(self.program, next) {
+                Route::Flow(function) => super::emit::define(self, next, &settled(function))?,
+                Route::Emitter => Emitter::define(self, next)?,
+            };
             self.definitions.push(definition);
         }
         Ok(code.symbol())
@@ -550,27 +597,34 @@ fn body(ty: &Ty, program: &Program) -> String {
 }
 
 /// Lines of IR in one function, numbering its temporaries.
-struct Lines {
-    lines: Vec<String>,
+pub(super) struct Lines {
+    pub(super) lines: Vec<String>,
     temps: usize,
 }
 
 impl Lines {
-    fn temp(&mut self) -> String {
+    pub(super) fn new() -> Lines {
+        Lines {
+            lines: Vec::new(),
+            temps: 0,
+        }
+    }
+
+    pub(super) fn temp(&mut self) -> String {
         self.temps += 1;
         format!("%t.{}", self.temps)
     }
 
-    fn label(&mut self, what: &str) -> String {
+    pub(super) fn label(&mut self, what: &str) -> String {
         self.temps += 1;
         format!("{what}.{}", self.temps)
     }
 
-    fn emit(&mut self, line: String) {
+    pub(super) fn emit(&mut self, line: String) {
         self.lines.push(format!("  {line}"));
     }
 
-    fn start(&mut self, label: &str) {
+    pub(super) fn start(&mut self, label: &str) {
         self.lines.push(format!("{label}:"));
     }
 
@@ -597,7 +651,7 @@ impl Lines {
 
     /// Counts one more reference, or one fewer when `helper` is
     /// [`Helper::Release`], to every value on the heap `value` holds.
-    fn count(&mut self, module: &mut Module, helper: Helper, value: &str, ty: &Ty) {
+    pub(super) fn count(&mut self, module: &mut Module, helper: Helper, value: &str, ty: &Ty) {
         if !counted(ty, module.program) {
             return;
         }
@@ -2397,5 +2451,42 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let value = self.variant(&ret, &stopped.to_string(), &fields);
         self.emit(format!("ret {} {value}", ret.llvm()));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ty, settled};
+    use crate::native::flow::{Block, BlockData, Function, Terminator, Value, ValueInfo};
+
+    #[test]
+    #[should_panic(expected = "compiler fault: ownership fault in `held`, b0: %0")]
+    fn a_function_the_verifier_rejects_stops_the_build() {
+        // A value on the heap carried across a jump outside the target's
+        // parameters: no counts can balance it.
+        let function = Function {
+            name: "held".to_string(),
+            result: Ty::Text,
+            values: vec![ValueInfo {
+                ty: Ty::Text,
+                counted: true,
+            }],
+            blocks: vec![
+                BlockData {
+                    params: vec![Value(0)],
+                    instructions: Vec::new(),
+                    end: Terminator::Jump {
+                        target: Block(1),
+                        args: Vec::new(),
+                    },
+                },
+                BlockData {
+                    params: Vec::new(),
+                    instructions: Vec::new(),
+                    end: Terminator::Return(Value(0)),
+                },
+            ],
+        };
+        settled(function);
     }
 }

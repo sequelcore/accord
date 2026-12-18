@@ -5,8 +5,10 @@
 //! A function holds values, each of the backend's types ([`Ty`]) and each
 //! defined once, either as a parameter of a block or by an instruction.
 //! Its blocks take parameters where LLVM would take phi nodes. The first
-//! block is the entry, and its parameters are the function's: a call a
-//! function makes to itself in tail position is a jump back to it.
+//! block is the entry, and its parameters are the function's. A call a
+//! function makes to itself in tail position is a jump back to it, or, in
+//! a `main` whose `requires` the entry checks, to the block after the
+//! check, which takes the same parameters.
 //!
 //! An instruction is an operation that defines a value from operands,
 //! `retain v`, which makes one more owned reference to `v`, or `release v`,
@@ -65,6 +67,13 @@ pub(crate) enum Gives {
     Owned,
     /// No reference of its own: the value lives inside the operand at this
     /// place, and is valid while that operand is.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no operation lowering writes borrows yet; field reads and index loads will"
+        )
+    )]
     BorrowedFrom(usize),
 }
 
@@ -145,7 +154,7 @@ impl fmt::Display for Block {
 }
 
 /// The type as the text form writes it.
-fn type_name(ty: &Ty) -> String {
+pub(crate) fn type_name(ty: &Ty) -> String {
     match ty {
         Ty::Bool => "Bool".to_string(),
         Ty::Int(width) => width.name().to_string(),
