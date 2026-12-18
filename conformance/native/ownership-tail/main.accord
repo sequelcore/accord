@@ -1,0 +1,24 @@
+// Values on the heap carried across a call a function makes to itself in
+// tail position, which is a jump: one argument is passed on unchanged, one
+// is replaced at each step, and one is rebuilt from the previous one's
+// fields. A hundred thousand steps end with nothing allocated.
+pub record Tag { label: Text, parts: List<Text> }
+
+fn walk(n: i64, keep: List<Text>, current: Text, tag: Tag) -> Tag
+    requires n >= 0 and n <= 100000 and length(keep) == 2 and length(current) <= 20
+    decreases n
+{
+    if n == 0 {
+        Tag { label: current, parts: if keep[1] == tag.label { keep } else { tag.parts } }
+    } else {
+        walk(n: n - 1, keep: keep, current: decimal(n) + "", tag: Tag { label: tag.label, parts: tag.parts })
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let keep = ["first", "second"]
+    let tag = Tag { label: "second", parts: ["other"] }
+    let last = walk(n: 100000, keep: keep, current: "", tag: tag)
+    if last.label == "1" and last.parts == keep and tag.parts == ["other"] { 0 } else { 1 }
+}

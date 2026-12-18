@@ -1,0 +1,18 @@
+// Unproved: the index obligation is refuted, so `accord build` refuses it.
+// Built without the proof, native code stops at the index while values on
+// the heap are held by the caller, by the callee's parameters and by a name
+// bound inside the callee: the stop ends the run as the interpreter does,
+// with its message and exit code 4, and no check of what is still held.
+pub record Tag { label: Text, parts: List<Text> }
+
+fn at(tags: List<Tag>, k: i64) -> Text
+{
+    let first = tags[0].label + "?"
+    tags[k].label + first
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let tags = [Tag { label: "a", parts: ["x"] }, Tag { label: "b", parts: [] }]
+    if at(tags: tags, k: 2) == "" { 0 } else { 1 }
+}
