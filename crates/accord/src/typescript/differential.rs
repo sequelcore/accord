@@ -399,26 +399,26 @@ impl Checked {
         self.report.permits_execution() && super::check_writable(&self.program, &self.names).is_ok()
     }
 
-    /// Whether native code must compare every function Node does: the
-    /// program builds as TypeScript and uses no map or set, which native
-    /// code doesn't write yet.
+    /// Require full parity for the shared subset. The native test still
+    /// compares every callable function in a mixed program.
     pub(crate) fn native_matches_typescript(&self) -> bool {
-        self.builds_typescript() && !uses_keyed(&self.program)
+        self.builds_typescript() && !uses_non_native_values(&self.program)
     }
 }
 
-/// Whether a program declares or uses a map or a set anywhere.
-fn uses_keyed(program: &Program) -> bool {
+/// Keep this independent of the native writer's success or failure. Its
+/// documented exclusions include Rat, maps, sets and list-building forms.
+fn uses_non_native_values(program: &Program) -> bool {
     fn ty(t: &Type) -> bool {
         match t {
-            Type::Map(..) | Type::Set(_) => true,
+            Type::Rat | Type::Map(..) | Type::Set(_) => true,
             Type::List(element) => ty(element),
             _ => false,
         }
     }
     fn expr(e: &crate::syntax::Expr) -> bool {
-        matches!(e, crate::syntax::Expr::Keyed(..))
-            || matches!(e, crate::syntax::Expr::Build(build) if build.form == crate::syntax::Form::Group)
+        use crate::syntax::Expr;
+        matches!(e, Expr::Keyed(..) | Expr::Build(..) | Expr::Rational(..))
             || e.children().into_iter().any(expr)
     }
     let types = program

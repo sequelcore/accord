@@ -50,5 +50,5 @@ export function doubled(size: number): Shape {
 }
 
 function doubled$(size: number): Shape {
-  return ((twice) => ({ $kind: "line", size: twice }))(size + size);
+  return ((twice) => ({ $kind: "line" as const, size: twice }))(size + size);
 }

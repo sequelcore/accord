@@ -1,0 +1,22 @@
+// expect: proved, proved, passed, passed, passed
+// A nested tag must survive a local binding and a list callback.
+pub enum Payload { Empty, Values(items: List<i64>) }
+pub record Boxed { payload: Payload }
+
+pub fn positive(boxed: Boxed) -> List<i64> {
+    match boxed.payload {
+        | Empty => []
+        | Values(items: xs) => for i in indices(xs) where xs[i] > 0: xs[i]
+    }
+}
+
+pub fn sample() -> List<i64> {
+    let boxed = Boxed { payload: Values(items: [1, 0, 3]) }
+    positive(boxed)
+}
+
+example sample() == [1, 3]
+example positive(Boxed { payload: Empty }) == []
+
+pub fn blank(t: Text) -> Bool { length(t) == 0 }
+example blank("") == true

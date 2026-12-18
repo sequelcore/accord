@@ -237,7 +237,9 @@ impl Scope<'_> {
                 _ => None,
             },
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
-            Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
+            Expr::Length(..) | Expr::TextLength(..) | Expr::Quantified(Quantifier::Count, ..) => {
+                Some(Width::I64)
+            }
             Expr::Build(build) if build.form == Form::Sum => build.site.width,
             Expr::Keyed(op, _, ordered, _) => match Scope::keyed_type(*op, ordered) {
                 Some(Type::Int(width)) => Some(width),
@@ -311,8 +313,12 @@ impl Scope<'_> {
                     .collect();
                 format!("new Uint8Array([{}])", items.join(", "))
             }
-            Expr::List(items, ..) => {
-                let items: Vec<String> = items.iter().map(|i| self.bare(i, None)).collect();
+            Expr::List(items, element, _) => {
+                let width = match element {
+                    Some(Type::Int(width)) => Some(*width),
+                    _ => None,
+                };
+                let items: Vec<String> = items.iter().map(|i| self.bare(i, width)).collect();
                 format!("[{}]", items.join(", "))
             }
             Expr::Name(name, _) if self.is_index(name) => format!("BigInt({})", camel(name)),
@@ -488,7 +494,7 @@ impl Scope<'_> {
                     .map(|(label, value)| (label.clone().unwrap_or_default(), value.clone()))
                     .collect();
                 let owner = Owner::Variant(owner.clone(), variant.clone());
-                let tag = format!("$kind: {}, ", string(&e.text(variant)));
+                let tag = format!("$kind: {} as const, ", string(&e.text(variant)));
                 self.object(&tag, &fields, &owner)
             }
             Expr::Record(name, fields, _) => self.object("", fields, &Owner::Record(name.clone())),
@@ -502,8 +508,8 @@ impl Scope<'_> {
                 }
             }
             Expr::Is(value, owner, variant) => self.is(value, owner, variant),
-            // TypeScript narrows a name or a field, not a call's result, and
-            // a call would run once per arm: such a value is bound once.
+            // Bind the scrutinee once. A field loses its narrowing inside
+            // a callback, such as the body of a list comprehension.
             Expr::Match(value, arms, line) if !reference(value) => {
                 let name = format!("match{}$", self.params.len());
                 let bound = Expr::Name(name.clone(), *line);
@@ -558,7 +564,12 @@ impl Scope<'_> {
                     Some(Type::Int(width)) => Some(*width),
                     _ => None,
                 };
-                format!("{}: {}", camel(field), self.bare(value, want))
+                let literal = if matches!(value, Expr::Variant(..)) {
+                    " as const"
+                } else {
+                    ""
+                };
+                format!("{}: {}{literal}", camel(field), self.bare(value, want))
             })
             .collect();
         format!("{{ {prefix}{} }}", parts.join(", "))
@@ -673,13 +684,9 @@ fn arrow_body(body: String) -> String {
     }
 }
 
-/// Whether `expr` is a name, or a field of one: what TypeScript narrows.
+/// Only names keep their narrowing when captured by a callback.
 pub(super) fn reference(expr: &Expr) -> bool {
-    match expr {
-        Expr::Name(..) => true,
-        Expr::Field(value, ..) => reference(value),
-        _ => false,
-    }
+    matches!(expr, Expr::Name(..))
 }
 
 /// `expr` with every occurrence of `target` replaced by `with`.

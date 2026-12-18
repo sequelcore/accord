@@ -64,7 +64,7 @@ fn statement(
             guarded(code, function, &condition, then, want, indent)
                 + &statement(code, function, otherwise, want, indent)
         }
-        // A value that isn't a name or a field is bound once, as the
+        // A value that isn't a name is bound once, as the
         // expression form binds it.
         Expr::Match(value, arms, line) if !reference(value) => {
             let name = format!("match{}$", code.params.len());
