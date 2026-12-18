@@ -28,8 +28,9 @@
 //! `i64`, the count of references and the number of elements, then the
 //! elements, a `Text`'s code points as `i32`, `Bytes` as `i8`, a list's as
 //! their own type. A count of 0 marks a literal, a constant never counted
-//! or freed. Every value an expression gives is owned: reading a name
-//! counts one more reference, an operation lets its operands go once it
+//! or freed. Every value an expression gives is owned. Reading a name
+//! counts one more reference unless indexing borrows the named collection
+//! for the load. An operation lets its owned operands go once it
 //! has read them, a call hands its arguments to the callee, and a function
 //! lets its parameters and names go when it returns or jumps back to its
 //! start. The last reference to go frees the value, and its elements'
@@ -1188,12 +1189,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
     }
 
+    fn binding(&self, name: &str) -> Option<&Bound> {
+        self.names.iter().rev().find(|(n, _)| n == name)
+    }
+
     fn named(&self, name: &str) -> Option<Ty> {
-        self.names
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
+        self.binding(name)
             .and_then(|(_, bound)| bound.as_ref().ok().map(|(_, ty)| ty.clone()))
+    }
+
+    /// The binding owns the value until its scope ends. A caller that
+    /// needs its own reference must retain it.
+    fn borrow_name(&self, name: &str, line: usize) -> Result<(String, Ty), Unsupported> {
+        match self.binding(name) {
+            Some((_, Ok(bound))) => Ok(bound.clone()),
+            Some((_, Err(what))) => Err(self.unsupported(line, what.clone())),
+            None => Err(self.unsupported(line, format!("`{name}` here"))),
+        }
     }
 
     /// The type of a list of `element`: `Bytes` for `u8`.
@@ -1223,15 +1235,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
         match expr {
             Expr::Bool(b) => Ok((b.to_string(), Ty::Bool)),
             Expr::Int(n, line) => self.literal(*n, *line, want),
-            Expr::Name(name, line) => match self.names.iter().rev().find(|(n, _)| n == name) {
-                Some((_, Ok((value, ty)))) => {
-                    let (value, ty) = (value.clone(), ty.clone());
-                    self.retain(&value, &ty);
-                    Ok((value, ty))
-                }
-                Some((_, Err(what))) => Err(self.unsupported(*line, what.clone())),
-                None => Err(self.unsupported(*line, format!("`{name}` here"))),
-            },
+            Expr::Name(name, line) => {
+                let (value, ty) = self.borrow_name(name, *line)?;
+                self.retain(&value, &ty);
+                Ok((value, ty))
+            }
             Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
             Expr::Construct(owner, variant, args, line) => {
                 self.construct(owner, variant, args, *line)
@@ -1423,7 +1431,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok((length, Ty::Int(Width::I64)))
             }
             Expr::Index(list, index, site) => {
-                let (value, ty) = self.value(list, None)?;
+                // Evaluating the index cannot end an enclosing binding's
+                // scope. A temporary, however, belongs to this expression.
+                let ((value, ty), owned) = match list.as_ref() {
+                    Expr::Name(name, line) => (self.borrow_name(name, *line)?, false),
+                    other => (self.value(other, None)?, true),
+                };
                 let Some(of) = ty.items() else {
                     return Err(self.unsupported(site.line, "maps and sets"));
                 };
@@ -1436,8 +1449,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let at = self.out.element(&value, &k, &of);
                 let out = self.temp();
                 self.emit(format!("{out} = load {}, ptr {at}", of.llvm()));
+                // The element may outlive either kind of collection.
                 self.retain(&out, &of);
-                self.release(&value, &ty);
+                if owned {
+                    self.release(&value, &ty);
+                }
                 Ok((out, of))
             }
             Expr::Quantified(quantifier, name, range, condition, _) => {

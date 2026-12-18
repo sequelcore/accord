@@ -54,12 +54,29 @@ pub fn earlier(a: Named, b: Named) -> Bool
     a < b
 }
 
+// The selected text outlives both the local list and the temporary
+// returned by a call. Concatenation gives the element a heap allocation.
+fn fresh(name: Text) -> List<Text>
+    requires length(name) < 100
+    ensures length(result) == 1
+{
+    [name + "!"]
+}
+
+fn selected(name: Text) -> Text
+    requires length(name) < 100
+{
+    let words = fresh(name)
+    words[0]
+}
+
 fn main(args: List<Text>) -> i32
 {
     let files = [Named { name: "a", size: 1 }, Named { name: "\u{1F600}", size: 0 }]
     let names = ["wc", "-l", "a\u{1F600}"]
     let nested = [names, [], ["x"]]
     if total(xs: [1, -2, 3]) == 2 and longest(names: names, at: 2) == "a\u{1F600}"
+        and selected("local") == "local!" and fresh("temporary")[0] == "temporary!"
         and sized(files: files) and not sized(files: [Named { name: "", size: -1 }])
         and named(file: files[1]) == "\u{1F600}" and length(nested) == 3 and length(nested[1]) == 0
         and same(a: nested, b: [["wc", "-l", "a\u{1F600}"], [], ["x"]]) and not same(a: nested, b: [names])

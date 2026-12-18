@@ -275,6 +275,26 @@ mod tests {
     use super::{ir, version_of};
 
     #[test]
+    fn indexing_a_named_chunk_borrows_it_and_checks_the_index() {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            include_str!("../../../conformance/native/bytes/main.accord").into(),
+        )]);
+        let native = super::program(&sources).expect("the bytes case builds");
+        let (_, lines) = native.functions.split_once("; lines\n").expect("lines");
+        let (body, _) = lines.split_once("\n}").expect("end of lines");
+        // The range keeps the chunk for the whole traversal. Indexing it
+        // inside the predicate must not count it again for every byte.
+        let (_, loop_body) = body.split_once("\nbody.").expect("the count loop");
+        let (iteration, _) = loop_body.split_once("\ndone.").expect("loop exit");
+        assert!(iteration.contains("icmp uge i64"), "{iteration}");
+        assert!(iteration.contains("call void @accord_stop("), "{iteration}");
+        assert!(iteration.contains("load i8,"), "{iteration}");
+        assert!(!iteration.contains("@accord.retain("), "{iteration}");
+        assert!(!iteration.contains("@accord.release."), "{iteration}");
+    }
+
+    #[test]
     fn native_refuses_rational_expressions() {
         let sources = crate::Sources::files(vec![(
             "main.accord".into(),
