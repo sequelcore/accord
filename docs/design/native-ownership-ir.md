@@ -85,8 +85,9 @@ LLVM text:
    operation consumes it, and `release` where a value stops being live.
 3. **Verify ownership** before any LLVM is written. On every path through a
    function, each owned value is consumed exactly once, and no value is used
-   after it is consumed. A failure is a compiler fault. The build stops,
-   names the function and writes nothing.
+   after it is consumed. A failure is a compiler fault, reported as
+   decision 5 describes: the build stops, names the function and writes
+   nothing.
 
 Writing LLVM then becomes a translation of the IR, with no decisions about
 memory. The layout of values, the runtime's entry points and the checks for
@@ -137,6 +138,21 @@ Each was approved on 2026-12-18 as recommended.
    with that deadline. *Consequence:* for the length of 14c.0, a construct's
    native code may come from either path. The differential tests and the
    AddressSanitizer job cover both.
+5. **How a compiler fault is reported.** As a crash, with exit code 101 and
+   no ACC code; or as a new ACC code with exit code 4. *Recommendation:* a
+   crash. A fault is a bug in Accord, not in the program, and a code that is
+   never reassigned would make it part of the public format. rustc kept 101
+   for its internal errors so that they differ from rejected programs
+   ([rust-lang/rust#52197](https://github.com/rust-lang/rust/pull/52197)).
+   GCC's SARIF output marks the run failed rather than reporting a result
+   about the code (`add_notification_for_ice` in
+   [`sarif-sink.cc`](https://github.com/gcc-mirror/gcc/blob/master/gcc/diagnostics/sarif-sink.cc)).
+   The message says it is a bug in Accord and asks for a report, on
+   standard error only: rustc's `rustc-ice-*.txt` files, left in the working
+   folder, drew complaints
+   ([rust-lang/rust#147830](https://github.com/rust-lang/rust/pull/147830)).
+   *Consequence:* the runtime's own check for values never freed still
+   exits 4. Changing it is a separate decision.
 
 ## Steps and their checks
 

@@ -179,8 +179,9 @@ a run the interpreter can't finish, says why on standard error and exits 4.
 | 3 | Not run: an obligation undecided or unsupported |
 | 2 | Usage error |
 | 4 | Source rejected, input unreadable, solvers unavailable, an argument, `main`'s `requires`, a chunk or an item rejected, or `main` gave no exit code |
+| 101 | Compiler fault: a bug in Accord, not in the program |
 
-A program's own exit code can be 1, 2, 3 or 4 too: standard error says
+A program's own exit code can be 1, 2, 3, 4 or 101 too: standard error says
 which it is, since `accord run` writes there only when it doesn't run `main`
 or `main` gives no exit code.
 
