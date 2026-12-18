@@ -4,6 +4,10 @@
 [stage 14a target](https://github.com/sequelcore/accord/issues/139) is
 the `wc` port.
 
+The [stage 14c plan](../ROADMAP.md#14c-native-coverage) tracks the work
+needed to compile the two E2 applications. The supported subset below
+describes what builds today.
+
 ```
 accord build <file or folder> --target native --out <folder>
 ```

@@ -116,7 +116,9 @@ runtime fn utf8(text: Text) -> Bytes
   rejected because they require a shell. The timeout must be 1 through
   2147483647 milliseconds. Invalid settings or spawn errors give
   `LaunchFailed`. On timeout the runtime kills and reaps the direct child.
-  [Descendants are outside its control](effects.md#effects).
+  [Descendants are outside its control](effects.md#effects). If a descendant
+  keeps an output pipe open, the interpreter can return `TimedOut` while
+  its reader thread waits for that pipe to close.
   `Exited` preserves nonzero codes and separate standard output and error.
   Invalid UTF-8 or characters beyond U+2FFFF give `DecodeFailed`. Capture
   errors, signal termination or more than 16 MiB per stream give
