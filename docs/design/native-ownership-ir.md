@@ -1,8 +1,8 @@
 # Stage 14c.0: a native IR with explicit ownership
 
 Design record for the step before [14c.1](../../ROADMAP.md#14c-native-coverage).
-The direction was approved on 2026-12-18. The four choices under
-[Decisions](#decisions) are proposed and wait for the maintainers.
+The direction and the four choices under [Decisions](#decisions) were
+approved on 2026-12-18.
 Research cutoff: 2026-12-18. Accord baseline: `4cc3937`.
 
 Quotes are from sources opened and read. A claim marked `UNVERIFIED` was
@@ -110,7 +110,7 @@ overflow, bounds and call depth stay as
 
 ## Decisions
 
-Each has a recommendation. The maintainers decide.
+Each was approved on 2026-12-18 as recommended.
 
 1. **Where counts are let go.** At a value's last use, by liveness, as Lean
    and Perceus do; or at the end of the value's scope, as the emitter does

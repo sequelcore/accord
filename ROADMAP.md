@@ -21,7 +21,8 @@ Taken on 2026-12-18:
   path. Maps, collection transformations and exact rationals then add
   counted values to that pass, not to the code that writes LLVM. The
   [design record](docs/design/native-ownership-ir.md) gives the evidence
-  and four decisions still open. Reuse in place stays out of 14c.
+  and the four decisions approved with it. Reuse in place stays out of
+  14c.
 
 Taken on 2026-12-17:
 
