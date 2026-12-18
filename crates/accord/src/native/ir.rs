@@ -355,13 +355,23 @@ pub(crate) fn route(program: &Program, code: Code) -> Route {
 
 /// `function` with its reference counts inserted, once the verifier has
 /// accepted them. A function it rejects is a fault of the compiler: the
-/// build stops, and nothing is written.
+/// build panics, naming the function and what the verifier found, which
+/// ends `accord build` with exit code 101 before it writes anything.
 fn settled(function: Flow<super::lower::Op>) -> Flow<super::lower::Op> {
     let function = super::counts::insert(function);
     if let Err(fault) = super::ownership::verify(&function) {
-        panic!("compiler fault: {fault}");
+        panic!("{}", fault_message(&fault));
     }
     function
+}
+
+/// How a function the verifier rejects is reported.
+fn fault_message(fault: &super::ownership::Fault) -> String {
+    format!(
+        "compiler fault: {}: {}; this is a bug in Accord, please report it",
+        fault.function,
+        fault.finding()
+    )
 }
 
 /// The functions written so far, the messages they stop with, and the
@@ -2460,7 +2470,9 @@ mod tests {
     use crate::native::flow::{BlockData, Function, Terminator, Value, ValueInfo};
 
     #[test]
-    #[should_panic(expected = "compiler fault: ownership fault in `held`, b0: %0")]
+    #[should_panic(
+        expected = "compiler fault: held: b0: %0 is a `Text` taken as a `Bool`; this is a bug in Accord, please report it"
+    )]
     fn a_function_the_verifier_rejects_stops_the_build() {
         // A value on the heap returned as a `Bool`: no counts can make
         // that balance.

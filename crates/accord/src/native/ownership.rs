@@ -88,14 +88,32 @@ impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "ownership fault in `{}`, {}: ",
-            self.function, self.block
-        )?;
-        let value = match self.value {
+            "ownership fault in `{}`, {}",
+            self.function,
+            self.finding()
+        )
+    }
+}
+
+/// What the verifier found, without the function's name: the block, and
+/// what went wrong there.
+pub(crate) struct Finding<'a>(&'a Fault);
+
+impl Fault {
+    pub(crate) fn finding(&self) -> Finding<'_> {
+        Finding(self)
+    }
+}
+
+impl fmt::Display for Finding<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fault = self.0;
+        write!(f, "{}: ", fault.block)?;
+        let value = match fault.value {
             Some(value) => value.to_string(),
             None => "a value".to_string(),
         };
-        match &self.kind {
+        match &fault.kind {
             FaultKind::Leak => write!(f, "{value} is still owned where the block ends"),
             FaultKind::DoubleConsume => {
                 write!(f, "{value} is consumed with no owned reference left")
