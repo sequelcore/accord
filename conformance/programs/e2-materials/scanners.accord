@@ -1,10 +1,14 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // The line scanners of conformance/cases/materials-scanners.accord. Apply
 // each at a line start. A body may cross a line break after decide.
 fn receipt_code(line: Text) -> Text
-    ensures length(result) == 0 or length(result) == 7
-    ensures length(line) < 11 implies result == ""
-    open when length(line) >= 11
+    ensures if length(line) < 11 { result == "" } else {
+        let digits = "0" <= line[5] and line[5] <= "9" and "0" <= line[6] and line[6] <= "9" and
+            "0" <= line[7] and line[7] <= "9" and "0" <= line[8] and line[8] <= "9"
+        if slice(line, 0, 5) == "| ACC" and digits and slice(line, 9, 11) == " |" {
+            result == slice(line, 2, 9)
+        } else { result == "" }
+    }
 {
     if length(line) >= 11 {
         if starts_with(line, "| ACC") and slice(line, 9, 11) == " |" and
@@ -46,6 +50,14 @@ fn header(line: Text, name: Text) -> Bool
 }
 
 example receipt_code(line: "| ACC0123 | reason |") == "ACC0123"
+example receipt_code(line: "| ACC0000 |") == "ACC0000"
+example receipt_code(line: "| ACC9999 |") == "ACC9999"
+example receipt_code(line: "| ACC0000 ") == ""
+example receipt_code(line: "| ACC0000 /") == ""
+example receipt_code(line: "| ABC0000 |") == ""
+example receipt_code(line: "| ACC/000 |") == ""
+example receipt_code(line: "| ACC0:00 |") == ""
+example receipt_code(line: "| ACC000: |") == ""
 example receipt_code(line: "| ACC01234 |") == ""
 example receipt_code(line: "| ACC01x3 |") == ""
 example receipt_code(line: "| ACC") == ""

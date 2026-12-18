@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // Text helpers. A join too long for `Text` gives "", which no committed
 // material matches, so the comparison that follows fails closed.
 import json
@@ -79,3 +79,8 @@ example rstrip("a b \n\n\t") == "a b"
 example rstrip(" \n") == ""
 example remove(t: "x  [reused]\ny  [reused]", pat: "  [reused]") == "x\ny"
 example quoted("a\"\u{E9}") == "\"a\\\"\\u00e9\""
+example cat(["ab", "", "c"]) == "abc"
+example lines_joined(["a", "", "b"]) == "a\n\nb"
+example entries_joined(["  \"a\": \"1\"", "  \"b\": \"2\""]) == "  \"a\": \"1\",\n  \"b\": \"2\""
+example contains(t: "ab", pat: "abc") == false
+example contains(t: "xab", pat: "ab") == true

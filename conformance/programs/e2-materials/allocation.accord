@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
 // The committed allocation, checked as data: 90 reviewers, each arm with 30
 // reviewers, 15 of them experienced and 15 starting with a gate task, each
 // task assigned five times, and each reviewer given one task of each domain.
@@ -61,3 +61,8 @@ example allocation_problem(t: "reviewer,arm,stratum,first,second\nP001,code,expe
     "allocation.csv doesn't hold 90 rows of five fields"
 example distinct_at(xs: ["a", "a"], i: 1) == false
 example cedar("R01") == false
+example gate("R06") == true
+example gate("R07") == false
+example assigned(rows: [Slot { reviewer: "P001", arm: "code", stratum: "experienced", first: "R01", second: "R07" },
+    Slot { reviewer: "P002", arm: "code", stratum: "new", first: "R07", second: "R01" },
+    Slot { reviewer: "P003", arm: "code", stratum: "new", first: "R02", second: "R08" }], task: "R01") == 2

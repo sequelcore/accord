@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // A receipt as `accord check --json` prints it: `serde_json`'s pretty form,
 // one value or one closing delimiter on each line. The walk reads it a line
 // at a time, so no step scans the whole document.
@@ -201,7 +201,13 @@ fn start(collecting: Bool, wanted: Set<Text>) -> Walk {
         collecting: collecting, report: empty_report(), wanted: wanted, found: Set.empty }
 }
 
-fn failed(w: Walk) -> Walk {
+// Retain the evidence collected so far, but never accept this walk.
+fn failed(w: Walk) -> Walk
+    ensures not result.ok and result.done == w.done and result.depth == w.depth
+    ensures result.frames == w.frames and result.segs == w.segs and result.idx == w.idx
+    ensures result.collecting == w.collecting and result.report == w.report
+    ensures result.wanted == w.wanted and result.found == w.found
+{
     Walk { depth: w.depth, frames: w.frames, segs: w.segs, idx: w.idx, ok: false, done: w.done,
         collecting: w.collecting, report: w.report, wanted: w.wanted, found: w.found }
 }
@@ -287,7 +293,11 @@ fn walk(xs: List<Text>, i: i64, w: Walk) -> Walk
     if i < 0 or i >= length(xs) { w } else { walk(xs: xs, i: i + 1, w: step(w: w, line: xs[i])) }
 }
 
-fn complete(w: Walk) -> Bool { w.ok and w.done }
+fn complete(w: Walk) -> Bool
+    ensures result == (w.ok and w.done)
+{
+    w.ok and w.done
+}
 
 example tokenize(line: "    \"name\": \"go\",", object: true) == Scalar(key: "name", raw: "\"go\"")
 example tokenize(line: "  \"a\\\"b\": 1", object: true) == Malformed
@@ -299,3 +309,39 @@ example decode("17") == ""
 example pad(42) == "000042"
 example truthy("[") == true
 example truthy("[]") == false
+
+example token(v: "", key: "receipt") == Malformed
+example token(v: "[]", key: "definitions") == Emptied(key: "definitions", array: true)
+example token(v: "null", key: "example") == Scalar(key: "example", raw: "null")
+example empty_report() == Report { receipt: "", status: "", standing: "", defs: Map.empty,
+    cur: Map.empty, codes: Map.empty, evidence: Map.empty }
+example kept(s: insert(insert(Map.empty, 3, "obligations"), 5, "stand_in"), n: 6) == true
+example kept(s: insert(insert(Map.empty, 3, "obligations"), 5, "counterexample"), n: 6) == false
+example start(collecting: false, wanted: insert(Set.empty, "/a")) == Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: true, done: false,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: insert(Set.empty, "/a"), found: Set.empty }
+example failed(Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: true, done: true,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: Set.empty, found: Set.empty }) == Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: false, done: true,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: Set.empty, found: Set.empty }
+example step(w: Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: true, done: false,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: Set.empty, found: Set.empty }, line: "[") == Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: false, done: false,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: Set.empty, found: Set.empty }
+example complete(Walk {
+    depth: 0, frames: Map.empty, segs: Map.empty, idx: Map.empty, ok: false, done: true,
+    collecting: false, report: Report { receipt: "", status: "", standing: "", defs: Map.empty,
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty },
+    wanted: Set.empty, found: Set.empty }) == false

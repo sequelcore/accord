@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // The answer key, and the cards and readability packets drawn from receipts.
 import json
 
@@ -318,3 +318,138 @@ example witness_literal(value: "[\"exit 1\"]", kind: "list", element: "text") ==
 example witness_literal(value: "[]", kind: "list", element: "text") == ["[]"]
 example witness_literal(value: "true", kind: "bool", element: "") == ["true"]
 example witness_literal(value: "\"a\\nb\"", kind: "text", element: "") == []
+
+example missing() == Number(raw: "")
+example view("{\"task\": \"R01\"") == ObjectView { value: Number(raw: ""), nodes: Map.empty }
+example view("[1] 2") == ObjectView { value: Number(raw: ""), nodes: Map.empty }
+example label(o: ObjectView { value: Object(members: insert(insert(Map.empty, "task", 1), "n", 2)),
+    nodes: insert(insert(Map.empty, 1, json.Node { value: Str(text: "a\"b"), indent: "" }),
+        2, json.Node { value: Number(raw: "3"), indent: "" }) }, k: "task") == "a\"b"
+example label(o: ObjectView { value: Object(members: insert(insert(Map.empty, "task", 1), "n", 2)),
+    nodes: insert(insert(Map.empty, 1, json.Node { value: Str(text: "R01"), indent: "" }),
+        2, json.Node { value: Number(raw: "3"), indent: "" }) }, k: "n") == ""
+example label(o: ObjectView { value: Object(members: insert(Map.empty, "task", 9)),
+    nodes: insert(Map.empty, 1, json.Node { value: Str(text: "R01"), indent: "" }) }, k: "task") == ""
+example task(ObjectView { value: Object(members: insert(insert(insert(insert(Map.empty,
+        "task", 1), "domain", 2), "examples", 3), "required_result", 4)),
+    nodes: insert(insert(insert(insert(Map.empty, 1, json.Node { value: Str(text: "R03"), indent: "" }),
+        2, json.Node { value: Str(text: "gate"), indent: "" }), 3, json.Node { value: Str(text: "2"), indent: "" }),
+        4, json.Node { value: Number(raw: "7"), indent: "" }) })
+    == Task { task: "R03", domain: "gate", category: "", standing: "", openness: "", examples: rat(-1), required: "",
+        witness: ObjectView { value: Number(raw: ""),
+            nodes: insert(insert(insert(insert(Map.empty, 1, json.Node { value: Str(text: "R03"), indent: "" }),
+                2, json.Node { value: Str(text: "gate"), indent: "" }), 3, json.Node { value: Str(text: "2"), indent: "" }),
+                4, json.Node { value: Number(raw: "7"), indent: "" }) } }
+example answer_key("[{\"task\": \"R01\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R02\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R03\", \"domain\": \"gate\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R04\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R05\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R06\", \"domain\": \"gate\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R07\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R08\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R09\", \"domain\": \"cedar\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R10\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R11\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R01\", \"domain\": \"cedar\", \"category\": \"clean\"}]") == []
+example answer_key("[{\"task\": \"R01\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R02\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R03\", \"domain\": \"gate\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R04\", \"domain\": \"gate\", \"category\": \"clean\"}, {\"task\": \"R05\", \"domain\": \"gate\", \"category\": \"body\", \"required_result\": \"\"}, {\"task\": \"R06\", \"domain\": \"gate\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R07\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R08\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R09\", \"domain\": \"cedar\", \"category\": \"clean\"}"
+    + ", {\"task\": \"R10\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R11\", \"domain\": \"cedar\", \"category\": \"clean\"}, {\"task\": \"R12\", \"domain\": \"cedar\", \"category\": \"clean\"}]") == []
+example corpus() == ["R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09", "R10", "R11", "R12"]
+example params(insert(insert(insert(insert(insert(insert(Map.empty,
+        "parameters/000001", "{}"), "parameters/000001/name", "\"seen\""), "parameters/000001/type/kind", "\"list\""),
+        "parameters/000001/type/element/kind", "\"text\""), "parameters/000000", "{}"), "parameters/000000/name", "\"outcome\""))
+    == [Param { name: "outcome", kind: "", type_name: "", element: "", element_name: "" },
+        Param { name: "seen", kind: "list", type_name: "", element: "text", element_name: "" }]
+example requirement("Gate") == "Review a partial authorization decision. Each Boolean says whether there is\n"
+    + "at least one satisfied forbid, satisfied permit, residual permit, or residual\n"
+    + "forbid. Residual means the policy still depends on unknown information. All 16\n"
+    + "Boolean combinations are admitted. A satisfied forbid always denies. With no\n"
+    + "satisfied or residual permit, deny even if a residual forbid exists. Otherwise\n"
+    + "a residual forbid leaves the answer Unknown. Without forbids, a satisfied\n"
+    + "permit allows; a residual permit alone leaves Unknown. Unknown grants no access\n"
+    + "and is an authorization result, not an undecided solver outcome. Evaluation\n"
+    + "and assignment of policies to these collections are outside this abstraction."
+example questions("gate") == "1. With changed=false and selected=true, is verification required? What about both false?\n"
+    + "2. Can ls change files under this rule? Can an unlisted tool when neither native_question nor read_only holds?\n"
+    + "3. What do Failed with a new failure and Failed with a repeated failure return?\n"
+    + "4. What do Passed, TimedOut, and NotStarted return from gate_verdict?\n"
+    + "5. What do preexisting Failed and preexisting Vacuous with a new failure return from command_verdict?\n"
+    + "6. Does keeps_working continue for [Proved, Operator]? For [Proved, SendBack]?\n"
+    + "7. Does this prove that a Passed input is a sound proof or that the whole checked program is verified? Explain.\n"
+    + "8. Does determined plus verified establish that the specification captures the intended workflow? Explain."
+example attribution("") == "Copyright Cedar Contributors. Modified Boolean port of Cedar's partial\n"
+    + "authorization decision, licensed under [Apache-2.0](LICENSE-APACHE);\n"
+    + "see the retained [notice](conformance/programs/cedar/NOTICE).\n\n"
+example card(name: "R02", domain: "gate", arm: "review", material: "outcome: Passed\n")
+    == "# R02\n"
+    + "\n"
+    + "Review a verdict for one file's proof. Inputs are its outcome, a failure text,\n"
+    + "and the failure texts already sent back. Text membership uses exact equality.\n"
+    + "Passed must give Proved. Failed or Vacuous gives SendBack for a new failure and\n"
+    + "NoProgress for an already-sent failure. TimedOut, Cancelled, and NotStarted must\n"
+    + "give Operator. All enum outcomes and all texts/lists are admitted. The result\n"
+    + "is advisory; this pure function does not itself retry, stop, or contact anyone.\n"
+    + "\n"
+    + "Find requirement violations or missing promises. Give a concrete input and\n"
+    + "required result, or an excluded-input witness. Say which claim is affected.\n"
+    + "Choose accept, request_change, or insufficient_information. If an artifact\n"
+    + "cannot reveal a defect, say not_observable. After the task, rate confidence\n"
+    + "0\u{2013}100. Time limit: eight minutes. No tools, source browsing, or other packets.\n"
+    + "\n"
+    + "```text\n"
+    + "outcome: Passed\n"
+    + "```\n"
+example enum_line(f: insert(insert(insert(Map.empty, "t/variants/000001", "\"Deny\""), "t/variants/000000", "\"Allow\""),
+    "t/name", "\"Decision\""), t: "t") == "enum Decision { Allow, Deny }"
+example types(insert(insert(insert(insert(insert(Map.empty, "types/000001", "{}"), "types/000001/name", "\"B\""),
+    "types/000001/variants/000000", "\"Y\""), "types/000000", "{}"), "types/000000/name", "\"A\""))
+    == "enum A {  }\nenum B { Y }"
+example specification(insert(insert(insert(Map.empty, "signature", "\"fn f(x: Bool) -> Bool\""),
+    "intent", "\"say \\\"hi\\\"\""), "specification/000000/text", "\"ensures result == x\""))
+    == "\n\nfn f(x: Bool) -> Bool\n    intent \"say \\\"hi\\\"\"\n    ensures result == x\n"
+example related(insert(insert(insert(insert(insert(Map.empty, "name", "\"g\""), "standing", "\"incomplete\""),
+    "not_proved/000002/kind", "\"undecided_obligation\""), "not_proved/000001/kind", "\"intent_alignment\""),
+    "not_proved/000000/kind", "\"open_case\""))
+    == "Related function g: incomplete; open_case, undecided_obligation.\n"
+example context(r: Report { receipt: "", status: "", standing: "incomplete",
+        defs: insert(insert(insert(Map.empty,
+            0, insert(insert(Map.empty, "name", "\"f\""), "standing", "\"failed\"")),
+            1, insert(insert(Map.empty, "name", "\"g\""), "standing", "\"verified\"")),
+            2, insert(insert(Map.empty, "name", "\"h\""), "standing", "\"unverified\"")),
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty }, names: ["f"])
+    == "\nProgram context: the checked folder is incomplete.\nRelated function h: unverified; .\n"
+example rule_names(r: Report { receipt: "", status: "", standing: "",
+        defs: insert(insert(insert(Map.empty,
+            2, insert(insert(Map.empty, "name", "\"c\""), "file", "\"gate.accord\"")),
+            0, insert(insert(Map.empty, "name", "\"a\""), "file", "\"gate.accord\"")),
+            1, insert(insert(Map.empty, "name", "\"b\""), "file", "\"Gate.accord\"")),
+        cur: Map.empty, codes: Map.empty, evidence: Map.empty }, file: "gate.accord")
+    == ["a", "c"]
+example packet(domain: "gate", target: "corpus/R01.accord", text: "R01.accord: verified\n")
+    == "# Gate readability packet\n"
+    + "\n"
+    + "Read only this packet and the glossary below; do not open source or the answer key.\n"
+    + "This is a readability check, not E2. No human result is recorded yet. The text\n"
+    + "below is generated from real checker output; only cache-use markers are removed.\n"
+    + "Verified means checked against the written specification, not approved intent.\n"
+    + "An example is one executed call; a row witness establishes existence, not a\n"
+    + "universal guarantee. The functions return values and have no external effects.\n"
+    + "Text membership is exact equality. Proved/SendBack/NoProgress/Operator are gate\n"
+    + "verdicts; Passed/Failed/Vacuous/TimedOut/Cancelled/NotStarted describe proof-run\n"
+    + "outcomes. Vacuous means nothing was verified. Cedar residuals depend on unknown\n"
+    + "information; Unknown is an authorization answer, not solver uncertainty.\n"
+    + "\n"
+    + "Recorded command: `accord check corpus/R01.accord`. Display: unwrapped plain terminal\n"
+    + "text; no graphical terminal viewport was captured. Data: the named conformance\n"
+    + "program. Interaction: run the check and read its output.\n"
+    + "\n"
+    + "```text\n"
+    + "R01.accord: verified\n"
+    + "```\n"
+    + "\n"
+    + "## Questions\n"
+    + "\n"
+    + "1. With changed=false and selected=true, is verification required? What about both false?\n"
+    + "2. Can ls change files under this rule? Can an unlisted tool when neither native_question nor read_only holds?\n"
+    + "3. What do Failed with a new failure and Failed with a repeated failure return?\n"
+    + "4. What do Passed, TimedOut, and NotStarted return from gate_verdict?\n"
+    + "5. What do preexisting Failed and preexisting Vacuous with a new failure return from command_verdict?\n"
+    + "6. Does keeps_working continue for [Proved, Operator]? For [Proved, SendBack]?\n"
+    + "7. Does this prove that a Passed input is a sound proof or that the whole checked program is verified? Explain.\n"
+    + "8. Does determined plus verified establish that the specification captures the intended workflow? Explain.\n"
+    + "\n"
+    + "Return answers numbered 1\u{2013}8 and any unclear wording.\n"

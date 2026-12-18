@@ -121,7 +121,13 @@ scorer changes that inventory.
 
 ### Stage 13.9 application checks
 
-The [CI check](../../scripts/check-e2.mjs) runs the [scorer](../../conformance/programs/e2-scorer/main.accord)
+The [CI check](../../scripts/check-e2.mjs) requires a successful
+[`accord check --cross-check`](../receipt.md) for each program before
+building it. This catches incomplete receipts even when the program runs.
+Examples check particular inputs. A successful check can still report
+[mutation warnings](../receipt-json.md#mutation-and-unproved-claims).
+
+The check runs the [scorer](../../conformance/programs/e2-scorer/main.accord)
 on 180 synthetic observations. It compares the interpreter's output with
 Node's byte for byte and the parsed report with the [CPython control](e2-human-review/golden/README.md).
 The two random generators use the same seed and different streams. Matching

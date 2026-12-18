@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // What this consumer knows of receipt 18. An unknown schema, diagnostic code,
 // trust entry or unusable witness stops it.
 
@@ -33,7 +33,7 @@ fn dependency_ok(f: Map<Text, Text>, d: Text) -> Bool {
     let effects = column(f: f, prefix: cat([d, "/effects/"]), suffix: "")
     let assumptions = column(f: f, prefix: cat([d, "/assumptions/"]), suffix: "")
     text_of(f: f, k: cat([d, "/reach"])) in ["direct", "transitive"]
-        and (all e in effects: e in ["stdin", "stdout", "stderr", "files_read", "files_write", "env", "exit"])
+        and (all e in effects: e in ["stdin", "stdout", "stderr", "files_read", "files_write", "process", "env", "exit"])
         and assumptions == ["returns", "respects_effects", "valid_values"]
 }
 
@@ -144,7 +144,7 @@ fn diagnosed(code: Text, evidence: Text, receipt: Text) -> List<Text> {
         cat(["  \"receipt\": ", receipt, ","]), "  \"status\": \"checked\"", "}"]
 }
 
-// The cases of test_materials.py's wire tests.
+// Diagnostic, trust and evidence checks for the receipt reader.
 fn known_wire() -> Text {
     wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "18")),
         known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
@@ -211,3 +211,42 @@ example definition_problem(insert(insert(insert(insert(Map.empty,
     "scope/kind", "\"concrete\""), "trusted_axioms", "[]"), "runtime_dependencies", "["),
     "runtime_dependencies/000000", "{")) == "unknown runtime trust"
 example definition_problem(insert(insert(Map.empty, "scope/kind", "\"concrete\""), "trusted_axioms", "[]")) == "no trust inventory"
+
+example text_of(f: insert(Map.empty, "key", "\"escaped\\nline\""), k: "key") == "escaped\nline"
+example text_of(f: Map.empty, k: "missing") == ""
+example elements(f: insert(insert(insert(Map.empty, "a/000001", "{"), "a/000000", "{"), "a/000000/name", "\"f\""),
+    prefix: "a/") == ["a/000000", "a/000001"]
+example dependency_ok(f: insert(insert(insert(insert(insert(Map.empty,
+    "d/reach", "\"transitive\""), "d/effects/000000", "\"process\""), "d/assumptions/000000", "\"returns\""),
+    "d/assumptions/000001", "\"respects_effects\""), "d/assumptions/000002", "\"valid_values\""), d: "d") == true
+example dependency_ok(f: insert(Map.empty, "d/reach", "\"direct\""), d: "d") == false
+example axiom_ok(f: insert(insert(insert(Map.empty, "a/kind", "\"order_law\""), "a/parameter", "\"K\""),
+    "a/assurance", "\"z3_only\""), a: "a", ordered: ["K"]) == true
+example axiom_ok(f: insert(insert(insert(Map.empty, "a/kind", "\"order_law\""), "a/parameter", "\"K\""),
+    "a/assurance", "\"z3_only\""), a: "a", ordered: ["T"]) == false
+example obligation_ok(f: insert(insert(Map.empty, "o/counterexample", "[]"), "o/stand_in/K", "\"i64\""),
+    o: "o", names: ["K"]) == true
+example obligation_ok(f: insert(insert(Map.empty, "o/counterexample", "[]"), "o/stand_in/K", "\"i64\""),
+    o: "o", names: ["K", "T"]) == false
+example wanted(Report { receipt: "18", status: "checked", standing: "", defs: Map.empty, cur: Map.empty,
+    codes: Map.empty, evidence: insert(insert(Map.empty, 0, "\"\""), 1, "\"/definitions\"") }) == ["/definitions"]
+example openness(insert(Map.empty, "openness/open", "{")) == "open"
+example openness(insert(Map.empty, "openness/determined", "true")) == "determined"
+example openness(insert(Map.empty, "openness/determined", "false")) == "undecided"
+example runs(insert(insert(Map.empty, "examples/000001/run", "\"failed\""), "examples/000000/run", "\"passed\"")) == ["passed", "failed"]
+example outcomes(insert(insert(Map.empty, "obligations/000000/outcome", "\"refuted\""),
+    "obligations/000000/counterexample", "[]")) == ["refuted"]
+example category_problem(t: Task { task: "", domain: "", category: "body", standing: "failed",
+    openness: "undecided", examples: rat(0), required: "", witness: ObjectView { value: Null, nodes: Map.empty } },
+    r: Report { receipt: "18", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
+        defs: insert(Map.empty, 0, insert(insert(insert(Map.empty, "obligations/000000/outcome", "\"refuted\""),
+            "strength", "null"), "openness/free", "[]")) }) == ""
+example category_problem(t: Task { task: "", domain: "", category: "body", standing: "failed",
+    openness: "undecided", examples: rat(0), required: "", witness: ObjectView { value: Null, nodes: Map.empty } },
+    r: Report { receipt: "18", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
+        defs: insert(Map.empty, 0, insert(Map.empty, "obligations/000000/outcome", "\"proved\"")) }) == "refutation doesn't match the category"
+example facts(["{", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]) == Report {
+    receipt: "18", status: "checked", standing: "", defs: Map.empty, cur: Map.empty, codes: Map.empty, evidence: Map.empty }
+example diagnosed(code: "ACC0012", evidence: "", receipt: "18") == ["{", "  \"definitions\": [],",
+    "  \"diagnostics\": [", "    {", "      \"code\": \"ACC0012\",", "      \"evidence\": \"\"",
+    "    }", "  ],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]

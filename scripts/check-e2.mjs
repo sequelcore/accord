@@ -19,6 +19,9 @@ function run(command, ...args) {
 function build(name) {
   const source = `conformance/programs/e2-${name}`;
   const directory = join(work, name);
+  // Build and run can both succeed with an incomplete receipt.
+  console.log(`Cross-checking ${source}`);
+  run(accord, "check", source, "--cross-check");
   run(accord, "build", source, "--out", directory);
   return [
     (...args) => run(accord, "run", source, "--", ...args),

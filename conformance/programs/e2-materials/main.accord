@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // Builds and checks E2's draft cards and the owner's code-free readability
 // packets. The frozen protocol and allocation live in docs/design/e2-human-review.
 //
@@ -33,7 +33,9 @@ runtime fn utf8(text: Text) -> Bytes
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 runtime fn write_stderr(text: Text) -> Bool / { stderr }
 
-fn here() -> Text { "docs/design/e2-human-review/" }
+fn here() -> Text
+    ensures result == "docs/design/e2-human-review/"
+{ "docs/design/e2-human-review/" }
 
 record Read { text: Text, ok: Bool }
 
@@ -58,28 +60,45 @@ fn exact(r: Read, size: FileSize, n: i64) -> Read {
     }
 }
 
-// A file's text, exactly as its bytes spell it in UTF-8.
+// A file's text, exactly as its bytes spell it in UTF-8. A failed read
+// carries no text, so a caller can't use part of a file by mistake.
 fn read_exact(path: Text) -> Read / { files_read }
+    ensures not result.ok implies result.text == ""
+    ensures path == "" implies not result.ok
+    open when path != ""
 {
-    match open_file(path: path) {
-        | Missing(message: _) => Read { text: "", ok: false }
-        | File(chunks: stream) => {
-            match fold part in items(chunks: stream, separator: 10) from acc = Read { text: "", ok: true }: append(acc: acc, part: part) until not acc.ok {
-                | Interrupted(state: _, message: _) => Read { text: "", ok: false }
-                | Ended(last) => exact(r: last, size: file_size(path: path), n: length(utf8(text: last.text)))
+    if path == "" { Read { text: "", ok: false } }
+    else {
+        match open_file(path: path) {
+            | Missing(message: _) => Read { text: "", ok: false }
+            | File(chunks: stream) => {
+                match fold part in items(chunks: stream, separator: 10) from acc = Read { text: "", ok: true }: append(acc: acc, part: part) until not acc.ok {
+                    | Interrupted(state: _, message: _) => Read { text: "", ok: false }
+                    | Ended(last) => {
+                        let e = exact(r: last, size: file_size(path: path), n: length(utf8(text: last.text)))
+                        if e.ok { e } else { Read { text: "", ok: false } }
+                    }
+                }
             }
         }
     }
 }
 
+// The walk keeps the mode it was started in, so a resolving walk can't
+// return a collecting one, and a failed walk stays failed.
 fn walk_file(path: Text, first: Walk) -> Walk / { files_read }
+    ensures result.collecting == first.collecting and result.wanted == first.wanted
+    ensures not first.ok implies not result.ok
+    open when true
 {
     match open_file(path: path) {
         | Missing(message: _) => failed(first)
         | File(chunks: stream) => {
             match fold line in items(chunks: stream, separator: 10) from w = first: step(w: w, line: line) until not w.ok {
                 | Interrupted(state: _, message: _) => failed(first)
-                | Ended(last) => last
+                | Ended(last) =>
+                    if last.collecting == first.collecting and last.wanted == first.wanted and (first.ok or not last.ok) { last }
+                    else { failed(first) }
             }
         }
     }
@@ -107,7 +126,11 @@ fn shown(s: Shown, line: Text) -> Shown {
     Shown { text: text, packet: packet, keep: keep, ok: s.ok and text != "", names: s.names }
 }
 
+// A failed read keeps nothing, and the names asked for are the ones used.
 fn shown_file(path: Text, names: List<Text>) -> Shown / { files_read }
+    ensures not result.ok implies (result.text == "" and result.packet == "" and not result.keep)
+    ensures result.names == names
+    open when true
 {
     let first = Shown { text: "", packet: "", keep: false, ok: true, names: names }
     match open_file(path: path) {
@@ -115,7 +138,7 @@ fn shown_file(path: Text, names: List<Text>) -> Shown / { files_read }
         | File(chunks: stream) => {
             match fold line in items(chunks: stream, separator: 10) from s = first: shown(s: s, line: line) until not s.ok {
                 | Interrupted(state: _, message: _) => Shown { text: "", packet: "", keep: false, ok: false, names: names }
-                | Ended(last) => last
+                | Ended(last) => if last.ok and last.names == names { last } else { Shown { text: "", packet: "", keep: false, ok: false, names: names } }
             }
         }
     }
@@ -129,15 +152,26 @@ fn to_set(xs: List<Text>, i: i64, s: Set<Text>) -> Set<Text>
 
 record Checked { problem: Text, report: Report, text: Text, packet: Text }
 
-fn refused(path: Text, why: Text) -> Checked {
-    Checked { problem: cat([path, ": ", why]), report: empty_report(), text: "", packet: "" }
+// A diagnostic must explain the failure even when its path and message
+// are too long to combine into a single Text.
+fn refused(path: Text, why: Text) -> Checked
+    requires why != ""
+{
+    let problem = cat([path, ": ", why])
+    Checked { problem: if problem == "" { why } else { problem }, report: empty_report(), text: "", packet: "" }
 }
 
+// Do not pass an empty path to the writer.
 fn save(path: Text, text: Text) -> Bool / { files_write }
+    ensures path == "" implies not result
+    open when path != ""
 {
-    match write_file(path: path, content: utf8(text: text)) {
-        | Written => true
-        | WriteFailed => false
+    if path == "" { false }
+    else {
+        match write_file(path: path, content: utf8(text: text)) {
+            | Written => true
+            | WriteFailed => false
+        }
     }
 }
 
@@ -146,6 +180,7 @@ record Context { binary: Text, scratch: Text, known: List<Text> }
 // The text receipt must end as the JSON one did. With `rule`, the packet
 // keeps the sections of that file's definitions.
 fn terminal(c: Context, path: Text, code: i64, r: Report, rule: Text) -> Checked / { process, files_read, files_write }
+    requires code in [0, 1, 3]
 {
     let names = if rule == "" { [] } else { rule_names(r: r, file: rule) }
     match run_process(program: c.binary, args: ["check", path], cwd: ".", timeout_ms: 120000) {
@@ -155,9 +190,11 @@ fn terminal(c: Context, path: Text, code: i64, r: Report, rule: Text) -> Checked
             else if not save(path: file, text: out) { refused(path: path, why: "can't hold the text receipt") }
             else {
                 let s = shown_file(path: file, names: names)
+                let text = cat([rstrip(s.text), "\n"])
                 if not s.ok { refused(path: path, why: "unreadable text receipt") }
+                else if s.text == "" or text == "" { refused(path: path, why: "empty text receipt") }
                 else {
-                    Checked { problem: "", report: r, text: cat([rstrip(s.text), "\n"]),
+                    Checked { problem: "", report: r, text: text,
                         packet: if s.keep { cat([rstrip(s.packet), "\n"]) } else { s.packet } }
                 }
             }
@@ -170,6 +207,7 @@ fn terminal(c: Context, path: Text, code: i64, r: Report, rule: Text) -> Checked
 }
 
 fn receipt(c: Context, path: Text, code: i64, output: Text, rule: Text) -> Checked / { process, files_read, files_write }
+    requires code in [0, 1, 3]
 {
     let file = cat([c.scratch, "/receipt.json"])
     if not save(path: file, text: output) { refused(path: path, why: "can't hold the JSON receipt") }
@@ -189,11 +227,15 @@ fn receipt(c: Context, path: Text, code: i64, output: Text, rule: Text) -> Check
 
 // `accord check`, twice: JSON, then text. Each must exit 0, 1 or 3.
 fn check(c: Context, path: Text, rule: Text) -> Checked / { process, files_read, files_write }
+    requires path != ""
 {
     match run_process(program: c.binary, args: ["check", path, "--json"], cwd: ".", timeout_ms: 120000) {
         | Exited(code: k, output: out, errors: err) =>
             if k in [0, 1, 3] { receipt(c: c, path: path, code: k, output: out, rule: rule) }
-            else { refused(path: path, why: cat(["exit ", decimal(k), ": ", err])) }
+            else {
+                let reason = cat(["exit ", decimal(k), ": ", err])
+                refused(path: path, why: if reason == "" { "unexpected exit code" } else { reason })
+            }
         | LaunchFailed => refused(path: path, why: "accord didn't start")
         | TimedOut => refused(path: path, why: "accord took more than 120 seconds")
         | DecodeFailed => refused(path: path, why: "accord's output isn't text")
@@ -203,7 +245,9 @@ fn check(c: Context, path: Text, rule: Text) -> Checked / { process, files_read,
 
 record Gen { out: Map<Text, Text>, problem: Text }
 
-fn stop(g: Gen, why: Text) -> Gen { Gen { out: g.out, problem: why } }
+fn stop(g: Gen, why: Text) -> Gen {
+    Gen { out: g.out, problem: if why == "" { "stopped without a reason" } else { why } }
+}
 fn put(g: Gen, name: Text, text: Text) -> Gen {
     if length(g.out) >= 1000000 { stop(g: g, why: "too many generated files") }
     else { Gen { out: insert(g.out, name, text), problem: g.problem } }
@@ -212,7 +256,7 @@ fn put(g: Gen, name: Text, text: Text) -> Gen {
 fn witness_check(c: Context, folder: Text, text: Text) -> Checked / { process, files_read, files_write }
 {
     let path = cat([folder, "/witness.accord"])
-    if not save(path: path, text: text) { refused(path: path, why: "can't write the witness") }
+    if path == "" or not save(path: path, text: text) { refused(path: path, why: "can't write the witness") }
     else { check(c: c, path: path, rule: "") }
 }
 
@@ -263,12 +307,16 @@ fn witness(c: Context, t: Task, source: Text, f: Map<Text, Text>) -> Text / { pr
     }
 }
 
-fn say(text: Text) -> Bool / { stdout } { write_stdout(text: text) }
+// An empty progress line signals a failed join.
+fn say(text: Text) -> Bool / { stdout }
+    ensures text == "" implies not result
+    open when text != ""
+{ if text == "" { false } else { write_stdout(text: text) } }
 
 fn task_cards(c: Context, t: Task, g: Gen) -> Gen / { process, files_read, files_write, stdout }
 {
     let path = cat([here(), "corpus/", t.task, ".accord"])
-    let k = check(c: c, path: path, rule: "")
+    let k = if path == "" { refused(path: path, why: "empty task path") } else { check(c: c, path: path, rule: "") }
     let problem = category_problem(t: t, r: k.report)
     let source = read_exact(path)
     let f = first_definition(k.report)
@@ -298,6 +346,7 @@ fn all_cards(c: Context, key: List<Task>, i: i64, g: Gen) -> Gen / { process, fi
 }
 
 fn readability(c: Context, domain: Text, target: Text, g: Gen) -> Gen / { process, files_read, files_write }
+    requires target != ""
 {
     let k = check(c: c, path: target, rule: if domain == "gate" { "gate-rule.accord" } else { "" })
     let text = if domain == "gate" { cat([k.packet, context(r: k.report, names: rule_names(r: k.report, file: "gate-rule.accord"))]) } else { k.text }
@@ -308,9 +357,10 @@ fn readability(c: Context, domain: Text, target: Text, g: Gen) -> Gen / { proces
 
 // Digests of raw bytes: generated texts, the corpus and the hand-written files.
 fn digest_files(names: List<Text>, i: i64, prefix: Text, d: Map<Text, Text>) -> Map<Text, Text> / { files_read }
+    requires i >= 0
     decreases length(names) - i
 {
-    if i < 0 or i >= length(names) or length(d) >= 1000000 { d }
+    if i >= length(names) or length(d) >= 1000000 { d }
     else {
         let r = read_exact(cat([here(), prefix, names[i]]))
         let entry = cat([prefix, names[i]])
@@ -322,21 +372,24 @@ fn digest_files(names: List<Text>, i: i64, prefix: Text, d: Map<Text, Text>) -> 
 // Include the manifests that select dependencies and every source in each
 // package. New modules must make the checked-in inventory stale too.
 fn sources(folder: Text, d: Map<Text, Text>) -> Map<Text, Text> / { files_read }
+    requires folder != ""
 {
     let prefix = cat(["../../../conformance/", folder, "/"])
     match list_dir(path: cat([here(), prefix])) {
         | Entries(names: ns) => {
             let files = for n in ns where ends_with(t: n, suffix: ".accord"): n
             let manifest_files = digest_files(names: ["accord.toml"], i: 0, prefix: prefix, d: d)
-            if length(files) == 0 { Map.empty }
-            else { digest_files(names: files, i: 0, prefix: prefix, d: manifest_files) }
+            let out = if length(files) == 0 { Map.empty } else { digest_files(names: files, i: 0, prefix: prefix, d: manifest_files) }
+            if all k in keys(d): k in out { out } else { Map.empty }
         }
         | Missing => Map.empty
         | ListFailed => Map.empty
     }
 }
 
+// Inventory only a completed set of cards and packets.
 fn hashes(g: Gen) -> Gen / { files_read }
+    requires g.problem == ""
 {
     let generated = for k in keys(g.out) where k in g.out: k
     let base = digest_texts(names: generated, out: g.out, i: 0, d: Map.empty)
@@ -406,7 +459,10 @@ fn settle(names: List<Text>, i: i64, g: Gen, write: Bool, stale: Map<i64, Text>)
     }
 }
 
+// An empty path is never current.
 fn same(path: Text, text: Text) -> Bool / { files_read }
+    ensures path == "" implies not result
+    open when path != ""
 {
     let r = read_exact(path)
     r.ok and r.text == text
@@ -420,7 +476,10 @@ fn parent(path: Text, k: i64) -> Text
     else { parent(path: path, k: k - 1) }
 }
 
+// An empty path is never published.
 fn publish(path: Text, text: Text) -> Bool / { files_write }
+    ensures path == "" implies not result
+    open when path != ""
 {
     let folder = parent(path: path, k: length(path))
     match make_dir(path: folder) {
@@ -457,7 +516,10 @@ fn generate(c: Context, write: Bool) -> Text / { process, files_read, files_writ
     }
 }
 
+// Exit 0 only for current or written materials, otherwise 1.
 fn run(binary: Text, write: Bool) -> i32 / { process, files_read, files_write, stdout, stderr }
+    ensures result == 0 or result == 1
+    open when true
 {
     match temp_dir(prefix: "accord-e2-materials-") {
         | TempFailed => if write_stderr(text: "Can't make a temporary folder.\n") { 1 } else { 1 }
@@ -493,7 +555,9 @@ fn main(args: List<Text>) -> i32 / { process, files_read, files_write, stdout, s
     else { usage() }
 }
 
+// A usage error exits 2 whether or not the message was written.
 fn usage() -> i32 / { stderr }
+    ensures result == 2
 {
     if write_stderr(text: "Usage: accord run conformance/programs/e2-materials -- <accord binary> [--write] | --self-test\n") { 2 }
     else { 2 }
@@ -502,6 +566,12 @@ fn usage() -> i32 / { stderr }
 example arguments(["--", "--self-test"]) == ["--self-test"]
 example arguments(["accord"]) == ["accord"]
 example parent(path: "a/b/c.md", k: 8) == "a/b"
+example refused(path: "a", why: "unreadable") == Checked {
+    problem: "a: unreadable", text: "", packet: "", report: Report { receipt: "", status: "", standing: "",
+        defs: Map.empty, cur: Map.empty, codes: Map.empty, evidence: Map.empty } }
+example stop(g: Gen { out: Map.empty, problem: "" }, why: "late") == Gen { out: Map.empty, problem: "late" }
+example stop(g: Gen { out: Map.empty, problem: "" }, why: "") == Gen { out: Map.empty, problem: "stopped without a reason" }
+example put(g: Gen { out: Map.empty, problem: "x" }, name: "a", text: "b") == Gen { out: insert(Map.empty, "a", "b"), problem: "x" }
 example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 1), n: 2) == Read { text: "a", ok: true }
 example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 2), n: 2) == Read { text: "a\n", ok: true }
 example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 5), n: 2) == Read { text: "", ok: false }
