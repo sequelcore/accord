@@ -1,0 +1,8 @@
+// expect: error
+runtime fn list_dir(path: Text) -> Bool / { files_read }
+
+fn attempt() -> Bool / { files_write }
+    ensures result or not result
+{
+    list_dir(path: ".")
+}

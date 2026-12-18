@@ -36,7 +36,7 @@ export function contains(window: Window, n: number): boolean {
 }
 
 function contains$(window: Window$, n: bigint): boolean {
-  return (n >= window.low) && ((window.high === "open") ? true : (n < window.high.limit));
+  return (n >= window.low) && (((match2$) => (match2$ === "open") ? true : (n < match2$.limit))(window.high));
 }
 
 export function widen(window: Window): Window {

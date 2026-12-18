@@ -1,0 +1,117 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed
+import rng
+
+record Bucket { first: Identity, people: List<Totals> }
+record Sample { seed: i64, total: Totals }
+record Plan { code: List<Bucket>, specification: List<Bucket>, review: List<Bucket> }
+
+fn bucket(rows: List<Row>) -> Bucket {
+    let people = group r in rows by r.id.reviewer
+    Bucket {
+        first: if length(rows) > 0 { rows[0].id } else { Identity { reviewer: "", task: "" } },
+        people: for k in keys(people) where k in people: totals(people[k])
+    }
+}
+
+// Rows are already in reviewer/task order. Restore encounter order after grouping.
+fn strata(rows: List<Row>) -> List<Bucket> {
+    let groups = group r in rows by r.stratum
+    let buckets = for k in keys(groups) where k in groups: bucket(groups[k])
+    sort b in buckets by b.first
+}
+
+fn empty_total() -> Totals {
+    Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }
+}
+
+fn draw(people: List<Totals>, left: i64, seed: i64, acc: Totals) -> Sample
+    requires seed >= 1 and seed < 2147483647
+    ensures result.seed >= 1 and result.seed < 2147483647
+    open when true
+    decreases left
+{
+    if left <= 0 or length(people) == 0 { Sample { seed: seed, total: acc } }
+    else {
+        let d = rng.draw_below(state: seed, bound: length(people))
+        let p = people[d.value]
+        draw(people: people, left: left - 1, seed: d.state, acc: Totals {
+            tasks: acc.tasks + p.tasks, seconds: acc.seconds + p.seconds,
+            found: acc.found + p.found, errors: acc.errors + p.errors
+        })
+    }
+}
+
+fn sample(bs: List<Bucket>, i: i64, seed: i64, acc: Totals) -> Sample
+    requires seed >= 1 and seed < 2147483647
+    ensures result.seed >= 1 and result.seed < 2147483647
+    open when true
+    decreases length(bs) - i
+{
+    if i < 0 or i >= length(bs) { Sample { seed: seed, total: acc } }
+    else {
+        let people = bs[i].people
+        let s = draw(people: people, left: length(people), seed: seed, acc: acc)
+        sample(bs: bs, i: i + 1, seed: s.seed, acc: s.total)
+    }
+}
+
+// Retain multiplicities, so ties occupy exactly as many ranks as in a sorted list.
+record Distribution { speeds: Map<Rat, i64>, errors: Map<Rat, i64> }
+record Pair { code: Distribution, specification: Distribution }
+
+fn bump(m: Map<Rat, i64>, x: Rat) -> Map<Rat, i64> {
+    let n = if x in m { m[x] } else { 0 }
+    if length(m) >= 4294967295 or n >= 10000 { m } else { insert(m, x, n + 1) }
+}
+
+fn record_diff(d: Distribution, r: Totals, b: Totals) -> Distribution {
+    Distribution {
+        speeds: bump(m: d.speeds, x: speed(r) - speed(b)),
+        errors: bump(m: d.errors, x: noise(r) - noise(b))
+    }
+}
+
+fn bootstrap(plan: Plan, seed: i64, left: i64, acc: Pair) -> Pair
+    requires seed >= 1 and seed < 2147483647
+    requires left <= 10000
+    decreases left
+{
+    if left <= 0 { acc }
+    else {
+        let c = sample(bs: plan.code, i: 0, seed: seed, acc: empty_total())
+        let s = sample(bs: plan.specification, i: 0, seed: c.seed, acc: empty_total())
+        let r = sample(bs: plan.review, i: 0, seed: s.seed, acc: empty_total())
+        bootstrap(plan: plan, seed: r.seed, left: left - 1, acc: Pair {
+            code: record_diff(d: acc.code, r: r.total, b: c.total),
+            specification: record_diff(d: acc.specification, r: r.total, b: s.total)
+        })
+    }
+}
+
+// Comparing each cumulative count to the exact fractional rank selects floor(rank).
+fn percentile(m: Map<Rat, i64>, xs: List<Rat>, i: i64, rank: Rat) -> Rat
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { rat(0) }
+    else {
+        let x = xs[i]
+        let n = if x in m { rat(m[x]) } else { rat(0) }
+        if rank < n { x } else { percentile(m: m, xs: xs, i: i + 1, rank: rank - n) }
+    }
+}
+
+fn interval(m: Map<Rat, i64>, reps: i64) -> List<Rat> {
+    let last = rat(reps) - rat(1)
+    let xs = keys(m)
+    if length(xs) == 0 { [] }
+    else { [percentile(m: m, xs: xs, i: 0, rank: last * ratio(1, 80)),
+            percentile(m: m, xs: xs, i: 0, rank: last * ratio(79, 80))] }
+}
+
+example interval(m: insert(insert(Map.empty, rat(3), 1), rat(1), 99), reps: 100) == [rat(1), rat(1)]
+
+example empty_total() == Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }
+example record_diff(d: Distribution { speeds: Map.empty, errors: Map.empty },
+    r: Totals { tasks: rat(1), seconds: rat(30), found: rat(1), errors: rat(0) },
+    b: Totals { tasks: rat(1), seconds: rat(60), found: rat(1), errors: rat(1) }) ==
+    Distribution { speeds: insert(Map.empty, rat(1), 1), errors: insert(Map.empty, rat(-1), 1) }

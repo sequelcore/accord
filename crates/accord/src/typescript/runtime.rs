@@ -20,15 +20,37 @@ pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, and the reason a failed read gives.
-pub(super) const EXPORTS: [&str; 8] = [
+pub(super) const RAT_EXPORTS: [&str; 10] = [
+    "checkRat$",
+    "rat$",
+    "ratLess$",
+    "ratNeg$",
+    "ratAdd$",
+    "ratSub$",
+    "ratMul$",
+    "ratDiv$",
+    "parseRat$",
+    "formatRat$",
+];
+
+pub(super) const EXPORTS: [&str; 17] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
     "items$",
     "openFile$",
+    "Files$",
     "fileSize$",
     "environment$",
     "reason$",
+    "writeFile$",
+    "makeDir$",
+    "removeDir$",
+    "listDir$",
+    "tempDir$",
+    "runProcess$",
+    "sha256$",
+    "utf8$",
 ];
 
 /// `accord-main.ts`: runs `main`, which `stem`'s module exports, with the
@@ -113,8 +135,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         params: &names,
         context: Context::Code,
         functions: &program.functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -137,8 +158,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         params: &step.params,
         context: Context::Spec,
         functions: &program.functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &renamed,
         indices: &[],
     };
@@ -177,7 +197,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
       $item = await $items.next();
     }} catch (error) {{
       if (error instanceof RangeError) {{
-        throw error;
+        throw new RangeError(`item ${{$count}} ${{error.message}}`);
       }}
       return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};
     }}
@@ -243,8 +263,7 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
         params: &event.params,
         context: Context::Spec,
         functions: &[],
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };

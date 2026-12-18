@@ -81,6 +81,49 @@ fn kind(outcome: &Outcome) -> &'static str {
 }
 
 #[test]
+fn a_runtime_map_key_is_rejected_at_the_signature() {
+    let source = include_str!("../../../conformance/cases/map-key-runtime.accord");
+    let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
+    let diagnostic = verify(source, &solvers).expect_err("runtime handle as a key");
+    assert_eq!(diagnostic.line, 5);
+    assert_eq!(
+        diagnostic.message,
+        "`Map<Chunks, Bool>` can't hold a runtime type's value"
+    );
+}
+
+#[test]
+fn an_escaping_handle_is_rejected_with_what_to_do_instead() {
+    let solvers = Solvers::from_env().expect("Z3 and cvc5 are available");
+    for (source, line, message) in [
+        (
+            include_str!("../../../conformance/cases/handle-return-chunks.accord"),
+            8,
+            "`input` gives `Chunks`, an open input",
+        ),
+        (
+            include_str!("../../../conformance/cases/handle-return-opened.accord"),
+            11,
+            "`opened` gives `Opened`, which holds `Chunks`, an open input",
+        ),
+        (
+            include_str!("../../../conformance/cases/handle-return-items.accord"),
+            9,
+            "`lines` gives `Items`, an open input",
+        ),
+    ] {
+        let diagnostic = verify(source, &solvers).expect_err("an escaping handle");
+        assert_eq!(diagnostic.line, line);
+        assert_eq!(
+            diagnostic.message,
+            format!(
+                "{message}: an input stays in the function that opened it, which closes it when it returns, so pass it down to the functions that read it instead of giving it back"
+            )
+        );
+    }
+}
+
+#[test]
 fn every_case_gives_its_declared_outcomes() {
     // Cross-checking, every run from an init is also judged against what
     // the solvers proved, so a disagreement between them fails a case here.
@@ -142,7 +185,9 @@ fn every_case_gives_its_declared_outcomes() {
 }
 
 /// Each folder in `conformance/programs` is one program: every file in it is
-/// checked with the others' declarations in view, against its own lines.
+/// checked with the others' declarations and the packages its `accord.toml`
+/// imports in view, against its own lines; a program that is rejected gives
+/// each of its files `error`.
 #[test]
 fn every_program_gives_its_declared_outcomes() {
     let solvers =
@@ -171,16 +216,19 @@ fn every_program_gives_its_declared_outcomes() {
             })
             .collect();
         files.sort();
-        let sources = accord::Sources::files(files.clone());
+        let program = accord::load(&folder);
         for (name, source) in files {
-            checks.push((folder.clone(), sources.clone(), name, source));
+            checks.push((folder.clone(), program.clone(), name, source));
         }
     }
     let failures: Vec<String> =
-        parallel::in_parallel(&checks, |(folder, sources, name, source)| {
+        parallel::in_parallel(&checks, |(folder, program, name, source)| {
             let mut failures = Vec::new();
             let want = expected(source);
-            let report = accord::verify_program(sources, Some(name), &solvers);
+            let report = program
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|program| accord::verify_program(program, Some(name), &solvers));
             let got: Vec<String> = match &report {
                 Ok(report) => outcomes(report),
                 Err(_) => vec!["error".to_string()],
@@ -277,17 +325,154 @@ fn traversing_one_stream_twice_can_return_different_counts() {
     // The run suite checks all three executors print 6 0 and exit with 3.
     // Plant the false claim only here: an unproved obligation blocks execution.
     let source = include_str!("../../../conformance/run/stream-twice/main.accord").replace(
-        "-> i32 / { files, stdout }",
-        "-> i32 / { files, stdout } ensures result != 3",
+        "-> i32 / { files_read, stdout }",
+        "-> i32 / { files_read, stdout } ensures result != 3",
     );
-    let report = verify(&source, &Solvers::from_env().unwrap().with_cross_check()).unwrap();
-    let main = report
-        .verdicts
-        .iter()
-        .find(|v| v.function == "main")
+    let alias = source.replace(
+        "let b = total(chunks: c)",
+        "let copy = c\n            let b = total(chunks: copy)",
+    );
+    let bound = source.replace("let b = total(chunks: c)", "let b = a");
+    let dir = std::env::temp_dir().join(format!("accord-stream-proof-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let solvers = Solvers::from_env()
+        .unwrap()
+        .with_cross_check()
+        .with_ledger(&dir);
+    // Seed the ledger with the valid proof for one read used twice.
+    for warm in [false, true] {
+        for program in [&bound, &source, &alias] {
+            let report = verify(program, &solvers).unwrap();
+            let main = report
+                .verdicts
+                .iter()
+                .find(|v| v.function == "main")
+                .unwrap();
+            if program == &bound {
+                assert!(matches!(main.outcome, Outcome::Proved { .. }), "{main:?}");
+                assert_eq!(main.reused, warm);
+            } else {
+                assert!(
+                    matches!(main.outcome, Outcome::Undecided { .. }),
+                    "{main:?}"
+                );
+                assert!(!main.reused);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn generic_lookup_has_one_proof_and_concrete_witnesses() {
+    let solvers = Solvers::from_env().unwrap();
+    for (source, faults) in [
+        (
+            include_str!("../../../conformance/cases/generic-find.accord"),
+            0,
+        ),
+        (
+            include_str!("../../../conformance/cases/generic-find-fault.accord"),
+            4,
+        ),
+    ] {
+        let report = verify(source, &solvers).unwrap();
+        assert_eq!(outcomes(&report), expected(source));
+        let json: serde_json::Value =
+            serde_json::from_str(&accord::receipt::json(&report, "find.accord")).unwrap();
+        assert_eq!(json["receipt"], 18);
+        let defs = json["definitions"].as_array().unwrap();
+        assert_eq!(defs[0]["scope"]["kind"], "parametric");
+        assert_eq!(defs[0]["scope"]["parameters"][0]["bound"], "Ord");
+        let mut count = 0;
+        for d in defs {
+            for o in d["obligations"].as_array().unwrap() {
+                if o["outcome"] == "refuted" {
+                    count += 1;
+                    assert_eq!(o["stand_in"]["K"], "i64");
+                    assert_eq!(o["stand_in"]["V"], "Bool");
+                    assert!(
+                        o["counterexample"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|i| i["valid"] == true)
+                    );
+                }
+            }
+        }
+        assert_eq!(count, faults);
+    }
+}
+
+#[test]
+fn generic_diagnostics_explain_the_repair() {
+    let solvers = Solvers::from_env().unwrap();
+    for (case, message) in [
+        ("ord", "Declare K: Ord in find's type parameters"),
+        ("eq", "Declare V: Eq in find's type parameters"),
+        ("unknown", "unknown bound"),
+        ("duplicate", "twice"),
+        ("arity", "type argument"),
+        ("growth", "recursive"),
+    ] {
+        let source = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../conformance/cases/generic-error-{case}.accord"
+        )))
         .unwrap();
-    assert!(
-        matches!(main.outcome, Outcome::Undecided { .. }),
-        "{main:?}"
+        let d = verify(&source, &solvers).unwrap_err();
+        assert!(d.message.contains(message), "{case}: {d:?}");
+    }
+}
+
+#[test]
+fn nested_generic_witnesses_are_readable_and_concrete() {
+    let solvers = Solvers::from_env().unwrap();
+    let report = verify(
+        "enum Maybe<T> { Absent, Present(value: T) }
+        fn wrong<T: Eq>(m: Maybe<T>) -> Bool ensures result { m == Absent }",
+        &solvers,
+    )
+    .unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_str(&accord::receipt::json(&report, "test")).unwrap();
+    let input = &receipt["definitions"][0]["obligations"][0]["counterexample"][0];
+    assert_eq!(input["valid"], true, "{input}");
+    assert_eq!(input["type"]["name"], "Maybe<i64>");
+    assert_eq!(input["value"]["variant"], "Present");
+}
+
+#[test]
+fn generic_bounds_propagate_through_calls_and_data() {
+    let solvers = Solvers::from_env().unwrap();
+    for source in [
+        "fn less<T: Ord>(a: T, b: T) -> Bool { a < b } fn bad<K: Eq>(x: K) -> Bool { less(a: x, b: x) }",
+        "record Key<T: Ord> { value: T } fn bad<K>(x: Key<K>) -> Bool { true }",
+        "record Key<A> { value: A } fn bad<K>(x: Key<K>) -> Bool { x < x }",
+    ] {
+        let d = verify(source, &solvers).unwrap_err();
+        assert!(
+            d.message
+                .contains("Declare K: Ord in bad's type parameters"),
+            "{d:?}"
+        );
+    }
+    for source in [
+        "record Key<T: Ord> { value: T } fn bad(x: Key<List<Bool>>) -> Bool { true }",
+        "record Growing<T> { next: Growing<List<T>> }",
+        "fn f<T>(a: T) -> Bool { g([a]) } fn g<T>(b: T) -> Bool { f([b]) }",
+    ] {
+        assert!(verify(source, &solvers).is_err(), "{source}");
+    }
+    let source = include_str!("../../../conformance/cases/generic-find.accord");
+    let unconstrained = source
+        .lines()
+        .filter(|l| !l.contains("ensures"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("V: Eq", "V");
+    assert_eq!(
+        outcomes(&verify(&unconstrained, &solvers).unwrap()),
+        ["proved", "passed", "passed", "passed", "passed"]
     );
 }

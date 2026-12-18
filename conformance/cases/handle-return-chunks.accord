@@ -1,0 +1,11 @@
+// expect: error
+// An open input stays in the function that opened it, which closes it when
+// it returns: a function can't give back `Chunks`.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+fn input() -> Chunks / { stdin }
+{
+    stdin_chunks()
+}

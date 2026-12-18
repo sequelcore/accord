@@ -5,9 +5,9 @@ runtime type Chunks
 
 record Labeled { stream: Chunks, label: Text }
 
-runtime fn open_labeled(path: Text) -> Labeled / { files }
+runtime fn open_labeled(path: Text) -> Labeled / { files_read }
 
-fn same_label(path: Text) -> Bool / { files }
+fn same_label(path: Text) -> Bool / { files_read }
     ensures result
 {
     let opened = open_labeled(path: path)

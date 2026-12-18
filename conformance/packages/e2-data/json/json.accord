@@ -1,0 +1,394 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+record Token { next: i64, value: Text }
+
+fn at(t: Text, i: i64) -> Text {
+    if i < 0 or i >= length(t) { "" } else { t[i] }
+}
+
+fn digits(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) { i }
+    else if t[i] in ["0","1","2","3","4","5","6","7","8","9"] { digits(t: t, i: i + 1) }
+    else { i }
+}
+
+fn sequence(t: Text, i: i64, sign: Bool) -> i64 {
+    if i < 0 or i >= length(t) { -1 }
+    else {
+        let start = if sign and t[i] in ["+","-"] { i + 1 } else { i }
+        let end = digits(t: t, i: start)
+        if end > start { end } else { -1 }
+    }
+}
+
+fn number(t: Text, i: i64) -> Token {
+    let bad = Token { next: -1, value: "" }
+    if i < 0 or i >= length(t) { bad }
+    else {
+        let start = if t[i] == "-" { i + 1 } else { i }
+        let whole = if start < length(t) and at(t: t, i: start) == "0" { start + 1 }
+                    else { sequence(t: t, i: start, sign: false) }
+        let frac = if whole >= 0 and whole < length(t) and at(t: t, i: whole) == "." {
+            sequence(t: t, i: whole + 1, sign: false)
+        } else { whole }
+        let end = if frac >= 0 and frac < length(t) and at(t: t, i: frac) in ["e","E"] {
+            sequence(t: t, i: frac + 1, sign: true)
+        } else { frac }
+        if end <= i or end > length(t) { bad }
+        else { Token { next: end, value: slice(t, i, end) } }
+    }
+}
+
+fn hex(c: Text) -> i64 {
+    if c == "0" { 0 }
+    else if c == "1" { 1 }
+    else if c == "2" { 2 }
+    else if c == "3" { 3 }
+    else if c == "4" { 4 }
+    else if c == "5" { 5 }
+    else if c == "6" { 6 }
+    else if c == "7" { 7 }
+    else if c == "8" { 8 }
+    else if c == "9" { 9 }
+    else if c == "a" or c == "A" { 10 }
+    else if c == "b" or c == "B" { 11 }
+    else if c == "c" or c == "C" { 12 }
+    else if c == "d" or c == "D" { 13 }
+    else if c == "e" or c == "E" { 14 }
+    else if c == "f" or c == "F" { 15 }
+    else { -1 }
+}
+
+fn unit(t: Text, i: i64, left: i64, n: i64) -> i64
+    decreases left
+{
+    if left <= 0 { n }
+    else if i < 0 or i >= length(t) or n < 0 or n > 4095 { -1 }
+    else {
+        let h = hex(t[i])
+        if h < 0 or h > 15 { -1 }
+        else { unit(t: t, i: i + 1, left: left - 1, n: n * 16 + h) }
+    }
+}
+
+fn escape(t: Text, i: i64) -> Token {
+    let bad = Token { next: -1, value: "" }
+    if i < 0 or i >= length(t) { bad }
+    else if t[i] == "u" {
+        let a = unit(t: t, i: i + 1, left: 4, n: 0)
+        if a < 0 or a > 65535 or (a >= 56320 and a <= 57343) { bad }
+        else if a >= 55296 and a < 56320 {
+            let b = unit(t: t, i: i + 7, left: 4, n: 0)
+            if at(t: t, i: i + 5) != "\\" or at(t: t, i: i + 6) != "u" or b < 56320 or b > 57343 { bad }
+            else { Token { next: i + 11, value: scalar(65536 + (a - 55296) * 1024 + b - 56320) } }
+        } else { Token { next: i + 5, value: scalar(a) } }
+    } else {
+        let c = t[i]
+        Token { next: i + 1, value: if c in ["\"","\\","/"] { c }
+            else if c == "n" { "\n" } else if c == "r" { "\r" } else if c == "t" { "\t" }
+            else if c == "b" { "\u{8}" } else if c == "f" { "\u{c}" } else { "" } }
+    }
+}
+
+fn string_token(t: Text, i: i64, out: Text) -> Token
+    decreases length(t) - i
+{
+    let bad = Token { next: -1, value: "" }
+    if i < 0 or i >= length(t) { bad }
+    else if t[i] == "\"" { Token { next: i + 1, value: out } }
+    else if t[i] < " " { bad }
+    else {
+        let piece = if t[i] == "\\" { escape(t: t, i: i + 1) }
+                    else { Token { next: i + 1, value: t[i] } }
+        if piece.next <= i or piece.next > length(t) or piece.value == "" or length(out) + length(piece.value) > 9007199254740991 { bad }
+        else { string_token(t: t, i: piece.next, out: out + piece.value) }
+    }
+}
+
+fn scalar(n: i64) -> Text {
+    if n < 0 or n > 196607 or (n >= 55296 and n <= 57343) { "" }
+    else { alphabet(n) }
+}
+
+example number(t: "-3.2E+4,", i: 0) == Token { next: 7, value: "-3.2E+4" }
+example hex("G") == -1
+example scalar(65) == "A"
+example string_token(t: "\\u00e9\\ud83d\\ude00\"", i: 0, out: "") == Token { next: 19, value: "\u{e9}\u{1f600}" }
+
+// Children refer to earlier nodes by source offset. Containers use the offset
+// of their closing delimiter, giving a postorder traversal in key order.
+pub enum JsonValue {
+    Null, Boolean(flag: Bool), Number(raw: Text), Str(text: Text),
+    Array(items: Map<i64, i64>), Object(members: Map<Text, i64>)
+}
+pub record Node { value: JsonValue, indent: Text }
+pub enum Document { Invalid, Tree(root: i64, nodes: Map<i64, Node>) }
+
+enum Kind { Root, Sequence, Members }
+enum Phase { First, More, Colon, Value, After }
+record Frame {
+    kind: Kind, phase: Phase, key: Text, indent: Text,
+    items: Map<i64, i64>, members: Map<Text, i64>
+}
+record Atom { next: i64, value: JsonValue }
+
+fn fresh(kind: Kind, indent: Text) -> Frame {
+    Frame { kind: kind, phase: First, key: "", indent: indent, items: Map.empty, members: Map.empty }
+}
+
+fn change(f: Frame, phase: Phase, key: Text) -> Frame {
+    Frame { kind: f.kind, phase: phase, key: key, indent: f.indent, items: f.items, members: f.members }
+}
+
+fn atom(t: Text, i: i64) -> Atom {
+    if i < 0 or i >= length(t) { Atom { next: -1, value: Null } }
+    else if t[i] == "\"" {
+        let s = string_token(t: t, i: i + 1, out: "")
+        Atom { next: s.next, value: Str(text: s.value) }
+    } else {
+        let rest = slice(t, i, length(t))
+        if starts_with(rest, "null") { Atom { next: i + 4, value: Null } }
+        else if starts_with(rest, "true") { Atom { next: i + 4, value: Boolean(flag: true) } }
+        else if starts_with(rest, "false") { Atom { next: i + 5, value: Boolean(flag: false) } }
+        else {
+            let n = number(t: t, i: i)
+            Atom { next: n.next, value: Number(raw: n.value) }
+        }
+    }
+}
+
+fn read(t: Text, i: i64, f: Frame, stack: Map<i64, Frame>, depth: i64, nodes: Map<i64, Node>) -> Document
+    decreases length(t) - i
+{
+    if i < 0 or i > length(t) or depth < 0 or depth > 4294967295 { Invalid }
+    else if i == length(t) {
+        if f.kind == Root and f.phase == After and 0 in f.items {
+            Tree(root: f.items[0], nodes: nodes)
+        } else { Invalid }
+    } else {
+        let c = t[i]
+        let close = c == "]" or c == "}"
+        let key = f.kind == Members and f.phase in [First, More]
+        if c in [" ","\t","\r","\n"] {
+            read(t: t, i: i + 1, f: f, stack: stack, depth: depth, nodes: nodes)
+        } else if close and (not f.phase in [First, After] or f.kind == Root or
+                              (c == "]") != (f.kind == Sequence) or depth <= 0 or not depth in stack) { Invalid }
+        else if not close and f.phase in [After, Colon] {
+            if f.phase == After and (c != "," or f.kind == Root) { Invalid }
+            else if f.phase == Colon and c != ":" { Invalid }
+            else {
+                let updated = change(f: f, phase: if c == "," { More } else { Value }, key: f.key)
+                read(t: t, i: i + 1, f: updated, stack: stack, depth: depth, nodes: nodes)
+            }
+        } else if not close and key {
+            let k = string_token(t: t, i: i + 1, out: "")
+            if c != "\"" or k.next <= i or k.next > length(t) { Invalid }
+            else {
+                read(t: t, i: k.next, f: change(f: f, phase: Colon, key: k.value),
+                     stack: stack, depth: depth, nodes: nodes)
+            }
+        } else if c in ["[","{"] {
+            if length(stack) >= 4294967295 or length(f.indent) > 9007199254740989 { Invalid }
+            else {
+                let child = fresh(kind: if c == "[" { Sequence } else { Members },
+                                  indent: if f.kind == Root { "" } else { f.indent + "  " })
+                read(t: t, i: i + 1, f: child, stack: insert(stack, depth + 1, f),
+                     depth: depth + 1, nodes: nodes)
+            }
+        } else {
+            let parent = if close and depth in stack { stack[depth] } else { f }
+            let a = if close {
+                Atom { next: i + 1, value: if f.kind == Sequence { Array(items: f.items) }
+                                           else { Object(members: f.members) } }
+            } else { atom(t: t, i: i) }
+            if a.next <= i or a.next > length(t) or length(nodes) >= 4294967295
+                or length(parent.items) >= 4294967295 or length(parent.members) >= 4294967295 { Invalid }
+            else {
+                let updated = Frame {
+                    kind: parent.kind, phase: After, key: "", indent: parent.indent,
+                    items: if parent.kind == Members { parent.items } else { insert(parent.items, length(parent.items), i) },
+                    members: if parent.kind == Members { insert(parent.members, parent.key, i) } else { parent.members }
+                }
+                read(t: t, i: a.next, f: updated, stack: stack, depth: if close { depth - 1 } else { depth },
+                     nodes: insert(nodes, i, Node { value: a.value, indent: f.indent }))
+            }
+        }
+    }
+}
+
+pub fn parse_json(t: Text) -> Document {
+    read(t: t, i: 0, f: fresh(kind: Root, indent: ""), stack: Map.empty, depth: 0, nodes: Map.empty)
+}
+
+example fresh(kind: Root, indent: "") == Frame { kind: Root, phase: First, key: "", indent: "", items: Map.empty, members: Map.empty }
+example parse_json("null") == Tree(root: 0, nodes: insert(Map.empty, 0, Node { value: Null, indent: "" }))
+example parse_json("") == Invalid
+example parse_json("[1,]") == Invalid
+example parse_json("{\"a\":1,}") == Invalid
+example parse_json("[1 2]") == Invalid
+example parse_json("{1:2}") == Invalid
+example parse_json("{\"a\" 2}") == Invalid
+example parse_json("[}") == Invalid
+example parse_json("true false") == Invalid
+example parse_json("NaN") == Invalid
+example parse_json("Infinity") == Invalid
+example parse_json("-Infinity") == Invalid
+example parse_json("00") == Invalid
+example parse_json("1.") == Invalid
+example parse_json("1e-") == Invalid
+example parse_json("+3") == Invalid
+example parse_json("\"\\q\"") == Invalid
+example parse_json("\"\\ud800\"") == Invalid
+example parse_json("\"\\uZZZZ\"") == Invalid
+example parse_json("\"\n\"") == Invalid
+example parse_json("\"abc") == Invalid
+
+example change(f: Frame { kind: Members, phase: First, key: "", indent: "", items: Map.empty, members: Map.empty },
+               phase: Colon, key: "x") == Frame { kind: Members, phase: Colon, key: "x", indent: "", items: Map.empty, members: Map.empty }
+
+// A singleton is a successful encoding. Propagate size errors through joins.
+fn cat(a: List<Text>, b: List<Text>) -> List<Text> {
+    if length(a) != 1 or length(b) != 1 { [] }
+    else if length(a[0]) + length(b[0]) > 9007199254740991 { [] }
+    else { [a[0] + b[0]] }
+}
+
+// Binary search the scalar table, skipping the surrogate gap.
+fn code(c: Text, steps: List<i64>, i: i64, offset: i64) -> i64
+    decreases length(steps) - i
+{
+    if offset < 0 or offset > 194559 or i < 0 { -1 }
+    else if i >= length(steps) {
+        let n = if offset >= 55296 { offset + 2048 } else { offset }
+        if scalar(n) == c { n } else { -1 }
+    } else {
+        let step = steps[i]
+        if step < 1 or step > 131072 { -1 }
+        else {
+            let probe = offset + step
+            let n = if probe >= 55296 { probe + 2048 } else { probe }
+            code(c: c, steps: steps, i: i + 1,
+                 offset: if probe <= 194559 and scalar(n) <= c { probe } else { offset })
+        }
+    }
+}
+
+fn hex4(n: i64, place: i64, digit: i64, out: Text) -> List<Text>
+    decreases n * 4097 + place
+{
+    if n < 0 or place < 1 or digit < 0 or digit > 15 { [] }
+    else if n >= place {
+        hex4(n: n - place, place: place, digit: digit + 1, out: out)
+    } else if length(out) > 6 { [] }
+    else {
+        let next = out + "0123456789abcdef"[digit]
+        if place == 1 { [next] }
+        else if place == 16 { hex4(n: n, place: 1, digit: 0, out: next) }
+        else if place == 256 { hex4(n: n, place: 16, digit: 0, out: next) }
+        else if place == 4096 { hex4(n: n, place: 256, digit: 0, out: next) }
+        else { [] }
+    }
+}
+
+fn pair(n: i64, high: i64) -> List<Text>
+    decreases n
+{
+    if n < 0 or high < 55296 or high > 56319 { [] }
+    else if n >= 1024 { pair(n: n - 1024, high: high + 1) }
+    else {
+        cat(a: hex4(n: high, place: 4096, digit: 0, out: "\\u"),
+            b: hex4(n: 56320 + n, place: 4096, digit: 0, out: "\\u"))
+    }
+}
+
+fn encoded(c: Text) -> List<Text> {
+    if c == "\"" { ["\\\""] } else if c == "\\" { ["\\\\"] }
+    else if c == "\n" { ["\\n"] } else if c == "\r" { ["\\r"] }
+    else if c == "\t" { ["\\t"] } else if c == "\u{8}" { ["\\b"] }
+    else if c == "\u{c}" { ["\\f"] }
+    else if c >= " " and c <= "~" { [c] }
+    else {
+        let n = code(c: c, steps: [131072,65536,32768,16384,8192,4096,2048,1024,512,256,128,64,32,16,8,4,2,1], i: 0, offset: 0)
+        if n < 65536 { hex4(n: n, place: 4096, digit: 0, out: "\\u") }
+        else { pair(n: n - 65536, high: 55296) }
+    }
+}
+
+fn quoted(t: Text, i: i64, out: List<Text>) -> List<Text>
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) { cat(a: out, b: ["\""]) }
+    else { quoted(t: t, i: i + 1, out: cat(a: out, b: encoded(t[i]))) }
+}
+
+fn container(parts: List<List<Text>>, i: i64, out: List<Text>, indent: Text, end: Text) -> List<Text>
+    decreases length(parts) - i
+{
+    if i < 0 or i >= length(parts) {
+        let suffix = if i == 0 { [end] } else { cat(a: ["\n"], b: cat(a: [indent], b: [end])) }
+        cat(a: out, b: suffix)
+    } else {
+        let sep = if i == 0 { "\n" } else { ",\n" }
+        let prefix = cat(a: [sep], b: cat(a: [indent], b: ["  "]))
+        container(parts: parts, i: i + 1, out: cat(a: out, b: cat(a: prefix, b: parts[i])), indent: indent, end: end)
+    }
+}
+
+fn child(done: Map<i64, List<Text>>, id: i64) -> List<Text> {
+    if id in done { done[id] } else { [] }
+}
+
+fn member<K: Ord>(done: Map<i64, List<Text>>, refs: Map<K, i64>, key: K) -> List<Text> {
+    if key in refs { child(done: done, id: refs[key]) } else { [] }
+}
+
+fn render(node: Node, done: Map<i64, List<Text>>) -> List<Text> {
+    match node.value {
+        | Null => ["null"]
+        | Boolean(flag: b) => if b { ["true"] } else { ["false"] }
+        | Number(raw: raw) => {
+            let token = number(t: raw, i: 0)
+            if token.next == length(raw) { [raw] } else { [] }
+        }
+        | Str(text: s) => quoted(t: s, i: 0, out: ["\""])
+        | Array(items: xs) => container(
+            parts: for j in keys(xs): member(done: done, refs: xs, key: j),
+            i: 0, out: ["["], indent: node.indent, end: "]")
+        | Object(members: m) => container(
+            parts: for k in keys(m):
+                cat(a: quoted(t: k, i: 0, out: ["\""]), b: cat(a: [": "], b: member(done: done, refs: m, key: k))),
+            i: 0, out: ["{"], indent: node.indent, end: "}")
+    }
+}
+
+fn build(nodes: Map<i64, Node>, ids: List<i64>, i: i64, done: Map<i64, List<Text>>, root: i64) -> List<Text>
+    decreases length(ids) - i
+{
+    if i < 0 or i >= length(ids) { cat(a: child(done: done, id: root), b: ["\n"]) }
+    else {
+        let id = ids[i]
+        if not id in nodes or length(done) >= 4294967295 { [] }
+        else {
+            build(nodes: nodes, ids: ids, i: i + 1, root: root,
+                  done: insert(done, id, render(node: nodes[id], done: done)))
+        }
+    }
+}
+
+pub fn format_json(doc: Document) -> List<Text> {
+    match doc {
+        | Invalid => []
+        | Tree(root: r, nodes: ns) => build(nodes: ns, ids: keys(ns), i: 0, done: Map.empty, root: r)
+    }
+}
+
+pub fn pretty(t: Text) -> List<Text> { format_json(parse_json(t)) }
+
+example render(node: Node { value: Number(raw: "NaN"), indent: "" }, done: Map.empty) == []
+example format_json(Invalid) == []
+example pretty("{\"x\":true}") == ["{\n  \"x\": true\n}\n"]
+example pretty(" { \"z\": [false,null,{},[]], \"a\": {\"n\": -12.5} } ") == ["{\n  \"a\": {\n    \"n\": -12.5\n  },\n  \"z\": [\n    false,\n    null,\n    {},\n    []\n  ]\n}\n"]
+example pretty("{\"x\":1,\"\\u0078\":2}") == ["{\n  \"x\": 2\n}\n"]
+example pretty("\"\\\"\\\\\\/\\n\\r\\t\\b\\f\\u0000\\u00E9\\ud83d\\ude00\"") == ["\"\\\"\\\\/\\n\\r\\t\\b\\f\\u0000\\u00e9\\ud83d\\ude00\"\n"]
+example pretty("[1]junk") == []

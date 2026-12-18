@@ -48,6 +48,9 @@ impl Scope<'_> {
                     };
                     (self.infer(left, element.as_ref())?, list)
                 };
+                if self.types.instances.is_some() {
+                    super::generics::require(self.types, &element, crate::Bound::Eq, line)?;
+                }
                 if list == holding(&element) {
                     Ok((Type::Bool, None))
                 } else {
@@ -63,6 +66,18 @@ impl Scope<'_> {
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let (l, r) = self.pair(left, right, None)?;
                 let ordered = !matches!(op, Op::Eq | Op::Ne);
+                if self.types.instances.is_some() {
+                    super::generics::require(
+                        self.types,
+                        &l,
+                        if ordered {
+                            crate::Bound::Ord
+                        } else {
+                            crate::Bound::Eq
+                        },
+                        line,
+                    )?;
+                }
                 if l != r {
                     Err(Diagnostic::new(
                         line,

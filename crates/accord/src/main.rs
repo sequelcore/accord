@@ -195,6 +195,9 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
     let written = std::fs::create_dir_all(out).and_then(|()| {
         modules.iter().try_for_each(|module| {
             let file = Path::new(out).join(&module.name);
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             std::fs::write(&file, &module.source)?;
             println!("{}", file.display());
             Ok(())

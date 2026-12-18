@@ -1,0 +1,17 @@
+// expect: error
+// A handle cannot escape through a value-building form: opening a file is
+// an effect, which a pure body cannot have, and the list would outlive the
+// function that opened each file.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+
+fn missing(paths: List<Text>) -> List<Bool> / { files_read }
+{
+    for p in paths: match open_file(path: p) {
+        | File(_)    => false
+        | Missing(_) => true
+    }
+}

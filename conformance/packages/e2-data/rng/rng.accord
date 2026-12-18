@@ -1,0 +1,56 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed
+pub record DrawResult { state: i64, value: i64 }
+
+// Reduce by doubled divisors, subtracting once per binary place on return.
+// Inputs to this helper are below 2^47, so 48 places suffice.
+fn residue(n: i64, d: i64, places: i64) -> i64
+    requires 0 <= n and n < 140737488355328
+    requires d > 0
+    requires 0 <= places and places <= 48
+    decreases places
+    ensures 0 <= result and result < d
+    ensures n < d implies result == n
+    open when n >= d and d > 1
+{
+    if n < d { n }
+    else if places == 0 { 0 }
+    else {
+        let r = residue(n: n, d: d * 2, places: places - 1)
+        if r >= d { r - d } else { r }
+    }
+}
+
+// Park-Miller MINSTD. Subtract one to map the cycle onto [0, 2147483646).
+pub fn draw_below(state: i64, bound: i64) -> DrawResult
+    requires 1 <= state and state < 2147483647
+    requires bound > 0
+    ensures result.state >= 1 and result.state < 2147483647
+    ensures 0 <= result.value and result.value < bound
+    // The proof promises range. The sequence is pinned by the examples below.
+    open when true
+{
+    let next = residue(n: state * 48271, d: 2147483647, places: 48)
+    let seed = if next == 0 { 1 } else { next }
+    DrawResult { state: seed, value: residue(n: seed - 1, d: bound, places: 48) }
+}
+
+example draw_below(state: 1, bound: 10) == DrawResult { state: 48271, value: 0 }
+
+fn histogram(state: i64, remaining: i64, bucket: i64, hits: i64) -> i64
+    requires 1 <= state and state < 2147483647
+    requires remaining >= 0 and hits >= 0 and remaining + hits <= 100
+    decreases remaining
+{
+    if remaining == 0 { hits }
+    else {
+        let draw = draw_below(state: state, bound: 4)
+        histogram(state: draw.state, remaining: remaining - 1, bucket: bucket,
+                  hits: if draw.value == bucket { hits + 1 } else { hits })
+    }
+}
+
+example draw_below(state: 48271, bound: 1) == DrawResult { state: 182605794, value: 0 }
+example histogram(state: 4607, remaining: 100, bucket: 0, hits: 0) == 28
+example histogram(state: 4607, remaining: 100, bucket: 1, hits: 0) == 28
+example histogram(state: 4607, remaining: 100, bucket: 2, hits: 0) == 25
+example histogram(state: 4607, remaining: 100, bucket: 3, hits: 0) == 19

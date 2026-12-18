@@ -1,0 +1,6 @@
+// expect: error
+// `sum` adds integers.
+fn joined(xs: List<Text>) -> Text
+{
+    sum x in xs: x
+}

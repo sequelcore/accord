@@ -4,6 +4,10 @@
 [stage 14a target](https://github.com/sequelcore/accord/issues/139) is
 the `wc` port.
 
+The [stage 14c plan](../ROADMAP.md#14c-native-coverage) tracks the work
+needed to compile the two E2 applications. The supported subset below
+describes what builds today.
+
 ```
 accord build <file or folder> --target native --out <folder>
 ```
@@ -36,7 +40,8 @@ fn main(args: List<Text>) -> i32
 ```
 
 A program whose `main` reaches anything else, such as maps and sets, is
-refused, naming what native code doesn't build yet (ACC0018). Functions `main` doesn't reach aren't written, so they may use
+refused, naming what native code doesn't build yet (ACC0018), as are `for`,
+`sum`, `group` and `sort`. Functions `main` doesn't reach aren't written, so they may use
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
@@ -113,6 +118,10 @@ is, so an operation in one that overflows stops the run, where `accord run`
 evaluates a contract on unbounded integers.
 
 ## When it writes
+
+The native backend refuses `Rat`. Use the interpreter or TypeScript for
+[exact rational arithmetic](types.md#exact-rationals).
+
 
 It writes only when every obligation is proved and every example passes,
 and only a program native code can build; otherwise it writes nothing.

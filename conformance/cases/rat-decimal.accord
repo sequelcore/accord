@@ -1,0 +1,3 @@
+// expect: error
+// decimal accepts integers only. A rational needs an explicit rounding scale.
+fn implicit(x: Rat) -> Rat { decimal(x) }

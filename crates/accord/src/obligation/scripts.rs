@@ -1,8 +1,9 @@
 //! Scripts for analyses beside obligations: judging a mutant, and searching
 //! for an open case.
 
+use super::builds::relevant;
 use super::calls::{CallFacts, declarations};
-use super::lists::list_facts;
+use super::lists::{list_facts, result_facts};
 use super::operations::calls_in;
 use super::smt::{all, ending, fits, prelude, sort, term, value};
 use crate::syntax::{ClauseKind, Expr, Function, Program};
@@ -72,9 +73,9 @@ impl<'a> MutantContext<'a> {
         let prelude = format!(
             "{}{}{}{}{}",
             self.prelude,
-            list_facts(&[self.original, mutant]),
             self.declarations,
             declarations(self.program, &callees[self.callees.len()..]),
+            list_facts(&[self.original, mutant]),
             facts.script
         );
         let mut with_calls = self.params.clone();
@@ -112,12 +113,17 @@ impl MutantScripts<'_> {
             self.context.breaks.clone(),
         ];
         breaks.extend(self.their_cover.clone());
-        format!(
-            "{}(declare-const result {})\n(assert {})\n{}",
-            self.prelude,
-            self.context.ret,
-            all("and", breaks, "true"),
-            ending(&self.with_calls)
+        let functions = [self.context.original, self.mutant];
+        relevant(
+            format!(
+                "{}(declare-const result {})\n{}(assert {})\n{}",
+                self.prelude,
+                self.context.ret,
+                result_facts(&functions),
+                all("and", breaks, "true"),
+                ending(&self.with_calls)
+            ),
+            &functions,
         )
     }
 
@@ -132,11 +138,14 @@ impl MutantScripts<'_> {
         ];
         apart.extend(ctx.our_cover.clone());
         apart.extend(self.their_cover.clone());
-        format!(
-            "{}(declare-const r0 {ret})\n(declare-const r1 {ret})\n(assert {})\n{}",
-            self.prelude,
-            all("and", apart, "true"),
-            ending(&ctx.named)
+        relevant(
+            format!(
+                "{}(declare-const r0 {ret})\n(declare-const r1 {ret})\n(assert {})\n{}",
+                self.prelude,
+                all("and", apart, "true"),
+                ending(&ctx.named)
+            ),
+            &[ctx.original, self.mutant],
         )
     }
 }
@@ -218,11 +227,11 @@ decide {
         // SHA-256 of the exact scripts from the eager generator.
         assert_eq!(
             identity::hash(&scripts.survives_script()),
-            "9b345092b3889d8c2986029ab46a51d8dfc5953a114355efa8a3611c08bb95b2"
+            "73d2e0318fc26ba620eac221737fa4e61f20dd8752f7ece162f110851f8b0863"
         );
         assert_eq!(
             identity::hash(&scripts.differs_script()),
-            "5ea1ecc6a544cdc86834f9dab2bfa60e2cc4c5e34cbba753a0dd92e3ffeedadb"
+            "94779f7c9049fb52b00c525e8c6f74ffa5ee4c7e416cc47543494ac5945ae31e"
         );
 
         let expected = super::super::obligations_of(mutant, &program, &datatypes);

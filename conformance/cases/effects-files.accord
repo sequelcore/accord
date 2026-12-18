@@ -1,0 +1,17 @@
+// expect: proved, proved
+// A function that both reads and writes files lists both effects, and calls
+// functions with either.
+runtime fn file_exists(path: Text) -> Bool / { files_read }
+runtime fn remove_file(path: Text) -> Bool / { files_write }
+
+fn present(path: Text) -> i32 / { files_read }
+    ensures result == 0 or result == 1
+{
+    if file_exists(path: path) { 0 } else { 1 }
+}
+
+fn tidy(path: Text) -> i32 / { files_read, files_write }
+    ensures result == 0 or result == 1
+{
+    if present(path: path) == 0 and remove_file(path: path) { 0 } else { 1 }
+}

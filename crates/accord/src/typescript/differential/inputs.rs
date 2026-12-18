@@ -1,7 +1,9 @@
 //! The inputs each exported function is called with.
 
+use std::sync::Arc;
+
 use crate::interpret::{self, Value};
-use crate::syntax::{Body, Expr, Function, Machine, Program, Role, Type, Width};
+use crate::syntax::{Body, Expr, Function, Keyed, Machine, Ordered, Program, Role, Type, Width};
 use crate::{Outcome, Report};
 
 pub(super) const LIMIT: usize = 4096;
@@ -32,7 +34,9 @@ impl Seeded {
 fn texts(expr: &Expr, found: &mut Vec<String>) {
     match expr {
         Expr::Text(text, _) if !found.contains(text) => found.push(text.clone()),
-        Expr::List(items, ..) => items.iter().for_each(|i| texts(i, found)),
+        Expr::Rational(_, items, _) | Expr::List(items, ..) => {
+            items.iter().for_each(|i| texts(i, found))
+        }
         Expr::Not(inner)
         | Expr::Neg(inner, _)
         | Expr::TextLength(inner, _)
@@ -89,8 +93,62 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             .collect()
     };
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Runtime(_) => unreachable!("`accord build` refuses a runtime declaration"),
-        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
+        // The empty map, one key with each of a few values, and a few keys
+        // inserted against their order, so a key is given twice too.
+        Type::Map(key, value) => {
+            let ordered = order_of(ty, program);
+            let keys: Vec<Value> = domain(key, program, words, seeded)
+                .into_iter()
+                .take(3)
+                .collect();
+            let values: Vec<Value> = domain(value, program, words, seeded)
+                .into_iter()
+                .take(2)
+                .collect();
+            let empty = Value::Map(Arc::new(Vec::new()));
+            let mut maps = vec![empty.clone()];
+            if let Some(first) = keys.first() {
+                for v in &values {
+                    maps.push(interpret::insert(
+                        &empty,
+                        first.clone(),
+                        Some(v.clone()),
+                        &ordered,
+                    ));
+                }
+            }
+            let mut many = empty;
+            for (index, k) in keys.iter().enumerate().rev() {
+                let v = values[index % values.len()].clone();
+                many = interpret::insert(&many, k.clone(), Some(v), &ordered);
+            }
+            if let (Some(first), Some(last)) = (keys.first(), values.last()) {
+                many = interpret::insert(&many, first.clone(), Some(last.clone()), &ordered);
+            }
+            maps.push(many);
+            maps
+        }
+        // The empty set, each of a few values alone, and all of them.
+        Type::Set(element) => {
+            let ordered = order_of(ty, program);
+            let items: Vec<Value> = domain(element, program, words, seeded)
+                .into_iter()
+                .take(3)
+                .collect();
+            let empty = Value::Set(Arc::new(Vec::new()));
+            let mut sets = vec![empty.clone()];
+            let mut all = empty.clone();
+            for item in items.iter().rev() {
+                sets.push(interpret::insert(&empty, item.clone(), None, &ordered));
+                all = interpret::insert(&all, item.clone(), None, &ordered);
+            }
+            sets.push(all);
+            sets
+        }
         Type::Bool => vec![Value::Bool(true), Value::Bool(false)],
         Type::Int(width) => {
             let (low, high) = match width {
@@ -104,6 +162,11 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             ints.retain(|n| (low..=high).contains(n));
             ints.into_iter().map(Value::Int).collect()
         }
+        Type::Rat => ["0", "-1/2", "3/8", "1/100000000000000000000"]
+            .into_iter()
+            .filter_map(crate::rat::Rat::parse)
+            .map(Value::Rat)
+            .collect(),
         Type::Text => words.iter().cloned().map(Value::Text).collect(),
         // The empty input, a line, each end of the byte range and a seeded
         // sample of bytes.
@@ -158,6 +221,19 @@ fn domain(ty: &Type, program: &Program, words: &[String], seeded: &mut Seeded) -
             lists.extend(items.into_iter().map(|item| Value::list(vec![item])));
             lists
         }
+    }
+}
+
+/// What the interpreter needs to keep the keys of a map or set `ty` in the
+/// built-in order: the variants of every enum, in declared order.
+fn order_of(ty: &Type, program: &Program) -> Ordered {
+    Ordered {
+        ty: ty.clone(),
+        ranks: program
+            .enums
+            .iter()
+            .map(|e| (e.name.clone(), e.variants.clone()))
+            .collect(),
     }
 }
 
@@ -320,6 +396,21 @@ fn literal(expr: &Expr) -> Option<Value> {
             _ => None,
         },
         Expr::Text(text, _) => Some(Value::Text(text.clone())),
+        Expr::Rational(name, args, _) if name == "rat" || name == "ratio" => {
+            let Value::Int(n) = literal(&args[0])? else {
+                return None;
+            };
+            let mut x = crate::rat::Rat::integer(n);
+            if name == "ratio" {
+                let Value::Int(d) = literal(&args[1])? else {
+                    return None;
+                };
+                x = x
+                    .calc(crate::syntax::Arith::Div, &crate::rat::Rat::integer(d))
+                    .ok()?;
+            }
+            Some(Value::Rat(x))
+        }
         Expr::List(items, ..) => items
             .iter()
             .map(literal)
@@ -338,6 +429,22 @@ fn literal(expr: &Expr) -> Option<Value> {
             .map(|(field, value)| Some((field.clone(), literal(value)?)))
             .collect::<Option<_>>()
             .map(|fields| Value::Record(name.clone(), fields)),
+        // An example writes a map or a set as insertions into an empty one.
+        Expr::Keyed(Keyed::Empty, _, ordered, _) => match ordered.ty {
+            Type::Map(..) => Some(Value::Map(Arc::new(Vec::new()))),
+            _ => Some(Value::Set(Arc::new(Vec::new()))),
+        },
+        Expr::Keyed(Keyed::Insert, operands, ordered, _) => {
+            let collection = literal(operands.first()?)?;
+            let key = literal(operands.get(1)?)?;
+            let value = operands.get(2).map(literal);
+            Some(interpret::insert(
+                &collection,
+                key,
+                value.flatten(),
+                ordered,
+            ))
+        }
         _ => None,
     }
 }

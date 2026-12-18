@@ -1,8 +1,9 @@
-//! A file read to its end is closed in every executor: a program that opens
-//! and reads a file many times holds no more of the system's handles than
-//! one that does so once. A second read of the same `Chunks`, through any
-//! copy of it, still finds the input ended. Where handles can't be counted,
-//! what each run gives is still checked.
+//! A file read to its end is closed in every executor, and so is one the
+//! function that opened it doesn't read to its end, once that function
+//! returns: a program that opens a file many times holds no more of the
+//! system's handles than one that does so once. A second read of the same
+//! `Chunks`, through any copy of it, still finds the input ended. Where
+//! handles can't be counted, what each run gives is still checked.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -26,12 +27,33 @@ enum Read {
     /// To its end, then again through the same `Chunks`, which gives
     /// nothing more.
     Twice,
+    /// Not at all, in the function that calls itself and in a helper that
+    /// opens the file again: each is closed when its function returns.
+    Unused,
+    /// As items, until the first one, so no read observes the end.
+    Until,
+    /// Until a read fails: the file is locked, or a folder.
+    Interrupted,
 }
 
-/// A program that opens `small.txt` `n` times and reads it as `read` says,
+/// What a program that reads as [`Read::Interrupted`] opens: a file this
+/// test holds locked, where a lock stops another process's reads, or else a
+/// folder, which opens but can't be read.
+const BLOCKED: &str = "blocked";
+
+/// The file the program opens for `read`.
+fn opened_path(read: Read) -> &'static str {
+    match read {
+        Read::Interrupted => BLOCKED,
+        _ => "small.txt",
+    }
+}
+
+/// A program that opens a file `n` times and reads it as `read` says,
 /// writes how many reads gave what they should, then reads standard input,
 /// so it waits while its handles are counted. A first read gives all six
-/// bytes, and a second none.
+/// bytes, and a second none. The function that opens the file calls itself
+/// in tail position, with no parameter that can carry the file on.
 fn program(n: u32, read: Read) -> String {
     let arm = match read {
         Read::Once => {
@@ -49,15 +71,52 @@ fn program(n: u32, read: Read) -> String {
                 | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
             }"
         }
+        Read::Unused => "many(n: n - 1, path: path, ok: ok + opened(path: path))",
+        Read::Until => {
+            "match fold name in items(chunks: chunks, separator: 10) from r = Seen { names: 0 }: seen(r: r, name: name) until r.names >= 1 {
+                | Ended(s) => many(n: n - 1, path: path, ok: if s.names == 1 { ok + 1 } else { ok })
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
+            }"
+        }
+        Read::Interrupted => {
+            "match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+                | Ended(s) => many(n: n - 1, path: path, ok: ok)
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok + 1)
+            }"
+        }
     };
+    let path = opened_path(read);
     format!(
         "runtime type Chunks
+runtime type Items
 
 enum Opened {{ File(chunks: Chunks), Missing(message: Text) }}
 
 runtime fn stdin_chunks() -> Chunks / {{ stdin }}
-runtime fn open_file(path: Text) -> Opened / {{ files }}
+runtime fn open_file(path: Text) -> Opened / {{ files_read }}
 runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Seen {{
+    names: i64,
+}}
+
+fn seen(r: Seen, name: Text) -> Seen / {{ files_read }}
+    requires 0 <= r.names and r.names < 1000000
+    ensures 0 <= result.names and result.names < 1000000
+{{
+    Seen {{ names: if r.names < 999999 {{ r.names + 1 }} else {{ r.names }} }}
+}}
+
+/// Opens `path` and leaves it unread: 1 when it opened.
+fn opened(path: Text) -> i64 / {{ files_read }}
+    ensures result == 0 or result == 1
+{{
+    match open_file(path: path) {{
+        | File(chunks) => 1
+        | Missing(message: e) => 0
+    }}
+}}
 
 machine Counter {{
     state {{
@@ -77,7 +136,7 @@ machine Counter {{
     invariant nonneg: 0 <= bytes
 }}
 
-fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files }}
+fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files_read }}
     requires n >= 0 and n <= 1000000 and ok >= 0 and ok <= 1000000 - n
     decreases n
 {{
@@ -89,9 +148,9 @@ fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files }}
     }}
 }}
 
-fn main(args: List<Text>) -> i32 / {{ stdin, files, stdout }}
+fn main(args: List<Text>) -> i32 / {{ stdin, files_read, stdout }}
 {{
-    let read = many(n: {n}, path: \"small.txt\", ok: 0)
+    let read = many(n: {n}, path: \"{path}\", ok: 0)
     let said = write_stdout(text: decimal(read))
     let line = write_stdout(text: \"\\n\")
     match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {{
@@ -227,6 +286,23 @@ fn folder(what: &str, source: &str) -> PathBuf {
     dir
 }
 
+/// Makes [`BLOCKED`] in `dir` a file whose reads fail: on Windows, one this
+/// test holds locked until what it gives is dropped.
+#[cfg(windows)]
+fn blocked(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::create(dir.join(BLOCKED)).expect("created");
+    std::io::Write::write_all(&mut &file, SMALL.as_bytes()).expect("written");
+    file.lock().expect("locked");
+    Some(file)
+}
+
+/// Makes [`BLOCKED`] in `dir` a folder, which opens but can't be read.
+#[cfg(not(windows))]
+fn blocked(dir: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir(dir.join(BLOCKED)).expect("created");
+    None
+}
+
 fn accord(dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
     command.current_dir(dir);
@@ -290,6 +366,7 @@ fn bounded(read: Read, what: &str) {
     const SLACK: u64 = 16;
     let one = folder(&format!("{what}-1"), &program(1, read));
     let many = folder(&format!("{what}-{MANY}"), &program(MANY, read));
+    let locks = matches!(read, Read::Interrupted).then(|| [blocked(&one), blocked(&many)]);
     for ((name, once), (_, repeated)) in executors(&one).into_iter().zip(executors(&many)) {
         let base = counted(once, name, "1", || {});
         let after = counted(repeated, name, &MANY.to_string(), || {});
@@ -301,6 +378,7 @@ fn bounded(read: Read, what: &str) {
             _ => eprintln!("{name}, {what}: handles can't be counted on this system"),
         }
     }
+    drop(locks);
     std::fs::remove_dir_all(one).ok();
     std::fs::remove_dir_all(many).ok();
 }
@@ -316,6 +394,21 @@ fn a_file_read_again_after_its_end_is_closed_and_still_ended() {
 }
 
 #[test]
+fn a_file_left_unread_is_closed_when_its_function_returns() {
+    bounded(Read::Unused, "unused");
+}
+
+#[test]
+fn a_file_until_stops_before_its_end_is_closed_when_its_function_returns() {
+    bounded(Read::Until, "until");
+}
+
+#[test]
+fn a_file_whose_read_fails_is_closed_when_its_function_returns() {
+    bounded(Read::Interrupted, "interrupted");
+}
+
+#[test]
 fn only_a_new_open_sees_bytes_appended_after_eof() {
     let (counter, _) = include_str!("../../../conformance/run/stream-twice/main.accord")
         .split_once("fn main(")
@@ -323,7 +416,7 @@ fn only_a_new_open_sees_bytes_appended_after_eof() {
     // Signal EOF to the parent, then wait for it to append and close stdin.
     let main = r#"
 runtime fn stdin_chunks() -> Chunks / { stdin }
-fn main(args: List<Text>) -> i32 / { files, stdout, stdin } {
+fn main(args: List<Text>) -> i32 / { files_read, stdout, stdin } {
     match open_file(path: "small.txt") {
         | File(c) => {
             let alias = c
@@ -355,4 +448,54 @@ fn main(args: List<Text>) -> i32 / { files, stdout, stdin } {
         });
     }
     std::fs::remove_dir_all(dir).expect("removed test files");
+}
+
+#[test]
+fn resumed_items_share_buffered_input_but_number_each_fold_from_one() {
+    let (steps, _) = include_str!("../../../conformance/run/fold-step/main.accord")
+        .split_once("fn main(")
+        .unwrap();
+    let main = r#"
+fn traverse(reader: Items) -> i64 / { stdout } {
+    let first = Seen { names: 0, stopped: false }
+    match fold name in reader from r = first: seen(r: r, name: name) until r.stopped {
+        | Ended(last) => last.names
+        | Interrupted(state: last, message: _) => 0 - 1
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout } {
+    let reader = items(chunks: stdin_chunks(), separator: 0)
+    let alias = reader
+    let first = traverse(reader: reader)
+    let rest = traverse(reader: alias)
+    let again = traverse(reader: reader)
+    if first == 1 and rest == 2 and again == 0 { 0 } else { 1 }
+}
+"#;
+    let dir = folder("resume", &format!("{steps}{main}"));
+    let input = dir.join("input");
+    for (name, mut command) in executors(&dir) {
+        for (bytes, code, stdout) in [
+            (
+                &b"stop\0next\0last"[..],
+                0,
+                "1: [stop]\n1: [next]\n2: [last]\n",
+            ),
+            (&b"stop\0next\0\xff"[..], 4, "1: [stop]\n1: [next]\n"),
+        ] {
+            std::fs::write(&input, bytes).unwrap();
+            let output = command
+                .stdin(std::fs::File::open(&input).unwrap())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(code), "{name}: {stderr}");
+            assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
+            if code == 4 {
+                assert!(stderr.contains("item 2 isn't UTF-8"), "{name}: {stderr}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

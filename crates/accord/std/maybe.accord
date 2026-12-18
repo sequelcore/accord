@@ -1,0 +1,30 @@
+/// A value that may be absent: what a lookup gives when the key may be
+/// missing.
+pub enum Maybe<V> { Absent, Present(value: V) }
+
+/// The value `m` holds at `k`, or `Absent` when `k` isn't one of its keys.
+pub fn find<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+/// The value `m` holds at `k`, or `fallback` when `k` isn't one of its keys.
+pub fn get_or<K: Ord, V: Eq>(m: Map<K, V>, k: K, fallback: V) -> V
+    ensures (k in m) implies result == m[k]
+    ensures not (k in m) implies result == fallback
+{
+    if k in m { m[k] } else { fallback }
+}
+
+/// The value `maybe` holds, or `fallback` when it is `Absent`.
+pub fn or_else<V: Eq>(maybe: Maybe<V>, fallback: V) -> V
+    ensures maybe == Absent implies result == fallback
+    ensures maybe != Absent implies maybe == Present(value: result)
+{
+    match maybe {
+        | Absent         => fallback
+        | Present(value) => value
+    }
+}

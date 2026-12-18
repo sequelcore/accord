@@ -56,7 +56,13 @@ fn holds_list(ty: &Type, program: &Program) -> bool {
                     .flatten()
                     .any(|(_, t)| holds_list(t, program))
             }),
-        Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => false,
+        Type::Bool
+        | Type::Int(_)
+        | Type::Rat
+        | Type::Text
+        | Type::Parameter(_)
+        | Type::Apply(..)
+        | Type::Runtime(_) => false,
     }
 }
 
@@ -214,7 +220,7 @@ pub(crate) fn reveals(expr: &Expr, program: &Program) -> String {
     let mut out = String::new();
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
-        if matches!(expr, Expr::Quantified(..)) {
+        if expr.binder().is_some() {
             continue;
         }
         if let Expr::Call(name, args, _) = expr

@@ -1,0 +1,101 @@
+/// Which part of a change a reviewer reads.
+pub enum Arm { Code, Specification, Review }
+
+/// An hour on a day.
+pub record Slot { day: i32, hour: i32 }
+
+/// A score, or none yet.
+pub enum Mark { Unmarked, Scored(points: i64) }
+
+/// What a reviewer has scored, by arm.
+pub record Ledger { owner: Text, totals: Map<Arm, i64> }
+
+/// Counts one more `key`, up to 1000.
+pub fn tally(counts: Map<Text, i64>, key: Text) -> Map<Text, i64>
+    requires length(counts) < 1000
+    ensures key in result
+{
+    let before = if key in counts { counts[key] } else { 0 }
+    if before >= 1000 { counts } else { insert(counts, key, before + 1) }
+}
+
+/// Sets `k` to `v`, in place of any value it had.
+pub fn overwrite(m: Map<i32, Bool>, k: i32, v: Bool) -> Map<i32, Bool>
+    requires length(m) < 1000
+    ensures k in result and result[k] == v
+{
+    insert(m, k, v)
+}
+
+/// The arms in Accord's order, whatever order they were added in.
+pub fn arms(m: Map<Arm, i64>) -> List<Arm> {
+    keys(m)
+}
+
+/// Books a slot; a slot already booked stays once.
+pub fn book(booked: Set<Slot>, slot: Slot) -> Set<Slot>
+    requires length(booked) < 1000
+    ensures slot in result
+{
+    insert(booked, slot)
+}
+
+/// Whether a mark has a note.
+pub fn noted(notes: Map<Mark, Text>, mark: Mark) -> Bool {
+    mark in notes
+}
+
+/// Whether two maps of sets hold the same keys and the same sets.
+pub fn same(a: Map<i64, Set<Text>>, b: Map<i64, Set<Text>>) -> Bool {
+    a == b
+}
+
+/// Two sets built in different orders are equal.
+pub fn either_order(seed: Set<Text>) -> Bool
+    requires length(seed) == 0
+    ensures result
+{
+    insert(insert(seed, "b"), "a") == insert(insert(seed, "a"), "b")
+}
+
+/// How many bytes a set holds.
+pub fn size(bytes: Set<u8>) -> i64 {
+    length(bytes)
+}
+
+/// The value at `k`, or `fallback`.
+pub fn lookup(m: Map<i64, i32>, k: i64, fallback: i32) -> i32 {
+    if k in m { m[k] } else { fallback }
+}
+
+/// The value at a key the caller must give, checked where it is called.
+pub fn known(m: Map<i32, u8>, k: i32) -> u8
+    requires k in m and length(m) <= 3
+{
+    if m[k] < 255 { m[k] + 1 } else { 0 }
+}
+
+/// What a ledger holds for an arm.
+pub fn total(ledger: Ledger, arm: Arm) -> i64 {
+    if arm in ledger.totals { ledger.totals[arm] } else { 0 }
+}
+
+example tally(counts: Map.empty, key: "a") == insert(Map.empty, "a", 1)
+example arms(m: insert(insert(Map.empty, Arm.Review, 1), Arm.Code, 2)) == [Arm.Code, Arm.Review]
+example overwrite(m: insert(Map.empty, 1, true), k: 1, v: false) == insert(Map.empty, 1, false)
+example lookup(m: insert(insert(Map.empty, 3, 30), 1, 10), k: 1, fallback: 0) == 10
+example known(m: insert(Map.empty, -5, 7), k: -5) == 8
+
+pub fn buckets(xs: List<Rat>) -> Map<Rat, List<i64>> {
+    group i in indices(xs) by xs[i]
+}
+
+pub fn fractions(xs: Set<Rat>, x: Rat) -> Set<Rat>
+    requires length(xs) < 1000
+{
+    insert(xs, x)
+}
+
+pub fn prices(m: Map<Rat, Rat>, k: Rat) -> Rat {
+    if k in m { m[k] } else { k }
+}

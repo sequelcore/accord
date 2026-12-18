@@ -1,0 +1,20 @@
+// expect: proved, proved, proved, proved
+import base
+
+pub record Segment { start: base.Point, end: base.Point }
+
+fn twice(n: i32) -> i32
+    requires n >= 0 and n <= 100
+    ensures result == n + n
+{
+    n + n
+}
+
+pub fn double(n: i32) -> i32
+    requires n >= 0 and n <= 100
+    ensures result == n + n
+{
+    twice(n)
+}
+
+pub fn point(p: base.Point) -> base.Point { base.same(p) }

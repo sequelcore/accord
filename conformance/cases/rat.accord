@@ -1,0 +1,9 @@
+// expect: proved, proved, proved, proved, proved, passed, passed
+pub fn difference() -> Rat
+    ensures result == ratio(1, 10)
+{
+    ratio(24, 60) - ratio(18, 60)
+}
+pub fn half() -> Rat { ratio(1, 2) }
+example difference() == ratio(1, 10)
+example half() == ratio(2, 4)

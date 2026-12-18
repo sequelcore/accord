@@ -26,9 +26,15 @@ one. A machine is written only when all its obligations are proved: one that is
 ## What a module holds
 
 Each Accord file becomes one module with the same base name: `gate.accord`
-becomes `gate.ts`. In a folder, a module imports each enum its signatures use
-from the module of the file that declares it, as `import type { … } from
-"./<file>.js"`. The modules use only TypeScript that type stripping erases, so
+becomes `gate.ts`. Root files go directly into the output folder. Each
+dependency, including a dependency of another package, gets a folder named
+after its package. For example, the root's `gate.ts` and `geo/gate.ts` can
+coexist. Import `geo.double` as `double` from the module that declares it.
+It checks its arguments and `requires` like any other exported function.
+
+Modules import record and enum types from the files that declare them with
+`import type`. A qualified type such as `geo.Point` becomes `geo$Point`.
+The modules use only TypeScript that type stripping erases, so
 Node runs them directly.
 
 | Accord | TypeScript |
@@ -53,7 +59,9 @@ Inside, a decision table is an `if` chain in row order. Where no row is
 unreachable. `and` and `or` are `&&` and `||`; both evaluation orders are
 safe, since each operand is proved not to overflow whatever the other's value.
 `in` is `.includes()`. Lists and `Bytes` compare element by element. `all`, `any` and
-`count` are `every`, `some` and `filter(…).length`, `length(list)` is
+`count` are `every`, `some` and `filter(…).length`. `for` is `.map()`, or
+`.flatMap()` with `where`; `sum` is `.reduce()` from `0n` or `0`; `sort` is
+the module's `sortBy$`, a stable sort by key in the built-in order. `length(list)` is
 `list.length`, and both are `bigint`s, since they are `i64`s. A text's
 `length` and its order count and compare code points, as the proofs do, not
 UTF-16 units as JavaScript's `.length` and `<` do: the module calls its own
@@ -126,14 +134,20 @@ contract, as for lists.
 
 The compiler refuses a module if the names of exported functions or their
 bodies would collide, or if exported types share a name. It also refuses
-package imports and a `requires` that calls a spec function.
+a `requires` that calls a spec function.
 
-The module cannot represent a map or set in a field or function signature.
-It also cannot run a map or set operation, even in a check such as an
-exported function's `requires`. The compiler reports these uses before
-writing any files. An operation used only in a proof, such as an `ensures`,
-can still be checked without generating TypeScript for it. Spec functions
-are never written to the module.
+Spec functions are never written to the module.
+
+## Maps and sets
+
+A `Map<K, V>` is a `readonly (readonly [K, V])[]` and a `Set<T>` is a
+`readonly T[]`. Pass keys in strictly increasing [Accord order](semantics.md#the-built-in-order).
+The boundary copies and checks each entry, including nested values, and
+rejects malformed pairs, duplicate keys and keys out of order. Rational
+keys compare by exact value.
+
+Lookup uses binary search. Insertion leaves the input unchanged. Equality
+compares contents, and `group` keeps the original order within each key.
 
 ## Effects and the runtime
 
@@ -164,6 +178,10 @@ proved:
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 | `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
+| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes |
+| `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
+| `sha256` | A synchronous digest from `node:crypto` |
+| `utf8` | A synchronous `TextEncoder` encoding |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a
@@ -191,6 +209,13 @@ file, `./accord-runtime.ts`, since Node resolves them as written; a project
 that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
 
 ## The boundary
+
+A [rational](types.md#exact-rationals) crosses as an object with exactly
+two `bigint` fields, `num` and `den`. The boundary rejects malformed objects
+with `TypeError` and unreduced fractions or nonpositive denominators with
+`RangeError`. The generated `accord-runtime.ts` uses bigint arithmetic for
+normalization, comparison, parsing and rounding.
+
 
 The proofs assume the caller is checked code. A TypeScript caller isn't, so
 each exported function checks, in order, before it runs:

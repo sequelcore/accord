@@ -1,0 +1,8 @@
+// expect: error
+runtime fn write_file(path: Text, content: Bytes) -> Bool / { files_write }
+
+fn attempt() -> Bool / { files_read }
+    ensures result or not result
+{
+    write_file(path: "x", content: [0])
+}

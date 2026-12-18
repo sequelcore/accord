@@ -1,0 +1,7 @@
+// expect: proved
+// A fact about `in` over `result` is stated after `result` is declared.
+fn same(rows: List<i64>) -> List<i64>
+    ensures all r in rows: r in result
+{
+    rows
+}

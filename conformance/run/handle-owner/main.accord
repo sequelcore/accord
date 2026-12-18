@@ -1,0 +1,108 @@
+// The function that opens a file owns it, and closes it when it returns;
+// until then the file stays open for whoever it hands the input to. `head`
+// opens a file of its own, which it closes, but not the items `main` gave
+// it, which `main` reads on. `walk` calls itself in tail position with the
+// file it just opened, so the call carries the file on instead of closing
+// it.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+machine Counter {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 9223372036854775807
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant nonneg: 0 <= bytes
+}
+
+record Seen {
+    names: i64,
+    most: i64,
+}
+
+fn seen(r: Seen, name: Text) -> Seen / { files_read }
+    requires 0 <= r.names and r.names < 1000000
+    ensures 0 <= result.names and result.names < 1000000
+{
+    Seen { names: if r.names < 999999 { r.names + 1 } else { r.names }, most: r.most }
+}
+
+/// How many of `reader`'s items there are, up to `most`.
+fn tally(reader: Items, most: i64) -> i64 / { files_read }
+{
+    match fold name in reader from r = Seen { names: 0, most: most }: seen(r: r, name: name) until r.names >= r.most {
+        | Ended(last) => last.names
+        | Interrupted(state: last, message: _) => 0 - 1
+    }
+}
+
+/// Reads one of `reader`'s items, after opening a file of its own.
+fn head(reader: Items) -> i64 / { files_read }
+{
+    match open_file(path: "lines.txt") {
+        | File(own) => tally(reader: reader, most: 1)
+        | Missing(message: _) => 0 - 1
+    }
+}
+
+fn total(chunks: Chunks) -> i64 / { files_read }
+{
+    match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
+        | Ended(s) => s.bytes
+        | Interrupted(state: s, message: m) => 0 - 1
+    }
+}
+
+/// Opens `path` `n` more times, each time giving the new file to the next
+/// call, and reads the last one.
+fn walk(chunks: Chunks, n: i64, path: Text) -> i64 / { files_read }
+    requires n >= 0
+    decreases n
+{
+    if n == 0 {
+        total(chunks: chunks)
+    } else {
+        match open_file(path: path) {
+            | File(next) => walk(chunks: next, n: n - 1, path: path)
+            | Missing(message: _) => 0 - 1
+        }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, stdout }
+{
+    match open_file(path: "lines.txt") {
+        | File(chunks) => {
+            let reader = items(chunks: chunks, separator: 10)
+            let first = head(reader: reader)
+            let rest = tally(reader: reader, most: 10)
+            let walked = match open_file(path: "lines.txt") {
+                | File(start) => walk(chunks: start, n: 3, path: "lines.txt")
+                | Missing(message: _) => 0 - 1
+            }
+            let w1 = write_stdout(text: decimal(first))
+            let w2 = write_stdout(text: " ")
+            let w3 = write_stdout(text: decimal(rest))
+            let w4 = write_stdout(text: " ")
+            let w5 = write_stdout(text: decimal(walked))
+            0
+        }
+        | Missing(message: _) => 1
+    }
+}

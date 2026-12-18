@@ -98,6 +98,19 @@ fn a_runtime_declaration_the_runtime_lacks_is_refused_before_anything_is_written
 }
 
 #[test]
+fn a_group_builds_a_map() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let source = "pub fn reviewers(names: List<Text>) -> i64\n    ensures result <= length(names)\n{\n    length(group n in names by n)\n}\n";
+    let built = build(
+        &accord::Sources::files(vec![("group.accord".to_string(), source.to_string())]),
+        &solvers,
+    )
+    .expect("group builds");
+    assert!(built.modules.is_some());
+}
+
+#[test]
 fn a_call_with_effects_inside_a_quantifier_is_refused_before_anything_is_written() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
@@ -254,65 +267,56 @@ fn main(args: List<Text>) -> i32 / {{ stdin }}
 const COUNTER: &str = "machine Counter {\n    state {\n        n: i64,\n    }\n\n    init start() {\n        next { n: 0 }\n    }\n";
 
 #[test]
-fn a_map_or_a_set_a_module_would_check_is_refused_before_anything_is_written() {
+fn modules_check_maps_and_sets_at_runtime() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    // Each program, and the line of the operation the refusal names.
     let cases = [
         (
             "a map in an exported function's requires",
             "pub fn allowed(k: i64) -> Bool\n    requires k in insert(Map.empty, k, true)\n{\n    true\n}\n".to_string(),
-            2,
         ),
         (
             "a set in an exported function's requires",
             "pub fn allowed(k: i64) -> Bool\n    requires length(insert(Set.empty, k)) == 1\n{\n    true\n}\n".to_string(),
-            2,
         ),
         (
             "a set inside `all` in an exported function's requires",
             "pub fn allowed(xs: List<i64>) -> Bool\n    requires all x in xs: x in insert(Set.empty, x)\n{\n    true\n}\n".to_string(),
-            2,
         ),
         (
             "a set in a public machine's invariant",
             format!("pub {COUNTER}\n    invariant member: n in insert(Set.empty, n)\n}}\n"),
-            10,
         ),
         (
             "a set in a public machine's event's requires",
             format!(
                 "pub {COUNTER}\n    event bump(k: i64)\n        requires k in insert(Set.empty, k) and k == 1\n    {{\n        next {{ n: n }}\n    }}\n}}\n"
             ),
-            11,
         ),
         (
             "a set in a fold step's requires",
             names_fold(" and r.names in insert(Set.empty, r.names)", ""),
-            12,
         ),
         (
             "a set in a fold's until",
             names_fold("", " until r.names in insert(Set.empty, r.names)"),
-            19,
         ),
         (
             "a set in the requires of the event a fold applies",
             chunks_fold("", " and bytes in insert(Set.empty, bytes)"),
-            15,
         ),
     ];
-    for (what, source, line) in cases {
-        let refused = build(
+    for (what, source) in cases {
+        let built = build(
             &accord::Sources::files(vec![("rule.accord".to_string(), source)]),
             &solvers,
         )
-        .expect_err(what);
-        assert_eq!(
-            refused.message, "`accord build` doesn't write a map or a set as TypeScript yet",
-            "{what}"
+        .expect(what);
+        assert!(
+            built.modules.is_some(),
+            "{what}: {:?}",
+            built.report.standing
         );
-        assert_eq!(refused.line, line, "{what}");
     }
 }
 
@@ -360,4 +364,42 @@ fn a_map_or_a_set_only_the_proofs_read_is_no_obstacle() {
             module.source
         );
     }
+}
+
+#[test]
+fn keyed_boundaries_check_order_shape_and_exact_rationals() {
+    let script = r#"
+        import assert from "node:assert/strict";
+        import { buckets, fractions, prices, same, size, tally } from "./maps.ts";
+        const a = {num: 1n, den: 3n}, b = {num: 1n, den: 2n};
+        assert.deepEqual(buckets([b, a, {...b}]), [[a, [1]], [b, [0, 2]]]);
+        assert.deepEqual(fractions([b], a), [a, b]);
+        assert.deepEqual(prices([[a, b]], {...a}), b);
+        assert.throws(() => prices([[a, {num: 2n, den: 4n}]], a), RangeError);
+        assert.throws(() => fractions([b, a], a), TypeError);
+        assert.throws(() => fractions([a, {...a}], b), TypeError);
+        assert.throws(() => size(Array(1)), TypeError);
+        assert.throws(() => same([[1, ["z", "a"]]], []), TypeError);
+        for (const bad of [[["k"]], [["k", 1, 2]], [["k", 1], ["k", 2]], [["z", 1], ["a", 2]]]) {
+          assert.throws(() => tally(bad, "k"), TypeError);
+        }
+    "#;
+    let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into());
+    let output = std::process::Command::new(node)
+        .current_dir(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/typescript/maps/out"),
+        )
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            script,
+        ])
+        .output()
+        .expect("Node runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

@@ -2,11 +2,12 @@
 //! which it is evaluated and the quantifiers around it: arithmetic, calls
 //! and indexing in code, and indexing in an `ensures`.
 
+use super::builds::totals_fit;
 use super::calls::{has_requires, requires_of};
 use super::claims::decimal_length;
 use super::lists::{at_index, in_bounds, index_name};
 use super::smt::{all, in_range, term};
-use crate::syntax::{Arm, Body, Expr, Function, Keyed, Op, Owner, Program};
+use crate::syntax::{Arm, Body, Expr, Form, Function, Keyed, Op, Owner, Program};
 
 /// A condition that must have a given value for code to run; `None` is a
 /// row's `otherwise`, which always holds.
@@ -41,7 +42,8 @@ fn arm_guards<'a>(guards: &[Guard<'a>], arm: &'a Arm) -> Vec<Guard<'a>> {
 /// `decimal`, a call, an index or a slice.
 fn carries_obligation(expr: &Expr) -> bool {
     match expr {
-        Expr::Arith(..)
+        Expr::Rational(..)
+        | Expr::Arith(..)
         | Expr::Concat(..)
         | Expr::Decimal(..)
         | Expr::Neg(..)
@@ -49,6 +51,8 @@ fn carries_obligation(expr: &Expr) -> bool {
         | Expr::Index(..)
         | Expr::Slice(..)
         | Expr::Keyed(Keyed::Insert | Keyed::Get, ..) => true,
+        // A `sum`'s running total must stay within its type in code.
+        Expr::Build(build) => build.form == Form::Sum && build.site.width.is_some(),
         Expr::Bool(_)
         | Expr::Int(..)
         | Expr::Text(..)
@@ -139,7 +143,7 @@ fn operations<'a>(
                 .into_iter()
                 .for_each(|child| each(child, out));
         }
-        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+        Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
             items.iter().for_each(|item| each(item, out))
         }
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
@@ -155,6 +159,20 @@ fn operations<'a>(
         Expr::Quantified(_, _, range, condition, _) => {
             each(range.list(), out);
             operations(condition, guards, &[bound, &[expr]].concat(), out);
+        }
+        // The filter runs for every element, the body for those it keeps.
+        Expr::Build(build) => {
+            each(build.range.list(), out);
+            let inner = [bound, &[expr]].concat();
+            let mut kept = guards.to_vec();
+            if let Some(filter) = &build.filter {
+                operations(filter, guards, &inner, out);
+                kept.push(Guard {
+                    condition: Some(filter),
+                    holds: true,
+                });
+            }
+            operations(&build.body, &kept, &inner, out);
         }
         Expr::Construct(_, _, args, _) => args.iter().for_each(|(_, arg)| each(arg, out)),
         Expr::Record(_, fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
@@ -183,7 +201,7 @@ fn operations<'a>(
         });
     }
 }
-/// Every index in a specification, with the conditions under which it is
+/// Every partial operation in a specification, with the conditions under which it is
 /// evaluated: the right of `implies` and `and` where the left holds, the
 /// right of `or` where it doesn't, the branch of an `if` that runs, and a
 /// quantifier's condition for each index in range.
@@ -229,6 +247,20 @@ pub(super) fn spec_indexes<'a>(
             spec_indexes(condition, guards, &[bound, &[expr]].concat(), out);
             false
         }
+        Expr::Build(build) => {
+            spec_indexes(build.range.list(), guards, bound, out);
+            let inner = [bound, &[expr]].concat();
+            let mut kept = guards.to_vec();
+            if let Some(filter) = &build.filter {
+                spec_indexes(filter, guards, &inner, out);
+                kept.push(Guard {
+                    condition: Some(filter),
+                    holds: true,
+                });
+            }
+            spec_indexes(&build.body, &kept, &inner, out);
+            false
+        }
         Expr::Index(list, at, _) => {
             spec_indexes(list, guards, bound, out);
             spec_indexes(at, guards, bound, out);
@@ -241,7 +273,7 @@ pub(super) fn spec_indexes<'a>(
         | Expr::StartsWith(left, right, _) => {
             spec_indexes(left, guards, bound, out);
             spec_indexes(right, guards, bound, out);
-            false
+            matches!(expr, Expr::Arith(crate::syntax::Arith::Div, ..))
         }
         Expr::Neg(inner, _)
         | Expr::Not(inner)
@@ -251,7 +283,7 @@ pub(super) fn spec_indexes<'a>(
             spec_indexes(inner, guards, bound, out);
             false
         }
-        Expr::Slice(..) => {
+        Expr::Rational(..) | Expr::Slice(..) => {
             for child in expr.children() {
                 spec_indexes(child, guards, bound, out);
             }
@@ -319,7 +351,7 @@ pub(super) fn for_some(bound: &[&Expr], claim: String) -> (Vec<String>, String) 
     let mut names = Vec::new();
     let mut out = claim;
     for quantified in bound.iter().rev() {
-        let Expr::Quantified(_, name, range, ..) = quantified else {
+        let Some((name, range)) = quantified.binder() else {
             continue;
         };
         let index = index_name(name, range);
@@ -336,7 +368,7 @@ pub(super) fn for_some(bound: &[&Expr], claim: String) -> (Vec<String>, String) 
 pub(super) fn for_every(bound: &[&Expr], claim: String) -> String {
     let mut out = claim;
     for quantified in bound.iter().rev() {
-        let Expr::Quantified(_, name, range, ..) = quantified else {
+        let Some((name, range)) = quantified.binder() else {
             continue;
         };
         let index = index_name(name, range);
@@ -352,7 +384,13 @@ pub(super) fn for_every(bound: &[&Expr], claim: String) -> String {
 /// for any other operation.
 pub(super) fn range_assumption(op: &Operation) -> Option<String> {
     let (Expr::Arith(.., site) | Expr::Neg(_, site)) = op.expr else {
-        return None;
+        let Expr::Build(build) = op.expr else {
+            return None;
+        };
+        let width = build.site.width.filter(|_| build.form == Form::Sum)?;
+        let guards = all("and", op.guards.iter().map(guard_term).collect(), "true");
+        let holds = format!("(=> {guards} {})", totals_fit(build, width));
+        return Some(for_every(&op.bound, holds));
     };
     let width = site.width?;
     let guards = all("and", op.guards.iter().map(guard_term).collect(), "true");

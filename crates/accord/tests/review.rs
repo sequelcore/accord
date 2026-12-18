@@ -182,3 +182,137 @@ fn wrong(pair: Pair) -> Bool
         "{written}"
     );
 }
+
+/// A definition's `field` in the receipt `json`, by its name.
+fn field_of(json: &serde_json::Value, name: &str, field: &str) -> serde_json::Value {
+    json["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == name)
+        .unwrap()[field]
+        .clone()
+}
+
+/// Whether the definition `name` lists the limit `kind` under `not_proved`.
+fn limited(json: &serde_json::Value, name: &str, kind: &str) -> bool {
+    field_of(json, name, "not_proved")
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["kind"] == kind)
+}
+
+#[test]
+fn runtime_dependencies_name_each_operation_its_reach_and_what_it_is_trusted_for() {
+    let source = "enum FileSize { Regular(bytes: i64), Other, Unknown }
+runtime fn file_size(path: Text) -> FileSize / { files_read }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+fn known(path: Text) -> Bool / { files_read }
+    ensures result or not result
+{
+    match file_size(path: path) {
+        | Regular(bytes) => bytes >= 0
+        | Other => false
+        | Unknown => false
+    }
+}
+fn told(path: Text) -> Bool / { files_read, stdout }
+    ensures result or not result
+{
+    if known(path: path) { write_stdout(text: \"yes\") } else { false }
+}
+fn pure(n: i64) -> i64 ensures result == n { n }
+";
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(source, &solvers).expect("checked");
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "trust.accord")).expect("JSON");
+    let trusted = serde_json::json!(["returns", "respects_effects", "valid_values"]);
+    let file_size = |reach: &str| {
+        serde_json::json!({
+            "name": "file_size",
+            "reach": reach,
+            "result_type": {"kind": "enum", "name": "FileSize"},
+            "effects": ["files_read"],
+            "assumptions": trusted,
+        })
+    };
+    assert_eq!(
+        field_of(&json, "known", "runtime_dependencies"),
+        serde_json::json!([file_size("direct")])
+    );
+    assert_eq!(
+        field_of(&json, "told", "runtime_dependencies"),
+        serde_json::json!([
+            {
+                "name": "write_stdout",
+                "reach": "direct",
+                "result_type": {"kind": "bool"},
+                "effects": ["stdout"],
+                "assumptions": trusted,
+            },
+            file_size("transitive"),
+        ])
+    );
+    assert_eq!(
+        field_of(&json, "pure", "runtime_dependencies"),
+        serde_json::json!([])
+    );
+    assert!(limited(&json, "told", "runtime_trusted"));
+    assert!(!limited(&json, "pure", "runtime_trusted"));
+    let text = receipt::text(&report);
+    for line in [
+        "trusted      runtime fn file_size -> FileSize / { files_read }, direct: returns, respects_effects, valid_values",
+        "trusted      runtime fn write_stdout -> Bool / { stdout }, direct: returns, respects_effects, valid_values",
+        "trusted      runtime fn file_size -> FileSize / { files_read }, transitive: returns, respects_effects, valid_values",
+    ] {
+        assert!(text.contains(line), "missing {line}: {text}");
+    }
+}
+
+#[test]
+fn an_ord_bound_lists_the_built_in_order_laws_one_solver_alone_proves() {
+    let source = "fn least<T: Ord>(a: T, b: T) -> T
+    ensures result <= a and result <= b
+{ if a < b { a } else { b } }
+fn same<T: Eq>(a: T, b: T) -> Bool ensures result == (a == b) { a == b }
+fn small(a: i64, b: i64) -> i64 ensures result <= a { if a < b { a } else { b } }
+";
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(source, &solvers).expect("checked");
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "order.accord")).expect("JSON");
+    let law = |law: &str, statement: &str| {
+        serde_json::json!({
+            "kind": "order_law",
+            "parameter": "T",
+            "law": law,
+            "statement": statement,
+            "type": {"kind": "text"},
+            "assurance": "z3_only",
+        })
+    };
+    assert_eq!(
+        field_of(&json, "least", "trusted_axioms"),
+        serde_json::json!([
+            law("transitive", "(x < y and y < z) implies x < z"),
+            law("total", "x < y or x == y or y < x"),
+        ])
+    );
+    assert!(limited(&json, "least", "order_axioms"));
+    let text = receipt::text(&report);
+    for line in [
+        "trusted      order law of T, transitive on Text: (x < y and y < z) implies x < z, z3_only",
+        "trusted      order law of T, total on Text: x < y or x == y or y < x, z3_only",
+    ] {
+        assert!(text.contains(line), "missing {line}: {text}");
+    }
+    for name in ["same", "small"] {
+        assert_eq!(
+            field_of(&json, name, "trusted_axioms"),
+            serde_json::json!([])
+        );
+        assert!(!limited(&json, name, "order_axioms"));
+    }
+}

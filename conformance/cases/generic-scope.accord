@@ -1,0 +1,11 @@
+// expect: proved, undecided, undecided, passed, passed
+enum Single { Only }
+fn same<T: Eq>(x: T, y: T) -> Bool
+decide {
+    | x == y => true
+    | otherwise => false
+}
+fn singleton(x: Single) -> Bool { same(x: x, y: x) }
+fn flags(x: Bool) -> Bool { same(x: x, y: false) }
+example singleton(Only) == true
+example flags(true) == false

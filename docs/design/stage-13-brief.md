@@ -19,9 +19,9 @@ and agreement between the models counts for nothing.
 ## The target, read in full
 
 The [roadmap](../../ROADMAP.md) sets stage 13's target: Accord's own E2
-tooling, [`materials.py`](e2-human-review/materials.py) (290 lines) and
-[`score.py`](e2-human-review/score.py) (184 lines), rewritten in Accord, with
-their self-tests and CI's check passing. CI runs them as:
+tooling, `materials.py` (290 lines) and `score.py` (184 lines), rewritten
+in Accord, with their self-tests and CI's check passing. Before the
+[Accord check](../../scripts/check-e2.mjs), CI ran these commands:
 
 ```sh
 python3 docs/design/e2-human-review/score.py --self-test
@@ -456,6 +456,15 @@ temporary folder and run a program with a timeout. The closed list is
 
 **Recommendation:** `files` covers writing and listing too, and one new
 effect, `process`, covers running a program. A timeout is the runtime's.
+
+**Decided for 13.5 (2026-12-17), in place of growing `files`:** `files`
+splits into `files_read` (open, read, list, metadata) and `files_write`
+(write, make folders and temporary folders, delete, for 13.8), with no alias
+for the old name, so a function that only reads can't be given permission
+to write. Failures stay ordinary variants handled with `match`, and a
+runtime operation still has no contract. Receipt 18 lists each runtime
+operation a definition reaches, with what each call is trusted for, and the
+order laws only Z3 proves.
 
 ## 9. The executor
 

@@ -86,7 +86,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 16);
+    assert_eq!(receipt["receipt"], 18);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -547,13 +547,14 @@ fn check_takes_a_package_with_every_package_it_imports() {
 
     let out = std::env::temp_dir().join(format!("accord-package-{}", std::process::id()));
     let built = accord(&["build", &main, "--out", &out.to_string_lossy()]);
-    assert_eq!(built.status.code(), Some(4));
-    let stderr = String::from_utf8_lossy(&built.stderr);
     assert!(
-        stderr.contains("doesn't write a program that imports a package"),
-        "{stderr}"
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
     );
-    assert!(!out.exists(), "nothing is written");
+    assert!(out.join("main.ts").is_file());
+    assert!(out.join("review/review.ts").is_file());
+    std::fs::remove_dir_all(out).expect("remove generated modules");
 }
 
 fn typescript_case(name: &str) -> String {

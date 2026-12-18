@@ -1,0 +1,99 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed
+import json
+
+runtime type Chunks
+runtime type Items
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+record Input { text: Text, failed: Bool }
+fn line(acc: Input, part: Text) -> Input {
+    if length(acc.text) + length(part) >= 9007199254740991 { Input { text: "", failed: true } }
+    else { Input { text: acc.text + part + "\n", failed: false } }
+}
+
+// Outside the empty path, the text is whatever the runtime reads.
+fn read_file(path: Text) -> Text / { files_read }
+    ensures path == "" implies result == ""
+    open when path != ""
+{
+    if path == "" { "" }
+    else { match open_file(path: path) {
+        | Missing(message: _) => ""
+        | File(chunks: stream) => {
+            let first = Input { text: "", failed: false }
+            match fold part in items(chunks: stream, separator: 10) from acc = first: line(acc: acc, part: part) until acc.failed {
+                | Interrupted(state: _, message: _) => ""
+                | Ended(last) => last.text
+            }
+        }
+    } }
+}
+
+fn score(data: Text, answers: Text, allocation_csv: Text) -> List<Text> {
+    let obs = root(data)
+    let tasks = root(answers)
+    let slots = allocation(allocation_csv)
+    let entries = children(tasks)
+    let key = for o in entries: target(o)
+    let rows = for o in children(obs): observe(o: o, key: key, slots: slots)
+    let ids = for r in rows: r.id
+    if not array(obs.value) or not array(tasks.value) or length(key) == 0 or length(slots) == 0
+        or (any t in key: t.task == "" or t.category == "" or t.domain == "" or (not t.clean and t.defect == ""))
+        or (any r in rows: not r.valid) or not unique(ids) { [] }
+    else { json.pretty(analyze(rows: sort r in rows by r.id, key: key, reps: 10000)) }
+}
+
+fn self_test_args(args: List<Text>) -> Bool {
+    args == ["--self-test"] or args == ["--", "--self-test"]
+}
+
+// `accord run` starts `main` only after every example passed. A runtime
+// write decides each exit code, so these contracts bound it without fixing it.
+fn self_test() -> i32 / { stdout }
+    ensures 0 <= result and result <= 1
+    open when true
+{
+    if write_stdout(text: "Scorer examples passed.\n") { 0 } else { 1 }
+}
+
+fn usage() -> i32 / { stderr }
+    ensures 1 <= result and result <= 2
+    open when true
+{
+    if write_stderr(text: "Expected observations.json answer-key.json allocation.csv or --self-test\n") { 2 } else { 1 }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, stdout, stderr }
+{
+    let n = length(args)
+    if self_test_args(args) { self_test() }
+    else if n == 4 {
+        if args[0] != "--" { 2 } else { run_files(paths: [args[1], args[2], args[3]]) }
+    }
+    else if n == 3 { run_files(paths: args) }
+    else { usage() }
+}
+
+fn finish(output: List<Text>) -> i32 / { stdout, stderr }
+    ensures 0 <= result and result <= 2
+    open when true
+{
+    if length(output) != 1 {
+        if write_stderr(text: "Invalid observations, answer key or allocation.\n") { 1 } else { 2 }
+    }
+    else if write_stdout(text: output[0]) { 0 } else { 1 }
+}
+
+// The observations, the answer key and the allocation, in that order.
+fn run_files(paths: List<Text>) -> i32 / { files_read, stdout, stderr }
+    requires length(paths) == 3
+{
+    finish(output: score(data: read_file(paths[0]), answers: read_file(paths[1]), allocation_csv: read_file(paths[2])))
+}
+
+example self_test_args(["--", "--self-test"]) == true
+example self_test_args(["--self-test", "x"]) == false

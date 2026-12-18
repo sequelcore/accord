@@ -61,6 +61,13 @@ A rule checked by conformance cases names them, in
   length (`list-of-integers*.accord`, `list-nested.accord`).
 - **Length.** Every list is assumed to hold at most 4,294,967,295 elements,
   as a TypeScript array does.
+- **Built values.** The solvers know `for`, `sum`, `group` and `sort` only
+  through trusted axioms of what each builds: the elements it keeps and
+  where they come from, a total's running steps, a group's keys and members,
+  and a sort's order. Some of them are quantified over the list, so an
+  obligation that chains two forms, or a key's group with an index into it,
+  can leave a solver short of a proof. That a `sum` stays within its type
+  needs induction and stays undecided (`build-*.accord`).
 
 ## Bytes
 

@@ -1,0 +1,5 @@
+// expect: error
+// Runtime handles cannot be ordered as map keys.
+runtime type Chunks
+
+fn size(m: Map<Chunks, Bool>) -> i64 { length(m) }

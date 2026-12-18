@@ -25,9 +25,10 @@ effect. Its reviewer is ineligible for E2. This repository is public: record the
 answers and score here without the reader's name or anything that identifies
 them.
 
-The packets are generated from actual `accord check` output by
-`../e2-human-review/materials.py`; only cache-use markers are removed. Their
-hashes are in `../e2-human-review/material-hashes.json`. Rebuild Accord and run
-that script without `--write` to check freshness. If source, wording, or evidence
+The [materials generator](../../../conformance/programs/e2-materials/main.accord)
+builds the packets from actual `accord check` output and removes cache-use
+markers. Their hashes are in the [manifest](../e2-human-review/material-hashes.json).
+Run the [E2 check](../../../AGENTS.md#checks) to check freshness.
+If source, wording, or evidence
 changes after review, compare review hashes and repeat affected questions.
 No approval storage or automatic acceptance is implemented in the compiler.

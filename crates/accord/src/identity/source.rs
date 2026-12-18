@@ -11,12 +11,16 @@ impl Unit<'_> {
     pub fn source_enums(&self) -> Vec<(String, Vec<String>)> {
         self.enums
             .iter()
-            .map(|e| (e.name.clone(), e.variants.clone()))
+            .map(|e| (Type::Enum(e.name.clone()).name(), e.variants.clone()))
             .collect()
     }
 
     /// A solver's inputs for the normalized function, in source terms.
     pub fn source_inputs(&self, inputs: &Inputs) -> Inputs {
+        self.inputs_at(inputs, &self.program.functions[0].params)
+    }
+
+    pub(crate) fn inputs_at(&self, inputs: &Inputs, params: &[(String, Type)]) -> Inputs {
         inputs
             .iter()
             .map(|(name, value)| {
@@ -24,18 +28,51 @@ impl Unit<'_> {
                 let source_name = index
                     .and_then(|i| self.source.params.get(i))
                     .map_or(name.clone(), |(source, _)| source.clone());
-                let source_value = self
-                    .program
-                    .functions
-                    .first()
-                    .and_then(|f| index.and_then(|i| f.params.get(i)))
-                    .map_or_else(
-                        || value.clone(),
-                        |(_, ty)| self.source_typed_value(value, ty),
-                    );
+                let source_value = index.and_then(|i| params.get(i)).map_or_else(
+                    || value.clone(),
+                    |(_, ty)| self.source_typed_value(value, ty),
+                );
                 (source_name, source_value)
             })
             .collect()
+    }
+
+    /// The actual argument types of a generic record or enum, including
+    /// nested applications and parameters that do not occur in a field.
+    pub(crate) fn instantiated(&self, ty: &Type, args: &[Type]) -> Type {
+        let named = |g: &crate::syntax::Generics| {
+            g.instance.as_ref().map(|(name, inner)| {
+                Type::Apply(
+                    name.clone(),
+                    inner.iter().map(|t| self.instantiated(t, args)).collect(),
+                )
+                .name()
+            })
+        };
+        match ty {
+            Type::Parameter(b) => args[b.index].clone(),
+            Type::Map(k, v) => Type::Map(
+                Box::new(self.instantiated(k, args)),
+                Box::new(self.instantiated(v, args)),
+            ),
+            Type::List(t) => Type::List(Box::new(self.instantiated(t, args))),
+            Type::Set(t) => Type::Set(Box::new(self.instantiated(t, args))),
+            Type::Enum(n) => Type::Enum(
+                self.enums
+                    .iter()
+                    .find(|e| e.name == *n)
+                    .and_then(|e| named(&e.generic))
+                    .unwrap_or_else(|| n.clone()),
+            ),
+            Type::Record(n) => Type::Record(
+                self.records
+                    .iter()
+                    .find(|r| r.name == *n)
+                    .and_then(|r| named(&r.generic))
+                    .unwrap_or_else(|| n.clone()),
+            ),
+            _ => ty.clone(),
+        }
     }
 
     /// A value of the normalized function in source terms.
@@ -66,6 +103,20 @@ impl Unit<'_> {
                     .map(|v| self.source_value_tree(v))
                     .collect(),
             ),
+            Value::Map(entries) => Value::Map(std::sync::Arc::new(
+                entries
+                    .iter()
+                    .cloned()
+                    .map(|(k, v)| (self.source_value_tree(k), self.source_value_tree(v)))
+                    .collect(),
+            )),
+            Value::Set(items) => Value::Set(std::sync::Arc::new(
+                items
+                    .iter()
+                    .cloned()
+                    .map(|v| self.source_value_tree(v))
+                    .collect(),
+            )),
             Value::Variant(owner, variant, fields) => {
                 let fields = self.source_fields(fields);
                 let source = (|| {
@@ -73,7 +124,15 @@ impl Unit<'_> {
                     let index = position(&variant, 'v')?;
                     let name = e.variants.get(index)?;
                     let labels = relabel(&fields, &e.fields[index])?;
-                    Some(Value::Variant(e.name.clone(), name.clone(), labels))
+                    Some(Value::Variant(
+                        e.generic
+                            .instance
+                            .as_ref()
+                            .map_or(&e.name, |(n, _)| n)
+                            .clone(),
+                        name.clone(),
+                        labels,
+                    ))
                 })();
                 source.unwrap_or(Value::Variant(owner, variant, fields))
             }
@@ -81,7 +140,14 @@ impl Unit<'_> {
                 let fields = self.source_fields(fields);
                 let source = (|| {
                     let r = self.records.get(position(&name, 'R')?)?;
-                    Some(Value::Record(r.name.clone(), relabel(&fields, &r.fields)?))
+                    Some(Value::Record(
+                        r.generic
+                            .instance
+                            .as_ref()
+                            .map_or(&r.name, |(n, _)| n)
+                            .clone(),
+                        relabel(&fields, &r.fields)?,
+                    ))
                 })();
                 source.unwrap_or(Value::Record(name, fields))
             }

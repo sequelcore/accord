@@ -1,0 +1,9 @@
+// expect: proved, passed, passed
+record Pair<A, B> { first: A, second: B }
+fn pair<A: Eq, B>(a: A, b: B) -> Pair<A, B>
+    ensures result.first == a
+{ Pair { first: a, second: b } }
+pub fn flag(x: Bool) -> Bool { pair(a: x, b: "ok").first }
+pub fn text(x: Text) -> Text { pair(a: x, b: true).first }
+example flag(false) == false
+example text("yes") == "yes"

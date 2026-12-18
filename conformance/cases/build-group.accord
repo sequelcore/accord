@@ -1,0 +1,31 @@
+// expect: proved, proved, proved, proved, passed, passed
+// `group` collects the elements under the key each gives, keeping their
+// order within each key.
+enum Arm { Code, Specification, Review }
+
+record Row { arm: Arm, reviewer: Text }
+
+fn by_arm(rows: List<Row>) -> Map<Arm, List<Row>>
+    ensures all r in rows: r.arm in result
+    ensures length(result) <= length(rows)
+{
+    group r in rows by r.arm
+}
+
+fn arm_rows(rows: List<Row>, arm: Arm) -> List<Row>
+    ensures all r in result: r.arm == arm
+{
+    let g = group r in rows by r.arm
+    if arm in g { g[arm] } else { [] }
+}
+
+example by_arm(rows: [
+    Row { arm: Review, reviewer: "b" },
+    Row { arm: Code, reviewer: "a" },
+    Row { arm: Review, reviewer: "a" },
+]) == insert(
+    insert(Map.empty, Code, [Row { arm: Code, reviewer: "a" }]),
+    Review,
+    [Row { arm: Review, reviewer: "b" }, Row { arm: Review, reviewer: "a" }],
+)
+example arm_rows(rows: [Row { arm: Code, reviewer: "a" }], arm: Review) == []

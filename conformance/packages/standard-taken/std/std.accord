@@ -1,0 +1,7 @@
+// expect: error
+// No package can take the standard library's name, so none can stand in
+// for it.
+pub fn find(k: i64) -> i64
+{
+    k
+}

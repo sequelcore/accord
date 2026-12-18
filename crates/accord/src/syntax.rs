@@ -16,11 +16,54 @@ mod token;
 pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
 
+/// The closed comparison capabilities of a type parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Bound {
+    Eq,
+    Ord,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binder {
+    pub name: String,
+    pub bound: Option<Bound>,
+    pub(crate) index: usize,
+    pub(crate) owner: String,
+}
+
+pub(crate) fn parameter_list(params: &[Binder]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let written = params
+        .iter()
+        .map(|b| match b.bound {
+            Some(bound) => format!("{}: {bound:?}", b.name),
+            None => b.name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("<{written}>")
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Generics {
+    pub params: Vec<Binder>,
+    /// The source declaration and the arguments of a specialized copy.
+    pub instance: Option<(String, Vec<Type>)>,
+}
+
 /// A type supported by Accord's checked functions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
+    /// An abstract value, with only the comparisons its binder declares.
+    Parameter(Box<Binder>),
+    /// A parsed application, resolved to an enum or record before checking.
+    Apply(String, Vec<Type>),
     /// A Boolean.
     Bool,
+    /// An exact, arbitrary-precision rational number.
+    Rat,
     /// A signed fixed-width integer.
     Int(Width),
     /// A sequence of characters.
@@ -87,14 +130,23 @@ impl Type {
     /// The type as written in a function signature.
     pub fn name(&self) -> String {
         match self {
+            Self::Parameter(b) => b.name.clone(),
+            Self::Apply(name, args) => format!(
+                "{name}<{}>",
+                args.iter().map(Type::name).collect::<Vec<_>>().join(", ")
+            ),
             Self::Bool => "Bool".to_string(),
             Self::Int(width) => width.name().to_string(),
+            Self::Rat => "Rat".into(),
             Self::Text => "Text".to_string(),
             Self::List(element) => format!("List<{}>", element.name()),
             Self::Bytes => "Bytes".to_string(),
             Self::Map(key, value) => format!("Map<{}, {}>", key.name(), value.name()),
             Self::Set(element) => format!("Set<{}>", element.name()),
-            Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name.clone(),
+            Self::Enum(name) | Self::Record(name) | Self::Runtime(name) => name
+                .split_once('!')
+                .map_or(name.as_str(), |(base, _)| base)
+                .to_string(),
         }
     }
 }
@@ -105,17 +157,23 @@ pub(crate) enum Effect {
     Stdin,
     Stdout,
     Stderr,
-    Files,
+    /// Opening, reading, listing and inspecting files and folders.
+    FilesRead,
+    /// Writing, making and deleting files and folders.
+    FilesWrite,
+    Process,
     Env,
     Exit,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 6] = [
+    pub const ALL: [Effect; 8] = [
         Effect::Stdin,
         Effect::Stdout,
         Effect::Stderr,
-        Effect::Files,
+        Effect::FilesRead,
+        Effect::FilesWrite,
+        Effect::Process,
         Effect::Env,
         Effect::Exit,
     ];
@@ -126,7 +184,9 @@ impl Effect {
             Effect::Stdin => "stdin",
             Effect::Stdout => "stdout",
             Effect::Stderr => "stderr",
-            Effect::Files => "files",
+            Effect::FilesRead => "files_read",
+            Effect::FilesWrite => "files_write",
+            Effect::Process => "process",
             Effect::Env => "env",
             Effect::Exit => "exit",
         }
@@ -153,10 +213,11 @@ pub(crate) enum Arith {
     Add,
     Sub,
     Mul,
+    Div,
 }
 
 /// Where an arithmetic operation is and what it is, for its overflow
-/// obligation. The checker sets `width`; the parser leaves it `None`.
+/// obligation. The checker sets `width` for integers and leaves it unset for rationals.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Site {
     pub width: Option<Width>,
@@ -233,6 +294,8 @@ pub(crate) enum Expr {
     /// one, from a `+` whose operands are `Text`; it keeps the `+`'s site
     /// for the obligation that the text it makes fits in a `Text`.
     Concat(Box<Expr>, Box<Expr>, Site),
+    /// A rational constructor, parser or formatter resolved by the checker.
+    Rational(String, Vec<Expr>, Site),
     /// `decimal(n)`: an integer's decimal text, and where it is. The checker
     /// sets the width of `n`, which bounds how long the text is.
     Decimal(Box<Expr>, Site),
@@ -252,6 +315,77 @@ pub(crate) enum Expr {
     /// checker turns each into a call of the function [`Body::Fold`] gives,
     /// so no later pass sees one.
     Fold(Box<Fold>),
+    /// `for`, `sum`, `group` or `sort`: a value built from a list's
+    /// elements, with no function value and nothing captured but the names
+    /// in scope.
+    Build(Box<Build>),
+}
+
+/// What a value-building form builds from the elements it keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Form {
+    /// `for x in xs: value`: a list of each kept element's value.
+    For,
+    /// `sum x in xs: value`: the total of each kept element's value, an
+    /// integer of the value's width.
+    Sum,
+    /// `group x in xs by key`: a map from each key to the kept elements
+    /// that give it, in their order.
+    Group,
+    /// `sort x in xs by key`: the kept elements in the built-in order of
+    /// their keys, those with equal keys in their order.
+    Sort,
+}
+
+impl Form {
+    /// The form as written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::For => "for",
+            Form::Sum => "sum",
+            Form::Group => "group",
+            Form::Sort => "sort",
+        }
+    }
+
+    /// Whether its body is a key, written after `by`.
+    pub fn keyed(self) -> bool {
+        matches!(self, Form::Group | Form::Sort)
+    }
+}
+
+/// `form name in range where filter: body`, or `… by body` for `group` and
+/// `sort`. The checker sets the types; `site.width` is a `sum`'s in code.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Build {
+    pub form: Form,
+    pub name: String,
+    pub range: Range,
+    pub filter: Option<Expr>,
+    /// The value of each kept element, or its key.
+    pub body: Expr,
+    /// The type `name` has, once checked.
+    pub element: Option<Type>,
+    /// The body's type, once checked: the built list's elements, the sum's
+    /// width or the key.
+    pub body_type: Option<Type>,
+    /// The key's order, for `group` and `sort`, once checked.
+    pub order: Option<Ordered>,
+    pub site: Site,
+}
+
+impl Build {
+    /// The type of the value it builds, once checked.
+    pub fn built(&self) -> Option<Type> {
+        let (element, body) = (self.element.clone()?, self.body_type.clone()?);
+        let elements = Type::List(Box::new(element));
+        Some(match self.form {
+            Form::For => Type::List(Box::new(body)),
+            Form::Sum => body,
+            Form::Group => Type::Map(Box::new(body), Box::new(elements)),
+            Form::Sort => elements,
+        })
+    }
 }
 
 /// An operation on a map or a set, and the operands an [`Expr::Keyed`]
@@ -430,6 +564,16 @@ impl Expr {
         deepest
     }
 
+    /// The name a quantifier or a value-building form binds, and what it
+    /// ranges over; `None` for any other expression.
+    pub fn binder(&self) -> Option<(&str, &Range)> {
+        match self {
+            Expr::Quantified(_, name, range, ..) => Some((name, range)),
+            Expr::Build(build) => Some((&build.name, &build.range)),
+            _ => None,
+        }
+    }
+
     /// The line the expression starts on, or 0 for a `Bool` literal, which
     /// carries none.
     pub fn line(&self) -> usize {
@@ -451,6 +595,7 @@ impl Expr {
             | Expr::TextLength(_, line) => *line,
             Expr::Arith(.., site)
             | Expr::Concat(.., site)
+            | Expr::Rational(.., site)
             | Expr::Decimal(_, site)
             | Expr::Slice(.., site)
             | Expr::Neg(_, site)
@@ -458,6 +603,7 @@ impl Expr {
             | Expr::Keyed(.., site)
             | Expr::Index(.., site) => site.line,
             Expr::Fold(fold) => fold.site.line,
+            Expr::Build(build) => build.site.line,
             Expr::Not(inner) | Expr::Is(inner, ..) => inner.line(),
             Expr::Binary(_, left, _) | Expr::Order(_, left, ..) | Expr::If(left, _, _) => {
                 left.line()
@@ -472,7 +618,9 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter().collect(),
+            Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+                items.iter().collect()
+            }
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
@@ -496,6 +644,10 @@ impl Expr {
                 args.iter().map(|(_, arg)| arg).collect()
             }
             Expr::Quantified(_, _, range, condition, _) => vec![range.list(), condition],
+            Expr::Build(build) => std::iter::once(build.range.list())
+                .chain(build.filter.as_ref())
+                .chain(std::iter::once(&build.body))
+                .collect(),
             Expr::Next(fields, _) | Expr::Record(_, fields, _) => {
                 fields.iter().map(|(_, value)| value).collect()
             }
@@ -537,7 +689,9 @@ impl Expr {
             Expr::Bool(_) | Expr::Int(..) | Expr::Text(..) | Expr::Name(..) | Expr::Variant(..) => {
                 Vec::new()
             }
-            Expr::List(items, ..) | Expr::Keyed(_, items, ..) => items.iter_mut().collect(),
+            Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+                items.iter_mut().collect()
+            }
             Expr::Not(inner)
             | Expr::Neg(inner, _)
             | Expr::Length(inner, _)
@@ -562,6 +716,18 @@ impl Expr {
                 args.iter_mut().map(|(_, arg)| arg).collect()
             }
             Expr::Quantified(_, _, range, condition, _) => vec![range.list_mut(), condition],
+            Expr::Build(build) => {
+                let Build {
+                    range,
+                    filter,
+                    body,
+                    ..
+                } = &mut **build;
+                let mut out: Vec<&mut Expr> = vec![range.list_mut()];
+                out.extend(filter.as_mut());
+                out.push(body);
+                out
+            }
             Expr::Next(fields, _) | Expr::Record(_, fields, _) => {
                 fields.iter_mut().map(|(_, value)| value).collect()
             }
@@ -719,6 +885,7 @@ pub(crate) struct Member {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages, and exported from its
     /// file's generated module.
@@ -750,6 +917,13 @@ pub(crate) struct Function {
 pub(crate) const MAX_DEPTH: usize = 1000;
 
 impl Function {
+    pub fn origin(&self) -> &str {
+        self.generic
+            .instance
+            .as_ref()
+            .map_or(&self.name, |(name, _)| name)
+    }
+
     /// Whether the runtime provides it: a `runtime fn`, or the traversal a
     /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
@@ -867,6 +1041,7 @@ pub(crate) struct MachineExample {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Enum {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages.
     pub public: bool,
@@ -905,6 +1080,7 @@ pub(crate) struct RuntimeType {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
+    pub generic: Generics,
     pub name: String,
     /// Declared `pub`: reached from other packages.
     pub public: bool,

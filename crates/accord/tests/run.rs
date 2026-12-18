@@ -180,7 +180,7 @@ fn typecheck(name: &str, out: &Path) {
     let settings =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typecheck/tsconfig.json");
     let config = format!(
-        "{{\"extends\": {:?}, \"include\": [\"*.ts\"]}}",
+        "{{\"extends\": {:?}, \"include\": [\"**/*.ts\"]}}",
         settings.display().to_string()
     );
     fs::write(out.join("tsconfig.json"), config).expect("written");
@@ -194,6 +194,58 @@ fn typecheck(name: &str, out: &Path) {
         "{name}: the modules don't typecheck:\n{}",
         String::from_utf8_lossy(&checked.stdout)
     );
+}
+
+#[test]
+fn qualified_packages_export_only_checked_functions() {
+    let case =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/packages/qualified/main");
+    let out = folder_for(&case, "qualified");
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .arg("build")
+        .arg(&case)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    typecheck("qualified", &out);
+    let ran = Command::new(std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into()))
+        .current_dir(&out)
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            r#"
+            import assert from "node:assert/strict";
+            import * as main from "./same.ts";
+            import * as geo from "./geo/same.ts";
+            import * as base from "./base/same.ts";
+            assert.deepEqual(Object.keys(main), ["quadruple"]);
+            assert.deepEqual(Object.keys(geo), ["double", "point"]);
+            assert.deepEqual(Object.keys(base), ["same"]);
+            assert.equal(main.quadruple(50), 200);
+            assert.equal(geo.double(100), 200);
+            assert.throws(() => geo.double(101), RangeError);
+            assert.throws(() => geo.double("1"), TypeError);
+            const p = { side: "left", x: 42 };
+            assert.deepEqual(geo.point(p), p);
+            assert.throws(() => geo.point({ ...p, side: "bad" }), TypeError);
+        "#,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    fs::remove_dir_all(out).unwrap();
 }
 
 /// Builds the case in `dir` as TypeScript and, when it is written, runs it
@@ -322,6 +374,75 @@ fn every_case_runs_as_expected() {
     );
     let native = ran.iter().filter(|&&(_, native)| native).count();
     eprintln!("{native} cases ran natively");
+}
+
+#[test]
+fn whole_values_and_child_processes() {
+    let dir = folder_for(Path::new("os-runtime"), "os-runtime");
+    let input = Input {
+        args: vec![std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into())],
+        stdin: String::new(),
+        env: vec![],
+    };
+    let want = Expected {
+        exit: 0,
+        stdout: "ok".into(),
+        stderr: String::new(),
+    };
+    let source = dir.join("main.accord");
+    fs::write(&source, include_str!("os-runtime.accord")).unwrap();
+    fs::write(
+        dir.join("child.cjs"),
+        r#"
+const fs = require("node:fs");
+const arg = process.argv[2];
+if (arg === "hang") {
+  fs.writeFileSync("pid", String(process.pid));
+  setInterval(() => {}, 1000);
+} else if (arg === "check") {
+  try { process.kill(Number(fs.readFileSync("pid")), 0); process.exit(9); }
+  catch (error) { if (error.code !== "ESRCH") throw error; }
+} else if (arg === "large") {
+  process.stderr.write(Buffer.alloc(16 * 1024 * 1024 + 1));
+} else if (arg === "bad") {
+  process.stdout.write(Buffer.from([255]));
+} else {
+  if (process.argv[3] !== "a & b") process.exit(8);
+  process.stdout.write("out");
+  process.stderr.write("err");
+  process.exitCode = Number(arg);
+}
+"#,
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
+    command.args(["run", "main.accord"]).args(&input.args);
+    let output = run_with(command, &dir, &input);
+    assert_eq!(difference(output, &want), None);
+    assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
+    fs::remove_file(dir.join("bytes")).unwrap();
+    fs::remove_file(dir.join("pid")).unwrap();
+    check_typescript("os-runtime", &dir, &input, &want);
+    assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
+    let native = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(&dir)
+        .args([
+            "build",
+            "main.accord",
+            "--target",
+            "native",
+            "--out",
+            "native",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !native.status.success()
+            && String::from_utf8_lossy(&native.stderr).contains("[ACC0018]")
+            && !dir.join("native").exists(),
+        "{native:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// What `output` gave that `want` doesn't, if anything.

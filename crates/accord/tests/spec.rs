@@ -47,7 +47,7 @@ fn a_caller_proved_through_a_defined_spec_function_is_verified() {
 
     let json: serde_json::Value =
         serde_json::from_str(&receipt::json(&report, "copy.accord")).expect("JSON");
-    assert_eq!(json["receipt"], 16);
+    assert_eq!(json["receipt"], 18);
     let identity = &json["definitions"][0];
     assert_eq!(identity["kind"], "spec_function");
     assert_eq!(identity["signature"], "spec fn identity(x: Bool) -> Bool");

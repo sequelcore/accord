@@ -1,0 +1,17 @@
+// expect: proved, proved, proved, proved, passed, passed, passed, passed
+enum Maybe<V> { Absent, Present(value: V) }
+
+fn find<K: Ord, V: Eq>(m: Map<K, V>, k: K) -> Maybe<V>
+    ensures (k in m) implies result == Present(value: m[k])
+    ensures not (k in m) implies result == Absent
+{
+    if k in m { Present(value: m[k]) } else { Absent }
+}
+
+fn flags(m: Map<i64, Bool>, k: i64) -> Maybe<Bool> { find(m: m, k: k) }
+fn lists(m: Map<i64, List<Bool>>, k: i64) -> Maybe<List<Bool>> { find(m: m, k: k) }
+
+example flags(m: Map.empty, k: 1) == Absent
+example flags(m: insert(Map.empty, 0, true), k: 1) == Absent
+example flags(m: insert(Map.empty, 0, false), k: 0) == Present(value: false)
+example lists(m: insert(Map.empty, 0, []), k: 0) == Present(value: [])

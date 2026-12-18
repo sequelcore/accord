@@ -1,0 +1,7 @@
+// expect: refuted
+// The fault: the arithmetic in a `for`'s value runs for every element, so
+// it carries its overflow obligation for each.
+fn doubled(xs: List<i32>) -> List<i32>
+{
+    for x in xs: x + x
+}

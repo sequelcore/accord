@@ -6,7 +6,7 @@ runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 runtime fn items(chunks: Chunks, separator: u8) -> Items
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
@@ -24,7 +24,7 @@ fn seen(r: Seen, name: Text) -> Seen / { stdout }
     Seen { names: if r.names < 999 { r.names + 1 } else { r.names } }
 }
 
-fn main(args: List<Text>) -> i32 / { files, stdout }
+fn main(args: List<Text>) -> i32 / { files_read, stdout }
 {
     match open_file(path: "names") {
         | File(chunks) => {

@@ -1,0 +1,205 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+import json
+import csv
+
+record ObjectView { value: json.JsonValue, nodes: Map<i64, json.Node> }
+
+// No JSON number token can be empty. Keep missing fields distinct from explicit null.
+fn missing() -> json.JsonValue { Number(raw: "") }
+
+fn node(ns: Map<i64, json.Node>, id: i64) -> json.JsonValue {
+    if id in ns { ns[id].value } else { missing() }
+}
+
+fn root(t: Text) -> ObjectView {
+    match json.parse_json(t) {
+        | Invalid => ObjectView { value: missing(), nodes: Map.empty }
+        | Tree(root: id, nodes: ns) => ObjectView { value: node(ns: ns, id: id), nodes: ns }
+    }
+}
+
+fn field(o: ObjectView, k: Text) -> json.JsonValue {
+    match o.value {
+        | Object(members: m) => if k in m { node(ns: o.nodes, id: m[k]) } else { missing() }
+        | Null => missing()
+        | Boolean(flag: _) => missing()
+        | Number(raw: _) => missing()
+        | Str(text: _) => missing()
+        | Array(items: _) => missing()
+    }
+}
+
+fn array(v: json.JsonValue) -> Bool {
+    match v {
+        | Array(items: _) => true
+        | Null => false
+        | Boolean(flag: _) => false
+        | Number(raw: _) => false
+        | Str(text: _) => false
+        | Object(members: _) => false
+    }
+}
+
+fn children(o: ObjectView) -> List<ObjectView> {
+    match o.value {
+        | Array(items: a) => for i in keys(a) where i in a:
+            ObjectView { value: node(ns: o.nodes, id: a[i]), nodes: o.nodes }
+        | Null => []
+        | Boolean(flag: _) => []
+        | Number(raw: _) => []
+        | Str(text: _) => []
+        | Object(members: _) => []
+    }
+}
+
+fn string(v: json.JsonValue) -> Bool {
+    match v {
+        | Str(text: _) => true
+        | Null => false
+        | Boolean(flag: _) => false
+        | Number(raw: _) => false
+        | Array(items: _) => false
+        | Object(members: _) => false
+    }
+}
+
+fn label(o: ObjectView, k: Text) -> Text {
+    match field(o: o, k: k) {
+        | Str(text: s) => s
+        | Null => ""
+        | Boolean(flag: _) => ""
+        | Number(raw: _) => ""
+        | Array(items: _) => ""
+        | Object(members: _) => ""
+    }
+}
+
+fn boolean(v: json.JsonValue) -> Bool {
+    match v {
+        | Boolean(flag: _) => true
+        | Null => false
+        | Number(raw: _) => false
+        | Str(text: _) => false
+        | Array(items: _) => false
+        | Object(members: _) => false
+    }
+}
+
+// JSON permits scientific notation. Scale the parsed decimal exactly, with a
+// finite expansion budget so a short exponent cannot allocate unbounded digits.
+fn scale(x: Rat, exponent: Rat, left: i64) -> Rat
+    decreases left
+{
+    if exponent == rat(0) { x }
+    else if left <= 0 { rat(-2) }
+    else if exponent > rat(0) { scale(x: x * rat(10), exponent: exponent - rat(1), left: left - 1) }
+    else { scale(x: x / rat(10), exponent: exponent + rat(1), left: left - 1) }
+}
+
+fn scientific(t: Text, i: i64) -> Rat
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) { rat(-2) }
+    else if t[i] in ["e", "E"] {
+        let xs = parse_rat(slice(t, 0, i))
+        let suffix = slice(t, i + 1, length(t))
+        let exp = if starts_with(suffix, "+") and length(suffix) > 0 { slice(suffix, 1, length(suffix)) } else { suffix }
+        let es = parse_rat(exp)
+        if length(xs) != 1 or length(es) != 1 { rat(-2) }
+        else { scale(x: xs[0], exponent: es[0], left: 10000) }
+    }
+    else { scientific(t: t, i: i + 1) }
+}
+
+fn number(v: json.JsonValue) -> Rat {
+    match v {
+        | Number(raw: t) => {
+            let xs = parse_rat(t)
+            if length(xs) == 1 { xs[0] } else { scientific(t: t, i: 0) }
+        }
+        | Null => rat(-2)
+        | Boolean(flag: _) => rat(-2)
+        | Str(text: _) => rat(-2)
+        | Array(items: _) => rat(-2)
+        | Object(members: _) => rat(-2)
+    }
+}
+
+fn target(o: ObjectView) -> Target {
+    Target { task: label(o: o, k: "task"), category: label(o: o, k: "category"),
+        domain: label(o: o, k: "domain"), clean: field(o: o, k: "defect") == Null,
+        defect: label(o: o, k: "defect") }
+}
+
+fn claim(o: ObjectView) -> Claim {
+    let v = field(o: o, k: "valid")
+    let w = field(o: o, k: "witness_valid")
+    Claim { defect: label(o: o, k: "defect"), valid: v == Boolean(flag: true),
+        witnessed: w == Boolean(flag: true),
+        adjudicated: boolean(v) and boolean(w) and string(field(o: o, k: "defect")) }
+}
+
+fn select_target(ts: List<Target>, o: ObjectView) -> Target {
+    if length(ts) == 1 { ts[0] } else { target(o) }
+}
+
+fn allocated(slots: List<List<Text>>, id: Identity, arm: Text, stratum: Text) -> Bool {
+    any s in slots: if length(s) != 5 { false } else { s[0] == id.reviewer and s[1] == arm and s[2] == stratum
+        and (s[3] == id.task or s[4] == id.task) }
+}
+
+fn observe(o: ObjectView, key: List<Target>, slots: List<List<Text>>) -> Row {
+    let id = Identity { reviewer: label(o: o, k: "reviewer"), task: label(o: o, k: "task") }
+    let arm = label(o: o, k: "arm")
+    let stratum = label(o: o, k: "stratum")
+    let targets = for t in key where t.task == id.task: t
+    let t = select_target(ts: targets, o: o)
+    let seconds = number(field(o: o, k: "seconds"))
+    let confidence = number(field(o: o, k: "confidence"))
+    let elapsed = field(o: o, k: "first_valid_seconds")
+    let first = number(elapsed)
+    let disposition = label(o: o, k: "disposition")
+    let done = field(o: o, k: "finished")
+    let items = field(o: o, k: "claims")
+    let claims = for child in children(ObjectView { value: items, nodes: o.nodes }): claim(child)
+    Row { id: id, arm: arm, stratum: stratum, target: t,
+        seconds: seconds, confidence: confidence, first: first, finished: done == Boolean(flag: true),
+        disposition: disposition, found: any c in claims: hit(c: c, t: t),
+        errors: rat(count c in claims: not hit(c: c, t: t)),
+        valid: id.reviewer != "" and arm in ["code", "specification", "review"]
+            and length(targets) == 1 and stratum != "" and allocated(slots: slots, id: id, arm: arm, stratum: stratum)
+            and measured(seconds: seconds, confidence: confidence) and boolean(done)
+            and (elapsed == Null or (first >= rat(0) and first <= seconds))
+            and disposition in ["accept", "request_change", "insufficient_information", "not_observable"]
+            and array(items) and (all c in claims: c.adjudicated)
+    }
+}
+
+fn allocation(t: Text) -> List<List<Text>> {
+    match csv.parse_csv(t) {
+        | Invalid => []
+        | Rows(values: xs) => if length(xs) == 0 { [] } else if xs[0] == ["reviewer","arm","stratum","first","second"] {
+            for i in indices(xs) where i > 0: xs[i]
+        } else { [] }
+    }
+}
+
+example number(Boolean(flag: true)) == rat(-2)
+example number(Number(raw: "NaN")) == rat(-2)
+example number(Number(raw: "3.5e+1")) == rat(35)
+example number(Number(raw: "35E-1")) == ratio(7, 2)
+
+example missing() == Number(raw: "")
+example root("NaN") == ObjectView { value: Number(raw: ""), nodes: Map.empty }
+example array(Null) == false
+example string(Boolean(flag: false)) == false
+example label(o: ObjectView { value: Null, nodes: Map.empty }, k: "task") == ""
+example boolean(Number(raw: "1")) == false
+example target(ObjectView { value: Null, nodes: Map.empty }) == Target { task: "", category: "", domain: "", clean: false, defect: "" }
+example claim(ObjectView { value: Null, nodes: Map.empty }) == Claim { defect: "", valid: false, witnessed: false, adjudicated: false }
+example observe(o: ObjectView { value: Null, nodes: Map.empty }, key: [], slots: []) == Row {
+    id: Identity { reviewer: "", task: "" }, arm: "", stratum: "",
+    target: Target { task: "", category: "", domain: "", clean: false, defect: "" },
+    seconds: rat(-2), confidence: rat(-2), first: rat(-2), finished: false,
+    disposition: "", found: false, errors: rat(0), valid: false
+}

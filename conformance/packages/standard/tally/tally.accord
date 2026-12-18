@@ -1,0 +1,11 @@
+// expect: proved, passed
+import std
+
+/// How many times `key` was seen, or `Absent` before it was.
+pub fn seen(counts: Map<Text, i64>, key: Text) -> std.Maybe<i64>
+    ensures not (key in counts) implies result == std.Maybe.Absent
+{
+    std.find(m: counts, k: key)
+}
+
+example seen(counts: insert(Map.empty, "a", 2), key: "a") == Present(value: 2)

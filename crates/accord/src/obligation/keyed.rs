@@ -112,6 +112,21 @@ fn roots(function: &Function) -> Vec<&Expr> {
     out
 }
 
+/// Whether every record and enum `ty` names is one `program` declares. A
+/// normalized unit declares those its function and its direct callees'
+/// contracts name, while it keeps deeper callees' bodies; a map type only
+/// such a body uses names sorts its script never declares, and no term
+/// the script encodes reads it.
+fn declared(ty: &Type, program: &Program) -> bool {
+    match ty {
+        Type::Record(name) => program.records.iter().any(|r| r.name == *name),
+        Type::Enum(name) => program.enums.iter().any(|e| e.name == *name),
+        Type::List(element) | Type::Set(element) => declared(element, program),
+        Type::Map(key, value) => declared(key, program) && declared(value, program),
+        _ => true,
+    }
+}
+
 /// Every map or set type `program` uses: in a declaration, or as the value
 /// of an operation on one.
 fn collections(program: &Program) -> Vec<Type> {
@@ -141,8 +156,14 @@ fn collections(program: &Program) -> Vec<Type> {
         if let Expr::Keyed(_, _, ordered, _) = expr {
             collected(&ordered.ty, &mut out);
         }
+        if let Expr::Build(build) = expr
+            && let Some(built) = build.built()
+        {
+            collected(&built, &mut out);
+        }
         pending.extend(expr.children());
     }
+    out.retain(|ty| declared(ty, program));
     out
 }
 
@@ -243,6 +264,11 @@ pub(super) fn operations(program: &Program) -> String {
         );
         let a = format!("(seq.nth ({keys} m) i)");
         let b = format!("(seq.nth ({keys} m) (+ i 1))");
+        // An element of `keys` is a key: the solvers don't read that off
+        // `seq.contains` when a key is reached by its index.
+        out += &format!(
+            "(assert (forall ((m {own}) (i Int)) (! (=> (and (<= 0 i) (< i (seq.len ({keys} m)))) ({has} m {a})) :pattern ({a}))))\n"
+        );
         out += &format!(
             "(assert (forall ((m {own}) (i Int)) (! (=> (and (<= 0 i) (< (+ i 1) (seq.len ({keys} m)))) {}) :pattern ({a}))))\n",
             less(key, &a, &b)

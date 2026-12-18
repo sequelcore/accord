@@ -1,0 +1,68 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
+// The committed allocation, checked as data: 90 reviewers, each arm with 30
+// reviewers, 15 of them experienced and 15 starting with a gate task, each
+// task assigned five times, and each reviewer given one task of each domain.
+import csv
+
+record Slot { reviewer: Text, arm: Text, stratum: Text, first: Text, second: Text }
+
+fn slot(r: List<Text>) -> Slot {
+    if length(r) != 5 { Slot { reviewer: "", arm: "", stratum: "", first: "", second: "" } }
+    else { Slot { reviewer: r[0], arm: r[1], stratum: r[2], first: r[3], second: r[4] } }
+}
+
+fn gate(task: Text) -> Bool { task in ["R01", "R02", "R03", "R04", "R05", "R06"] }
+fn cedar(task: Text) -> Bool { task in ["R07", "R08", "R09", "R10", "R11", "R12"] }
+
+fn assigned(rows: List<Slot>, task: Text) -> i64 {
+    count r in rows: r.first == task or r.second == task
+}
+
+fn distinct_at(xs: List<Text>, i: i64) -> Bool {
+    if i <= 0 or i >= length(xs) { true } else { xs[i - 1] != xs[i] }
+}
+
+fn arm_problem(rows: List<Slot>, arm: Text, tasks: List<Text>) -> Text {
+    let chosen = for r in rows where r.arm == arm: r
+    if length(chosen) != 30 { cat([arm, ": not 30 reviewers"]) }
+    else if (count r in chosen: r.stratum == "experienced") != 15 { cat([arm, ": not 15 experienced reviewers"]) }
+    else if (count r in chosen: gate(r.first)) != 15 { cat([arm, ": not 15 gate-first orders"]) }
+    else if not (all t in tasks: assigned(rows: chosen, task: t) == 5) { cat([arm, ": a task isn't assigned five times"]) }
+    else if not (all r in chosen: (gate(r.first) and cedar(r.second)) or (cedar(r.first) and gate(r.second))) {
+        cat([arm, ": a reviewer lacks one task of each domain"])
+    }
+    else { "" }
+}
+
+fn allocation_problem(t: Text, tasks: List<Text>) -> Text {
+    match csv.parse_csv(t) {
+        | Invalid => "allocation.csv isn't CSV"
+        | Rows(values: xs) => if length(xs) == 0 { "allocation.csv is empty" }
+            else if xs[0] != ["reviewer", "arm", "stratum", "first", "second"] { "allocation.csv has another header" }
+            else {
+                let body = for i in indices(xs) where i > 0: xs[i]
+                let rows = for r in body: slot(r)
+                let names = for r in rows: r.reviewer
+                let sorted = sort n in names by n
+                let problems = for a in ["code", "specification", "review"] where arm_problem(rows: rows, arm: a, tasks: tasks) != "":
+                    arm_problem(rows: rows, arm: a, tasks: tasks)
+                if length(rows) != 90 or not (all r in body: length(r) == 5) { "allocation.csv doesn't hold 90 rows of five fields" }
+                else if not (all i in indices(sorted): distinct_at(xs: sorted, i: i)) or (any n in names: n == "") { "a reviewer is listed twice" }
+                else if length(problems) > 0 { problems[0] }
+                else { "" }
+            }
+    }
+}
+
+example arm_problem(rows: [Slot { reviewer: "P001", arm: "code", stratum: "experienced", first: "R01", second: "R07" }],
+    arm: "code", tasks: ["R01"]) == "code: not 30 reviewers"
+example allocation_problem(t: "reviewer,arm\n", tasks: []) == "allocation.csv has another header"
+example allocation_problem(t: "reviewer,arm,stratum,first,second\nP001,code,experienced,R01,R07\n", tasks: []) ==
+    "allocation.csv doesn't hold 90 rows of five fields"
+example distinct_at(xs: ["a", "a"], i: 1) == false
+example cedar("R01") == false
+example gate("R06") == true
+example gate("R07") == false
+example assigned(rows: [Slot { reviewer: "P001", arm: "code", stratum: "experienced", first: "R01", second: "R07" },
+    Slot { reviewer: "P002", arm: "code", stratum: "new", first: "R07", second: "R01" },
+    Slot { reviewer: "P003", arm: "code", stratum: "new", first: "R02", second: "R08" }], task: "R01") == 2

@@ -6,7 +6,7 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 
 fn steps(n: i32) -> i32
     requires n >= 0 and n < 999
@@ -41,7 +41,7 @@ machine Deep {
     invariant counted: 0 <= chunks and chunks <= 1000000
 }
 
-fn main(args: List<Text>) -> i32 / { files }
+fn main(args: List<Text>) -> i32 / { files_read }
 {
     match open_file(path: "main.accord") {
         | File(chunks) => match fold chunk in chunks from Deep.start(): take(chunk: chunk) {

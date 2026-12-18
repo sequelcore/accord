@@ -11,8 +11,11 @@ use crate::syntax::{
 
 pub(crate) fn sort(ty: &Type) -> String {
     match ty {
+        Type::Parameter(b) => b.name.clone(),
+        Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => "Bool".to_string(),
         Type::Int(_) => "Int".to_string(),
+        Type::Rat => "Real".into(),
         Type::Text => "String".to_string(),
         Type::List(element) => format!("(Seq {})", sort(element)),
         Type::Bytes => "(Seq Int)".to_string(),
@@ -66,6 +69,7 @@ pub(crate) fn term(expr: &Expr) -> String {
                 Arith::Add => "+",
                 Arith::Sub => "-",
                 Arith::Mul => "*",
+                Arith::Div => "/",
             };
             format!("({symbol} {} {})", term(left), term(right))
         }
@@ -86,9 +90,20 @@ pub(crate) fn term(expr: &Expr) -> String {
         Expr::Quantified(quantifier, name, range, condition, _) => {
             quantified(*quantifier, name, range, condition)
         }
+        Expr::Build(build) => super::builds::build_name(build),
         Expr::Length(list, _) => format!("(seq.len {})", term(list)),
         Expr::TextLength(text, _) => format!("(str.len {})", term(text)),
         Expr::Concat(left, right, _) => format!("(str.++ {} {})", term(left), term(right)),
+        Expr::Rational(name, args, _) => {
+            let x = term(&args[0]);
+            match name.as_str() {
+                "rat" => format!("(to_real {x})"),
+                "ratio" => format!("(/ (to_real {x}) (to_real {}))", term(&args[1])),
+                "parse_rat" => format!("(rat.parse {x})"),
+                "format_rat" => format!("(rat.format {x} {})", term(&args[1])),
+                _ => unreachable!(),
+            }
+        }
         // `str.from_int` gives "" for a negative, so a negative is `-`
         // followed by the text of its absolute value.
         Expr::Decimal(value, _) => {
@@ -220,7 +235,7 @@ fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<Str
     let fits = |term: &str, ty: &Type, program: &Program| fits_at(term, ty, program, depth);
     let conjunction = |parts: Vec<String>| (!parts.is_empty()).then(|| all("and", parts, "true"));
     match ty {
-        Type::Runtime(_) => None,
+        Type::Parameter(_) | Type::Apply(..) | Type::Runtime(_) => None,
         Type::Int(width) => Some(in_range(term, *width)),
         Type::List(element) => {
             let length = format!("(<= (seq.len {term}) {MAX_LENGTH})");
@@ -282,7 +297,7 @@ fn fits_at(term: &str, ty: &Type, program: &Program, depth: usize) -> Option<Str
                     .collect(),
             )
         }
-        Type::Bool | Type::Text => None,
+        Type::Rat | Type::Bool | Type::Text => None,
     }
 }
 /// What every script about `function` starts with: the types it uses, its
@@ -438,14 +453,88 @@ pub(crate) fn definitions(program: &Program) -> String {
 /// Declarations shared by ordinary queries and comparisons that abstract
 /// spec calls instead of unfolding them.
 pub(super) fn data_definitions(program: &Program) -> String {
-    keyed::sorts(program) + &datatypes(program) + &orders(program) + &keyed::operations(program)
+    let mut declarations = String::new();
+    // Parsing and formatting are deterministic but otherwise opaque to proofs.
+    fn converts(e: &Expr) -> bool {
+        matches!(e, Expr::Rational(n, ..) if n == "parse_rat" || n == "format_rat")
+            || e.children().into_iter().any(converts)
+    }
+    if program.functions.iter().any(|f| {
+        f.clauses.iter().any(|c| converts(&c.expr))
+            || match &f.body {
+                Body::Expr(e) => converts(e),
+                Body::Decide(rows, _) => rows.iter().any(|row| {
+                    row.condition.as_ref().is_some_and(converts) || converts(&row.result)
+                }),
+                _ => false,
+            }
+    }) {
+        declarations.push_str("(declare-fun rat.parse (String) (Seq Real))\n(declare-fun rat.format (Real Int) String)\n");
+    }
+    // A declaration's bounds affect which substitutions a proof covers,
+    // even when its instantiated fields have the same SMT sorts.
+    for (name, g) in program
+        .enums
+        .iter()
+        .map(|e| (&e.name, &e.generic))
+        .chain(program.records.iter().map(|r| (&r.name, &r.generic)))
+        .chain(
+            program
+                .functions
+                .iter()
+                .skip(1)
+                .map(|f| (&f.name, &f.generic)),
+        )
+    {
+        if !g.params.is_empty() {
+            declarations += &format!("; {name} {}\n", crate::syntax::parameter_list(&g.params));
+        }
+    }
+    if let Some(f) = program.functions.first() {
+        for binder in &f.generic.params {
+            let t = &binder.name;
+            declarations += &format!("; {t} {:?}\n(declare-sort {t} 0)\n", binder.bound);
+            if binder.bound == Some(crate::Bound::Ord) {
+                declarations += &format!(
+                    "(declare-fun {t}.< ({t} {t}) Bool)\n\
+                     (assert (forall ((x {t})) (not ({t}.< x x))))\n\
+                     (assert (forall ((x {t}) (y {t}) (z {t})) (=> (and ({t}.< x y) ({t}.< y z)) ({t}.< x z))))\n\
+                     (assert (forall ((x {t}) (y {t})) (or (= x y) ({t}.< x y) ({t}.< y x))))\n"
+                );
+            }
+        }
+    }
+    declarations
+        + &keyed::sorts(program)
+        + &datatypes(program)
+        + &orders(program)
+        + &keyed::operations(program)
 }
+
+/// The laws an `Ord` bound assumes of `<` on its parameter, the axioms
+/// `declarations` writes for it, by name and as Accord writes them.
+pub(crate) const ORDER_LAWS: [(&str, &str); 3] = [
+    ("irreflexive", "not (x < x)"),
+    ("transitive", "(x < y and y < z) implies x < z"),
+    ("total", "x < y or x == y or y < x"),
+];
+
+/// The laws of a built-in type's order that Z3 alone proves, by type and
+/// law: cvc5 settles none of them within its limits, so a proof that
+/// assumes them of an `Ord` parameter trusts them for that type. Every other law of a built-in
+/// order, and the step from fields' laws to a record's or enum's, both
+/// solvers prove. The solver tests keep this list in step with the solvers'
+/// answers.
+pub(crate) static Z3_ONLY_ORDER_LAWS: [(Type, &str); 2] =
+    [(Type::Text, "transitive"), (Type::Text, "total")];
 
 /// That `a` comes before `b` in the built-in order, both values of `ty`.
 pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {
+        Type::Parameter(binder) => format!("({}.< {a} {b})", binder.name),
+        Type::Apply(..) => unreachable!("applications are resolved by the checker"),
         Type::Bool => format!("(and (not {a}) {b})"),
-        Type::Int(_) => format!("(< {a} {b})"),
+        Type::Rat | Type::Int(_) => format!("(< {a} {b})"),
         Type::Text => format!("(str.< {a} {b})"),
         Type::Enum(name) | Type::Record(name) => format!("({name}.< {a} {b})"),
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
@@ -475,7 +564,9 @@ fn fields_less(fields: &[(String, &Type)], a: &str, b: &str) -> String {
 /// value.
 fn orderable(ty: &Type, program: &Program) -> bool {
     match ty {
-        Type::Bool | Type::Int(_) | Type::Text => true,
+        Type::Parameter(b) => b.bound == Some(crate::Bound::Ord),
+        Type::Apply(..) => false,
+        Type::Rat | Type::Bool | Type::Int(_) | Type::Text => true,
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => false,
         Type::Record(name) => program
             .records

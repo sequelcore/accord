@@ -1,0 +1,8 @@
+// expect: error
+// A `for` builds a value: its body cannot call a function with effects.
+runtime fn coin() -> Bool / { stdin }
+
+fn tosses(xs: List<Bool>) -> List<Bool> / { stdin }
+{
+    for x in xs: coin() == x
+}

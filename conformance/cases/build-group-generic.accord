@@ -1,0 +1,6 @@
+// expect: error
+// A generic key needs `Ord` to group by.
+fn groups<K>(xs: List<K>) -> i64
+{
+    length(group x in xs by x)
+}

@@ -1,0 +1,8 @@
+// expect: proved
+runtime fn run_process(program: Text, args: List<Text>, cwd: Text, timeout_ms: i64) -> Bool / { process }
+
+fn attempt() -> Bool / { process }
+    ensures result or not result
+{
+    run_process(program: "node", args: ["-v"], cwd: ".", timeout_ms: 1000)
+}

@@ -208,6 +208,30 @@ define i32 @main(i32 %argc, ptr %argv) {{
 /// A temporary folder, removed when dropped.
 struct Scratch(PathBuf);
 
+impl Scratch {
+    fn create(mut path: PathBuf) -> std::io::Result<Self> {
+        let builder = &mut std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        // Only a successful exclusive create gives us a directory to
+        // remove. A concurrent link may still be using the first name.
+        let mut retries = 0;
+        loop {
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && retries < 128 => {
+                    retries += 1;
+                    path.set_extension(retries.to_string());
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -241,14 +265,14 @@ pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
 
 /// [`link`], passing clang `flags` as well.
 fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Result<(), String> {
-    let scratch = Scratch(std::env::temp_dir().join(format!(
+    let path = std::env::temp_dir().join(format!(
         "accord-runtime-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
-    )));
-    std::fs::create_dir_all(&scratch.0).map_err(|error| error.to_string())?;
+    ));
+    let scratch = Scratch::create(path).map_err(|error| error.to_string())?;
     let runtime = scratch.0.join(RUNTIME_NAME);
     std::fs::write(&runtime, RUNTIME).map_err(|error| error.to_string())?;
     let compiled = Command::new(&clang.path)
@@ -273,6 +297,52 @@ fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Resul
 mod tests {
     use super::ir::c_string;
     use super::{ir, version_of};
+
+    #[test]
+    fn simultaneous_links_keep_their_own_runtime() {
+        // Two workers in the same process can read the same clock tick.
+        let path = std::env::temp_dir().join(format!("accord-link-test-{}", std::process::id()));
+        let first = super::Scratch::create(path.clone()).unwrap();
+        let library = first.0.join(super::RUNTIME_NAME);
+        std::fs::write(&library, b"first").unwrap();
+        let second = super::Scratch::create(path).unwrap();
+        std::fs::write(second.0.join(super::RUNTIME_NAME), b"second").unwrap();
+        drop(second);
+        assert_eq!(std::fs::read(library).unwrap(), b"first");
+    }
+
+    #[test]
+    fn indexing_a_named_chunk_borrows_it_and_checks_the_index() {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            include_str!("../../../conformance/native/bytes/main.accord").into(),
+        )]);
+        let native = super::program(&sources).expect("the bytes case builds");
+        let (_, lines) = native.functions.split_once("; lines\n").expect("lines");
+        let (body, _) = lines.split_once("\n}").expect("end of lines");
+        // The range keeps the chunk for the whole traversal. Indexing it
+        // inside the predicate must not count it again for every byte.
+        let (_, loop_body) = body.split_once("\nbody.").expect("the count loop");
+        let (iteration, _) = loop_body.split_once("\ndone.").expect("loop exit");
+        assert!(iteration.contains("icmp uge i64"), "{iteration}");
+        assert!(iteration.contains("call void @accord_stop("), "{iteration}");
+        assert!(iteration.contains("load i8,"), "{iteration}");
+        assert!(!iteration.contains("@accord.retain("), "{iteration}");
+        assert!(!iteration.contains("@accord.release."), "{iteration}");
+    }
+
+    #[test]
+    fn native_refuses_rational_expressions() {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            "fn main(args: List<Text>) -> i32 { if rat(1) == rat(1) { 0 } else { 1 } }".into(),
+        )]);
+        let Err(d) = super::program(&sources) else {
+            panic!("native accepted a rational")
+        };
+        assert_eq!(d.code, crate::DiagnosticCode::TargetUnsupported);
+        assert!(d.message.contains("Rat"), "{d:?}");
+    }
 
     #[test]
     fn the_version_is_read_from_each_distribution_s_first_line() {

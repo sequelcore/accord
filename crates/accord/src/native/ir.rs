@@ -28,8 +28,9 @@
 //! `i64`, the count of references and the number of elements, then the
 //! elements, a `Text`'s code points as `i32`, `Bytes` as `i8`, a list's as
 //! their own type. A count of 0 marks a literal, a constant never counted
-//! or freed. Every value an expression gives is owned: reading a name
-//! counts one more reference, an operation lets its operands go once it
+//! or freed. Every value an expression gives is owned. Reading a name
+//! counts one more reference unless indexing borrows the named collection
+//! for the load. An operation lets its owned operands go once it
 //! has read them, a call hands its arguments to the callee, and a function
 //! lets its parameters and names go when it returns or jumps back to its
 //! start. The last reference to go frees the value, and its elements'
@@ -54,6 +55,7 @@
 //! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
 //! the code that runs.
 
+use crate::check::holds_handle;
 use crate::syntax::{
     Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
     Ordered, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type, Width,
@@ -219,6 +221,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Variant(index))
         }
+        Type::Rat => Err("Rat".into()),
         Type::Text => Ok(Ty::Text),
         Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
         Type::Bytes => Ok(Ty::Bytes),
@@ -232,6 +235,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Record(index))
         }
+        Type::Apply(..) | Type::Parameter(_) => Err("an unspecialized type".into()),
         Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
         Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
@@ -481,6 +485,8 @@ declare i8 @accord_write_stderr(ptr)
 declare ptr @accord_environment(ptr)
 declare i64 @accord_stdin_chunks()
 declare i64 @accord_open_file(ptr, ptr)
+declare i64 @accord_files_mark()
+declare void @accord_files_release(i64)
 declare i64 @accord_file_size(ptr)
 declare ptr @accord_chunk(i64, ptr)
 declare void @accord_within(ptr, i64)
@@ -772,6 +778,10 @@ struct Emitter<'m, 'a> {
     machine: Option<usize>,
     /// Stack slots, made once on entry so a loop doesn't grow the stack.
     allocas: Vec<String>,
+    /// For a function that may open files, the slot holding where the
+    /// files it opens start, and whether a call it makes to itself in tail
+    /// position closes them, since no parameter can carry one on.
+    files: Option<(&'static str, bool)>,
 }
 
 impl<'m, 'a> Emitter<'m, 'a> {
@@ -811,9 +821,22 @@ impl<'m, 'a> Emitter<'m, 'a> {
             block: "start".to_string(),
             machine,
             allocas: Vec::new(),
+            files: None,
         };
-        let mut params = Vec::new();
+        // A function that may open files owns them: it takes where they
+        // start on entry and closes those still open when it returns.
         let mut entry = Vec::new();
+        if crate::check::owns_files(function) {
+            let carries = function
+                .params
+                .iter()
+                .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
+            entry.push("  %files.slot = alloca i64".to_string());
+            entry.push("  %files.mark = call i64 @accord_files_mark()".to_string());
+            entry.push("  store i64 %files.mark, ptr %files.slot".to_string());
+            emitter.files = Some(("%files.slot", !carries));
+        }
+        let mut params = Vec::new();
         let mut loads = Vec::new();
         let mut given = Vec::new();
         for (position, (name, ty)) in function.params.iter().enumerate() {
@@ -1029,6 +1052,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     values.push(self.value(arg, want)?);
                 }
                 self.release_names();
+                if let Some((slot, true)) = self.files {
+                    self.close_files(slot);
+                    let mark = self.temp();
+                    self.emit(format!("{mark} = call i64 @accord_files_mark()"));
+                    self.emit(format!("store i64 {mark}, ptr {slot}"));
+                }
                 for (position, (value, ty)) in values.into_iter().enumerate() {
                     if let Some((slot, _)) = &self.slots[position] {
                         let slot = slot.clone();
@@ -1042,10 +1071,20 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let ret = self.ret.clone();
                 let (value, _) = self.value(expr, Some(ret.clone()))?;
                 self.release_names();
+                if let Some((slot, _)) = self.files {
+                    self.close_files(slot);
+                }
                 self.emit(format!("ret {} {value}", ret.llvm()));
                 Ok(())
             }
         }
+    }
+
+    /// Closes the files opened since the mark in `slot` that are still open.
+    fn close_files(&mut self, slot: &str) {
+        let mark = self.temp();
+        self.emit(format!("{mark} = load i64, ptr {slot}"));
+        self.emit(format!("call void @accord_files_release(i64 {mark})"));
     }
 
     /// Branches to the code for `arm` when it holds, and gives the block
@@ -1150,12 +1189,23 @@ impl<'m, 'a> Emitter<'m, 'a> {
         }
     }
 
+    fn binding(&self, name: &str) -> Option<&Bound> {
+        self.names.iter().rev().find(|(n, _)| n == name)
+    }
+
     fn named(&self, name: &str) -> Option<Ty> {
-        self.names
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
+        self.binding(name)
             .and_then(|(_, bound)| bound.as_ref().ok().map(|(_, ty)| ty.clone()))
+    }
+
+    /// The binding owns the value until its scope ends. A caller that
+    /// needs its own reference must retain it.
+    fn borrow_name(&self, name: &str, line: usize) -> Result<(String, Ty), Unsupported> {
+        match self.binding(name) {
+            Some((_, Ok(bound))) => Ok(bound.clone()),
+            Some((_, Err(what))) => Err(self.unsupported(line, what.clone())),
+            None => Err(self.unsupported(line, format!("`{name}` here"))),
+        }
     }
 
     /// The type of a list of `element`: `Bytes` for `u8`.
@@ -1185,15 +1235,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
         match expr {
             Expr::Bool(b) => Ok((b.to_string(), Ty::Bool)),
             Expr::Int(n, line) => self.literal(*n, *line, want),
-            Expr::Name(name, line) => match self.names.iter().rev().find(|(n, _)| n == name) {
-                Some((_, Ok((value, ty)))) => {
-                    let (value, ty) = (value.clone(), ty.clone());
-                    self.retain(&value, &ty);
-                    Ok((value, ty))
-                }
-                Some((_, Err(what))) => Err(self.unsupported(*line, what.clone())),
-                None => Err(self.unsupported(*line, format!("`{name}` here"))),
-            },
+            Expr::Name(name, line) => {
+                let (value, ty) = self.borrow_name(name, *line)?;
+                self.retain(&value, &ty);
+                Ok((value, ty))
+            }
             Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
             Expr::Construct(owner, variant, args, line) => {
                 self.construct(owner, variant, args, *line)
@@ -1290,6 +1336,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     Arith::Add => "add",
                     Arith::Sub => "sub",
                     Arith::Mul => "mul",
+                    Arith::Div => return Err(self.unsupported(site.line, "Rat")),
                 };
                 Ok((self.checked(op, width, &l, &r, site), Ty::Int(width)))
             }
@@ -1384,7 +1431,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 Ok((length, Ty::Int(Width::I64)))
             }
             Expr::Index(list, index, site) => {
-                let (value, ty) = self.value(list, None)?;
+                // Evaluating the index cannot end an enclosing binding's
+                // scope. A temporary, however, belongs to this expression.
+                let ((value, ty), owned) = match list.as_ref() {
+                    Expr::Name(name, line) => (self.borrow_name(name, *line)?, false),
+                    other => (self.value(other, None)?, true),
+                };
                 let Some(of) = ty.items() else {
                     return Err(self.unsupported(site.line, "maps and sets"));
                 };
@@ -1397,8 +1449,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 let at = self.out.element(&value, &k, &of);
                 let out = self.temp();
                 self.emit(format!("{out} = load {}, ptr {at}", of.llvm()));
+                // The element may outlive either kind of collection.
                 self.retain(&out, &of);
-                self.release(&value, &ty);
+                if owned {
+                    self.release(&value, &ty);
+                }
                 Ok((out, of))
             }
             Expr::Quantified(quantifier, name, range, condition, _) => {
@@ -1460,7 +1515,12 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 self.emit(format!("{out} = icmp ne i8 {answer}, 0"));
                 Ok((out, Ty::Bool))
             }
+            Expr::Rational(.., site) => Err(self.unsupported(site.line, "Rat")),
             Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
+            Expr::Build(build) => Err(self.unsupported(
+                build.site.line,
+                format!("`{}` over a list", build.form.name()),
+            )),
             Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
         }
     }
@@ -1632,8 +1692,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     fn width(&self, site: &Site) -> Result<Width, Unsupported> {
-        site.width
-            .ok_or_else(|| self.unsupported(site.line, format!("`{}` without a width", site.text)))
+        site.width.ok_or_else(|| self.unsupported(site.line, "Rat"))
     }
 
     /// `l op r` in `width`, stopping the run when it overflows.

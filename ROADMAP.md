@@ -13,6 +13,16 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-17:
+
+- **Extend stage 14 in three steps.** Bring the two stage 13 applications
+  to native code (14c), optimize across them and `wc` (14d), then use the
+  same programs to exercise services, storage, concurrency and a graphical
+  interface (14e). This moves long-running programs and concurrency forward
+  from after stage 15. The [work sequence](#stage-14-work-sequence) gives
+  the checks for each step. The [14b comparison](#stages) keeps its original
+  scope and publication criterion.
+
 Taken on 2026-12-13:
 
 - **Stage 13 starts its next work with proof integrity.** The
@@ -92,8 +102,8 @@ Taken on 2026-11-29, from the
   `wc`'s behavior. `-L` needs a generated Unicode width table.
 - **Effects are declared, never inferred.** A function is pure by default,
   or names what it touches from a closed list (`stdin`, `stdout`,
-  `stderr`, `files`, `env`, `exit`), and calls only functions whose list is
-  within its own. No effect handlers and no effect polymorphism.
+  `stderr`, `files_read`, `files_write`, `env`, `exit`), and calls only
+  functions whose list is within its own. No effect handlers and no effect polymorphism.
 - **Errors are values:** stage 11 variants matched with `match`, with no
   `try` operator. The exit code is a pure function of the run's outcome,
   proved like any other.
@@ -248,6 +258,71 @@ Taken on 2026-11-07:
   It must read well to someone who has never seen Accord.
 - **Rust** for the compiler. **MIT OR Apache-2.0.**
 
+## Stage 14 work sequence
+
+The [native backend](docs/native.md) currently covers the stage 12
+`wc` target. The following steps are planned. Each starts with expected
+results and planted faults in the conformance suite. Keep unsupported
+programs explicit and record which operations the runtime is trusted to
+perform. A passing comparison tests the compiler on those inputs.
+It cannot establish that the compiler is correct on every input.
+
+### 14c. Native coverage
+
+Compile the [scorer](conformance/programs/e2-scorer) and
+[materials generator](conformance/programs/e2-materials) from the same
+sources used by the interpreter and TypeScript. Use their CSV, JSON and
+random number packages throughout. Keep the [`wc` cases](conformance/wc)
+passing as each capability lands.
+
+| Step | Capability | Check before moving on |
+| --- | --- | --- |
+| 14c.1 | Maps, sets and the generic operations the packages use | Compare lookups, missing keys, updates, equality and key order across all three executors. Keep an older map visible after an update and check cleanup of nested values. |
+| 14c.2 | Collection transformations | Filter rows, group them by reviewer and sort ties in input order. Compare empty inputs and sums, retaining the [limits on proving integer sums](docs/expressions.md#building-values). |
+| 14c.3 | Exact rational numbers | Check parsing, arithmetic beyond machine width, normalized keys, division by zero and rounding ties. Reproduce the scorer's seeded results. |
+| 14c.4 | Files and directories | Generate a packet in a temporary directory. Check its bytes and directory order, then exercise failed writes, missing paths and cleanup. |
+| 14c.5 | Processes, UTF-8 and SHA-256 | Run the checker from the generator, compare the hashes and distinguish nonzero exits, timeouts, invalid output and capture limits. |
+| 14c.6 | Both applications in CI | Extend the [E2 check](scripts/check-e2.mjs) to native executables. Compare the scoring controls, rejected inputs, allocation, cards, packets and hashes. Run without Node or the interpreter executing the applications. The generator still invokes the checker. |
+
+### 14d. Compiler and runtime performance
+
+Keep the application sources fixed during each comparison. Use the
+[14b protocol](docs/design/measurements/2026-12-17-stage-14b-wc/README.md)
+for the matched scan. A faster check and a faster executable are separate
+results.
+
+| Step | Question | Check before moving on |
+| --- | --- | --- |
+| 14d.1 | Where does time go? | Pin inputs and revisions for `wc`, scoring and generation. Separate checking, compilation, startup and execution. Record repeated timings, memory use and output checks before choosing a change. |
+| 14d.2 | Can the compiler avoid repeated work? | Profile the generated loops and calls. For each change compare the instructions and run differential tests, including invalid indices, overflow and temporary lifetimes. |
+| 14d.3 | Can the runtime allocate or copy less? | Measure allocations, copied bytes and peak memory for streams, collections and exact arithmetic. Exercise shared values, errors and cancellation of reads under memory checks. |
+| 14d.4 | Can a proved fact safely simplify code? | Audit a specific operation against [all six conditions](docs/design/native-code-constraints.md#use-a-proved-fact-only-under-six-conditions). Exercise stale evidence, unverified callers and changed guards. Keep the checked operation wherever a condition fails. A documented decision to retain all checks is a valid outcome. |
+| 14d.5 | Which changes generalize? | Repeat the baseline on all three workloads. Report spread, regressions, checks retained and platform limits. Keep a change only with reproducible benefit and matching results. |
+
+### 14e. Applications that interact with other systems
+
+The proposed example is a file-counting service with a graphical client.
+It accepts bytes, computes the same counts as the [uutils port](conformance/programs/wc),
+stores completed jobs and displays their history. Replay existing files
+through each new boundary so that a result can be checked independently
+of the transport, database or screen.
+
+Keep a terminating handler separate from the runtime that waits for
+events. Decide the interface, permission, failure and ownership rules for
+each new operation before adding it. Compare a host providing the operation
+with direct native support. Record which side owns each guarantee.
+The steps below propose tests without choosing a public API, wire format,
+database engine or graphical toolkit.
+
+| Step | Capability | Check before moving on |
+| --- | --- | --- |
+| 14e.1 | Binary input and output, errors and resource lifetimes | Round-trip chunk boundaries, zero bytes and invalid UTF-8 without treating data as text. Bound input size and release handles after refusal or interruption. |
+| 14e.2 | Networking | Send one request over loopback to a terminating handler. Compare counts with local `wc` and exercise malformed requests, timeouts, disconnection and size limits. Keep external access out of this test. |
+| 14e.3 | Database access | Store a completed count with a parameterized query. Read it after restart, reject a duplicate and verify rollback after an interrupted write. |
+| 14e.4 | Concurrent work and service lifetime | Compare a bounded set of simultaneous jobs with serial results. Test cancellation, queue limits, shutdown and restart. Settle who may share values before crossing threads with [native reference counts](docs/design/native-code-constraints.md#decide-these-before-the-stage-that-needs-them). |
+| 14e.5 | Graphical interaction | Submit a file, cancel a job and inspect saved results using keyboard and pointer. Test loading, empty, failed and successful states, focus and accessible names against the same state transitions. |
+| 14e.6 | Integrated application | Replay a local end-to-end test from submission to persisted history. Inject a lost connection, a failed transaction and a shutdown with work pending. Check for duplicate results and leaked resources, and document the trusted host components. |
+
 ## Stages
 
 | Stage | Delivers | Done when | Status |
@@ -265,9 +340,12 @@ Taken on 2026-11-07:
 | 10. State machines | `machine` declarations, invariants, explicit-state model checking, planted faults | A Tesota design model ported, its faults detected; the circuit breaker of [opossum](https://github.com/nodeshift/opossum) (Apache-2.0), closed, open and half-open, proved, and opossum's tests pass with the generated module | Done ([#82](https://github.com/sequelcore/accord/issues/82)): machines checked by the solvers and an explorer, and written as TypeScript ([syntax](docs/machines.md), [TypeScript](docs/typescript.md)); Tesota's ProviderRetry model in `conformance/cases/provider-retry.accord`, its two faults refuted and its 148 states matching tla-ts ([measurement](docs/design/measurements/2026-11-12-stage-10-machines/README.md)); opossum's breaker in `conformance/programs/opossum/`, proved, with opossum's lint and tests passing with the generated module (`scripts/check-opossum.sh`) |
 | 11. Structured data | Records, sum types and `match`, recursion with `decreases`, `Text` operations beyond equality | Version comparison from [node-semver](https://github.com/npm/node-semver) (ISC) proved, and node-semver's tests for it pass with the generated module | Done ([#83](https://github.com/sequelcore/accord/issues/83)): node-semver's comparison in `conformance/programs/semver/`, proved through spec functions, its three planted faults refuted; node-semver's comparison tests pass with the generated module in place (`scripts/check-semver.sh`); [proof cost, undecided rate and solver stability](docs/design/measurements/2026-11-28-stage-11-health/README.md) |
 | 12. Complete programs | Effects (files, standard input and output, exit codes) declared in types, errors as values, a `main` | `wc` from [uutils/coreutils](https://github.com/uutils/coreutils) (MIT) written only in Accord, its effects in its types and its proofs still fail-closed; uutils' tests for `wc` pass against it | Done ([#96](https://github.com/sequelcore/accord/issues/96)): `wc` in `conformance/programs/wc/`, 393 obligations proved, each of its four planted faults caught (one refuted, three by a failing example); 65 of uutils' 68 `wc` tests pass through both the interpreter and the generated TypeScript (`scripts/check-wc.sh`), and the other 3 are listed with their reasons in `conformance/programs/wc/uutils-failures`; [proof cost, undecided rate and solver stability](docs/design/measurements/2026-12-03-stage-12-health/README.md) |
-| 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own E2 tooling (`docs/design/e2-human-review/materials.py` and `score.py`) rewritten in Accord; their self-tests and CI check pass | [13.1 complete, 13.2 next](#stage-13-work-sequence). Maps, sets and local package imports have initial implementations. |
+| 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own [E2 scorer](conformance/programs/e2-scorer) and [materials generator](conformance/programs/e2-materials) rewritten in Accord, with passing self-tests and CI checks | [13.9](#stage-13-work-sequence) checks both programs in the interpreter and generated TypeScript against [synthetic observations](docs/design/e2-human-review/golden/README.md) and frozen materials. |
 | 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | Done ([#139](https://github.com/sequelcore/accord/issues/139)). CI builds [native](docs/native.md) `wc` and runs the same 76 cases through the executable, the interpreter and Node on Linux, Windows and macOS. All three pass the same 65 of 68 upstream tests on Linux ([exceptions](conformance/programs/wc/uutils-failures)). The [native comparison](docs/design/measurements/2026-12-10-stage-14a-health/README.md) covers all 127 targets in the inventory without a usable entry point. Equivalence is tested, not proved. |
-| 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | |
+| 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | [Local Windows trial](docs/design/measurements/2026-12-17-stage-14b-wc/README.md) of the matched byte and newline scan and [follow-up on Windows and WSL](docs/design/measurements/2026-12-17-stage-14b-wc/indexing.md). Publication remains open. |
+| 14c. Native coverage | Stage 13's two E2 applications as native executables | [14c.1–6](#14c-native-coverage) pass with matching results across the interpreter, TypeScript and native code | Planned |
+| 14d. Performance | Measured compiler and runtime improvements across `wc` and both E2 applications | [14d.1–5](#14d-compiler-and-runtime-performance) compare results, safety checks and costs against reproducible baselines | Planned |
+| 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Planned |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | |
 
 **Public phase**, after stage 14: what needs people outside the project.
@@ -279,8 +357,6 @@ revision it used.
 
 Later, each when a stage needs it: escape routes to Lean and Dafny for what
 SMT can't decide, and translation validation of the compiler's own output.
-After stage 15, a stage with its own target: programs that run until they
-are stopped, such as servers, and concurrency.
 
 ## Experiments
 

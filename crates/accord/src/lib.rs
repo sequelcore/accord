@@ -16,6 +16,7 @@ mod obligation;
 mod openness;
 mod package;
 mod parallel;
+mod rat;
 pub mod receipt;
 mod run;
 mod solver;
@@ -30,7 +31,7 @@ pub use openness::{Determinacy, Openness};
 pub use package::{MANIFEST, Package, Sources, load};
 pub use run::{Execution, run};
 pub use solver::Solvers;
-pub use syntax::{Type, Width};
+pub use syntax::{Binder, Bound, Type, Width};
 pub use typescript::{Build, Module, build};
 
 /// The stack a check or a build needs. Every pass recurses into each
@@ -238,6 +239,8 @@ impl ObligationKind {
 /// The outcome of one obligation, with where it comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
+    /// Concrete substitution used only for a replayed generic refutation.
+    pub stand_in: Vec<(String, Type)>,
     /// What was checked; row reachability is existential, all others universal.
     pub kind: ObligationKind,
     /// The function the obligation belongs to.
@@ -330,9 +333,28 @@ impl DefinitionKind {
     }
 }
 
+/// A runtime operation a definition calls, directly or not, as the program
+/// declares it. Nothing about it is proved: a caller's proofs trust that it
+/// returns, touches only its declared effects and gives a valid value of its
+/// result type.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeDependency {
+    /// The operation's name.
+    pub name: String,
+    /// Whether the definition's own code calls it, rather than only a
+    /// function it calls.
+    pub direct: bool,
+    /// Its declared result type.
+    pub result_type: Type,
+    /// Its declared effects, as written.
+    pub effects: Vec<String>,
+}
+
 /// One function's or machine's identity, unchecked intent, and standing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {
+    /// Empty for a concrete definition, otherwise the scope of its proof.
+    pub type_parameters: Vec<Binder>,
     /// Whether it is a function or a machine.
     pub kind: DefinitionKind,
     /// The function's or machine's name.
@@ -373,6 +395,9 @@ pub struct Definition {
     /// The runtime's functions it calls, directly or not, which are trusted:
     /// its proofs know only their results' types.
     pub runtime_callees: Vec<String>,
+    /// The runtime operations among `runtime_callees`, with what each is
+    /// declared to give and touch; direct ones first.
+    pub runtime_dependencies: Vec<RuntimeDependency>,
     /// Whether its proofs can assume the most code points a text holds:
     /// it, or a contract it calls, takes a text's length.
     pub measures_text: bool,

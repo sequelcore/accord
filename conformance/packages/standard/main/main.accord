@@ -1,0 +1,20 @@
+// expect: proved, proved, proved, passed, passed
+import std
+import tally
+
+/// A reviewer's count, or 0 before they have one.
+pub fn given(counts: Map<Text, i64>, reviewer: Text) -> i64
+    ensures not (reviewer in counts) implies result == 0
+{
+    std.or_else(maybe: tally.seen(counts: counts, key: reviewer), fallback: 0)
+}
+
+/// The flag at `k`, telling a stored `false` from a missing key.
+pub fn flag(flags: Map<i64, Bool>, k: i64) -> std.Maybe<Bool>
+    ensures (k in flags) implies result == std.Maybe.Present(value: flags[k])
+{
+    std.find(m: flags, k: k)
+}
+
+example given(counts: insert(insert(Map.empty, "b", 1), "a", 3), reviewer: "a") == 3
+example flag(flags: insert(Map.empty, 0, false), k: 0) == Present(value: false)

@@ -175,6 +175,16 @@ fn source(value: &Sexp) -> Option<String> {
         Sexp::Atom(atom) => Some(atom.clone()),
         Sexp::Str(text) => Some(quoted(text)),
         Sexp::List(items) => match items.as_slice() {
+            [Sexp::Atom(op), a, b] if op == "/" => {
+                let integer = |x: &Sexp| {
+                    let n = source(x)?;
+                    Some(n.strip_suffix(".0").unwrap_or(&n).to_string())
+                };
+                let fraction = format!("{}/{}", integer(a)?, integer(b)?);
+                crate::rat::Rat::parse(&fraction)?;
+                Some(fraction)
+            }
+            [Sexp::Atom(op), x @ Sexp::List(_)] if op == "-" => Some(format!("-{}", source(x)?)),
             [Sexp::Atom(minus), Sexp::Atom(n)] if minus == "-" => Some(format!("-{n}")),
             // A runtime type's value, which cvc5 writes with its sort.
             [Sexp::Atom(a), Sexp::Atom(value), Sexp::Atom(sort)]
@@ -414,6 +424,20 @@ mod tests {
             parse_answer(&output, &names(&["a"])),
             Answer::Unknown(_)
         ));
+    }
+
+    #[test]
+    fn rational_models_require_exact_witnesses() {
+        use crate::interpret::{Value, read};
+        let answer = parse_answer("sat\n((a (- (/ 1.0 3.0))))\n", &names(&["a"]));
+        assert_eq!(answer, Answer::Sat(vec![("a".into(), "-1/3".into())]));
+        assert!(matches!(
+            read("-1/3", &crate::Type::Rat),
+            Some(Value::Rat(_))
+        ));
+        for bad in ["1.414?", "(root-obj (+ (^ x 2) (- 2)) 2)", "1/0", "NaN"] {
+            assert!(read(bad, &crate::Type::Rat).is_none());
+        }
     }
 
     #[test]

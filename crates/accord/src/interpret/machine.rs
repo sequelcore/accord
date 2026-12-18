@@ -239,7 +239,14 @@ fn main(args: List<Text>) -> i64 / { stdin }
 
     /// `main`'s value on `reads`, and how many times it asked for the input.
     fn run(reads: Vec<Result<Vec<u8>, String>>) -> (Result<Value, String>, usize) {
-        let mut program = syntax::parse(COUNT).expect("parses");
+        run_source(COUNT, reads)
+    }
+
+    fn run_source(
+        source: &str,
+        reads: Vec<Result<Vec<u8>, String>>,
+    ) -> (Result<Value, String>, usize) {
+        let mut program = syntax::parse(source).expect("parses");
         check::check(&mut program, &[]).expect("checks");
         let main = program
             .functions
@@ -267,6 +274,35 @@ fn main(args: List<Text>) -> i64 / { stdin }
     fn a_failed_read_gives_the_state_after_the_last_chunk() {
         let (value, _) = run(vec![Ok(b"\n".to_vec()), Err("disk".to_string())]);
         assert_eq!(value, Ok(Value::Int(-11)));
+    }
+
+    #[test]
+    fn an_interrupted_fold_can_retry_through_an_alias() {
+        let (counter, _) = COUNT.split_once("fn main(").unwrap();
+        let main = r#"
+fn main(args: List<Text>) -> i64 / { stdin } {
+    let input = stdin_chunks()
+    let alias = input
+    match fold chunk in input from Counter.start(): take(chunk: chunk) {
+        | Ended(s) => 0
+        | Interrupted(state: before, message: why) => {
+            match fold chunk in alias from Counter.start(): take(chunk: chunk) {
+                | Ended(after) => if why == "disk" and before.lines == 1 and before.bytes == 1 { after.bytes } else { 0 }
+                | Interrupted(state: s, message: _) => 0
+            }
+        }
+    }
+}
+"#;
+        let reads = vec![
+            Ok(b"\n".to_vec()),
+            Err("disk".to_string()),
+            Ok(b"ab".to_vec()),
+        ];
+        assert_eq!(
+            run_source(&format!("{counter}{main}"), reads),
+            (Ok(Value::Int(2)), 1)
+        );
     }
 
     #[test]

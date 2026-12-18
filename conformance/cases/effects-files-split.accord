@@ -1,0 +1,9 @@
+// expect: error
+// Reading files and writing them are two effects: `files_read` doesn't
+// permit a call to a function that writes.
+runtime fn remove_file(path: Text) -> Bool / { files_write }
+
+fn clean(path: Text) -> Bool / { files_read }
+{
+    remove_file(path: path)
+}

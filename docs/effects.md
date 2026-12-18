@@ -13,8 +13,17 @@ fn status(ok: Bool) -> i32 / { stderr }
 }
 ```
 
-- An effect is one of `stdin`, `stdout`, `stderr`, `files`, `env` and
-  `exit`, each listed once. Nothing is inferred, and there are no handlers.
+- An effect is one of `stdin`, `stdout`, `stderr`, `files_read`,
+  `files_write`, `process`, `env` and `exit`, each listed once. Nothing is inferred,
+  and there are no handlers.
+- `files_read` covers opening, reading, listing and inspecting files and
+  folders. `files_write` covers writing, making and deleting them. A
+  function that does both lists both: one never permits the other.
+- `process` permits launching a child program. The child runs outside
+  Accord's effect restrictions with the host user's permissions. It can
+  read and write files, inspect its environment and start other programs
+  even when the caller declares only `process`. Run only trusted programs
+  and arguments. See [runtime operations](run.md#what-the-runtime-provides).
 - A function calls only functions whose effects are within its own list. A
   pure function is within every list. A call outside that is an error that
   names the missing effect, in a body, a decision table or a clause.
@@ -39,7 +48,7 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 ```
 
 - `runtime type Name` is a type whose values only the runtime makes. Accord
@@ -52,9 +61,17 @@ runtime fn open_file(path: Text) -> Opened / { files }
   contract and no body. A caller knows only its result's type. Each call is
   a value of its own, so two reads of a byte may differ, while the copies a
   `let` makes of one call are that call's value.
-- Nothing about the runtime is proved. The receipt lists each function that
-  calls it, directly or not, as `runtime_trusted`, and doesn't count a
-  runtime function as an unverified callee.
+- Nothing about the runtime is proved. Each call is trusted to return, to
+  touch only its declared effects and to give a valid value of its result
+  type. The receipt lists each function that calls the runtime, directly or
+  not, as `runtime_trusted`, names each operation it reaches under
+  [`runtime_dependencies`](receipt-json.md#trusted-operations-and-axioms),
+  and doesn't count a runtime function as an unverified callee.
+- Since a caller's proofs hold of every value of the result type, an
+  operation can be replaced by any provider that gives valid values: the
+  same proofs cover it. A failure is an ordinary variant the caller handles
+  with `match`, as `Unknown` from `file_size`; there is no `try` and no
+  assumed `ensures`.
 - A spec function, a clause and an `example` can't call the runtime.
 - [`accord run`](run.md#what-the-runtime-provides) lists the available
   declarations and rejects any it doesn't provide.
@@ -165,7 +182,8 @@ state the call returns to the next call.
   which it drops. A separator at the end of the input ends the last item
   and starts no empty one; one at the start gives an empty first item.
 - Each item is a `Text`. One that isn't UTF-8, or holds a character beyond
-  U+2FFFF, stops the run with exit 4, as such an argument does.
+  U+2FFFF, stops the run with exit 4, as such an argument does. The error
+  numbers items from 1 in the current `fold`, even when it resumes a reader.
 - Each item is handed to the step as its separator arrives, not once the
   input ends. Each write the step makes reaches its stream before the call
   returns.
@@ -193,7 +211,7 @@ state the call returns to the next call.
 
 - Holding the chunks is the permission to read them. The effect is checked
   where they are opened: `stdin_chunks()` needs `stdin`, `open_file` needs
-  `files`.
+  `files_read`.
 - A function that is given chunks may read them whatever its effects, so a
   function declaring only `stdout` can count the lines of a file another
   function opened.
@@ -205,3 +223,35 @@ state the call returns to the next call.
 - Open the file again to read its current contents from the beginning.
   Stopping early with `until` does not by itself mean a read reached the
   end.
+
+### Who owns an open input
+
+The function that calls `open_file` owns the file it opens. There is no
+syntax for it.
+
+- `Chunks` and `Items` can be passed down as arguments, to any depth, but
+  no function gives one back: a function whose result type holds `Chunks`
+  or `Items`, directly or inside a record, an enum such as `Opened`, a
+  list, a map or a set, is an error. Only the runtime's own functions,
+  such as `open_file` and `items`, give them. A machine's state can't hold
+  them either, since it holds only integers, `Bool`s and enums without
+  fields.
+- While the owning function runs, every copy of its `Chunks` shares one
+  read position, and a read that observes the end closes the file at once,
+  as above.
+- When the owning function returns, the files it opened that are still
+  open are closed: the ones it never read, the ones `until` stopped
+  before their end and the ones whose read failed with `Interrupted`. A
+  file already closed at its end isn't closed again, and standard input is
+  never closed.
+- A call the function makes to itself in tail position ends that run of
+  its body, so it closes the files that run opened too, unless a parameter
+  of the function can hold `Chunks` or `Items` and so carry one on. Then
+  they close when the function finally returns.
+- The file is only read, so closing it can't lose anything: a failure to
+  close it is ignored, and an error the function is already giving, such
+  as an item that isn't UTF-8, stays the one it gives.
+- Every executor closes files this way: `accord run`, the TypeScript that
+  `accord build` writes and native code. A program that opens a file many
+  times, in a function that returns each time, holds no more of the
+  system's handles than one that opens it once.

@@ -4,7 +4,11 @@
 // declarations `accord run` provides, as `accord run` does.
 
 import { fstatSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { sep } from "node:path";
+import { open, stat, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 
 // An input, read one chunk at a time by a `fold`: each `next` gives the
 // next chunk, at most 64 KiB, or `undefined` at the end of the input, and
@@ -100,25 +104,23 @@ export type Items = {
   readonly next: () => Promise<string | undefined>;
 };
 
-const utf8$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const decoder$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function items$(chunks: Chunks, separator: number): Items {
   let pending: Uint8Array = new Uint8Array(0);
   let ended = false;
-  let count = 0;
   const text = (bytes: Uint8Array): string => {
-    count += 1;
     let decoded: string;
     try {
-      decoded = utf8$.decode(bytes);
+      decoded = decoder$.decode(bytes);
     } catch {
-      throw new RangeError(`item ${count} isn't UTF-8`);
+      throw new RangeError("isn't UTF-8");
     }
     for (const character of decoded) {
       const point = character.codePointAt(0)!;
       if (point > 0x2ffff) {
         throw new RangeError(
-          `item ${count} holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
+          `holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
         );
       }
     }
@@ -173,11 +175,28 @@ function failure$(error: unknown): string {
   }
 }
 
+// The files one call of a function opened. The function closes those still
+// open when it returns, however it returns: none of its inputs can outlive
+// it, since no function gives one back. A file read only can't lose
+// anything when it closes, so a failure to close one is ignored, and an
+// error the call is already giving stays the one it gives.
+export class Files$ {
+  readonly open$: (() => Promise<void>)[] = [];
+
+  async close(): Promise<void> {
+    for (const close of this.open$.splice(0)) {
+      await close();
+    }
+  }
+}
+
 export type Opened$ =
   | { readonly $kind: "file"; readonly chunks: Chunks }
   | { readonly $kind: "missing"; readonly message: string };
 
-export async function openFile$(path: string): Promise<Opened$> {
+// Opens `path` for the call that owns `files`, which closes it when it
+// returns unless a read has already reached its end and closed it.
+export async function openFile$(path: string, files: Files$): Promise<Opened$> {
   let handle;
   try {
     handle = await open(path, "r");
@@ -187,6 +206,17 @@ export async function openFile$(path: string): Promise<Opened$> {
   const file = handle;
   const buffer = new Uint8Array(CHUNK$);
   let ended = false;
+  const close = async (): Promise<void> => {
+    if (!ended) {
+      ended = true;
+      try {
+        await file.close();
+      } catch {
+        // Nothing was written, so nothing is lost.
+      }
+    }
+  };
+  files.open$.push(close);
   return {
     $kind: "file",
     chunks: {
@@ -201,8 +231,7 @@ export async function openFile$(path: string): Promise<Opened$> {
           throw new Error(failure$(error));
         }
         if (bytesRead === 0) {
-          ended = true;
-          await file.close();
+          await close();
           return undefined;
         }
         return buffer.slice(0, bytesRead);
@@ -237,6 +266,126 @@ export async function environment$(name: string): Promise<Variable$> {
   }
   const value = process.env[name];
   return value === undefined ? "unset" : { $kind: "set", value };
+}
+
+export function sha256$(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function utf8$(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+export async function writeFile$(path: string, content: Uint8Array): Promise<"written" | "write_failed"> {
+  try {
+    await writeFile(path, content);
+    return "written";
+  } catch {
+    return "write_failed";
+  }
+}
+
+export async function makeDir$(path: string): Promise<"created" | "create_failed"> {
+  try {
+    await mkdir(path, { recursive: true });
+    return "created";
+  } catch {
+    return "create_failed";
+  }
+}
+
+export async function removeDir$(path: string): Promise<"deleted" | "delete_failed"> {
+  try {
+    const info = await lstat(path);
+    if (!info.isDirectory() && !info.isSymbolicLink()) return "delete_failed";
+    await rm(path, { recursive: true });
+    return "deleted";
+  } catch {
+    return "delete_failed";
+  }
+}
+
+function decoded$(bytes: Uint8Array): string {
+  const text = decoder$.decode(bytes);
+  if (/[^\u{0}-\u{2ffff}]/u.test(text)) throw new RangeError("outside Text");
+  return text;
+}
+
+export async function tempDir$(prefix: string): Promise<{ $kind: "ready"; path: string } | "temp_failed"> {
+  try {
+    if (/[\\/:]/.test(prefix)) return "temp_failed";
+    const base = tmpdir() + sep + prefix;
+    if (reason$(base) !== base) return "temp_failed";
+    return { $kind: "ready", path: await mkdtemp(base) };
+  } catch {
+    return "temp_failed";
+  }
+}
+
+type Listing$ = { $kind: "entries"; names: string[] } | "missing" | "list_failed";
+
+export async function listDir$(path: string): Promise<Listing$> {
+  try {
+    const entries = await readdir(path, { withFileTypes: true, encoding: "buffer" });
+    const files = entries.filter(entry => entry.isFile()).map(entry => entry.name);
+    return { $kind: "entries", names: files.sort(Buffer.compare).map(decoded$) };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "list_failed";
+  }
+}
+
+type ProcessResult$ =
+  | { $kind: "exited"; code: bigint; output: string; errors: string }
+  | "launch_failed" | "timed_out" | "decode_failed" | "capture_failed";
+
+export async function runProcess$(
+  program: string, args: readonly string[], cwd: string, timeoutMs: bigint,
+): Promise<ProcessResult$> {
+  if (process.platform === "win32" && /\.(cmd|bat)[ .]*$/i.test(program)) return "launch_failed";
+  if (!cwd || timeoutMs < 1n || timeoutMs > 2147483647n) return "launch_failed";
+  try {
+    const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    return await new Promise<ProcessResult$>((resolve) => {
+      let failure: ProcessResult$ | undefined;
+      function stop(reason: ProcessResult$) {
+        failure ??= reason;
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
+      const timer = setTimeout(() => stop("timed_out"), Number(timeoutMs));
+      function capture(stream: NodeJS.ReadableStream) {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        stream.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 16 * 1024 * 1024) stop("capture_failed");
+          else chunks.push(chunk);
+        });
+        stream.on("error", () => stop("capture_failed"));
+        return chunks;
+      }
+      const out = capture(child.stdout);
+      const err = capture(child.stderr);
+      child.on("error", () => { failure ??= "launch_failed"; });
+      // close follows exit and drainage of both pipes, including after a kill.
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (failure !== undefined || code === null) {
+          resolve(failure ?? "capture_failed");
+          return;
+        }
+        try {
+          resolve({ $kind: "exited", code: BigInt(code),
+            output: decoded$(Buffer.concat(out)), errors: decoded$(Buffer.concat(err)) });
+        } catch {
+          resolve("decode_failed");
+        }
+      });
+    });
+  } catch {
+    return "launch_failed";
+  }
 }
 
 // Runs a program's `main` with the command line's arguments and exits with

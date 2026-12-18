@@ -31,5 +31,5 @@ function cap$(n: bigint): bigint {
 }
 
 function boundOf$(n: bigint): Bound$ {
-  return (n < 0n) ? "open" : { $kind: "below", limit: n };
+  return (n < 0n) ? "open" : { $kind: "below" as const, limit: n };
 }

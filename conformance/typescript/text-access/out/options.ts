@@ -20,7 +20,7 @@ export function shortOptions(arg: string): boolean {
 }
 
 function shortOptions$(arg: string): boolean {
-  return (textLength$(arg) >= 2) ? ((textSlice$(arg, 0n) === "-") && (textSlice$(arg, 1n) !== "-")) : false;
+  return (textLength$(arg) >= 2n) ? ((textSlice$(arg, 0n) === "-") && (textSlice$(arg, 1n) !== "-")) : false;
 }
 
 export function totalValue(arg: string): string {
@@ -54,7 +54,7 @@ export function abbreviates(value: string, word: string): boolean {
 }
 
 function abbreviates$(value: string, word: string): boolean {
-  return (textLength$(value) >= 1) && word.startsWith(value);
+  return (textLength$(value) >= 1n) && word.startsWith(value);
 }
 
 export function hasControl(name: string, k: number): boolean {

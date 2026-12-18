@@ -1,0 +1,103 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+pub enum Csv { Invalid, Rows(values: List<List<Text>>) }
+enum Mode { Start, Bare, Quoted, Closed }
+
+fn fields(cells: Map<i64, Text>) -> List<Text> {
+    for k in keys(cells) where k in cells: cells[k]
+}
+
+fn finish(rows: Map<i64, List<Text>>) -> Csv {
+    Rows(values: for k in keys(rows) where k in rows: rows[k])
+}
+
+fn scan(t: Text, i: i64, mode: Mode, cell: Text, cells: Map<i64, Text>, rows: Map<i64, List<Text>>) -> Csv
+    requires 0 <= i and i <= length(t)
+    decreases length(t) - i
+{
+    if length(cells) >= 4294967295 or length(rows) >= 4294967295 { Invalid }
+    else if i == length(t) {
+        if mode == Quoted { Invalid }
+        else if mode == Start and length(cells) == 0 { finish(rows) }
+        else { finish(insert(rows, length(rows), fields(insert(cells, length(cells), cell)))) }
+    } else {
+        let c = t[i]
+        let boundary = mode != Quoted and c in [",", "\r", "\n"]
+        let crlf = if c == "\r" and i + 1 < length(t) { t[i + 1] == "\n" } else { false }
+        let quote = c == "\""
+        let keep = not boundary and (not quote or mode == Closed)
+        if (quote and mode == Bare) or (mode == Closed and keep and not quote) { Invalid }
+        else if boundary and c == "\r" and not crlf { Invalid }
+        else if length(cell) + length(c) > 9007199254740991 { Invalid }
+        else {
+            let full = insert(cells, length(cells), cell)
+            let end = boundary and c != ","
+            let step = if boundary and crlf and i + 1 < length(t) { i + 2 } else { i + 1 }
+            scan(t: t, i: step,
+                mode: if boundary { Start } else if quote and mode == Quoted { Closed }
+                      else if quote or mode == Quoted { Quoted } else { Bare },
+                cell: if boundary { "" } else if keep { cell + c } else { cell },
+                cells: if end { Map.empty } else if boundary { full } else { cells },
+                rows: if end { insert(rows, length(rows), fields(full)) } else { rows })
+        }
+    }
+}
+
+pub fn parse_csv(t: Text) -> Csv {
+    scan(t: t, i: 0, mode: Start, cell: "", cells: Map.empty, rows: Map.empty)
+}
+
+pub fn lookup(header: List<Text>, row: List<Text>, name: Text) -> List<Text> {
+    for i in indices(header) where header[i] == name and i < length(row): row[i]
+}
+
+fn quote(t: Text, i: i64, out: Text) -> List<Text>
+    decreases length(t) - i
+{
+    if i < 0 or length(out) > 9007199254740989 { [] }
+    else if i >= length(t) { [out + "\""] }
+    else {
+        let c = t[i]
+        quote(t: t, i: i + 1, out: if c == "\"" { out + "\"\"" } else { out + c })
+    }
+}
+
+fn join(parts: List<List<Text>>, i: i64, out: Text, sep: Text, suffix: Text) -> List<Text>
+    decreases length(parts) - i
+{
+    if i < 0 or i >= length(parts) {
+        if length(out) + length(suffix) <= 9007199254740991 { [out + suffix] } else { [] }
+    } else {
+        let part = parts[i]
+        let gap = if i == 0 { "" } else { sep }
+        if length(part) != 1 { [] }
+        else if length(out) + length(gap) + length(part[0]) > 9007199254740991 { [] }
+        else { join(parts: parts, i: i + 1, out: out + gap + part[0], sep: sep, suffix: suffix) }
+    }
+}
+
+fn write_row(row: List<Text>) -> List<Text> {
+    if length(row) == 0 { [] }
+    else {
+        join(parts: for cell in row: quote(t: cell, i: 0, out: "\""),
+             i: 0, out: "", sep: ",", suffix: "\n")
+    }
+}
+
+// A singleton contains the file. No value means an unrepresentable row or size.
+pub fn write_csv(rows: List<List<Text>>) -> List<Text> {
+    join(parts: for row in rows: write_row(row), i: 0, out: "", sep: "", suffix: "")
+}
+
+example write_csv([["a","b"]]) == ["\"a\",\"b\"\n"]
+example write_csv([["a\"b", ""], ["x\ny",","]]) == ["\"a\"\"b\",\"\"\n\"x\ny\",\",\"\n"]
+example write_csv([]) == [""]
+example write_csv([[]]) == []
+example parse_csv("a,b\r\n1,2\n") == Rows(values: [["a","b"],["1","2"]])
+example parse_csv("\"a,b\",\"a\"\"b\",,\"x\r\ny\",") == Rows(values: [["a,b","a\"b","","x\r\ny",""]])
+example parse_csv("") == Rows(values: [])
+example parse_csv("\"broken") == Invalid
+example parse_csv("a\"b") == Invalid
+example parse_csv("\"a\"x") == Invalid
+example lookup(header: ["arm","task"], row: ["review","R01"], name: "task") == ["R01"]
+example lookup(header: ["arm","task"], row: ["review"], name: "task") == []
+example write_row([""]) == ["\"\"\n"]

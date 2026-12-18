@@ -8,7 +8,7 @@
 // writes goes through accord-runtime.ts, which is trusted, not proved.
 
 import type { Chunks } from "./accord-runtime.ts";
-import { openFile$, reason$, stdinChunks$, writeStderr$, writeStdout$ } from "./accord-runtime.ts";
+import { Files$, openFile$, reason$, stdinChunks$, writeStderr$, writeStdout$ } from "./accord-runtime.ts";
 
 export type Opened = { readonly $kind: "file"; readonly chunks: Chunks } | { readonly $kind: "missing"; readonly message: string };
 
@@ -44,7 +44,12 @@ export async function main(args: readonly string[]): Promise<number> {
 }
 
 async function main$(args: readonly string[]): Promise<number> {
-  return (await (async (options) => (await (async (both) => (await (async (showLines) => (await (async (showBytes) => (options === BigInt(args.length)) ? (await report$((await stdinChunks$()), showLines, showBytes, "")) : ((((options === (BigInt(args.length) - 1n)) && (args[Number(BigInt(args.length) - 1n)]! !== "-l")) && (args[Number(BigInt(args.length) - 1n)]! !== "-c")) ? (await (async (path) => (textLength$(path) <= 1000) ? (await (async (match$0) => (match$0.$kind === "file") ? (await report$(match$0.chunks, showLines, showBytes, path)) : (await (async (start) => (await (async (named) => (await (async (colon) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$(match$0.message)))))((await writeStderr$(": ")))))((await writeStderr$(path)))))((await writeStderr$("wc: ")))))((await openFile$(path)))) : ((warned) => 1)((await writeStderr$("wc: the file's name is too long\n"))))(args[Number(BigInt(args.length) - 1n)]!)) : ((warned) => 1)((await writeStderr$("wc: the options are -l and -c, then at most one file\n")))))(both || args.includes("-c"))))(both || args.includes("-l"))))(options === 0n)))(BigInt(args.filter((a) => (a === "-l") || (a === "-c")).length)));
+  const files$ = new Files$();
+  try {
+    return (await (async (options) => (await (async (both) => (await (async (showLines) => (await (async (showBytes) => (options === BigInt(args.length)) ? (await report$((await stdinChunks$()), showLines, showBytes, "")) : ((((options === (BigInt(args.length) - 1n)) && (args[Number(BigInt(args.length) - 1n)]! !== "-l")) && (args[Number(BigInt(args.length) - 1n)]! !== "-c")) ? (await (async (path) => (textLength$(path) <= 1000n) ? (await (async (match$0) => (match$0.$kind === "file") ? (await report$(match$0.chunks, showLines, showBytes, path)) : (await (async (start) => (await (async (named) => (await (async (colon) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$(match$0.message)))))((await writeStderr$(": ")))))((await writeStderr$(path)))))((await writeStderr$("wc: ")))))((await openFile$(path, files$)))) : ((warned) => 1)((await writeStderr$("wc: the file's name is too long\n"))))(args[Number(BigInt(args.length) - 1n)]!)) : ((warned) => 1)((await writeStderr$("wc: the options are -l and -c, then at most one file\n")))))(both || args.includes("-c"))))(both || args.includes("-l"))))(options === 0n)))(BigInt(args.filter((a) => (a === "-l") || (a === "-c")).length)));
+  } finally {
+    await files$.close();
+  }
 }
 
 function padded$(text: string, width: bigint): string {

@@ -1,0 +1,109 @@
+{
+  "started": [
+    "2026-12-18T04:30:55.839638+00:00",
+    "2026-12-18T04:31:20.842238+00:00"
+  ],
+  "platform": "Windows 11 Pro x64, build 26300",
+  "cpu": "AMD Ryzen 5 5600X",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "fixtures": [
+    {
+      "file": "small.txt",
+      "lines": 51,
+      "size": 4096,
+      "sha256": "5e1198280d5202136479110832e61080e45a0831ac16e3a66d99fb8d9aef6bdd"
+    },
+    {
+      "file": "mixed.bin",
+      "lines": 263425,
+      "size": 67108872,
+      "sha256": "840e68d0da5435590d55c0e421d7bf44d992f089848c58e76bbc2eafb564c23c"
+    },
+    {
+      "file": "lines.txt",
+      "lines": 3355443,
+      "size": 268435459,
+      "sha256": "9d789980e23d551a8814537dbe02398195ec210e0832d34287af90a0131e7438"
+    },
+    {
+      "file": "empty.bin",
+      "lines": 0,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "file": "edge.bin",
+      "lines": 3,
+      "size": 65541,
+      "sha256": "dddf9afa060d8e995ada69d3d31ee6e278343bfa729f3f5b8cc80a76776e583a"
+    },
+    {
+      "file": "long.bin",
+      "lines": 0,
+      "size": 131073,
+      "sha256": "0c5c5c759aa8164f9fb53c471ff060903c99edcb520fb7d9cb4bf7a45755f1c2"
+    }
+  ],
+  "variants": {
+    "native": "96cd4ab5a8b6d05d6f387172004496d360a39d54ff0ff5f8c885c4db4a442b0a",
+    "rust-o2": "8337df8daa2b2146171c686ecd8edcdb5b9a536698a6c8b3a28538a9f115f3c1",
+    "rust-checked": "43005cef9862bbc4fa167b17578fd4bbd18cfe4808f43e73522f0c12d3d3ba2d",
+    "rust-stock": "92e464a4cce69d3c05f58dea9dd7d0b4d87378209ca272251c328f6e095ad1f3"
+  },
+  "dispatch": {
+    "rust-o2": "debug: hardware support disabled by GLIBC_TUNABLES (AVX2, SSE2)",
+    "rust-checked": "debug: hardware support disabled by GLIBC_TUNABLES (AVX2, SSE2)",
+    "rust-stock": "debug: using hardware support (features: AVX2, SSE2)"
+  },
+  "read_only_ms": [
+    {
+      "lines.txt": {
+        "read_only_ms": [
+          46.0202,
+          60.3668,
+          84.9586,
+          77.9875,
+          56.0164
+        ]
+      },
+      "mixed.bin": {
+        "read_only_ms": [
+          12.5599,
+          11.6521,
+          10.1734,
+          11.0049,
+          13.4446
+        ]
+      }
+    },
+    {
+      "lines.txt": {
+        "read_only_ms": [
+          50.6356,
+          44.0368,
+          46.8373,
+          47.7405,
+          41.1584
+        ]
+      },
+      "mixed.bin": {
+        "read_only_ms": [
+          9.8024,
+          8.7525,
+          8.8247,
+          9.046,
+          8.7443
+        ]
+      }
+    }
+  ],
+  "diagnostic": {
+    "runtime": "640cfe9e3c5a1ab7d8dc2d430595eb1912f0307cc22b3a32c71050e5359df029",
+    "source": "fd5a4c0e82004258b69e6dc433a2eca65a78b597d8d18d111839dc3115a89d66",
+    "native_code": "5072d48a36e25f9691e60fe98c2cd7467f5bd9e31ccd0f964a7fd28be46ba3ac",
+    "control_ir": "fd5a4c0e82004258b69e6dc433a2eca65a78b597d8d18d111839dc3115a89d66",
+    "control_code": "5072d48a36e25f9691e60fe98c2cd7467f5bd9e31ccd0f964a7fd28be46ba3ac",
+    "borrowed_ir": "9f3c1bd78dc654d7d84ef1e8741b21356c599b23ca59ae1183fb240ad213669b",
+    "borrowed_code": "906cca5ad22e0b40cc4802734f369f8201d9b10e396374abf64346e7015a3ef6"
+  }
+}

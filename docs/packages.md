@@ -13,7 +13,7 @@
 
 ## `accord.toml`
 
-A package has an `accord.toml` when it imports another package or another
+A package has an `accord.toml` when it imports a package other than `std` or another
 package imports it. The file names the package and lists the packages it
 imports, each with its folder relative to the folder that holds the
 `accord.toml`:
@@ -27,11 +27,22 @@ review = { path = "../review" }
 ```
 
 - A package's name is lowercase letters, digits and `_`, starting with a
-  letter.
+  letter. The name `std` is reserved for the standard library.
 - A dependency is listed under the name its own `accord.toml` gives it.
 - Anything else in an `accord.toml` is an error.
 
 ## `import`
+
+`import std` reaches the standard library bundled with Accord. It needs
+no manifest entry. Accord checks its source with the importing program
+and writes its TypeScript modules under `std/`.
+
+- `std.Maybe<V>` holds `Absent` or `Present(value: V)`.
+  `std.find(m: counts, k: key)` returns a `Maybe` for a map lookup.
+- `std.get_or(m: counts, k: key, fallback: 0)` supplies a default for
+  a missing key. `std.or_else(maybe: found, fallback: 0)` supplies one
+  for an absent value.
+- `std.Result<T, E>` holds `Ok(value: T)` or `Err(error: E)`.
 
 This excerpt uses the `review` dependency declared above.
 

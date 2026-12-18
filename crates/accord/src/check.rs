@@ -6,6 +6,7 @@ mod calls;
 mod example;
 mod expr;
 mod fold;
+mod generics;
 mod keyed;
 mod lists;
 mod machine;
@@ -17,7 +18,9 @@ pub(crate) use calls::{body_callees, callees};
 use expr::Scope;
 
 use crate::Diagnostic;
-use crate::syntax::{Body, ClauseKind, Enum, Function, Machine, Program, Record, Type, Width};
+use crate::syntax::{
+    Body, ClauseKind, Effect, Enum, Function, Machine, Program, Record, Type, Width,
+};
 
 fn type_name(ty: &Type) -> String {
     ty.name()
@@ -26,6 +29,7 @@ fn type_name(ty: &Type) -> String {
 /// The types a program declares.
 #[derive(Clone, Copy)]
 pub(super) struct Types<'a> {
+    instances: Option<&'a generics::Instances<'a>>,
     pub enums: &'a [Enum],
     pub records: &'a [Record],
     /// The machines a `fold` may feed.
@@ -56,7 +60,13 @@ impl Types<'_> {
                 .enumeration(name)
                 .map(|e| e.fields.iter().flatten().map(|(_, t)| t.clone()).collect())
                 .unwrap_or_default(),
-            Type::Bool | Type::Int(_) | Type::Text | Type::Runtime(_) => Vec::new(),
+            Type::Parameter(_)
+            | Type::Apply(..)
+            | Type::Bool
+            | Type::Int(_)
+            | Type::Rat
+            | Type::Text
+            | Type::Runtime(_) => Vec::new(),
         }
     }
 
@@ -116,9 +126,15 @@ fn resolve_records(program: &mut Program) {
         .collect();
     let mut slots: Vec<&mut Type> = Vec::new();
     for e in &mut program.enums {
+        if let Some((_, args)) = &mut e.generic.instance {
+            slots.extend(args);
+        }
         slots.extend(e.fields.iter_mut().flatten().map(|(_, t)| t));
     }
     for r in &mut program.records {
+        if let Some((_, args)) = &mut r.generic.instance {
+            slots.extend(args);
+        }
         slots.extend(r.fields.iter_mut().map(|(_, t)| t));
     }
     let mut functions: Vec<&mut Function> = program.functions.iter_mut().collect();
@@ -154,7 +170,7 @@ fn check_declared(types: Types) -> Result<(), Diagnostic> {
         .chain(types.records.iter().map(|r| (&r.name, r.line)))
         .collect();
     for (index, (name, line)) in declared.iter().enumerate() {
-        if ["Bool", "Map", "Set"].contains(&name.as_str())
+        if ["Bool", "Rat", "Map", "Set"].contains(&name.as_str())
             || declared[..index].iter().any(|(other, _)| other == name)
         {
             return Err(Diagnostic::new(
@@ -225,6 +241,36 @@ fn check_enums(enums: &[Enum]) -> Result<(), Diagnostic> {
     Ok(())
 }
 
+/// The runtime types whose values are open inputs, which the function that
+/// opened them owns: none can be given back from an Accord function.
+const HANDLES: [&str; 2] = ["Chunks", "Items"];
+
+fn is_handle(ty: &Type, handle: &str) -> bool {
+    matches!(ty, Type::Runtime(name) if name == handle)
+}
+
+/// Whether a call of `function` owns the files it opens: it may open one,
+/// and every executor closes those still open when it returns.
+pub(crate) fn owns_files(function: &Function) -> bool {
+    function.effects.contains(&Effect::FilesRead) && !function.is_runtime()
+}
+
+/// Whether a value of `ty` can hold an open input, `Chunks` or `Items`,
+/// anywhere inside. An executor closes the files a function opened when it
+/// returns, and when it calls itself in tail position only if no parameter
+/// can carry one of them on.
+pub(crate) fn holds_handle(ty: &Type, enums: &[Enum], records: &[Record]) -> bool {
+    let types = Types {
+        instances: None,
+        enums,
+        records,
+        machines: &[],
+    };
+    HANDLES
+        .into_iter()
+        .any(|handle| types.holds(ty, &|t| is_handle(t, handle)))
+}
+
 /// A list of bytes is `Bytes`; a list, map or set holds no value only the
 /// runtime makes; and the keys of a map and the values of a set have the
 /// built-in order.
@@ -248,6 +294,9 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
                         type_name(key)
                     ),
                 ));
+            }
+            if types.instances.is_some() {
+                generics::require(types, key, crate::Bound::Ord, line)?;
             }
             // Maps and sets have no order, including inside records and
             // enums, so none can be a key.
@@ -275,6 +324,10 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
             }
             Ok(())
         }
+        Type::Apply(name, _) => Err(Diagnostic::new(
+            line,
+            format!("unknown generic type `{name}`"),
+        )),
         Type::Enum(name) if types.enumeration(name).is_none() => Err(fold::unknown(name, line)
             .unwrap_or_else(|| Diagnostic::new(line, format!("unknown type `{name}`")))),
         _ => Ok(()),
@@ -284,7 +337,9 @@ pub(super) fn check_type(types: Types, ty: &Type, line: usize) -> Result<(), Dia
 /// Every function's name once across the folder.
 fn check_names(program: &Program) -> Result<(), Diagnostic> {
     for (index, f) in program.functions.iter().enumerate() {
-        if keyed::BUILT_IN.contains(&f.name.as_str()) {
+        if keyed::BUILT_IN.contains(&f.name.as_str())
+            || crate::rat::BUILT_INS.contains(&f.name.as_str())
+        {
             return Err(Diagnostic::new(
                 f.line,
                 format!("`{}` is a built-in function", f.name),
@@ -304,6 +359,14 @@ fn check_names(program: &Program) -> Result<(), Diagnostic> {
 /// variants. A diagnostic's line is in the file of the declaration it names,
 /// which `files` gives by index.
 pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
+    generics::expand(program, files)
+}
+
+fn check_program(
+    program: &mut Program,
+    files: &[String],
+    instances: Option<&generics::Instances>,
+) -> Result<(), Diagnostic> {
     let name = |file: usize| files.get(file).cloned().unwrap_or_default();
     let type_file = |line: usize, p: &Program| {
         p.enums
@@ -316,12 +379,14 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     fold::declare(program);
     resolve_records(program);
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
     };
     check_runtime_types(program)?;
     check_declared(types)
+        .and_then(|()| generics::validate(types))
         .and_then(|()| check_enums(&program.enums))
         .map_err(|d| {
             let file = type_file(d.line, program);
@@ -345,6 +410,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
         d.in_file(&name(file))
     })?;
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
@@ -361,9 +427,15 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
             effectful: !f.effects.is_empty() || f.is_runtime(),
         })
         .collect();
-    for function in &mut program.functions {
+    for (index, function) in program.functions.iter_mut().enumerate() {
+        if let Some(ctx) = instances {
+            ctx.current.set(Some(index));
+        }
         let file = name(function.file);
         check_function(types, &signatures, function).map_err(|d| d.in_file(&file))?;
+    }
+    if let Some(ctx) = instances {
+        ctx.current.set(None);
     }
     check_recursion(program).map_err(|d| {
         let file = program
@@ -388,6 +460,7 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     }
     // A machine's members can't hold a `fold` (`fold::check_members`).
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &[],
@@ -400,12 +473,25 @@ pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagn
     check_effects(program).map_err(|(d, file)| d.in_file(&name(file)))?;
     fold::lower(program);
     let types = Types {
+        instances,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,
     };
     let functions = &program.functions;
     for example in &mut program.examples {
+        if instances.is_some() {
+            let scope = Scope {
+                types,
+                params: &[],
+                result: None,
+                spec: false,
+                functions: None,
+                indexing: false,
+                bound: false,
+            };
+            scope.specialize(&mut example.function, &example.args, None, example.line)?;
+        }
         let file = name(example.file);
         example::check(types, functions, example).map_err(|d| d.in_file(&file))?;
     }
@@ -659,6 +745,25 @@ fn check_function(
                 ),
             ));
         }
+    }
+    if !function.is_runtime()
+        && let Some(handle) = HANDLES
+            .into_iter()
+            .find(|handle| types.holds(&function.ret, &|t| is_handle(t, handle)))
+    {
+        let ret = type_name(&function.ret);
+        let what = if ret == handle {
+            format!("`{ret}`, an open input")
+        } else {
+            format!("`{ret}`, which holds `{handle}`, an open input")
+        };
+        return Err(Diagnostic::new(
+            function.line,
+            format!(
+                "`{}` gives {what}: an input stays in the function that opened it, which closes it when it returns, so pass it down to the functions that read it instead of giving it back",
+                function.name
+            ),
+        ));
     }
     if function.spec {
         check_spec(types, function)?;

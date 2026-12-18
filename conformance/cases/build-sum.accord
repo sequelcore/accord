@@ -1,0 +1,15 @@
+// expect: proved, proved, undecided, passed, passed
+// `sum` adds a value for each element, or for each that meets `where`. That
+// the running total stays within its type needs induction, which the
+// solvers don't do: the obligation stays undecided rather than proved.
+fn total(xs: List<i64>) -> i64
+    requires length(xs) <= 10
+    requires all x in xs: 0 <= x and x <= 1000
+    ensures result >= 0
+    ensures length(xs) == 0 implies result == 0
+{
+    sum x in xs where x > 1: x
+}
+
+example total(xs: [1, 2, 3]) == 5
+example total(xs: []) == 0

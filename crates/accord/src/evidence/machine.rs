@@ -400,6 +400,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         for (o, (ob, decided)) in obligations.iter().zip(row).enumerate() {
             let (outcome, reused, exploration) = settle.decide(m, o, ob, decided);
             verdicts.push(Verdict {
+                stand_in: Vec::new(),
                 kind: match ob.claim {
                     Claim::Ensures(_) => ObligationKind::Postcondition,
                     Claim::Covered => ObligationKind::Coverage,
@@ -454,6 +455,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         }
     }
     let definition = Definition {
+        type_parameters: Vec::new(),
         kind: DefinitionKind::Machine,
         name: machine.name.clone(),
         intent: machine.intent.clone(),
@@ -480,6 +482,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         unverified_callees: Vec::new(),
         unverified_specs: Vec::new(),
         runtime_callees: Vec::new(),
+        runtime_dependencies: Vec::new(),
         measures_text: units
             .iter()
             .any(|unit| obligation::takes_text_length(&unit.program)),

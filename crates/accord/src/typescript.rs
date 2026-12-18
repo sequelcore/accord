@@ -10,6 +10,7 @@ mod boundary;
 #[cfg(test)]
 pub(crate) mod differential;
 mod expr;
+mod keyed;
 mod lists;
 mod names;
 mod runtime;
@@ -48,7 +49,7 @@ const EFFECTS_HEADER: &str =
 /// One generated TypeScript module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
-    /// The module's file name: its Accord file's base name with `.ts`.
+    /// The relative module path, including the package directory for dependencies.
     pub name: String,
     /// Its source.
     pub source: String,
@@ -68,12 +69,6 @@ pub struct Build {
 /// proved and every example passes. An open case doesn't block it: each
 /// module's header names the functions that have one.
 pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> {
-    if sources.imports() {
-        return Err(Diagnostic::new(
-            0,
-            "`accord build` doesn't write a program that imports a package as TypeScript yet",
-        ));
-    }
     let (program, names) = crate::package::program_of(sources)?;
     check_writable(&program, &names)?;
     check_exports(&program, &names)?;
@@ -87,9 +82,10 @@ pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> 
     Ok(Build { report, modules })
 }
 
-/// Rejects a program with a `requires` that calls a spec function, which
-/// isn't written as TypeScript yet. A spec function is never written, so its
-/// body is no obstacle.
+/// Rejects a program with a `requires` that calls a spec function, or with a
+/// machine whose state holds a map or a set, which aren't written as
+/// TypeScript yet. A spec function is never written, so its body is no
+/// obstacle.
 fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
     let refuse = |what: &str, line: usize, file: usize| {
         Err(Diagnostic::new(
@@ -111,32 +107,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             .in_file(names.get(file).map_or("", String::as_str)));
         }
     }
-    let fields = program
-        .records
-        .iter()
-        .flat_map(|r| r.fields.iter().map(move |(_, t)| (t, r.line, r.file)))
-        .chain(program.enums.iter().flat_map(|e| {
-            e.fields
-                .iter()
-                .flatten()
-                .map(move |(_, t)| (t, e.line, e.file))
-        }));
-    let signatures = program.functions.iter().filter(|f| !f.spec).flat_map(|f| {
-        f.params
-            .iter()
-            .map(|(_, t)| t)
-            .chain([&f.ret])
-            .map(move |t| (t, f.line, f.file))
-    });
-    if let Some((_, line, file)) = fields.chain(signatures).find(|(t, ..)| keyed(t)) {
-        return refuse("a map or a set", line, file);
-    }
-    if let Some((line, file)) = checked(program)
-        .into_iter()
-        .find_map(|(expr, file)| keyed_operation(expr).map(|line| (line, file)))
-    {
-        return refuse("a map or a set", line, file);
-    }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
     for function in program.functions.iter().filter(|f| !f.spec) {
@@ -144,8 +114,7 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             params: &function.params,
             context: Context::Code,
             functions: &program.functions,
-            enums: &program.enums,
-            records: &program.records,
+            program,
             renamed: &[],
             indices: &[],
         };
@@ -196,80 +165,6 @@ fn check_writable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
     Ok(())
 }
 
-/// Every expression a module runs or checks, with its file: each written
-/// function's body; the `requires` of each exported function and of each
-/// public machine's members, and each public machine's invariants and helper
-/// invariants, which the boundary checks; and what a `fold` checks of each
-/// item, its step's or event's `requires`, and its `until`. A specification
-/// only the proofs read, such as an `ensures`, is not among them.
-fn checked(program: &Program) -> Vec<(&Expr, usize)> {
-    fn requires(function: &Function) -> impl Iterator<Item = (&Expr, usize)> {
-        function
-            .clauses
-            .iter()
-            .filter(|c| c.kind == ClauseKind::Requires)
-            .map(|c| (&c.expr, function.file))
-    }
-    let mut out = Vec::new();
-    for function in program.functions.iter().filter(|f| !f.spec) {
-        match &function.body {
-            Body::Expr(body) => out.push((body, function.file)),
-            Body::Decide(rows, _) => out.extend(
-                rows.iter()
-                    .flat_map(|r| r.condition.iter().chain([&r.result]))
-                    .map(|e| (e, function.file)),
-            ),
-            Body::Fold(traversal) => match traversal.as_ref() {
-                Traversal::State(stepped) => {
-                    out.extend(
-                        [Some(&stepped.call), stepped.until.as_ref()]
-                            .into_iter()
-                            .flatten()
-                            .map(|e| (e, function.file)),
-                    );
-                    let step = program.functions.iter().find(|f| f.name == stepped.step);
-                    out.extend(step.into_iter().flat_map(requires));
-                }
-                Traversal::Machine(feed) => {
-                    let event = feed.machine.events.iter().find(|e| e.name == feed.event);
-                    out.extend(event.into_iter().flat_map(requires));
-                }
-            },
-            Body::Runtime => {}
-        }
-        if exported(function) {
-            out.extend(requires(function));
-        }
-    }
-    for machine in program.machines.iter().filter(|m| m.public) {
-        out.extend(machine.members().flat_map(requires));
-        out.extend(machine.invariants.iter().map(|c| (&c.expr, machine.file)));
-    }
-    out
-}
-
-/// The line of the first operation on a map or a set in `expr`, if it has one.
-fn keyed_operation(expr: &Expr) -> Option<usize> {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        if let Expr::Keyed(.., site) = expr {
-            return Some(site.line);
-        }
-        pending.extend(expr.children());
-    }
-    None
-}
-
-/// Whether `ty` is or holds a map or a set, which no TypeScript is written
-/// for yet; a record or enum that holds one is refused where it is declared.
-fn keyed(ty: &Type) -> bool {
-    match ty {
-        Type::Map(..) | Type::Set(_) => true,
-        Type::List(element) => keyed(element),
-        _ => false,
-    }
-}
-
 /// The public machines declared in `file`.
 fn machines(program: &Program, file: usize) -> Vec<&Machine> {
     program
@@ -291,8 +186,8 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         let mut declared: Vec<(String, usize)> = Vec::new();
         let mut members: Vec<&Function> = Vec::new();
         for function in &functions {
-            let exported = camel(&function.name);
-            declared.push((format!("{exported}$"), function.line));
+            let exported = names::wrapper_name(&function.name);
+            declared.push((format!("{}$", camel(&function.name)), function.line));
             declared.push((exported, function.line));
         }
         for e in program.enums.iter().filter(|e| e.file == file) {
@@ -370,7 +265,16 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
 /// function, which is never written, or it is the program's `main`, which
 /// the entry point calls.
 fn exported(function: &Function) -> bool {
-    (function.public && !function.spec) || crate::run::is_main(function)
+    !function.generic.abstract_definition()
+        && ((function.public && !function.spec) || crate::run::is_main(function))
+}
+
+/// A complete helper name, so a user function such as toolMayChangeFiles$
+/// does not cause an import of Files$.
+fn calls_helper(source: &str, name: &str) -> bool {
+    source.match_indices(&format!("{name}(")).any(|(at, _)| {
+        !source[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    })
 }
 
 /// The modules for `program`'s files, named after `names`, in their order;
@@ -387,11 +291,22 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
         })
         .collect();
     let main = program.functions.iter().find(|f| crate::run::is_main(f));
-    if main.is_some() || program.functions.iter().any(Function::is_runtime) {
-        out.push((
-            format!("{}.ts", runtime::RUNTIME_MODULE),
-            runtime::RUNTIME.to_string(),
-        ));
+    let rats = out.iter().any(|(_, s)| {
+        s.contains("import type { Rat$ }")
+            || runtime::RAT_EXPORTS
+                .iter()
+                .any(|name| calls_helper(s, name))
+    });
+    let effects = main.is_some() || program.functions.iter().any(Function::is_runtime);
+    if rats || effects {
+        let mut code = String::new();
+        if effects {
+            code.push_str(runtime::RUNTIME);
+        }
+        if rats {
+            code.push_str(include_str!("typescript/rat.ts"));
+        }
+        out.push((format!("{}.ts", runtime::RUNTIME_MODULE), code));
     }
     if let Some(main) = main {
         let file = &names[main.file];
@@ -428,13 +343,13 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
             Some(Openness::Open { .. }) => {
                 out += &format!(
                     "// Open case in {}: its contract allows more than one result for some inputs.\n",
-                    camel(&function.name)
+                    names::wrapper_name(&function.name)
                 )
             }
             Some(Openness::Undecided { .. }) => {
                 out += &format!(
                     "// Open-case search undecided in {}: whether its contract allows more than one result wasn't settled.\n",
-                    camel(&function.name)
+                    names::wrapper_name(&function.name)
                 )
             }
             None | Some(Openness::Determined | Openness::Blocked) => {}
@@ -442,7 +357,23 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     let mut items = Vec::new();
     let everything: Vec<&Function> = functions.iter().chain(&members).copied().collect();
-    let imports = imports(program, names, file, &everything);
+    let mut written = everything.clone();
+    written.extend(called(program, &everything));
+    let mut types = signature_types(&written);
+    for record in program.records.iter().filter(|r| r.file == file) {
+        types.extend(record.fields.iter().map(|(_, t)| t));
+    }
+    for e in program.enums.iter().filter(|e| e.file == file) {
+        types.extend(e.fields.iter().flatten().map(|(_, t)| t));
+    }
+    for machine in &machines {
+        types.extend(machine.state.iter().map(|(_, t)| t));
+    }
+    let structures = reached(&types, program);
+    for s in &structures {
+        types.extend(s.field_types());
+    }
+    let imports = imports(program, names, file, &types);
     if !imports.is_empty() {
         items.push(imports);
     }
@@ -463,9 +394,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     // Another file's type that holds an `i64` gets its body's declaration
     // here too, unexported.
-    let mut written: Vec<&Function> = everything.clone();
-    written.extend(called(program, &everything));
-    for s in reached(&signature_types(&written), program) {
+    for s in structures {
         if s.declared_at().2 != file {
             items.extend(declarations(&s, program, false));
         }
@@ -589,7 +518,11 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     }
     // A name ending in `$` is never an Accord name, so only a call the
     // writer made spells a helper's.
-    for (call, helper) in TEXT_HELPERS.iter().chain(&structured::HELPERS) {
+    for (call, helper) in TEXT_HELPERS
+        .iter()
+        .chain(&structured::HELPERS)
+        .chain(&keyed::HELPERS)
+    {
         if items.iter().any(|item| item.contains(call)) {
             items.push(helper.to_string());
         }
@@ -597,11 +530,15 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     // What the module takes from the runtime, first.
     let mut used: Vec<&str> = runtime::EXPORTS
         .iter()
-        .filter(|name| items.iter().any(|item| item.contains(&format!("{name}("))))
+        .chain(&runtime::RAT_EXPORTS)
+        .filter(|name| items.iter().any(|item| calls_helper(item, name)))
         .copied()
         .collect();
     used.sort_unstable();
     let mut from_runtime = String::new();
+    if items.iter().any(|s| s.contains("Rat$")) {
+        from_runtime += "import type { Rat$ } from \"./accord-runtime.ts\";\n";
+    }
     if program
         .runtime_types
         .iter()
@@ -683,45 +620,56 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
         .collect()
 }
 
-/// `import type` lines for the enums `functions`' signatures use that
-/// another file declares.
-fn imports(program: &Program, names: &[String], file: usize, functions: &[&Function]) -> String {
+/// Types used by signatures, copied bodies and structured fields.
+fn imports(program: &Program, names: &[String], file: usize, types: &[&Type]) -> String {
     let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for function in functions {
-        let types = function
-            .params
-            .iter()
-            .map(|(_, ty)| ty)
-            .chain([&function.ret]);
-        for ty in types {
-            let name = match ty {
-                Type::Enum(name) => name,
-                Type::List(element) => match element.as_ref() {
-                    Type::Enum(name) => name,
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            let Some(e) = enumeration(program, name) else {
+    let mut pending: Vec<&Type> = types.to_vec();
+    while let Some(ty) = pending.pop() {
+        let (name, owner) = match ty {
+            Type::List(element) | Type::Set(element) => {
+                pending.push(element);
                 continue;
-            };
-            if e.file != file {
-                let stem = names[e.file]
-                    .strip_suffix(".accord")
-                    .unwrap_or(&names[e.file]);
-                let entry = by_file.entry(stem).or_default();
-                if !entry.contains(&e.name.as_str()) {
-                    entry.push(&e.name);
-                }
             }
+            Type::Map(key, value) => {
+                pending.extend([&**key, &**value]);
+                continue;
+            }
+            Type::Enum(name) => (name, enumeration(program, name).map(|e| e.file)),
+            Type::Record(name) => (
+                name,
+                program
+                    .records
+                    .iter()
+                    .find(|r| r.name == *name)
+                    .map(|r| r.file),
+            ),
+            _ => continue,
+        };
+        if let Some(owner) = owner
+            && owner != file
+        {
+            let stem = names[owner]
+                .strip_suffix(".accord")
+                .unwrap_or(&names[owner]);
+            by_file.entry(stem).or_default().push(name);
         }
     }
     let mut out = String::new();
     for (stem, mut types) in by_file {
         types.sort_unstable();
+        types.dedup();
+        // Each imported package sits one level below the root.
+        let path = match names[file].split_once('/') {
+            Some((package, _)) => match stem.split_once('/') {
+                Some((other, local)) if package == other => format!("./{local}"),
+                _ => format!("../{stem}"),
+            },
+            None => format!("./{stem}"),
+        };
         out += &format!(
-            "import type {{ {} }} from \"./{stem}.js\";\n",
-            types.join(", ")
+            "import type {{ {} }} from {};\n",
+            types.join(", "),
+            string(&format!("{path}.js"))
         );
     }
     out
@@ -768,8 +716,7 @@ fn transition_core(
         params: &function.params,
         context: Context::Code,
         functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -872,8 +819,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         params: &function.params,
         context: Context::Code,
         functions,
-        enums: &program.enums,
-        records: &program.records,
+        program,
         renamed: &[],
         indices: &[],
     };
@@ -882,7 +828,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         _ => None,
     };
     let waits = expr::suspends(function);
-    let mut out = format!(
+    let out = format!(
         "{}function {} {{\n",
         if waits { "async " } else { "" },
         signature(function, &name, &|t| inner(t, program), waits)
@@ -897,17 +843,19 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         _ => None,
     };
     if tail::loops(function) {
-        return out + &tail::looped(&code, function, want, no_row) + "}\n";
+        let looped = tail::looped(&code, function, want, no_row);
+        return out + &expr::owned(function, &looped) + "}\n";
     }
+    let mut body = String::new();
     match &function.body {
         Body::Runtime | Body::Fold(_) => {
             unreachable!("`accord build` refuses a program with a runtime declaration")
         }
-        Body::Expr(body) => out += &format!("  return {};\n", code.bare(body, want)),
+        Body::Expr(expr) => body += &format!("  return {};\n", code.bare(expr, want)),
         Body::Decide(rows, _) => {
             for row in rows {
                 let result = code.bare(&row.result, want);
-                out += &match &row.condition {
+                body += &match &row.condition {
                     Some(condition) => {
                         format!("  if ({}) return {result};\n", code.bare(condition, None))
                     }
@@ -915,9 +863,9 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
                 };
             }
             if let Some(no_row) = no_row {
-                out += &format!("  {no_row}\n");
+                body += &format!("  {no_row}\n");
             }
         }
     }
-    out + "}\n"
+    out + &expr::owned(function, &body) + "}\n"
 }

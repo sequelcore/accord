@@ -37,8 +37,9 @@ pub(crate) fn functions(source: &str) -> BTreeMap<String, Declaration> {
             ""
         };
         let mut signature = format!(
-            "{visibility}{kind}fn {}({params}) -> {}",
+            "{visibility}{kind}fn {}{}({params}) -> {}",
             f.name,
+            crate::syntax::parameter_list(&f.generic.params),
             f.ret.name()
         );
         if !f.effects.is_empty() {

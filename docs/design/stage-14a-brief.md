@@ -29,7 +29,8 @@ with no reuse in place in 14a.
   slowdown from 5% (rbtree) up to 59% (nqueens) across our benchmarks"
   (Reinking, Xie, de Moura and Leijen, PLDI 2021,
   [paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf),
-  section 4). Accord has no concurrency until after stage 15.
+  section 4). The stage 14a target is single-threaded. Revisit sharing
+  before [stage 14e](../../ROADMAP.md#14e-applications-that-interact-with-other-systems).
 - A language shaped for it. Chris Lattner: "ARC only works for Swift because
   the language was designed for it. This includes a strong focus on value
   types instead of reference types, support for in-place updates"

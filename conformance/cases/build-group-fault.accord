@@ -1,0 +1,11 @@
+// expect: refuted
+// The fault: an arm no row has isn't a key of the grouped map.
+enum Arm { Code, Specification, Review }
+
+record Row { arm: Arm, reviewer: Text }
+
+fn arm_rows(rows: List<Row>, arm: Arm) -> List<Row>
+{
+    let g = group r in rows by r.arm
+    g[arm]
+}

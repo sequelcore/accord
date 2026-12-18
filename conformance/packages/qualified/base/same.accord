@@ -1,0 +1,6 @@
+// expect:
+pub enum Side { Left, Right }
+
+pub record Point { side: Side, x: i64 }
+
+pub fn same(p: Point) -> Point { p }

@@ -24,6 +24,8 @@ use eval::{Env, Mode, body};
 pub(crate) use eval::{too_deep, too_long};
 pub(crate) use machine::{broken_invariant, fields, run as run_machine, transition};
 pub(crate) use replay::{Replay, assumed, fails, replay};
+#[cfg(test)]
+pub(crate) use value::insert;
 pub(crate) use value::{Value, read};
 
 use crate::Inputs;
@@ -122,6 +124,23 @@ pub(crate) trait Host: Sync {
     /// `None` once its input has ended, or why reading it failed.
     fn item(&self, items: &Value) -> Result<Option<Vec<u8>>, String> {
         Err(format!("no items `{}` to read", items.source()))
+    }
+
+    /// Where the files opened from now on start: a call of a function that
+    /// may open files takes it when it starts, and gives it to
+    /// [`Host::release`] when it returns.
+    fn mark(&self) -> usize {
+        0
+    }
+
+    /// Closes every file opened since `mark` that is still open. Nothing
+    /// can read one of them any more: no function gives an input back.
+    fn release(&self, _mark: usize) {}
+
+    /// Whether a parameter of `function` can hold an open input, so that
+    /// calling itself in tail position may carry the files it opened on.
+    fn carries(&self, _function: &str) -> bool {
+        true
     }
 }
 

@@ -7,11 +7,11 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 
 runtime fn read_byte() -> u8 / { stdin }
 
-fn status(path: Text) -> i32 / { files }
+fn status(path: Text) -> i32 / { files_read }
     ensures result == 0 or result == 1
 {
     match open_file(path: path) {

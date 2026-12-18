@@ -1,0 +1,14 @@
+// expect: error
+// `Opened` holds the opened file's `Chunks`, so a function that wraps
+// `open_file` can't give it back: the file would outlive the function that
+// opened it.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+
+fn opened(path: Text) -> Opened / { files_read }
+{
+    open_file(path: path)
+}

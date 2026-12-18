@@ -1,0 +1,7 @@
+// expect: undecided
+// A real square root of two is not a rational counterexample.
+fn square(x: Rat) -> Rat
+    ensures result != rat(2)
+{
+    x * x
+}

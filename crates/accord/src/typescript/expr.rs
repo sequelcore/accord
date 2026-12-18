@@ -6,7 +6,7 @@
 //! is mathematical.
 
 use crate::syntax::{
-    Arith, Enum, Expr, Function, Op, Owner, Quantifier, Record, Type, Width, quoted,
+    Arith, Expr, Form, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
 };
 
 use super::structured::less;
@@ -26,10 +26,9 @@ pub(super) struct Scope<'a> {
     pub context: Context,
     /// The functions a call may name.
     pub functions: &'a [Function],
-    /// The enums a variant may belong to.
-    pub enums: &'a [Enum],
-    /// The records a value may be.
-    pub records: &'a [Record],
+    /// The program: the enums a variant may belong to and the records a
+    /// value may be.
+    pub program: &'a Program,
     /// The parameters that a check copied into a variable named with a `$`,
     /// which is what a `requires` reads.
     pub renamed: &'a [String],
@@ -37,12 +36,42 @@ pub(super) struct Scope<'a> {
     pub indices: &'a [String],
 }
 
+/// The runtime function that opens a file.
+const OPEN_FILE: &str = "open_file";
+
+/// The files the running call of a function that may open them owns, a
+/// runtime `Files$`: [`owned`] makes it, and each `openFile$` is given it.
+pub(super) const FILES: &str = "files$";
+
+/// `statements`, the body of `function`'s core, indented two spaces: when
+/// the function may open files, in a `try` that makes [`FILES`] first and
+/// closes those still open however the body ends.
+pub(super) fn owned(function: &Function, statements: &str) -> String {
+    if !crate::check::owns_files(function) {
+        return statements.to_string();
+    }
+    let indented: String = statements
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                "\n".to_string()
+            } else {
+                format!("  {line}\n")
+            }
+        })
+        .collect();
+    format!(
+        "  const {FILES} = new Files$();\n  try {{\n{indented}  }} finally {{\n    await {FILES}.close();\n  }}\n"
+    )
+}
+
 /// Whether `function` waits on the world, so its TypeScript is `async`: it
 /// declares effects, or the runtime provides it (a runtime function, or a
 /// `fold`'s traversal). By the effect rule, every function that calls one
 /// declares effects too.
 pub(super) fn suspends(function: &Function) -> bool {
-    !function.effects.is_empty() || function.is_runtime()
+    !function.effects.is_empty()
+        || (function.is_runtime() && !matches!(function.name.as_str(), "sha256" | "utf8"))
 }
 
 /// `snake_case` as `camelCase`. A name the checker made, such as a `fold`'s
@@ -97,7 +126,7 @@ impl Scope<'_> {
 
     /// This scope in code, where a byte is a `number` even in a
     /// specification, since a `Uint8Array` holds `number`s.
-    fn code(&self) -> Scope<'_> {
+    pub(super) fn code(&self) -> Scope<'_> {
         Scope {
             context: Context::Code,
             ..*self
@@ -126,10 +155,20 @@ impl Scope<'_> {
     /// The type of a field of a value that `owner` says it belongs to.
     fn field_type(&self, owner: Option<&Owner>, field: &str) -> Option<&Type> {
         let fields = match owner? {
-            Owner::Record(name) => &self.records.iter().find(|r| r.name == *name)?.fields,
-            Owner::Variant(e, variant) => {
-                self.enums.iter().find(|x| x.name == *e)?.fields_of(variant)
+            Owner::Record(name) => {
+                &self
+                    .program
+                    .records
+                    .iter()
+                    .find(|r| r.name == *name)?
+                    .fields
             }
+            Owner::Variant(e, variant) => self
+                .program
+                .enums
+                .iter()
+                .find(|x| x.name == *e)?
+                .fields_of(variant),
         };
         fields.iter().find(|(f, _)| f == field).map(|(_, t)| t)
     }
@@ -138,6 +177,8 @@ impl Scope<'_> {
     /// a record or a variant, or to read a list.
     pub(super) fn ty(&self, expr: &Expr) -> Option<Type> {
         match expr {
+            Expr::Rational(name, ..) => Some(crate::rat::signature(name).1),
+            Expr::Arith(.., site) | Expr::Neg(_, site) if site.width.is_none() => Some(Type::Rat),
             Expr::Name(name, _) => self.param(name).cloned(),
             Expr::Field(_, owner, field, _) => self.field_type(owner.as_ref(), field).cloned(),
             Expr::Index(list, ..) => match self.ty(list)? {
@@ -158,16 +199,23 @@ impl Scope<'_> {
                 .0
                 .with(|scope| scope.ty(rest)),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.ty(&arm.result)),
+            Expr::Build(build) => build.built(),
+            Expr::Keyed(op, _, ordered, _) => Scope::keyed_type(*op, ordered),
             _ => None,
         }
     }
 
-    /// Whether `ty` is a record or a variant with fields, or a list of one.
+    /// Whether `ty` is a record, a variant with fields, a map or a set, or a
+    /// list of one: what `equal$` compares by contents.
     fn structured(&self, ty: &Type) -> bool {
         match ty {
             Type::List(element) => self.structured(element),
-            Type::Record(_) => true,
-            Type::Enum(name) => self.enums.iter().any(|e| e.name == *name && e.has_fields()),
+            Type::Rat | Type::Record(_) | Type::Map(..) | Type::Set(_) => true,
+            Type::Enum(name) => self
+                .program
+                .enums
+                .iter()
+                .any(|e| e.name == *name && e.has_fields()),
             _ => false,
         }
     }
@@ -189,7 +237,14 @@ impl Scope<'_> {
                 _ => None,
             },
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
-            Expr::Length(..) | Expr::Quantified(Quantifier::Count, ..) => Some(Width::I64),
+            Expr::Length(..) | Expr::TextLength(..) | Expr::Quantified(Quantifier::Count, ..) => {
+                Some(Width::I64)
+            }
+            Expr::Build(build) if build.form == Form::Sum => build.site.width,
+            Expr::Keyed(op, _, ordered, _) => match Scope::keyed_type(*op, ordered) {
+                Some(Type::Int(width)) => Some(width),
+                _ => None,
+            },
             Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
             Expr::Let(name, ty, _, rest, _) => self
                 .binding(name, ty.as_ref())
@@ -243,7 +298,7 @@ impl Scope<'_> {
     pub(super) fn bare(&self, expr: &Expr, want: Option<Width>) -> String {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
-            Expr::Keyed(..) => unreachable!("`accord build` refuses maps and sets"),
+            Expr::Keyed(op, operands, ordered, _) => self.keyed(*op, operands, ordered),
             Expr::Bool(b) => b.to_string(),
             Expr::Int(n, _) => match (self.context, want) {
                 (Context::Spec, _) | (Context::Code, Some(Width::I64)) => format!("{n}n"),
@@ -258,8 +313,12 @@ impl Scope<'_> {
                     .collect();
                 format!("new Uint8Array([{}])", items.join(", "))
             }
-            Expr::List(items, ..) => {
-                let items: Vec<String> = items.iter().map(|i| self.bare(i, None)).collect();
+            Expr::List(items, element, _) => {
+                let width = match element {
+                    Some(Type::Int(width)) => Some(*width),
+                    _ => None,
+                };
+                let items: Vec<String> = items.iter().map(|i| self.bare(i, width)).collect();
                 format!("[{}]", items.join(", "))
             }
             Expr::Name(name, _) if self.is_index(name) => format!("BigInt({})", camel(name)),
@@ -269,16 +328,40 @@ impl Scope<'_> {
                 _ => camel(name),
             },
             Expr::Variant(owner, variant, _) => {
-                let e = self.enums.iter().find(|e| e.name == *owner);
+                let e = self.program.enums.iter().find(|e| e.name == *owner);
                 string(&e.expect("`check` resolves every variant").text(variant))
             }
             Expr::Not(inner) => format!("!{}", self.wrapped(inner, None)),
+            Expr::Rational(name, args, _) => {
+                let helper = match name.as_str() {
+                    "rat" | "ratio" => "rat$",
+                    "parse_rat" => "parseRat$",
+                    "format_rat" => "formatRat$",
+                    _ => unreachable!(),
+                };
+                let values = args
+                    .iter()
+                    .zip(crate::rat::signature(name).0)
+                    .map(|(arg, (_, ty))| {
+                        self.bare(arg, if let Type::Int(w) = ty { Some(w) } else { None })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{helper}({values})")
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                format!("ratNeg$({})", self.bare(inner, None))
+            }
+            Expr::Arith(op, l, r, site) if site.width.is_none() => {
+                format!("rat{op:?}$({}, {})", self.bare(l, None), self.bare(r, None))
+            }
             Expr::Neg(inner, site) => format!("-{}", self.wrapped(inner, site.width)),
             Expr::Arith(arith, left, right, site) => {
                 let symbol = match arith {
                     Arith::Add => "+",
                     Arith::Sub => "-",
                     Arith::Mul => "*",
+                    Arith::Div => unreachable!(),
                 };
                 let (l, r) = (
                     self.wrapped(left, site.width),
@@ -317,6 +400,12 @@ impl Scope<'_> {
                         self.bare(arg, want)
                     })
                     .collect();
+                let mut args = args;
+                // The call that opens a file owns it, and closes it when it
+                // returns.
+                if name == OPEN_FILE && self.callee(name).is_some_and(Function::is_runtime) {
+                    args.push(FILES.to_string());
+                }
                 let call = format!("{}$({})", camel(name), args.join(", "));
                 if self.callee(name).is_some_and(suspends) {
                     format!("(await {call})")
@@ -327,6 +416,7 @@ impl Scope<'_> {
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
             }
+            Expr::Build(build) => self.build(build),
             Expr::Length(list, _) => self.length(list),
             Expr::TextLength(text, _) => format!("textLength$({})", self.bare(text, None)),
             Expr::Slice(text, from, to, _) => {
@@ -356,8 +446,20 @@ impl Scope<'_> {
                 )
             }
             Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
-            // Equality between maps or sets is equality as elsewhere.
-            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => self.binary(*op, left, right),
+            // Two equal maps or sets hold the same keys in the same order,
+            // so their arrays are equal by contents.
+            Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
+                let equal = format!(
+                    "equal$({}, {})",
+                    self.bare(left, None),
+                    self.bare(right, None)
+                );
+                if *op == Op::Eq {
+                    equal
+                } else {
+                    format!("!{equal}")
+                }
+            }
             // `false` comes before `true`.
             Expr::Order(op, left, right, ordered) if ordered.ty == Type::Bool => {
                 let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));
@@ -385,14 +487,14 @@ impl Scope<'_> {
                 unreachable!("a `next` is written by a machine's body, never as a value")
             }
             Expr::Construct(owner, variant, args, _) => {
-                let e = self.enums.iter().find(|e| e.name == *owner);
+                let e = self.program.enums.iter().find(|e| e.name == *owner);
                 let e = e.expect("`check` resolves every variant");
                 let fields: Vec<(String, Expr)> = args
                     .iter()
                     .map(|(label, value)| (label.clone().unwrap_or_default(), value.clone()))
                     .collect();
                 let owner = Owner::Variant(owner.clone(), variant.clone());
-                let tag = format!("$kind: {}, ", string(&e.text(variant)));
+                let tag = format!("$kind: {} as const, ", string(&e.text(variant)));
                 self.object(&tag, &fields, &owner)
             }
             Expr::Record(name, fields, _) => self.object("", fields, &Owner::Record(name.clone())),
@@ -406,8 +508,8 @@ impl Scope<'_> {
                 }
             }
             Expr::Is(value, owner, variant) => self.is(value, owner, variant),
-            // TypeScript narrows a name or a field, not a call's result, and
-            // a call would run once per arm: such a value is bound once.
+            // Bind the scrutinee once. A field loses its narrowing inside
+            // a callback, such as the body of a list comprehension.
             Expr::Match(value, arms, line) if !reference(value) => {
                 let name = format!("match{}$", self.params.len());
                 let bound = Expr::Name(name.clone(), *line);
@@ -462,7 +564,12 @@ impl Scope<'_> {
                     Some(Type::Int(width)) => Some(*width),
                     _ => None,
                 };
-                format!("{}: {}", camel(field), self.bare(value, want))
+                let literal = if matches!(value, Expr::Variant(..)) {
+                    " as const"
+                } else {
+                    ""
+                };
+                format!("{}: {}{literal}", camel(field), self.bare(value, want))
             })
             .collect();
         format!("{{ {prefix}{} }}", parts.join(", "))
@@ -471,7 +578,7 @@ impl Scope<'_> {
     /// Whether `value` is the variant: its string, or an object whose
     /// `$kind` is its value.
     fn is(&self, value: &Expr, owner: &str, variant: &str) -> String {
-        let e = self.enums.iter().find(|e| e.name == owner);
+        let e = self.program.enums.iter().find(|e| e.name == owner);
         let e = e.expect("`check` resolves every variant");
         let text = string(&e.text(variant));
         let v = self.wrapped(value, None);
@@ -577,13 +684,9 @@ fn arrow_body(body: String) -> String {
     }
 }
 
-/// Whether `expr` is a name, or a field of one: what TypeScript narrows.
+/// Only names keep their narrowing when captured by a callback.
 pub(super) fn reference(expr: &Expr) -> bool {
-    match expr {
-        Expr::Name(..) => true,
-        Expr::Field(value, ..) => reference(value),
-        _ => false,
-    }
+    matches!(expr, Expr::Name(..))
 }
 
 /// `expr` with every occurrence of `target` replaced by `with`.

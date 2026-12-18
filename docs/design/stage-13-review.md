@@ -89,7 +89,7 @@ Measure retained values separately from open files before changing native
 
 ## Reproducing the scorer
 
-The [scorer](e2-human-review/score.py) resamples whole reviewers in the
+The [scorer](../../conformance/programs/e2-scorer/bootstrap.accord) resamples whole reviewers in the
 order their experience groups first appear. Sorted keys change which
 reviewers receive the same random draws. Freezing the allocation alone
 does not preserve the calculation.
@@ -115,10 +115,41 @@ order. The rate difference intervals below are rounded to ten decimals.
 
 Both synthetic runs met the same pass mark. These are not participant
 results. Compare draws and rounding separately before accepting the port.
-The [manifest](e2-human-review/material-hashes.json) also authenticates
-both Python tools and both test files. Replacing even the scorer changes
-that inventory. Review the source inventory separately from byte identity
-of cards, packets and allocation before retiring any tool.
+At the baseline the [manifest](e2-human-review/material-hashes.json)
+also covered both Python tools and both test files. Replacing even the
+scorer changes that inventory.
+
+### Stage 13.9 application checks
+
+The [CI check](../../scripts/check-e2.mjs) requires a successful
+[`accord check --cross-check`](../receipt.md) for each program before
+building it. This catches incomplete receipts even when the program runs.
+Examples check particular inputs. A successful check can still report
+[mutation warnings](../receipt-json.md#mutation-and-unproved-claims).
+
+The check runs the [scorer](../../conformance/programs/e2-scorer/main.accord)
+on 180 synthetic observations. It compares the interpreter's output with
+Node's byte for byte and the parsed report with the [CPython control](e2-human-review/golden/README.md).
+The two random generators use the same seed and different streams. Matching
+intervals on this control establish neither identical draws nor agreement
+for other inputs. Two more Node runs add false positives and remove the
+last observation. The first must fail the pass mark and the second must
+withhold the verdict.
+
+The [materials generator](../../conformance/programs/e2-materials/main.accord)
+reads the frozen allocation and checks its balance. Both runtimes rebuild
+the cards and packets in memory and compare them with the checked-in bytes.
+The inventory includes the two programs and their CSV, JSON and random
+number packages, including each package manifest. The protocol README
+retains its historical commands. See the [current commands](../../AGENTS.md#checks).
+
+Both programs trust the runtime for file reads and output. Materials
+also trusts file writes, temporary directories, process execution, UTF-8
+encoding and SHA-256. The receipts list [assumptions for each operation](../receipt-json.md#trusted-operations-and-axioms).
+The generator checks the compiler's own output, so a shared compiler error
+can affect both sides of that comparison. The frozen files and historical
+scoring control provide independent observations. Passing the application
+checks does not establish a complete contract for every helper.
 
 ## Usability and later targets
 

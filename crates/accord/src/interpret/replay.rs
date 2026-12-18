@@ -60,6 +60,7 @@ fn reproduces(
         Claim::Ensures(clause) => {
             let result = body(function, &env)?;
             let with_result = Env {
+                mode: Mode::Spec,
                 result: Some(&result),
                 ..env
             };
@@ -67,6 +68,18 @@ fn reproduces(
         }
         Claim::Covered => first_row(function, &env)?.is_none(),
         Claim::Reaches(index) => first_row(function, &env)? == Some(*index),
+        // A `sum` leaves its width when any running total does.
+        Claim::InRange {
+            expr: Expr::Build(build),
+            width,
+            guards,
+        } => {
+            runs(&env, guards)?
+                && env
+                    .running_totals(build)?
+                    .iter()
+                    .any(|total| !(width.min()..=width.max()).contains(total))
+        }
         Claim::InRange {
             expr,
             width,
@@ -126,6 +139,13 @@ fn reproduces(
             };
             runs(&env, guards)?
                 && match index {
+                    Expr::Arith(crate::syntax::Arith::Div, _, right, _) => {
+                        matches!(env.eval(right)?,Value::Rat(x) if x.zero())
+                    }
+                    Expr::Rational(name, args, _) if name == "ratio" => env.int(&args[1])? == 0,
+                    Expr::Rational(name, args, _) if name == "format_rat" => {
+                        !(0..=1000).contains(&env.int(&args[1])?)
+                    }
                     Expr::Index(list, at, _) => {
                         let length = env.list(list)?.len() as i128;
                         !(0..length).contains(&env.int(at)?)
@@ -201,7 +221,7 @@ fn runs(env: &Env, guards: &[Guard]) -> Result<bool, String> {
 /// model gives, outermost first, provided each index is in range.
 fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Names, String> {
     for (index, quantified) in &obligation.bound {
-        let Expr::Quantified(_, name, range, ..) = quantified else {
+        let Some((name, range)) = quantified.binder() else {
             continue;
         };
         let raw = inputs
@@ -231,7 +251,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             Range::Elements(_) => item,
             Range::Indices(_) => Value::Int(at as i128),
         };
-        names.push((name.clone(), value));
+        names.push((name.to_string(), value));
     }
     Ok(names)
 }

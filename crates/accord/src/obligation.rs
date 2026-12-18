@@ -27,6 +27,7 @@
 
 use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
+mod builds;
 mod calls;
 mod claims;
 pub(crate) mod induction;
@@ -43,14 +44,14 @@ pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
 pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_decimal, takes_text_length};
 pub(crate) use lists::MAX_LENGTH;
-use lists::list_facts;
+use lists::{list_facts, result_facts};
 pub(crate) use operations::Guard;
 use operations::{
     Operation, assumption, body_operations, decimal_assumption, for_some, guard_term,
     range_assumption, spec_indexes,
 };
 pub(crate) use scripts::{MutantContext, MutantScripts, open_script};
-pub(crate) use smt::{all, definitions, ending, fits, sort, term};
+pub(crate) use smt::{ORDER_LAWS, Z3_ONLY_ORDER_LAWS, all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
 pub(crate) use specs::{ground_specs, recursive, spec_definitions};
 
@@ -116,10 +117,11 @@ fn collect_obligations<'a>(
     for call in &calls {
         crate::check::callees(call.expr, &mut callees);
     }
+    // A build's facts may range over a call, so the callees come first.
     let prelude = format!(
         "{prefix}{}{}{}",
-        list_facts(&[function]),
         declarations(program, &callees),
+        list_facts(&[function]),
         facts.script
     );
     let mut params: Vec<String> = function
@@ -167,14 +169,21 @@ fn collect_obligations<'a>(
             bound: indices.into_iter().zip(bound.iter().copied()).collect(),
             polarity,
             claim,
-            script: format!(
-                "{prelude}{declare}{declared}(assert {})\n{}",
-                all("and", conjuncts, "true"),
-                ending(&named)
+            script: builds::relevant(
+                format!(
+                    "{prelude}{declare}{declared}(assert {})\n{}",
+                    all("and", conjuncts, "true"),
+                    ending(&named)
+                ),
+                &[function],
             ),
         }
     };
-    let result = format!("(declare-const result {})\n", sort(&function.ret));
+    let result = format!(
+        "(declare-const result {})\n{}",
+        sort(&function.ret),
+        result_facts(&[function])
+    );
     // A claim about `result`, where `result` is the body's value.
     let of_result = |claim: String| match &covered {
         Some(covered) => format!("(and {covered} (and (= result {body}) {claim}))"),

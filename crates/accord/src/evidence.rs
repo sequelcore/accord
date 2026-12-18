@@ -2,6 +2,7 @@
 //! example's run, and the standing they add up to.
 
 mod machine;
+mod stand_in;
 mod standing;
 
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
@@ -117,6 +118,40 @@ fn decide_body(unit: &identity::Unit, decide: impl FnOnce() -> (Outcome, bool)) 
     decide()
 }
 
+/// The runtime operations among `callees`, the runtime functions `unit`
+/// reaches, as `program` declares them: those its own code calls first, then
+/// those only a function it calls reaches, each in the order it is reached.
+/// A `fold`'s traversal is the runtime's too, but is reported as
+/// `fold_trusted`, not here.
+fn runtime_dependencies(
+    program: &syntax::Program,
+    unit: &identity::Unit,
+    callees: &[String],
+) -> Vec<crate::RuntimeDependency> {
+    let direct = crate::check::body_callees(unit.source);
+    let mut out: Vec<crate::RuntimeDependency> = callees
+        .iter()
+        .filter_map(|name| {
+            let declared = program
+                .functions
+                .iter()
+                .find(|f| &f.name == name && matches!(f.body, syntax::Body::Runtime))?;
+            Some(crate::RuntimeDependency {
+                name: name.clone(),
+                direct: direct.contains(name),
+                result_type: declared.ret.clone(),
+                effects: declared
+                    .effects
+                    .iter()
+                    .map(|e| e.name().to_string())
+                    .collect(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|d| !d.direct);
+    out
+}
+
 /// Everything a check establishes about a checked program's functions: all
 /// of them, or only those declared in file `target`. The functions they call
 /// are checked too, since a caller is verified only when its callees are,
@@ -154,14 +189,36 @@ pub(crate) fn report(
         .flat_map(|unit| {
             obligation::unit_obligations(&unit.program)
                 .into_iter()
-                .map(move |o| (unit, o))
+                .enumerate()
+                .map(move |(index, o)| (unit, index, o))
         })
         .collect();
     let mut verdicts = solvers.decide_batch(
         &obligations,
-        |(_, o)| (o.polarity, &o.script),
-        |(unit, o), script| {
+        |(_, _, o)| (o.polarity, &o.script),
+        |(unit, index, o), script| {
+            let mut stand_in = Vec::new();
+            let mut parameters = Vec::new();
             let (outcome, reused) = decide_body(unit, || {
+                if !unit.source.generic.params.is_empty() {
+                    let (outcome, reused, search) =
+                        solvers.parametric(script, &o.params, o.polarity);
+                    if search
+                        && o.polarity == obligation::Polarity::Universal
+                        && matches!(outcome, Outcome::Undecided { .. })
+                        && let Some(found) = stand_in::search(unit, *index)
+                    {
+                        stand_in = found.substitution;
+                        parameters = found.parameters;
+                        return (
+                            Outcome::Refuted {
+                                evidence: Refutation::Counterexample(found.inputs),
+                            },
+                            false,
+                        );
+                    }
+                    return (outcome, reused);
+                }
                 solvers.decide_enumerating(
                     script,
                     &unit.callee_bodies,
@@ -186,7 +243,11 @@ pub(crate) fn report(
                     obligation::Claim::Invariants => ObligationKind::Invariant,
                     obligation::Claim::Allowed => ObligationKind::Allowed,
                 },
-                outcome: outcome_of(unit, o, outcome),
+                outcome: if stand_in.is_empty() {
+                    outcome_of(unit, o, outcome)
+                } else {
+                    outcome
+                },
                 function: unit.source.name.clone(),
                 key: identity::hash(&o.script),
                 definition: unit.hash.clone(),
@@ -194,7 +255,8 @@ pub(crate) fn report(
                 clause: o.clause.clone(),
                 line: o.line,
                 exploration: None,
-                parameters: Vec::new(),
+                stand_in,
+                parameters,
             }
         },
     );
@@ -211,7 +273,7 @@ pub(crate) fn report(
                 .iter()
                 .find(|f| f.name == example.function)?;
             let run = ExampleRun {
-                function: function.name.clone(),
+                function: function.origin().to_owned(),
                 text: example.text.clone(),
                 line: example.line,
                 run: match interpret::run(example, function, &program.functions) {
@@ -305,6 +367,7 @@ pub(crate) fn report(
                 .filter(|name| runtime(name))
                 .cloned()
                 .collect();
+            let runtime_dependencies = runtime_dependencies(program, unit, &runtime_callees);
             let standing = with_callees(
                 own(unit, &verdicts, &openness),
                 &unverified_callees,
@@ -319,6 +382,7 @@ pub(crate) fn report(
             // A spec function's body is the definition its callers rely on.
             specification.extend(unit.source.written.clone().filter(|_| unit.source.spec));
             Definition {
+                type_parameters: unit.source.generic.params.clone(),
                 kind: kind_of(unit),
                 support: Vec::new(),
                 name: unit.source.name.clone(),
@@ -340,6 +404,7 @@ pub(crate) fn report(
                 unverified_callees,
                 unverified_specs,
                 runtime_callees,
+                runtime_dependencies,
                 measures_text: obligation::takes_text_length(&unit.program),
                 assumes_decimal_length: obligation::takes_decimal(&unit.program),
             }

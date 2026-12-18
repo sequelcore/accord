@@ -1,0 +1,12 @@
+// expect: proved, proved, passed
+import geo
+
+pub record Route { segment: geo.Segment }
+
+pub fn quadruple(n: i32) -> i32
+    requires n >= 0 and n <= 50
+{
+    geo.double(geo.double(n))
+}
+
+example quadruple(4) == 16

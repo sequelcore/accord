@@ -266,7 +266,7 @@ fn stdins() -> Vec<Vec<u8>> {
 /// the runtime makes, so that no input of it can be written.
 fn holds_runtime(ty: &Type, program: &Program) -> bool {
     match ty {
-        Type::Runtime(_) => true,
+        Type::Apply(..) | Type::Parameter(_) | Type::Runtime(_) => true,
         Type::List(element) | Type::Set(element) => holds_runtime(element, program),
         Type::Map(key, value) => holds_runtime(key, program) || holds_runtime(value, program),
         Type::Record(name) => program
@@ -281,7 +281,7 @@ fn holds_runtime(ty: &Type, program: &Program) -> bool {
             .filter(|e| e.name == *name)
             .flat_map(|e| e.fields.iter().flatten())
             .any(|(_, field)| holds_runtime(field, program)),
-        Type::Bool | Type::Int(_) | Type::Text | Type::Bytes => false,
+        Type::Bool | Type::Int(_) | Type::Rat | Type::Text | Type::Bytes => false,
     }
 }
 
@@ -327,6 +327,7 @@ fn with_states(program: &Program) -> Program {
     for machine in &program.machines {
         if !program.records.iter().any(|r| r.name == machine.name) {
             program.records.push(Record {
+                generic: Default::default(),
                 name: machine.name.clone(),
                 public: machine.public,
                 fields: machine.state.clone(),
@@ -422,7 +423,7 @@ fn functions_and_machines_agree_with_the_interpreter() {
                 let name = match checked {
                     Ok(checked) => {
                         assert!(
-                            !checked.builds_typescript()
+                            !checked.native_matches_typescript()
                                 || checked.program.functions.iter().any(crate::run::is_main),
                             "{}: no native comparison for a buildable library: {why}",
                             checked.name
@@ -559,7 +560,7 @@ fn compare(
     let program = &with_states(&checked.program);
     let chosen = callable(program);
     let chosen_members = callable_members(program);
-    if checked.builds_typescript() {
+    if checked.native_matches_typescript() {
         for (at, function) in program.functions.iter().enumerate() {
             if sampled_in_node(function) {
                 assert!(
@@ -622,7 +623,7 @@ fn compare(
                 let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
                 (ran, None)
             } else {
-                let host = Std::new(Scripted::new(stdin.clone()));
+                let host = Std::new(Scripted::new(stdin.clone()), program);
                 let ran =
                     interpret::launch(function, &given, &program.functions, Some(&budget), &host);
                 (ran, Some(host.into_streams()))

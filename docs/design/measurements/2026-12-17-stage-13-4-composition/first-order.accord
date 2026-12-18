@@ -1,0 +1,161 @@
+// Version (a): the grouping in E2's `analyze` with first-order recursive
+// helpers and the constructs Accord had before stage 13.4. No list can grow,
+// so maps stand in for lists: a `Map<Key, Row>` holds rows in reviewer and
+// task order, and a map keyed by the position a stratum or reviewer is
+// first seen at keeps first-seen order.
+enum Arm { Code, Specification, Review }
+
+record Key { reviewer: Text, task: Text }
+
+record Row { arm: Arm, stratum: Text, reviewer: Text, task: Text }
+
+record Seen { stratum: Text, reviewer: Text }
+
+/// `acc` with the rows of `arm` from `rows[k]` on, by reviewer and task.
+fn arm_rows(rows: List<Row>, arm: Arm, k: i64, acc: Map<Key, Row>) -> Map<Key, Row>
+    requires 0 <= k and k <= length(rows)
+    decreases length(rows) - k
+{
+    if k == length(rows) {
+        acc
+    } else if rows[k].arm == arm {
+        let key = Key { reviewer: rows[k].reviewer, task: rows[k].task }
+        arm_rows(rows: rows, arm: arm, k: k + 1, acc: insert(acc, key, rows[k]))
+    } else {
+        arm_rows(rows: rows, arm: arm, k: k + 1, acc: acc)
+    }
+}
+
+/// `acc` with the position each stratum is first seen at, from `j` on.
+fn first_strata(m: Map<Key, Row>, j: i64, acc: Map<Text, i64>) -> Map<Text, i64>
+    requires 0 <= j and j <= length(keys(m))
+    decreases length(keys(m)) - j
+{
+    if j == length(keys(m)) {
+        acc
+    } else {
+        let s = m[keys(m)[j]].stratum
+        first_strata(m: m, j: j + 1, acc: if s in acc { acc } else { insert(acc, s, j) })
+    }
+}
+
+/// `acc` with the position each reviewer of a stratum is first seen at.
+fn first_reviewers(m: Map<Key, Row>, j: i64, acc: Map<Seen, i64>) -> Map<Seen, i64>
+    requires 0 <= j and j <= length(keys(m))
+    decreases length(keys(m)) - j
+{
+    if j == length(keys(m)) {
+        acc
+    } else {
+        let row = m[keys(m)[j]]
+        let p = Seen { stratum: row.stratum, reviewer: row.reviewer }
+        first_reviewers(m: m, j: j + 1, acc: if p in acc { acc } else { insert(acc, p, j) })
+    }
+}
+
+/// `acc` with the rows from `j` on, under their stratum's and their
+/// reviewer's first positions.
+fn bucket(
+    m: Map<Key, Row>,
+    j: i64,
+    strata: Map<Text, i64>,
+    reviewers: Map<Seen, i64>,
+    acc: Map<i64, Map<i64, Map<Key, Row>>>,
+) -> Map<i64, Map<i64, Map<Key, Row>>>
+    requires 0 <= j and j <= length(keys(m))
+    decreases length(keys(m)) - j
+{
+    if j == length(keys(m)) {
+        acc
+    } else {
+        let key = keys(m)[j]
+        let row = m[key]
+        let p = Seen { stratum: row.stratum, reviewer: row.reviewer }
+        if row.stratum in strata and p in reviewers {
+            let a = strata[row.stratum]
+            let b = reviewers[p]
+            let outer = if a in acc { acc[a] } else { Map.empty }
+            let inner = if b in outer { outer[b] } else { Map.empty }
+            bucket(
+                m: m,
+                j: j + 1,
+                strata: strata,
+                reviewers: reviewers,
+                acc: insert(acc, a, insert(outer, b, insert(inner, key, row))),
+            )
+        } else {
+            bucket(m: m, j: j + 1, strata: strata, reviewers: reviewers, acc: acc)
+        }
+    }
+}
+
+/// The strata of `arm`'s rows, as `analyze` resamples them: by stratum,
+/// then by reviewer, each in the order first seen.
+fn strata(rows: List<Row>, arm: Arm) -> Map<i64, Map<i64, Map<Key, Row>>> {
+    let m = arm_rows(rows: rows, arm: arm, k: 0, acc: Map.empty)
+    bucket(
+        m: m,
+        j: 0,
+        strata: first_strata(m: m, j: 0, acc: Map.empty),
+        reviewers: first_reviewers(m: m, j: 0, acc: Map.empty),
+        acc: Map.empty,
+    )
+}
+
+example strata(
+    rows: [
+        Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t2" },
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" },
+        Row { arm: Review, stratum: "new", reviewer: "r2", task: "t1" },
+        Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t1" },
+        Row { arm: Review, stratum: "new", reviewer: "r4", task: "t2" },
+        Row { arm: Review, stratum: "expert", reviewer: "r5", task: "t1" },
+        Row { arm: Code, stratum: "new", reviewer: "r1", task: "t2" },
+    ],
+    arm: Review,
+) == insert(
+    insert(
+        Map.empty,
+        0,
+        insert(
+            insert(
+                Map.empty,
+                0,
+                insert(
+                    Map.empty,
+                    Key { reviewer: "r2", task: "t1" },
+                    Row { arm: Review, stratum: "new", reviewer: "r2", task: "t1" },
+                ),
+            ),
+            3,
+            insert(
+                Map.empty,
+                Key { reviewer: "r4", task: "t2" },
+                Row { arm: Review, stratum: "new", reviewer: "r4", task: "t2" },
+            ),
+        ),
+    ),
+    1,
+    insert(
+        insert(
+            Map.empty,
+            1,
+            insert(
+                insert(
+                    Map.empty,
+                    Key { reviewer: "r3", task: "t1" },
+                    Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t1" },
+                ),
+                Key { reviewer: "r3", task: "t2" },
+                Row { arm: Review, stratum: "expert", reviewer: "r3", task: "t2" },
+            ),
+        ),
+        4,
+        insert(
+            Map.empty,
+            Key { reviewer: "r5", task: "t1" },
+            Row { arm: Review, stratum: "expert", reviewer: "r5", task: "t1" },
+        ),
+    ),
+)
+example strata(rows: [Row { arm: Code, stratum: "new", reviewer: "r1", task: "t1" }], arm: Specification) == Map.empty

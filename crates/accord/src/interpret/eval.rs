@@ -6,16 +6,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::machine::traverse;
 use super::value::insert;
 use super::{Host, Value, broken_requires, meets};
+use crate::check::owns_files;
 use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
-    Arith, Body, ClauseKind, ENDED, Expr, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH, Op,
-    Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
+    Arith, Body, Build, ClauseKind, ENDED, Expr, Form, Function, INTERRUPTED, ITEM, Keyed,
+    MAX_DEPTH, Op, Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
     Code,
     Math,
+    /// Mathematical integers and guarded indexes in contracts.
+    Spec,
 }
 
 pub(super) struct Env<'a> {
@@ -128,7 +131,7 @@ impl<'a> Env<'a> {
     ) -> Env<'a> {
         Env {
             functions,
-            ..Env::plain(names, result, Mode::Math)
+            ..Env::plain(names, result, Mode::Spec)
         }
     }
 }
@@ -345,8 +348,18 @@ impl Env<'_> {
                 .ok_or(format!("`{name}` has no value")),
             Expr::Not(inner) => Ok(Value::Bool(!self.boolean(inner)?)),
             Expr::Binary(op, left, right) => {
-                // Both operands are evaluated, as overflow is checked in both.
-                let (l, r) = (self.eval(left)?, self.eval(right)?);
+                let l = self.eval(left)?;
+                // Specification indexes are proved only under the matching
+                // guard in spec_indexes. Executable code evaluates both sides.
+                if self.mode == Mode::Spec {
+                    match (op, &l) {
+                        (Op::Implies, Value::Bool(false)) => return Ok(Value::Bool(true)),
+                        (Op::Or, Value::Bool(true)) => return Ok(Value::Bool(true)),
+                        (Op::And, Value::Bool(false)) => return Ok(Value::Bool(false)),
+                        _ => {}
+                    }
+                }
+                let r = self.eval(right)?;
                 let ints = || match (&l, &r) {
                     (Value::Int(a), Value::Int(b)) => Ok((*a, *b)),
                     _ => Err("an ordering needs integers".to_string()),
@@ -378,12 +391,48 @@ impl Env<'_> {
                     self.eval(otherwise)
                 }
             }
+            Expr::Rational(name, args, _) => {
+                use crate::rat::Rat;
+                match name.as_str() {
+                    "rat" => Ok(Value::Rat(Rat::integer(self.int(&args[0])?))),
+                    "ratio" => Ok(Value::Rat(
+                        Rat::integer(self.int(&args[0])?)
+                            .calc(Arith::Div, &Rat::integer(self.int(&args[1])?))?,
+                    )),
+                    "parse_rat" => Ok(Value::list(
+                        Rat::parse(&self.text(&args[0])?)
+                            .into_iter()
+                            .map(Value::Rat)
+                            .collect(),
+                    )),
+                    "format_rat" => {
+                        let Value::Rat(x) = self.eval(&args[0])? else {
+                            unreachable!()
+                        };
+                        Ok(Value::Text(x.format(self.int(&args[1])?)?))
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            Expr::Arith(op, left, right, site) if site.width.is_none() => {
+                let (Value::Rat(a), Value::Rat(b)) = (self.eval(left)?, self.eval(right)?) else {
+                    unreachable!()
+                };
+                Ok(Value::Rat(a.calc(*op, &b)?))
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                let Value::Rat(x) = self.eval(inner)? else {
+                    unreachable!()
+                };
+                Ok(Value::Rat(x.neg()))
+            }
             Expr::Arith(op, left, right, site) => {
                 let (a, b) = (self.int(left)?, self.int(right)?);
                 let value = match op {
                     Arith::Add => a.checked_add(b),
                     Arith::Sub => a.checked_sub(b),
                     Arith::Mul => a.checked_mul(b),
+                    Arith::Div => unreachable!(),
                 }
                 .ok_or(format!("`{}` is too large to evaluate", site.text))?;
                 self.fits(value, site)
@@ -463,7 +512,7 @@ impl Env<'_> {
                 }
                 // A spec function's integers are mathematical, wherever
                 // it is called from.
-                let mode = if callee.spec { Mode::Math } else { self.mode };
+                let mode = if callee.spec { Mode::Spec } else { self.mode };
                 let env = Env {
                     names: &names,
                     result: None,
@@ -483,6 +532,7 @@ impl Env<'_> {
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
             }
+            Expr::Build(build) => self.build(build),
             Expr::Let(name, _, value, rest, _) => {
                 let mut names = self.names.to_vec();
                 names.push((name.clone(), self.eval(value)?));
@@ -603,6 +653,98 @@ impl Env<'_> {
         })
     }
 
+    /// Each element `build` keeps, with its body's value: its value, or
+    /// its key. The filter and body run for every element, in order.
+    fn kept(&self, build: &Build) -> Result<Vec<(Value, Value)>, String> {
+        let items = self.list(build.range.list())?;
+        let mut out = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let bound = match build.range {
+                Range::Elements(_) => item.clone(),
+                Range::Indices(_) => Value::Int(index as i128),
+            };
+            let mut names = self.names.to_vec();
+            names.push((build.name.clone(), bound.clone()));
+            let env = Env {
+                names: &names,
+                ..*self
+            };
+            let keep = match &build.filter {
+                Some(filter) => env.boolean(filter)?,
+                None => true,
+            };
+            if keep {
+                out.push((bound, env.eval(&build.body)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A `sum`'s running totals, from 0 before any element to the sum after
+    /// the last, as mathematical integers.
+    pub(super) fn running_totals(&self, build: &Build) -> Result<Vec<i128>, String> {
+        let mut totals = vec![0];
+        let mut total: i128 = 0;
+        for (_, value) in self.kept(build)? {
+            let Value::Int(value) = value else {
+                return Err("`sum` adds integers".to_string());
+            };
+            total = total
+                .checked_add(value)
+                .ok_or(format!("`{}` is too large to evaluate", build.site.text))?;
+            totals.push(total);
+        }
+        Ok(totals)
+    }
+
+    /// The value `for`, `sum`, `group` or `sort` builds. In code, a `sum`
+    /// whose running total leaves its type stops the run, as `+` would.
+    fn build(&self, build: &Build) -> Result<Value, String> {
+        let order = |a: &Value, b: &Value| match &build.order {
+            Some(ordered) => super::value::order(a, b, ordered),
+            None => unreachable!("`check` orders the key of every `group` and `sort`"),
+        };
+        Ok(match build.form {
+            Form::For => Value::list(self.kept(build)?.into_iter().map(|(_, v)| v).collect()),
+            Form::Sum if build.body_type == Some(crate::Type::Rat) => {
+                let mut total = crate::rat::Rat::integer(0);
+                for (_, x) in self.kept(build)? {
+                    let Value::Rat(x) = x else { unreachable!() };
+                    total = total.calc(Arith::Add, &x)?;
+                }
+                Value::Rat(total)
+            }
+            Form::Sum => {
+                let totals = self.running_totals(build)?;
+                for total in &totals {
+                    self.fits(*total, &build.site)?;
+                }
+                Value::Int(totals.last().copied().unwrap_or(0))
+            }
+            Form::Group => {
+                let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+                for (element, key) in self.kept(build)? {
+                    match groups.binary_search_by(|(k, _)| order(k, &key)) {
+                        Ok(at) => groups[at].1.push(element),
+                        Err(at) => groups.insert(at, (key, vec![element])),
+                    }
+                }
+                Value::Map(Arc::new(
+                    groups
+                        .into_iter()
+                        .map(|(key, elements)| (key, Value::list(elements)))
+                        .collect(),
+                ))
+            }
+            // `sort_by` is stable: elements with equal keys keep their order.
+            Form::Sort => {
+                let mut kept = self.kept(build)?;
+                kept.sort_by(|(_, a), (_, b)| order(a, b));
+                Value::list(kept.into_iter().map(|(element, _)| element).collect())
+            }
+        })
+    }
+
     fn fits(&self, value: i128, site: &Site) -> Result<Value, String> {
         match site.width {
             Some(width)
@@ -697,7 +839,29 @@ enum Tail {
 /// The function's value. A call it makes to itself in tail position runs
 /// the body again with the call's arguments, in this same frame: such calls
 /// take no stack, however many there are.
+///
+/// A function that may open files owns those it opens: the host closes
+/// them when it returns, however it returns, and when it calls itself in
+/// tail position if no parameter can carry them on.
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
+    let Some(host) = env.host.filter(|_| owns_files(function)) else {
+        return frame(function, env, &mut || {});
+    };
+    let mut mark = host.mark();
+    let ends = !host.carries(&function.name);
+    let value = frame(function, env, &mut || {
+        if ends {
+            host.release(mark);
+            mark = host.mark();
+        }
+    });
+    host.release(mark);
+    value
+}
+
+/// [`body`], calling `again` before each call the function makes to
+/// itself in tail position runs, once its arguments are computed.
+fn frame(function: &Function, env: &Env, again: &mut dyn FnMut()) -> Result<Value, String> {
     let mut names = env.names.to_vec();
     loop {
         if let Some(budget) = env.budget {
@@ -722,7 +886,10 @@ pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
         };
         match here.tail(function, start)? {
             Tail::Value(value) => return Ok(value),
-            Tail::Again(next) => names = next,
+            Tail::Again(next) => {
+                again();
+                names = next;
+            }
         }
     }
 }

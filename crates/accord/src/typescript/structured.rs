@@ -60,7 +60,7 @@ impl<'a> Structured<'a> {
     }
 
     /// Every field's type, in every variant.
-    fn field_types(&self) -> Vec<&'a Type> {
+    pub(super) fn field_types(&self) -> Vec<&'a Type> {
         match self {
             Structured::Record(r) => r.fields.iter().map(|(_, t)| t).collect(),
             Structured::Enum(e) => e.fields.iter().flatten().map(|(_, t)| t).collect(),
@@ -80,7 +80,8 @@ pub(super) fn is_structured(ty: &Type, program: &Program) -> bool {
 pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
     match ty {
         Type::Int(Width::I64) => true,
-        Type::List(element) => holds_i64(element, program),
+        Type::List(element) | Type::Set(element) => holds_i64(element, program),
+        Type::Map(key, value) => holds_i64(key, program) || holds_i64(value, program),
         other => Structured::of(other, program)
             .is_some_and(|s| s.field_types().iter().any(|t| holds_i64(t, program))),
     }
@@ -89,20 +90,34 @@ pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
 /// A type as the exported function's caller sees it.
 pub(super) fn outer(ty: &Type) -> String {
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Bool => "boolean".to_string(),
         Type::Int(_) => "number".to_string(),
+        Type::Rat => "Rat$".into(),
         Type::Text => "string".to_string(),
         Type::List(element) => array(&outer(element), element),
         Type::Bytes => "Uint8Array".to_string(),
-        Type::Map(..) | Type::Set(_) => unreachable!("`accord build` refuses maps and sets"),
+        Type::Map(key, value) => map(&outer(key), &outer(value)),
+        Type::Set(element) => array(&outer(element), element),
         Type::Runtime(name) | Type::Enum(name) | Type::Record(name) => name.clone(),
     }
+}
+
+/// A map as an array of its entries, each a key, written `key`, and its
+/// value, written `value`, in the built-in order of the keys. A set is an
+/// array of its values in that order. Either holds no key twice, so two
+/// equal maps or sets are equal arrays, whatever order their keys were
+/// inserted in.
+fn map(key: &str, value: &str) -> String {
+    format!("readonly (readonly [{key}, {value}])[]")
 }
 
 /// A `readonly` array of `written`, the element type `element` written; an
 /// array of arrays needs parentheses.
 fn array(written: &str, element: &Type) -> String {
-    if matches!(element, Type::List(_)) {
+    if matches!(element, Type::List(_) | Type::Map(..) | Type::Set(_)) {
         format!("readonly ({written})[]")
     } else {
         format!("readonly {written}[]")
@@ -114,7 +129,8 @@ fn array(written: &str, element: &Type) -> String {
 pub(super) fn inner(ty: &Type, program: &Program) -> String {
     match ty {
         Type::Int(Width::I64) => "bigint".to_string(),
-        Type::List(element) => array(&inner(element, program), element),
+        Type::List(element) | Type::Set(element) => array(&inner(element, program), element),
+        Type::Map(key, value) => map(&inner(key, program), &inner(value, program)),
         Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => format!("{name}$"),
         other => outer(other),
     }
@@ -181,7 +197,8 @@ pub(super) fn reached<'a>(types: &[&Type], program: &'a Program) -> Vec<Structur
     let mut pending: Vec<Type> = types.iter().map(|t| (*t).clone()).collect();
     while let Some(ty) = pending.pop() {
         match &ty {
-            Type::List(element) => pending.push((**element).clone()),
+            Type::List(element) | Type::Set(element) => pending.push((**element).clone()),
+            Type::Map(key, value) => pending.extend([(**key).clone(), (**value).clone()]),
             other => {
                 if let Some(s) = Structured::of(other, program)
                     && !names.iter().any(|n| n == s.name())
@@ -396,8 +413,12 @@ pub(super) fn outer_copy(s: &Structured, program: &Program) -> String {
 /// or for a field, a comparison.
 pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
     match ty {
+        Type::Apply(..) | Type::Parameter(_) => {
+            unreachable!("only concrete types reach TypeScript")
+        }
         Type::Bool => format!("!{a} && {b}"),
         Type::Int(_) => format!("{a} < {b}"),
+        Type::Rat => format!("ratLess$({a}, {b})"),
         Type::Text => format!("textLess$({a}, {b})"),
         Type::Enum(name) | Type::Record(name) => format!("less{name}$({a}, {b})"),
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
@@ -416,7 +437,7 @@ fn fields_less(fields: &[(String, Type)], program: &Program) -> String {
         if index + 1 == fields.len() {
             return out + &format!("return {here};\n");
         }
-        let differ = if is_structured(ty, program) {
+        let differ = if *ty == Type::Rat || is_structured(ty, program) {
             format!("!equal$({x}, {y})")
         } else {
             format!("{x} !== {y}")
@@ -494,7 +515,17 @@ fn less_function(name: &str, own: &str, body: &str) -> String {
 
 /// The helpers structured values need, each with the call that shows a
 /// module uses it.
-pub(super) const HELPERS: [(&str, &str); 2] = [
+pub(super) const HELPERS: [(&str, &str); 3] = [
+    (
+        "sortBy$(",
+        "// `items` in the order of their keys; items with equal keys keep their order.
+function sortBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
+  const keyed = items.map((item) => ({ item, key: key(item) }));
+  keyed.sort((a, b) => (less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0));
+  return keyed.map((entry) => entry.item);
+}
+",
+    ),
     (
         "safe$(",
         "// The value of `value`, which a safe integer must hold, as a number.

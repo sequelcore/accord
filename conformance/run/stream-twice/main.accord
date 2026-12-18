@@ -2,7 +2,7 @@ runtime type Chunks
 
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
-runtime fn open_file(path: Text) -> Opened / { files }
+runtime fn open_file(path: Text) -> Opened / { files_read }
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 machine Counter {
@@ -23,7 +23,7 @@ machine Counter {
     invariant nonneg: 0 <= bytes
 }
 
-fn total(chunks: Chunks) -> i64 / { files }
+fn total(chunks: Chunks) -> i64 / { files_read }
 {
     match fold chunk in chunks from Counter.start(): take(chunk: chunk) {
         | Ended(s) => s.bytes
@@ -31,7 +31,7 @@ fn total(chunks: Chunks) -> i64 / { files }
     }
 }
 
-fn main(args: List<Text>) -> i32 / { files, stdout }
+fn main(args: List<Text>) -> i32 / { files_read, stdout }
 {
     match open_file(path: "small.txt") {
         | File(c) => {

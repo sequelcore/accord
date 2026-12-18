@@ -129,7 +129,7 @@ pub(super) fn ordered(
 /// The names of the functions `expr` calls, inner calls first, each once.
 pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
     match expr {
-        Expr::Fold(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
+        Expr::Fold(_) | Expr::Build(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
         Expr::Call(name, args, _) => {
             for (_, arg) in args {
                 callees(arg, out);
@@ -162,7 +162,7 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
             callees(value, out);
             callees(rest, out);
         }
-        Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+        Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
             items.iter().for_each(|item| callees(item, out))
         }
         Expr::Quantified(_, _, range, condition, _) => {
@@ -251,6 +251,7 @@ fn check_spec_recursion(types: Types, function: &Function) -> Result<(), Diagnos
 /// that call each other, whose termination isn't proved.
 pub(super) fn check_recursion(program: &Program) -> Result<(), Diagnostic> {
     let types = Types {
+        instances: None,
         enums: &program.enums,
         records: &program.records,
         machines: &program.machines,

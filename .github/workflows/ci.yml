@@ -5,9 +5,8 @@ name: CI
 # Windows and macOS run when a pull request gets the `full-ci` label, or by
 # hand: once before merging, rather than on every push.
 #
-# The Linux tests run as three jobs at once. One job running every test
-# binary in turn took 15 to 23 minutes, depending on the runner, against its
-# 25-minute limit.
+# All three platforms use the same Rust test groups. Running the workspace
+# serially exceeded the 30-minute limit on both Windows and macOS.
 
 on:
   push:
@@ -50,16 +49,14 @@ jobs:
       - name: Typecheck the expected TypeScript modules
         run: scripts/typecheck/node_modules/.bin/tsc -p scripts/typecheck
 
-  # Every test target runs in exactly one shard: the library's unit tests in
-  # `lib`, `tests/conformance.rs` in `conformance`, and every other target of
-  # the workspace in `integration`.
+  # E2 uses a release build and runs separately from the Rust tests.
   test:
     if: github.event.action != 'labeled'
     name: linux (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: [lib, conformance, integration]
+        shard: [lib, conformance, integration, e2]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -86,6 +83,7 @@ jobs:
       # 23, the latest release, from LLVM's own apt repository, with the
       # AddressSanitizer runtime the native tests link on Linux.
       - name: Install clang 23
+        if: matrix.shard != 'e2'
         run: |
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
@@ -95,9 +93,9 @@ jobs:
           clang-20 --version
           clang-23 --version
 
-      - name: Test the library
-        if: matrix.shard == 'lib'
-        run: cargo test --locked -p accord --lib
+      - name: Run Rust tests
+        if: matrix.shard != 'e2'
+        run: bash scripts/test-shard.sh "${{ matrix.shard }}"
       # Every construct native code builds, with the lowest LLVM. The
       # differential test over every conformance program ran above with
       # clang 23; its time is the interpreter's, which no clang changes.
@@ -108,34 +106,18 @@ jobs:
         env:
           ACCORD_CLANG: /usr/bin/clang-20
 
-      - name: Test the conformance suite
-        if: matrix.shard == 'conformance'
-        run: cargo test --locked -p accord --test conformance
       - name: Check documentation links and the local playground
         if: matrix.shard == 'conformance'
         run: |
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
-      - name: Validate the draft review materials and scorer
-        if: matrix.shard == 'conformance'
+      - name: Check E2 scoring and materials in the interpreter and Node
+        if: matrix.shard == 'e2'
         run: |
-          python3 docs/design/e2-human-review/score.py --self-test
-          python3 docs/design/e2-human-review/materials.py target/debug/accord
+          cargo build --locked --release --bin accord
+          node scripts/check-e2.mjs target/release/accord
 
-      # Every file in crates/accord/tests but conformance.rs, found here so a
-      # new test file can't be left out.
-      - name: Test everything else
-        if: matrix.shard == 'integration'
-        run: |
-          tests=()
-          for file in crates/accord/tests/*.rs; do
-            name="$(basename "$file" .rs)"
-            if [ "$name" != conformance ]; then tests+=(--test "$name"); fi
-          done
-          cargo test --locked -p accord --bins "${tests[@]}"
-          cargo test --locked -p accord --doc
-          cargo test --locked --workspace --exclude accord
       - name: Build native code with the lowest LLVM in range (programs)
         if: matrix.shard == 'integration'
         run: cargo test --locked -p accord --test native
@@ -212,6 +194,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        shard: [lib, conformance, integration]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -219,7 +202,10 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.shard }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: matrix.shard == 'integration'
       - name: Install the pinned solvers
         shell: bash
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
@@ -239,4 +225,6 @@ jobs:
           fi
           "$clang" --version
           echo "ACCORD_CLANG=$clang" >> "$GITHUB_ENV"
-      - run: cargo test --workspace --locked
+      - name: Run Rust tests
+        shell: bash
+        run: bash scripts/test-shard.sh "${{ matrix.shard }}"

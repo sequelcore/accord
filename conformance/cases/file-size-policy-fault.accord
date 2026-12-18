@@ -1,0 +1,25 @@
+// expect: refuted, proved, proved, refuted
+// The policy admits a file whose size is `Unknown`, which the real
+// `file_size` gives for a missing file.
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+enum Admission { Admitted(bytes: i64), Refused }
+
+runtime fn file_size(path: Text) -> FileSize / { files_read }
+
+fn admit(size: FileSize) -> Admission
+    ensures size == Unknown implies result == Refused
+    ensures size == Other implies result == Refused
+    ensures match size { | Regular(bytes) => bytes < 0 implies result == Refused | Other => true | Unknown => true }
+    ensures match result { | Admitted(bytes) => bytes >= 0 and size == Regular(bytes: bytes) | Refused => true }
+{
+    match size {
+        | Regular(bytes) => if bytes >= 0 { Admitted(bytes: bytes) } else { Refused }
+        | Other          => Refused
+        | Unknown        => Admitted(bytes: 0)
+    }
+}
+
+fn admitted(path: Text) -> Admission / { files_read }
+{
+    admit(size: file_size(path: path))
+}

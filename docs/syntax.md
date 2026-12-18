@@ -8,7 +8,7 @@ its own page:
 | --- | --- |
 | [Functions and contracts](contracts.md) | Clauses, decision tables, recursion and spec functions |
 | [Types and values](types.md) | Integers, text, lists, bytes, maps, sets, records, enums and `match` |
-| [Expressions](expressions.md) | Operators, `if`, quantifiers, calls, blocks and `let` |
+| [Expressions](expressions.md) | Operators, `if`, quantifiers, building values with `for`, `sum`, `group` and `sort`, calls, blocks and `let` |
 | [Effects and input](effects.md) | Effect lists, runtime declarations and reading input with `fold` |
 | [Machines](machines.md) | State, events, invariants and machine examples |
 | [Files and packages](packages.md) | Folders, `accord.toml` and `import` |
@@ -66,6 +66,8 @@ block body, see [Count seats](run.md#count-seats).
 | Form | Meaning |
 | --- | --- |
 | `fn name(params) -> Type clauses body` | A pure, total function, with its [clauses](contracts.md#clauses) |
+| `fn name<K: Ord, V>(params) -> Type clauses body` | A [generic function](types.md#type-parameters), with the type arguments inferred at each call |
+| `record Name<T> { field: T }`, `enum Name<T> { A, B(value: T) }` | A generic type, used as `Name<Bool>` or with another argument |
 | `spec fn name(params) -> Type body` | A [spec function](contracts.md#spec-functions): a definition that only specifications call, never run as code |
 | `record Name { field: Type, … }` | A type whose values have every one of the named fields |
 | `enum Name { A, B, … }` | A type whose values are exactly the listed variants. A variant may carry fields: `B(field: Type, …)` ([records, enums and `match`](types.md#records-enums-and-match)) |
@@ -73,7 +75,7 @@ block body, see [Count seats](run.md#count-seats).
 | `machine Name { … }` | A [machine](machines.md): a state, the events that change it and its invariants |
 | `runtime type`, `runtime fn` | An operation or a type the [runtime](effects.md#runtime-declarations) provides |
 | `pub` before a declaration | Reached from other [packages](packages.md), and a function or machine is exported from its file's [TypeScript module](typescript.md). Within a package every file sees every declaration either way |
-| `import name` | At the top of a file: reaches the `pub` declarations of a package its `accord.toml` lists, as `name.declaration` ([packages](packages.md#import)) |
+| `import name` | At the top of a file: reaches the `pub` declarations of a listed package or the bundled `std`, as `name.declaration` ([packages](packages.md#import)) |
 | `///` before a declaration | Documentation for people; never checked |
 
 ## Names and layout

@@ -1,0 +1,31 @@
+// expect: proved, proved, proved, proved, proved, passed, passed
+// `sort` orders the elements by the key each gives, in the built-in order,
+// keeping elements with equal keys in their order. A record of the fields
+// that matter is the key.
+record Key { reviewer: Text, task: Text }
+
+record Row { reviewer: Text, task: Text, minutes: i64 }
+
+fn ordered(rows: List<Row>) -> List<Row>
+    ensures length(result) == length(rows)
+    ensures all r in rows: r in result
+{
+    sort r in rows by Key { reviewer: r.reviewer, task: r.task }
+}
+
+fn ascending(xs: List<i64>) -> List<i64>
+    ensures all k in indices(result): if k + 1 < length(result) { result[k] <= result[k + 1] } else { true }
+{
+    sort x in xs by x
+}
+
+example ordered(rows: [
+    Row { reviewer: "b", task: "t1", minutes: 1 },
+    Row { reviewer: "a", task: "t2", minutes: 2 },
+    Row { reviewer: "a", task: "t1", minutes: 3 },
+]) == [
+    Row { reviewer: "a", task: "t1", minutes: 3 },
+    Row { reviewer: "a", task: "t2", minutes: 2 },
+    Row { reviewer: "b", task: "t1", minutes: 1 },
+]
+example ascending(xs: [3, 1, 2, 1]) == [1, 1, 2, 3]

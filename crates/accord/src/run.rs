@@ -6,9 +6,14 @@ use std::sync::Mutex;
 
 use accord_runtime::{OpenFile, Splitting};
 
+use crate::check::holds_handle;
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
+
+mod os;
+#[cfg(test)]
+mod substitution;
 
 /// How a run ended.
 #[derive(Debug)]
@@ -51,8 +56,58 @@ const FILE_SIZE: &str = "FileSize";
 /// The enum `environment` gives.
 const VARIABLE: &str = "Variable";
 
-fn given() -> [Given; 3] {
+fn given() -> [Given; 9] {
     [
+        Given {
+            name: "WriteResult",
+            by: "write_file",
+            variants: vec![("Written", vec![]), ("WriteFailed", vec![])],
+        },
+        Given {
+            name: "Made",
+            by: "make_dir",
+            variants: vec![("Created", vec![]), ("CreateFailed", vec![])],
+        },
+        Given {
+            name: "Removed",
+            by: "remove_dir",
+            variants: vec![("Deleted", vec![]), ("DeleteFailed", vec![])],
+        },
+        Given {
+            name: "Temporary",
+            by: "temp_dir",
+            variants: vec![
+                ("Ready", vec![("path", Type::Text)]),
+                ("TempFailed", vec![]),
+            ],
+        },
+        Given {
+            name: "Listing",
+            by: "list_dir",
+            variants: vec![
+                ("Entries", vec![("names", Type::List(Box::new(Type::Text)))]),
+                ("Missing", vec![]),
+                ("ListFailed", vec![]),
+            ],
+        },
+        Given {
+            name: "ProcessResult",
+            by: "run_process",
+            variants: vec![
+                (
+                    "Exited",
+                    vec![
+                        ("code", Type::Int(Width::I64)),
+                        ("output", Type::Text),
+                        ("errors", Type::Text),
+                    ],
+                ),
+                ("LaunchFailed", vec![]),
+                ("TimedOut", vec![]),
+                ("DecodeFailed", vec![]),
+                ("CaptureFailed", vec![]),
+            ],
+        },
         Given {
             name: OPENED,
             by: "open_file",
@@ -81,8 +136,61 @@ fn given() -> [Given; 3] {
     ]
 }
 
-fn provided() -> [Provided; 7] {
+fn provided() -> [Provided; 15] {
     [
+        Provided {
+            name: "write_file",
+            params: vec![("path", Type::Text), ("content", Type::Bytes)],
+            ret: Type::Enum("WriteResult".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "make_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Made".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "remove_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Removed".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "temp_dir",
+            params: vec![("prefix", Type::Text)],
+            ret: Type::Enum("Temporary".into()),
+            effects: &[Effect::FilesWrite],
+        },
+        Provided {
+            name: "list_dir",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum("Listing".into()),
+            effects: &[Effect::FilesRead],
+        },
+        Provided {
+            name: "run_process",
+            params: vec![
+                ("program", Type::Text),
+                ("args", Type::List(Box::new(Type::Text))),
+                ("cwd", Type::Text),
+                ("timeout_ms", Type::Int(Width::I64)),
+            ],
+            ret: Type::Enum("ProcessResult".into()),
+            effects: &[Effect::Process],
+        },
+        Provided {
+            name: "sha256",
+            params: vec![("bytes", Type::Bytes)],
+            ret: Type::Text,
+            effects: &[],
+        },
+        Provided {
+            name: "utf8",
+            params: vec![("text", Type::Text)],
+            ret: Type::Bytes,
+            effects: &[],
+        },
         Provided {
             name: "items",
             params: vec![
@@ -114,13 +222,13 @@ fn provided() -> [Provided; 7] {
             name: "open_file",
             params: vec![("path", Type::Text)],
             ret: Type::Enum(OPENED.to_string()),
-            effects: &[Effect::Files],
+            effects: &[Effect::FilesRead],
         },
         Provided {
             name: "file_size",
             params: vec![("path", Type::Text)],
             ret: Type::Enum(FILE_SIZE.to_string()),
-            effects: &[Effect::Files],
+            effects: &[Effect::FilesRead],
         },
         Provided {
             name: "environment",
@@ -192,6 +300,9 @@ impl Provided {
             .map(|(name, ty)| format!("{name}: {}", ty.name()))
             .collect::<Vec<_>>()
             .join(", ");
+        if self.effects.is_empty() {
+            return format!("runtime fn {}({params}) -> {}", self.name, self.ret.name());
+        }
         let effects = self
             .effects
             .iter()
@@ -276,21 +387,40 @@ impl Streams for Scripted {
 }
 
 /// The runtime's functions, on `streams`. It also holds the files
-/// `open_file` opened, which a `Chunks` names by its index here, and what
-/// each `Items` has read.
+/// `open_file` opened, which a `Chunks` names by its index here, what
+/// each `Items` has read, and the functions of the program a parameter of
+/// which can hold an open input.
 pub(crate) struct Std<S: Streams> {
     streams: Mutex<S>,
     files: Mutex<Vec<OpenFile>>,
     items: Mutex<Vec<(Value, Splitting)>>,
+    carriers: Vec<String>,
 }
 
 impl<S: Streams> Std<S> {
-    pub(crate) fn new(streams: S) -> Std<S> {
+    pub(crate) fn new(streams: S, program: &Program) -> Std<S> {
+        let carriers = program
+            .functions
+            .iter()
+            .filter(|f| {
+                f.params
+                    .iter()
+                    .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records))
+            })
+            .map(|f| f.name.clone())
+            .collect();
         Std {
             streams: Mutex::new(streams),
             files: Mutex::new(Vec::new()),
             items: Mutex::new(Vec::new()),
+            carriers,
         }
+    }
+
+    fn files(&self) -> std::sync::MutexGuard<'_, Vec<OpenFile>> {
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The streams, once the run is over.
@@ -326,10 +456,7 @@ impl<S: Streams> Host for Std<S> {
         if which == "stdin" {
             return self.streams().stdin_chunk();
         }
-        let mut files = self
-            .files
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut files = self.files();
         let index = which
             .strip_prefix(FILE)
             .and_then(|n| n.parse::<usize>().ok());
@@ -377,6 +504,9 @@ impl<S: Streams> Host for Std<S> {
                 format!("{ITEMS}{}", all.len() - 1),
             ));
         }
+        if let Some(value) = os::call(name, args) {
+            return Ok(value);
+        }
         if name == "open_file" {
             let [(_, Value::Text(path))] = args else {
                 return Err("`open_file` was given the wrong arguments".to_string());
@@ -390,10 +520,7 @@ impl<S: Streams> Host for Std<S> {
             };
             return Ok(match File::open(path) {
                 Ok(file) => {
-                    let mut files = self
-                        .files
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut files = self.files();
                     let which = file_chunks(files.len());
                     files.push(OpenFile::new(file));
                     variant(
@@ -451,6 +578,20 @@ impl<S: Streams> Host for Std<S> {
             }
         };
         Ok(Value::Bool(written))
+    }
+
+    fn mark(&self) -> usize {
+        self.files().len()
+    }
+
+    fn release(&self, mark: usize) {
+        let mut files = self.files();
+        let start = mark.min(files.len());
+        files[start..].iter_mut().for_each(OpenFile::close);
+    }
+
+    fn carries(&self, function: &str) -> bool {
+        self.carriers.iter().any(|name| name == function)
     }
 }
 
@@ -545,10 +686,12 @@ pub(crate) fn check_provided(
             Some(_) => {}
         }
     }
-    // The result of `open_file`, `file_size` or `environment` is an enum the program
-    // declares, so it must be the one the runtime gives.
+    // An enum declared for a runtime result must match the provider exactly.
     for given in given() {
-        let calls = program.functions.iter().any(|f| f.name == given.by);
+        let calls = program
+            .functions
+            .iter()
+            .any(|f| f.is_runtime() && f.name == given.by);
         let declared = program.enums.iter().find(|e| e.name == given.name);
         if let (true, Some(declared)) = (calls, declared)
             && !given.matches(declared)
@@ -599,7 +742,13 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
         Err(reason) => return Ok(Execution::Stopped(reason)),
     }
     Ok(
-        match launch(main, &given, &program.functions, None, &Std::new(Process)) {
+        match launch(
+            main,
+            &given,
+            &program.functions,
+            None,
+            &Std::new(Process, &program),
+        ) {
             Ok(Value::Int(code)) => match i32::try_from(code)
                 .map_err(|_| {
                     format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")

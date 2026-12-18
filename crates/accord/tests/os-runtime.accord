@@ -1,0 +1,73 @@
+enum WriteResult { Written, WriteFailed }
+enum Made { Created, CreateFailed }
+enum Removed { Deleted, DeleteFailed }
+enum Temporary { Ready(path: Text), TempFailed }
+enum Listing { Entries(names: List<Text>), Missing, ListFailed }
+enum ProcessResult { Exited(code: i64, output: Text, errors: Text), LaunchFailed, TimedOut, DecodeFailed, CaptureFailed }
+
+runtime fn write_file(path: Text, content: Bytes) -> WriteResult / { files_write }
+runtime fn make_dir(path: Text) -> Made / { files_write }
+runtime fn remove_dir(path: Text) -> Removed / { files_write }
+runtime fn temp_dir(prefix: Text) -> Temporary / { files_write }
+runtime fn list_dir(path: Text) -> Listing / { files_read }
+runtime fn run_process(program: Text, args: List<Text>, cwd: Text, timeout_ms: i64) -> ProcessResult / { process }
+runtime fn sha256(bytes: Bytes) -> Text
+runtime fn utf8(text: Text) -> Bytes
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn hashes() -> Bool
+{
+    sha256(bytes: []) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" and
+    sha256(bytes: [97, 98, 99]) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" and
+    utf8(text: "") == [] and utf8(text: "\u{E9}\n\u{20AC}\u{1F600}") == [195, 169, 10, 226, 130, 172, 240, 159, 152, 128] and
+    sha256(bytes: utf8(text: "\u{E9}\n")) == "edd3a863872a04239eb29ad4bc12fc892b3d4ae57cc7e786a3697816f8e141c2"
+}
+
+fn workspace() -> Bool / { files_read, files_write }
+{
+    match temp_dir(prefix: "accord-test-") {
+        | Ready(path) => if length(path) < 10000 {
+            let made = make_dir(path: path + "/sub/child")
+            let z = write_file(path: path + "/z", content: [])
+            let a = write_file(path: path + "/a", content: [1])
+            let listed = list_dir(path: path)
+            let gone = remove_dir(path: path)
+            let after = list_dir(path: path)
+            made == Created and z == Written and a == Written and listed == Entries(names: ["a", "z"]) and gone == Deleted and after == Missing
+        } else { false }
+        | TempFailed => false
+    }
+}
+
+fn child(node: Text, arg: Text) -> ProcessResult / { process }
+{
+    run_process(program: node, args: ["child.cjs", arg, "a & b"], cwd: ".", timeout_ms: 15000)
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, files_write, process, stdout }
+{
+    if length(args) == 1 {
+        let node = args[0]
+        let wrote = write_file(path: "bytes", content: [0, 255, 10])
+        let failed = write_file(path: ".", content: [1])
+        let invalid = list_dir(path: "bytes")
+        let ok = workspace()
+        let zero = child(node: node, arg: "0")
+        let one = child(node: node, arg: "1")
+        let three = child(node: node, arg: "3")
+        let large = child(node: node, arg: "large")
+        let bad = child(node: node, arg: "bad")
+        let missing = child(node: "accord-absent-executable-2718", arg: "0")
+        let hang = run_process(program: node, args: ["child.cjs", "hang"], cwd: ".", timeout_ms: 5000)
+        let check = child(node: node, arg: "check")
+        if wrote == Written and failed == WriteFailed and invalid == ListFailed and ok and hashes() and
+            zero == Exited(code: 0, output: "out", errors: "err") and
+            one == Exited(code: 1, output: "out", errors: "err") and
+            three == Exited(code: 3, output: "out", errors: "err") and
+            large == CaptureFailed and bad == DecodeFailed and missing == LaunchFailed and hang == TimedOut and
+            check == Exited(code: 0, output: "", errors: "") {
+            let sent = write_stdout(text: "ok")
+            0
+        } else { 1 }
+    } else { 2 }
+}

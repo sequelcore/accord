@@ -1,0 +1,9 @@
+// expect: proved, passed
+fn copy<T: Eq>(xs: List<T>) -> List<T>
+    ensures result == xs
+{
+    xs
+}
+
+pub fn bytes(xs: Bytes) -> Bytes { copy(xs) }
+example bytes([0, 255]) == [0, 255]
