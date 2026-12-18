@@ -164,20 +164,9 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let solvers = match Solvers::from_env() {
+    let solvers = match solvers(path, false) {
         Ok(solvers) => solvers,
-        Err(message) => {
-            return check_error(
-                path,
-                false,
-                Diagnostic {
-                    code: DiagnosticCode::SolverUnavailable,
-                    file: None,
-                    line: 0,
-                    message,
-                },
-            );
-        }
+        Err(code) => return code,
     };
     let built = match build(&sources, &solvers) {
         Ok(built) => built,
@@ -236,20 +225,9 @@ fn build_native(path: &str, out: &str) -> ExitCode {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let solvers = match Solvers::from_env() {
+    let solvers = match solvers(path, false) {
         Ok(solvers) => solvers,
-        Err(message) => {
-            return check_error(
-                path,
-                false,
-                Diagnostic {
-                    code: DiagnosticCode::SolverUnavailable,
-                    file: None,
-                    line: 0,
-                    message,
-                },
-            );
-        }
+        Err(code) => return code,
     };
     let program = match native::program(&sources) {
         Ok(program) => program,
@@ -345,20 +323,9 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let solvers = match Solvers::from_env() {
+    let solvers = match solvers(path, false) {
         Ok(solvers) => solvers.with_ledger(&ledger(target)),
-        Err(message) => {
-            return check_error(
-                path,
-                false,
-                Diagnostic {
-                    code: DiagnosticCode::SolverUnavailable,
-                    file: None,
-                    line: 0,
-                    message,
-                },
-            );
-        }
+        Err(code) => return code,
     };
     match accord::run(&sources, &texts, &solvers) {
         Err(diagnostic) => check_error(path, false, diagnostic),
@@ -405,7 +372,7 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, as_json, diagnostic),
     };
-    let solvers = match Solvers::from_env() {
+    let solvers = match solvers(path, as_json) {
         Ok(solvers) => {
             let solvers = solvers.with_ledger(&ledger(target)).with_mutation();
             if cross_check {
@@ -414,18 +381,7 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
                 solvers
             }
         }
-        Err(message) => {
-            return check_error(
-                path,
-                as_json,
-                Diagnostic {
-                    code: DiagnosticCode::SolverUnavailable,
-                    file: None,
-                    line: 0,
-                    message,
-                },
-            );
-        }
+        Err(code) => return code,
     };
     let checked = if target.is_dir() {
         verify_program(&sources, None, &solvers)
@@ -463,6 +419,23 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
         Standing::Failed => ExitCode::from(1),
         Standing::Incomplete | Standing::Unverified => ExitCode::from(3),
     }
+}
+
+/// The solvers the environment names, or, once their absence is reported
+/// as a rejection of `path`, the exit code that ends the command.
+fn solvers(path: &str, as_json: bool) -> Result<Solvers, ExitCode> {
+    Solvers::from_env().map_err(|message| {
+        check_error(
+            path,
+            as_json,
+            Diagnostic {
+                code: DiagnosticCode::SolverUnavailable,
+                file: None,
+                line: 0,
+                message,
+            },
+        )
+    })
 }
 
 fn check_error(path: &str, as_json: bool, diagnostic: Diagnostic) -> ExitCode {
