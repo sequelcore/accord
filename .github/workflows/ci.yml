@@ -5,7 +5,7 @@ name: CI
 # Windows and macOS run when a pull request gets the `full-ci` label, or by
 # hand: once before merging, rather than on every push.
 #
-# The Linux tests run as three jobs at once. One job running every test
+# The Linux tests run as parallel jobs. One job running every test
 # binary in turn took 15 to 23 minutes, depending on the runner, against its
 # 25-minute limit.
 
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [lib, conformance, integration]
+        shard: [lib, conformance, integration, e2]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -86,6 +86,7 @@ jobs:
       # 23, the latest release, from LLVM's own apt repository, with the
       # AddressSanitizer runtime the native tests link on Linux.
       - name: Install clang 23
+        if: matrix.shard != 'e2'
         run: |
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
@@ -117,11 +118,11 @@ jobs:
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
-      - name: Validate the draft review materials and scorer
-        if: matrix.shard == 'conformance'
+      - name: Check E2 scoring and materials in the interpreter and Node
+        if: matrix.shard == 'e2'
         run: |
-          python3 docs/design/e2-human-review/score.py --self-test
-          python3 docs/design/e2-human-review/materials.py target/debug/accord
+          cargo build --locked --release --bin accord
+          node scripts/check-e2.mjs target/release/accord
 
       # Every file in crates/accord/tests but conformance.rs, found here so a
       # new test file can't be left out.

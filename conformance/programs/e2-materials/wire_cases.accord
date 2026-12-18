@@ -1,0 +1,46 @@
+// expect: proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+
+fn check_diagnostic(code: Text, evidence: Text) -> Text {
+    let first = start(collecting: true, wanted: insert(Set.empty, "/definitions"))
+    let opened = walk(xs: ["{", "  \"definitions\": [],", "  \"diagnostics\": [", "    {"], i: 0, w: first)
+    let coded = if code == "" { opened } else { step(w: opened, line: cat(["      \"code\": ", code])) }
+    let diagnosed = if evidence == "" { coded } else { step(w: coded, line: cat(["      \"evidence\": ", evidence])) }
+    let closed = walk(xs: ["    }", "  ],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"], i: 0, w: diagnosed)
+    wire_problem(r: closed.report, known: ["ACC0012"], found: closed.found)
+}
+
+fn check_inventory(dependencies: Text, axioms: Text) -> Text {
+    definition_problem(insert(insert(insert(Map.empty, "scope/kind", "\"concrete\""),
+        "runtime_dependencies", dependencies), "trusted_axioms", axioms))
+}
+
+fn check_trust(reach: Text, effect: Text, assumption: Text, assurance: Text, parameter: Text, bound: Text) -> Text {
+    let report = facts(["{", "  \"definitions\": [", "    {", "      \"scope\": {",
+        "        \"kind\": \"parametric\",", "        \"parameters\": [", "          {",
+        cat(["            \"bound\": \"", bound, "\","]), "            \"name\": \"K\"",
+        "          }", "        ]", "      },", "      \"runtime_dependencies\": [", "        {",
+        cat(["          \"reach\": \"", reach, "\","]), "          \"effects\": [",
+        cat(["            \"", effect, "\""]), "          ],", "          \"assumptions\": [",
+        "            \"returns\",", cat(["            \"", assumption, "\","]), "            \"valid_values\"",
+        "          ]", "        }", "      ],", "      \"trusted_axioms\": [", "        {",
+        "          \"kind\": \"order_law\",", cat(["          \"parameter\": \"", parameter, "\","]),
+        cat(["          \"assurance\": \"", assurance, "\""]), "        }", "      ]", "    }", "  ],",
+        "  \"diagnostics\": [],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"])
+    wire_problem(r: report, known: [], found: Set.empty)
+}
+
+example check_diagnostic(code: "\"ACC0012\"", evidence: "\"/definitions\"") == ""
+example check_diagnostic(code: "\"ACC0012\"", evidence: "\"\"") == ""
+example check_diagnostic(code: "\"ACC0012\"", evidence: "null") == "unresolved diagnostic evidence"
+example check_diagnostic(code: "\"ACC0012\"", evidence: "") == "unresolved diagnostic evidence"
+example check_diagnostic(code: "", evidence: "\"/definitions\"") == "unknown diagnostic code"
+example check_diagnostic(code: "", evidence: "") == "unknown diagnostic code"
+example check_inventory(dependencies: "null", axioms: "[]") == "no trust inventory"
+example check_inventory(dependencies: "[]", axioms: "null") == "no trust inventory"
+example check_inventory(dependencies: "[]", axioms: "[]") == ""
+example check_trust(reach: "direct", effect: "files_read", assumption: "respects_effects", assurance: "z3_only", parameter: "K", bound: "Ord") == ""
+example check_trust(reach: "maybe", effect: "files_read", assumption: "respects_effects", assurance: "z3_only", parameter: "K", bound: "Ord") == "unknown runtime trust"
+example check_trust(reach: "direct", effect: "files", assumption: "respects_effects", assurance: "z3_only", parameter: "K", bound: "Ord") == "unknown runtime trust"
+example check_trust(reach: "direct", effect: "files_read", assumption: "returns", assurance: "z3_only", parameter: "K", bound: "Ord") == "unknown runtime trust"
+example check_trust(reach: "direct", effect: "files_read", assumption: "respects_effects", assurance: "proved", parameter: "K", bound: "Ord") == "unknown trusted axiom"
+example check_trust(reach: "direct", effect: "files_read", assumption: "respects_effects", assurance: "z3_only", parameter: "K", bound: "Eq") == "unknown trusted axiom"

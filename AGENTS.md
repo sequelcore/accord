@@ -73,13 +73,20 @@ scripts/typecheck` for `conformance/typescript`'s expected modules, and
 `ACCORD_TSC` set to that `tsc` for every module the differential test writes.
 Without `ACCORD_TSC` the differential test doesn't typecheck.
 
-CI also checks E2's draft review materials against the debug binary: run
-`python3 docs/design/e2-human-review/score.py --self-test` and
-`python3 docs/design/e2-human-review/materials.py target/debug/accord`.
-`materials.py` fails when the receipt has a version or a diagnostic code it
-doesn't know (`validate_wire` and `KNOWN_CODES`) or when a generated card no
-longer matches what the compiler gives. After a receipt change, update `validate_wire`, then add
-`--write` to regenerate the cards and review their diff.
+Build with `cargo build --locked --release --bin accord` for the 10,000
+bootstrap draws. Run `node scripts/check-e2.mjs target/release/accord`
+from the repository root with the pinned solvers configured. On Windows,
+pass `target/release/accord.exe`. CI uses this check for both the interpreter and
+generated TypeScript. It scores the [synthetic controls](docs/design/e2-human-review/golden/README.md)
+and checks E2's draft materials against that binary. The frozen
+protocol README records the original Python commands.
+
+After a receipt change, review [the reader](conformance/programs/e2-materials/wire.accord)
+and [its validation rules](conformance/programs/e2-materials/validate.accord).
+The generator reads diagnostic codes from [the reference](docs/receipt-json.md).
+To refresh the cards, packets and source hashes, run
+`target/debug/accord run conformance/programs/e2-materials -- target/debug/accord --write`
+and review the diff. Keep the frozen allocation and protocol unchanged.
 
 For the browser playground, `npm run build --prefix site/wasm` builds the
 WebAssembly checker (the first cvc5 build runs in Docker and took about 40

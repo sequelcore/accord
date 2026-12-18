@@ -1,6 +1,6 @@
 // expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
 // Builds and checks E2's draft cards and the owner's code-free readability
-// packets, as `docs/design/e2-human-review/materials.py` does.
+// packets. The frozen protocol and allocation live in docs/design/e2-human-review.
 //
 //     accord run conformance/programs/e2-materials -- <accord binary> [--write]
 //
@@ -319,6 +319,23 @@ fn digest_files(names: List<Text>, i: i64, prefix: Text, d: Map<Text, Text>) -> 
     }
 }
 
+// Include the manifests that select dependencies and every source in each
+// package. New modules must make the checked-in inventory stale too.
+fn sources(folder: Text, d: Map<Text, Text>) -> Map<Text, Text> / { files_read }
+{
+    let prefix = cat(["../../../conformance/", folder, "/"])
+    match list_dir(path: cat([here(), prefix])) {
+        | Entries(names: ns) => {
+            let files = for n in ns where ends_with(t: n, suffix: ".accord"): n
+            let manifest_files = digest_files(names: ["accord.toml"], i: 0, prefix: prefix, d: d)
+            if length(files) == 0 { Map.empty }
+            else { digest_files(names: files, i: 0, prefix: prefix, d: manifest_files) }
+        }
+        | Missing => Map.empty
+        | ListFailed => Map.empty
+    }
+}
+
 fn hashes(g: Gen) -> Gen / { files_read }
 {
     let generated = for k in keys(g.out) where k in g.out: k
@@ -327,10 +344,16 @@ fn hashes(g: Gen) -> Gen / { files_read }
         | Entries(names: ns) => {
             let programs = for n in ns where ends_with(t: n, suffix: ".accord"): n
             let corpus = digest_files(names: programs, i: 0, prefix: "corpus/", d: base)
-            let d = digest_files(names: ["answer-key.json", "materials.py", "score.py", "test_score.py", "test_materials.py", "README.md"],
+            let inputs = digest_files(names: ["answer-key.json", "README.md"],
                 i: 0, prefix: "", d: corpus)
+            let scorer = sources(folder: "programs/e2-scorer", d: inputs)
+            let materials = sources(folder: "programs/e2-materials", d: scorer)
+            let csv_files = sources(folder: "packages/e2-data/csv", d: materials)
+            let json_files = sources(folder: "packages/e2-data/json", d: csv_files)
+            let d = sources(folder: "packages/e2-data/rng", d: json_files)
             let bad = for k in keys(d) where get(f: d, k: k) == "unreadable": k
-            if length(bad) > 0 { stop(g: g, why: cat(["unreadable: ", commas(bad)])) }
+            if not ("README.md" in d) { stop(g: g, why: "can't inventory E2 sources") }
+            else if length(bad) > 0 { stop(g: g, why: cat(["unreadable: ", commas(bad)])) }
             else { put(g: g, name: "material-hashes.json", text: manifest(d)) }
         }
         | Missing => stop(g: g, why: "no corpus folder")

@@ -19,9 +19,9 @@ and agreement between the models counts for nothing.
 ## The target, read in full
 
 The [roadmap](../../ROADMAP.md) sets stage 13's target: Accord's own E2
-tooling, [`materials.py`](e2-human-review/materials.py) (290 lines) and
-[`score.py`](e2-human-review/score.py) (184 lines), rewritten in Accord, with
-their self-tests and CI's check passing. CI runs them as:
+tooling, `materials.py` (290 lines) and `score.py` (184 lines), rewritten
+in Accord, with their self-tests and CI's check passing. Before the
+[Accord check](../../scripts/check-e2.mjs), CI ran these commands:
 
 ```sh
 python3 docs/design/e2-human-review/score.py --self-test

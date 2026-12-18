@@ -6,7 +6,7 @@ it. Version (c) is discussed, not built.
 
 ## Question
 
-E2's scorer, [`score.py`](../../e2-human-review/score.py) lines 105–130 in
+E2's original scorer, `score.py` lines 105–130 in
 `analyze`, groups the rows three ways before it resamples them:
 
 1. it sorts the rows by reviewer and task, then groups them by arm;

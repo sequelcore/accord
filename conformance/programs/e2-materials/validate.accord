@@ -63,7 +63,8 @@ fn definition_problem(f: Map<Text, Text>) -> Text {
     if not scope in ["concrete", "parametric"] { "unknown proof scope" }
     else if (length(params) > 0) != (scope == "parametric") { "unknown proof scope" }
     else if not (all b in bounds: b in ["null", "\"Eq\"", "\"Ord\""]) { "unknown type bound" }
-    else if not "runtime_dependencies" in f or not "trusted_axioms" in f { "no trust inventory" }
+    else if not get(f: f, k: "runtime_dependencies") in ["[", "[]"]
+        or not get(f: f, k: "trusted_axioms") in ["[", "[]"] { "no trust inventory" }
     else if not (all d in deps: dependency_ok(f: f, d: d)) { "unknown runtime trust" }
     else if not (all a in axioms: axiom_ok(f: f, a: a, ordered: ordered)) { "unknown trusted axiom" }
     else if not (all o in obligations: obligation_ok(f: f, o: o, names: names)) { "incomplete stand-in" }
@@ -79,13 +80,16 @@ fn wire_problem(r: Report, known: List<Text>, found: Set<Text>) -> Text {
     let evidence = for k in keys(r.evidence) where k in r.evidence: r.evidence[k]
     if r.receipt != "18" or r.status != "checked" { "unknown receipt contract" }
     else if length(problems) > 0 { problems[0] }
-    else if not (all c in codes: c in known) { "unknown diagnostic code" }
-    else if not (all e in evidence: e == "" or e in found) { "unresolved diagnostic evidence" }
+    else if not (all c in codes: c != "" and c in known) { "unknown diagnostic code" }
+    else if length(codes) != length(evidence)
+        or not (all e in evidence: e == "\"\"" or (decode(e) != "" and decode(e) in found)) {
+        "unresolved diagnostic evidence"
+    }
     else { "" }
 }
 
 fn wanted(r: Report) -> List<Text> {
-    for k in keys(r.evidence) where seg(s: r.evidence, k: k) != "": seg(s: r.evidence, k: k)
+    for k in keys(r.evidence) where decode(seg(s: r.evidence, k: k)) != "": decode(seg(s: r.evidence, k: k))
 }
 
 fn openness(f: Map<Text, Text>) -> Text {

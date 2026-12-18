@@ -168,13 +168,13 @@ fn collect(r: Report, s: Map<i64, Text>, i: Map<i64, i64>, n: i64, raw: Text) ->
         Report { receipt: r.receipt, status: r.status, standing: r.standing, defs: r.defs,
             cur: insert(r.cur, key, raw), codes: r.codes, evidence: r.evidence }
     }
-    else if top == "diagnostics" and n == 3 and seg(s: s, k: 3) == "code" {
+    else if top == "diagnostics" and (n == 2 or (n == 3 and seg(s: s, k: 3) == "code")) {
         Report { receipt: r.receipt, status: r.status, standing: r.standing, defs: r.defs, cur: r.cur,
-            codes: insert(r.codes, at(i: i, k: 2), decode(raw)), evidence: r.evidence }
+            codes: insert(r.codes, at(i: i, k: 2), if n == 2 { "" } else { decode(raw) }), evidence: r.evidence }
     }
     else if top == "diagnostics" and n == 3 and seg(s: s, k: 3) == "evidence" {
         Report { receipt: r.receipt, status: r.status, standing: r.standing, defs: r.defs, cur: r.cur,
-            codes: r.codes, evidence: insert(r.evidence, at(i: i, k: 2), decode(raw)) }
+            codes: r.codes, evidence: insert(r.evidence, at(i: i, k: 2), raw) }
     }
     else { r }
 }
