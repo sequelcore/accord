@@ -1,0 +1,161 @@
+# Stage 14c.0: a native IR with explicit ownership
+
+Design record for the step before [14c.1](../../ROADMAP.md#14c-native-coverage).
+The direction was approved on 2026-12-18. The four choices under
+[Decisions](#decisions) are proposed and wait for the maintainers.
+Research cutoff: 2026-12-18. Accord baseline: `4cc3937`.
+
+Quotes are from sources opened and read. A claim marked `UNVERIFIED` was
+seen only in a summary, an abstract or a search result. This record builds
+on the [stage 14a brief](stage-14a-brief.md#1-how-native-code-manages-memory-row-12),
+which settled the memory strategy (row 12 of the
+[native code constraints](native-code-constraints.md)). It doesn't
+reopen that decision. It changes where the decision is carried out.
+
+## The problem
+
+The native backend writes LLVM IR directly from the checked program
+([`native/ir.rs`](../../crates/accord/src/native/ir.rs)). The same walk
+decides what each expression computes and which reference counts change:
+reading a name counts one more reference, an operation lets its operands go
+once it has read them, and a function lets its names go when it returns or
+jumps back to its start. The rules are correct for what 14a builds, and
+the tests check them at run time. The runtime stops a run that ends with a
+value still allocated or frees one twice, and every case also runs under
+AddressSanitizer on Linux.
+
+14c.1 adds maps and sets, and its check asks for "an older map visible after
+an update" and cleanup of nested values. 14c.2 adds collection
+transformations, 14c.3 exact rationals on the heap, and 14d.3 asks whether
+the runtime "can allocate or copy less". Each of these adds more places
+where a reference is counted. When counting is interleaved with writing
+LLVM, each new construct has to repeat those rules by hand. A mistake shows
+up only on an input that reaches it at run time.
+
+## What comparable compilers do
+
+**Lean 4 inserts reference counts in a pass of their own.** "From λpure, we
+obtain λRC by adding explicit instructions for incrementing (inc) and
+decrementing (dec) reference counts, and reusing memory" (Ullrich and de
+Moura, IFL 2019, [arXiv:1908.05647](https://arxiv.org/abs/1908.05647),
+section 1). Its compiler still works this way. The pass "assumes the input
+does not yet contain `inc`, `dec` instructions or any lower level
+operations related to them" and "performs a liveness analysis, inserting
+decrements at the first position where values need not be alive anymore"
+([`ExplicitRC`](https://lean-lang.org/doc/api/Lean/Compiler/LCNF/ExplicitRC.html),
+read 2026-12-18).
+
+**Koka's Perceus starts from the same kind of core.** "Starting from a
+functional core language with explicit control-flow, Perceus emits precise
+reference counting instructions such that (cycle-free) programs are garbage
+free, where only live references are retained. This enables further
+optimizations, like reuse analysis that allows for guaranteed in-place
+updates at runtime" (Reinking, Xie, de Moura and Leijen,
+[MSR-TR-2020-42 v4](https://www.microsoft.com/en-us/research/uploads/prod/2020/11/perceus-tr-v4.pdf),
+abstract). Accord's values can't form cycles (row 5).
+
+**Swift checks ownership in the IR itself.** "We require that each such
+value is consumed exactly once along all program paths … The IR verifier
+will flag values that are not consumed along a path as a leak and any double
+consumes as use-after-frees"
+([`docs/SIL/Ownership.md`](https://github.com/swiftlang/swift/blob/main/docs/SIL/Ownership.md),
+read 2026-12-18). Lean's paper names Swift as its source: "The
+inspiration for explicit RC instructions comes from the Swift compiler, as
+does the notion of borrowed references."
+
+**What this costs.** Lean shipped its current code generator in v4.22.0:
+"The old compiler has been replaced by the new compiler"
+([release notes](https://lean-lang.org/doc/reference/latest/releases/v4.22.0/),
+2025-08-14). No source read says how long that took. A rewrite of a code
+generator is a long project. The plan below therefore moves one group of
+constructs at a time and keeps the existing checks passing after each group.
+
+## The design
+
+The native backend gets three passes between the checked program and the
+LLVM text:
+
+1. **Lower** each function to an IR with explicit control flow. Each value
+   gets a name, each block ends in a jump, a branch, a return or a stop,
+   and the IR contains no reference counts. Types are the backend's existing
+   `Ty`.
+2. **Insert reference counts** as Lean's pass does. Each operation declares
+   which of its operands it consumes and which it only reads. A liveness
+   analysis then inserts `retain` where a value is used again after an
+   operation consumes it, and `release` where a value stops being live.
+3. **Verify ownership** before any LLVM is written. On every path through a
+   function, each owned value is consumed exactly once, and no value is used
+   after it is consumed. A failure is a compiler fault. The build stops,
+   names the function and writes nothing.
+
+Writing LLVM then becomes a translation of the IR, with no decisions about
+memory. The layout of values, the runtime's entry points and the checks for
+overflow, bounds and call depth stay as
+[native code](../native.md#how-it-runs) describes them.
+
+**What doesn't change.**
+
+- **No reuse in place.** Row 12's decision stands, and reuse stays the
+  separate slice the 14a brief planned, in 14d.3 at the earliest.
+- **The interpreter and TypeScript output are untouched.** The interpreter
+  stays the oracle for differential tests. If the backends shared its
+  lowering, a bug in the lowering would appear in both executors and the
+  comparison would no longer catch it. Csmith finds wrong code by comparing
+  independent compilers
+  ([PLDI 2011](https://www-old.cs.utah.edu/~regehr/papers/pldi11-preprint.pdf)).
+- **Program behavior.** Results, stops, messages and exit codes stay as they
+  are. What can change is when a value is freed: under the proposal in
+  decision 1, at its last use instead of at the end of its scope. No program
+  can observe sharing (row 5), so only memory use can differ.
+
+## Decisions
+
+Each has a recommendation. The maintainers decide.
+
+1. **Where counts are let go.** At a value's last use, by liveness, as Lean
+   and Perceus do; or at the end of the value's scope, as the emitter does
+   now. *Recommendation:* last use. Values are freed earlier and never
+   later, and it is the form reuse analysis needs. *Consequence:* the LLVM
+   text differs from today's for every program that holds a value on the
+   heap, so this step is checked by its results, not by comparing IR text.
+2. **Parameters.** Every parameter owned, with borrowing inferred later.
+   Lean measured exactly this configuration: "-borrow disables borrow
+   inference, assuming that all parameters are owned", and found that "the
+   borrowed inference heuristic provides significant speedups in benchmarks
+   binarytrees and deriv" (IFL 2019, evaluation). *Recommendation:* owned
+   now. Borrow inference is a candidate for 14d.2 and needs its own
+   measurement. *Consequence:* until then, functions that only read a
+   parameter on the heap still count a reference for it.
+3. **When the verifier runs.** On every native build, or only in tests.
+   *Recommendation:* every build, in keeping with the rule to fail closed. A
+   build that can't show its counts are balanced writes nothing.
+   *Consequence:* compile time grows by one linear pass per function,
+   measured in 14d.1.
+4. **Two emitters for a while.** The new path takes over one group of
+   constructs at a time, while the old emitter still builds the rest, and
+   the old emitter is deleted before 14c.1 starts. *Recommendation:* yes,
+   with that deadline. *Consequence:* for the length of 14c.0, a construct's
+   native code may come from either path. The differential tests and the
+   AddressSanitizer job cover both.
+
+## Steps and their checks
+
+Each step starts with its expected results, as the
+[rules](../../AGENTS.md#rules) require.
+
+| Step | Delivers | Check before moving on |
+| --- | --- | --- |
+| 14c.0a | Cases that pin reference counting as it is: nested values in records and variants, values held across a tail call, a stop with values held, every arm of a `match` holding a value, a `fold` whose state holds a value | The new cases pass under the existing emitter, the leak check and AddressSanitizer |
+| 14c.0b | The IR, the ownership verifier and its planted faults: a missing release, a double release, a use after a consume, a value consumed on only one branch | Each planted fault is rejected and names its function; well-formed IR passes |
+| 14c.0c | Lowering, count insertion and LLVM output for scalars and control flow: `Bool`, integers, enums, `if`, `let`, `match`, decision tables, calls and tail calls | Native conformance, differential tests and AddressSanitizer pass, with these functions built only by the new path |
+| 14c.0d | Values on the heap: `Text`, `Bytes`, lists, and records and variants that hold them, with their helpers | Same checks, plus the 14c.0a cases, with these constructs built only by the new path |
+| 14c.0e | The runtime's functions, files and both kinds of `fold` | Same checks, plus `scripts/check-wc.sh` with uutils' tests |
+| 14c.0f | The old emitter removed | No code path writes LLVM outside the new passes. The [14b scan](measurements/2026-12-17-stage-14b-wc/README.md) shows no slowdown beyond its measured spread |
+
+## Not verified for this record
+
+- How long Lean's new compiler took to build.
+- Whether an ownership verifier finds bugs that run-time checks miss in a
+  compiler of Accord's size. No measurement was found. The verifier's value
+  here rests on the argument that it checks every path, where tests check
+  only the inputs tried.

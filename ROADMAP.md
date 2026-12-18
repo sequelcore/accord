@@ -13,6 +13,16 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-18:
+
+- **Add step 14c.0 before maps.** The native backend gets an IR with
+  explicit control flow, a pass that inserts reference counts and a
+  verifier that checks each owned value is let go exactly once on every
+  path. Maps, collection transformations and exact rationals then add
+  counted values to that pass, not to the code that writes LLVM. The
+  [design record](docs/design/native-ownership-ir.md) gives the evidence
+  and four decisions still open. Reuse in place stays out of 14c.
+
 Taken on 2026-12-17:
 
 - **Extend stage 14 in three steps.** Bring the two stage 13 applications
@@ -269,6 +279,10 @@ It cannot establish that the compiler is correct on every input.
 
 ### 14c. Native coverage
 
+Step 14c.0 comes first: the native IR with explicit ownership in its
+[design record](docs/design/native-ownership-ir.md#steps-and-their-checks),
+which lists its own steps and checks.
+
 Compile the [scorer](conformance/programs/e2-scorer) and
 [materials generator](conformance/programs/e2-materials) from the same
 sources used by the interpreter and TypeScript. Use their CSV, JSON and
@@ -343,7 +357,7 @@ database engine or graphical toolkit.
 | 13. Standard library and modules | Maps and sets, generic types, imports between packages, as stages 11 and 12's programs need them, and calls to code outside Accord | Accord's own [E2 scorer](conformance/programs/e2-scorer) and [materials generator](conformance/programs/e2-materials) rewritten in Accord, with passing self-tests and CI checks | [13.9](#stage-13-work-sequence) checks both programs in the interpreter and generated TypeScript against [synthetic observations](docs/design/e2-human-review/golden/README.md) and frozen materials. |
 | 14a. Native code | A native backend (LLVM), and validation of its output before it relies on a proof | Stage 12's `wc` compiled natively; uutils' tests pass against it | Done ([#139](https://github.com/sequelcore/accord/issues/139)). CI builds [native](docs/native.md) `wc` and runs the same 76 cases through the executable, the interpreter and Node on Linux, Windows and macOS. All three pass the same 65 of 68 upstream tests on Linux ([exceptions](conformance/programs/wc/uutils-failures)). The [native comparison](docs/design/measurements/2026-12-10-stage-14a-health/README.md) covers all 127 targets in the inventory without a usable entry point. Equivalence is tested, not proved. |
 | 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | [Local Windows trial](docs/design/measurements/2026-12-17-stage-14b-wc/README.md) of the matched byte and newline scan and [follow-up on Windows and WSL](docs/design/measurements/2026-12-17-stage-14b-wc/indexing.md). Publication remains open. |
-| 14c. Native coverage | Stage 13's two E2 applications as native executables | [14c.1–6](#14c-native-coverage) pass with matching results across the interpreter, TypeScript and native code | Planned |
+| 14c. Native coverage | Stage 13's two E2 applications as native executables | [14c.0–6](#14c-native-coverage) pass with matching results across the interpreter, TypeScript and native code | Planned |
 | 14d. Performance | Measured compiler and runtime improvements across `wc` and both E2 applications | [14d.1–5](#14d-compiler-and-runtime-performance) compare results, safety checks and costs against reproducible baselines | Planned |
 | 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Planned |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | |
