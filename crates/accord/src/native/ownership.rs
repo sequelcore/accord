@@ -55,9 +55,10 @@ pub(crate) enum FaultKind {
     },
     /// A `retain` or `release` of a value that holds no reference.
     CountsUncounted,
-    /// The value is used on a path where it isn't defined, or defined
-    /// again on a path where it already is.
+    /// The value is used on a path where it isn't defined.
     Undefined,
+    /// The value is defined again on a path where it already is.
+    DefinedTwice,
     /// An operation or a jump is given a different number of values than
     /// it takes.
     Arity { expected: usize, found: usize },
@@ -65,6 +66,9 @@ pub(crate) enum FaultKind {
     UnknownBlock(Block),
     /// An operation's result borrows from an operand it doesn't have.
     UnknownSource(usize),
+    /// An operation's result borrows from the operand at this place, which
+    /// the same operation consumes.
+    BorrowsConsumed(usize),
     /// A branch enters a block that takes parameters.
     BranchIntoParameters(Block),
 }
@@ -98,7 +102,8 @@ impl fmt::Display for Fault {
                 first.1, first.0, second.1, second.0
             ),
             FaultKind::CountsUncounted => write!(f, "{value} is counted but holds no reference"),
-            FaultKind::Undefined => write!(f, "{value} isn't defined once on this path"),
+            FaultKind::Undefined => write!(f, "{value} isn't defined on this path"),
+            FaultKind::DefinedTwice => write!(f, "{value} is defined again on this path"),
             FaultKind::Arity { expected, found } => {
                 write!(f, "{expected} values are expected and {found} given")
             }
@@ -106,6 +111,10 @@ impl fmt::Display for Fault {
             FaultKind::UnknownSource(at) => {
                 write!(f, "{value} borrows from operand {at}, which isn't there")
             }
+            FaultKind::BorrowsConsumed(at) => write!(
+                f,
+                "{value} borrows from operand {at}, which its operation consumes"
+            ),
             FaultKind::BranchIntoParameters(block) => {
                 write!(f, "a branch enters {block}, which takes parameters")
             }
@@ -180,7 +189,7 @@ impl<O: Operation> Checker<'_, O> {
     /// Checks what doesn't depend on the path: every value and block named
     /// exists, every operation and jump has the values it takes, a branch
     /// enters only blocks without parameters, and a borrowed result's
-    /// operand exists. Records what each borrowed value borrows from.
+    /// operand exists and isn't one the operation consumes. Records what each borrowed value borrows from.
     fn shape(&mut self) -> Result<(), Fault> {
         for (at, block) in self.function.blocks.iter().enumerate() {
             let here = Block(at);
@@ -205,6 +214,10 @@ impl<O: Operation> Checker<'_, O> {
                                 let kind = FaultKind::UnknownSource(source);
                                 return Err(self.fault(here, Some(*value), kind));
                             };
+                            if signature.operands.get(source) == Some(&Use::Consume) {
+                                let kind = FaultKind::BorrowsConsumed(source);
+                                return Err(self.fault(here, Some(*value), kind));
+                            }
                             self.sources[value.0] = Some(from);
                         }
                     }
@@ -280,7 +293,7 @@ impl<O: Operation> Checker<'_, O> {
         owned: bool,
     ) -> Result<(), Fault> {
         if state.defined[value.0] {
-            return Err(self.fault(block, Some(value), FaultKind::Undefined));
+            return Err(self.fault(block, Some(value), FaultKind::DefinedTwice));
         }
         state.defined[value.0] = true;
         state.owned[value.0] = u32::from(owned && self.counted(value));
@@ -811,6 +824,36 @@ mod tests {
         });
         let fault = rejected(&b.finish());
         assert_eq!(fault.kind, FaultKind::UnknownBlock(Block(7)));
+    }
+
+    #[test]
+    fn a_value_defined_twice_on_a_path_is_rejected() {
+        let mut b = Builder::new("again", int());
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let mut function = b.finish();
+        let first = function.blocks[0].instructions[0].clone();
+        function.blocks[0].instructions.push(first);
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(n), FaultKind::DefinedTwice)
+        );
+    }
+
+    #[test]
+    fn a_result_borrowed_from_an_operand_its_operation_consumes_is_rejected() {
+        let mut b = Builder::new("swallow", text());
+        let r = b.param(record());
+        let t = b.param(text());
+        let kept = b.op(Op::Swallow, &[r, t], text());
+        b.release(r);
+        b.end(Terminator::Return(kept));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(kept), FaultKind::BorrowsConsumed(1))
+        );
     }
 
     /// A small linear congruential generator: the property test needs

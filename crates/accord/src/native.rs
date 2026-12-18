@@ -12,6 +12,8 @@
 //! runtime's `write_stdout`, `write_stderr` and `environment` ([`ir`]).
 
 #[cfg(test)]
+mod counts;
+#[cfg(test)]
 mod differential;
 // The IR with explicit ownership and its verifier are built and tested on
 // their own until lowering produces the IR (stage 14c.0c).

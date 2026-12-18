@@ -274,6 +274,10 @@ pub(crate) mod testing {
         Field(usize),
         /// A call: consumes each of its arguments.
         Call(&'static str),
+        /// A malformed operation, for the verifier's tests: it borrows its
+        /// first operand and consumes its second, and its result claims to
+        /// borrow from the second.
+        Swallow,
     }
 
     impl fmt::Display for Op {
@@ -285,6 +289,7 @@ pub(crate) mod testing {
                 Op::Length => write!(f, "length"),
                 Op::Field(at) => write!(f, "field.{at}"),
                 Op::Call(callee) => write!(f, "call {callee}"),
+                Op::Swallow => write!(f, "swallow"),
             }
         }
     }
@@ -298,6 +303,7 @@ pub(crate) mod testing {
                 Op::Field(_) => (vec![Use::Borrow], Gives::BorrowedFrom(0)),
                 // The tests' calls take two arguments.
                 Op::Call(_) => (vec![Use::Consume, Use::Consume], Gives::Owned),
+                Op::Swallow => (vec![Use::Borrow, Use::Consume], Gives::BorrowedFrom(1)),
             };
             Signature { operands, result }
         }
