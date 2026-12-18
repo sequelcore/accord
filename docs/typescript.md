@@ -181,6 +181,7 @@ proved:
 | `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes |
 | `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
 | `sha256` | A synchronous digest from `node:crypto` |
+| `utf8` | A synchronous `TextEncoder` encoding |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a

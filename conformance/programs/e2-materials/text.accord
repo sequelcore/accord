@@ -1,0 +1,81 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
+// Text helpers. A join too long for `Text` gives "", which no committed
+// material matches, so the comparison that follows fails closed.
+import json
+
+fn join(parts: List<Text>, i: i64, out: Text, sep: Text) -> Text
+    decreases length(parts) - i
+{
+    if i < 0 or i >= length(parts) { out }
+    else {
+        let gap = if i == 0 { "" } else { sep }
+        if length(out) + length(gap) + length(parts[i]) > 9007199254740991 { "" }
+        else { join(parts: parts, i: i + 1, out: out + gap + parts[i], sep: sep) }
+    }
+}
+
+fn cat(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: "") }
+fn lines_joined(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: "\n") }
+fn commas(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: ", ") }
+fn entries_joined(xs: List<Text>) -> Text { join(parts: xs, i: 0, out: "", sep: ",\n") }
+
+// The first position at or after `k` where `pat` starts, or -1.
+fn find(t: Text, pat: Text, k: i64) -> i64
+    decreases length(t) - k
+{
+    if k < 0 or k > length(t) { -1 }
+    else if starts_with(slice(t, k, length(t)), pat) { k }
+    else if k == length(t) { -1 }
+    else { find(t: t, pat: pat, k: k + 1) }
+}
+
+fn contains(t: Text, pat: Text) -> Bool { find(t: t, pat: pat, k: 0) >= 0 }
+
+fn ends_with(t: Text, suffix: Text) -> Bool {
+    if length(suffix) > length(t) { false }
+    else { slice(t, length(t) - length(suffix), length(t)) == suffix }
+}
+
+// Python's `str.rstrip()` for the whitespace these texts can hold.
+fn trim_end(t: Text, n: i64) -> Text
+    decreases n
+{
+    if n <= 0 or n > length(t) { "" }
+    else if t[n - 1] in [" ", "\t", "\n", "\r", "\u{B}", "\u{C}"] { trim_end(t: t, n: n - 1) }
+    else { slice(t, 0, n) }
+}
+
+fn rstrip(t: Text) -> Text { trim_end(t: t, n: length(t)) }
+
+// Every occurrence of `pat` removed, as Python's `replace(pat, "")`.
+fn remove(t: Text, pat: Text) -> Text { removed(t: t, pat: pat, k: 0, out: "") }
+
+// `out`, then `t` from `k` on without `pat`.
+fn removed(t: Text, pat: Text, k: i64, out: Text) -> Text
+    decreases length(t) - k
+{
+    if length(pat) == 0 or k < 0 or k > length(t) { out }
+    else {
+        let p = find(t: t, pat: pat, k: k)
+        if p < k or p > length(t) - length(pat) { cat([out, slice(t, k, length(t))]) }
+        else { removed(t: t, pat: pat, k: p + length(pat), out: cat([out, slice(t, k, p)])) }
+    }
+}
+
+// JSON text for a string, as Python's `json.dumps` writes it.
+fn quoted(name: Text) -> Text {
+    let n = json.Node { value: Str(text: name), indent: "" }
+    let q = json.format_json(Tree(root: 0, nodes: insert(Map.empty, 0, n)))
+    if length(q) != 1 { "" }
+    else if length(q[0]) < 1 { "" }
+    else { slice(q[0], 0, length(q[0]) - 1) }
+}
+
+example commas(["a", "b", "c"]) == "a, b, c"
+example find(t: "ab\n}x", pat: "\n}", k: 0) == 2
+example find(t: "ab", pat: "x", k: 0) == -1
+example ends_with(t: "a.accord", suffix: ".accord") == true
+example rstrip("a b \n\n\t") == "a b"
+example rstrip(" \n") == ""
+example remove(t: "x  [reused]\ny  [reused]", pat: "  [reused]") == "x\ny"
+example quoted("a\"\u{E9}") == "\"a\\\"\\u00e9\""

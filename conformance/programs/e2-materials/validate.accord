@@ -1,0 +1,209 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// What this consumer knows of receipt 18. An unknown schema, diagnostic code,
+// trust entry or unusable witness stops it.
+
+fn get(f: Map<Text, Text>, k: Text) -> Text { if k in f { f[k] } else { "" } }
+fn text_of(f: Map<Text, Text>, k: Text) -> Text { decode(get(f: f, k: k)) }
+
+// `k` is `prefix`, one padded position, then `suffix`.
+fn item(k: Text, prefix: Text, suffix: Text) -> Bool {
+    let n = length(prefix)
+    if not starts_with(k, prefix) { false }
+    else if length(k) != n + 6 + length(suffix) { false }
+    else { slice(k, n + 6, length(k)) == suffix }
+}
+
+// The keys of a list's elements, in order.
+fn elements(f: Map<Text, Text>, prefix: Text) -> List<Text> {
+    for k in keys(f) where item(k: k, prefix: prefix, suffix: ""): k
+}
+
+// One string field of each element, in order.
+fn column(f: Map<Text, Text>, prefix: Text, suffix: Text) -> List<Text> {
+    for k in keys(f) where k in f and item(k: k, prefix: prefix, suffix: suffix): decode(f[k])
+}
+
+fn under(f: Map<Text, Text>, prefix: Text) -> List<Text> {
+    for k in keys(f) where starts_with(k, prefix) and length(k) > length(prefix): slice(k, length(prefix), length(k))
+}
+
+fn listed(r: Report) -> List<Map<Text, Text>> { for k in keys(r.defs) where k in r.defs: r.defs[k] }
+
+fn dependency_ok(f: Map<Text, Text>, d: Text) -> Bool {
+    let effects = column(f: f, prefix: cat([d, "/effects/"]), suffix: "")
+    let assumptions = column(f: f, prefix: cat([d, "/assumptions/"]), suffix: "")
+    text_of(f: f, k: cat([d, "/reach"])) in ["direct", "transitive"]
+        and (all e in effects: e in ["stdin", "stdout", "stderr", "files_read", "files_write", "env", "exit"])
+        and assumptions == ["returns", "respects_effects", "valid_values"]
+}
+
+fn axiom_ok(f: Map<Text, Text>, a: Text, ordered: List<Text>) -> Bool {
+    text_of(f: f, k: cat([a, "/kind"])) == "order_law" and get(f: f, k: cat([a, "/parameter"])) != ""
+        and text_of(f: f, k: cat([a, "/parameter"])) in ordered
+        and text_of(f: f, k: cat([a, "/assurance"])) == "z3_only"
+}
+
+// A counterexample of a parametric contract names a stand-in for each parameter.
+fn obligation_ok(f: Map<Text, Text>, o: Text, names: List<Text>) -> Bool {
+    let given = under(f: f, prefix: cat([o, "/stand_in/"]))
+    if length(names) > 0 and cat([o, "/counterexample"]) in f {
+        (all g in given: g in names) and (all p in names: p in given)
+    } else { not cat([o, "/stand_in"]) in f }
+}
+
+fn definition_problem(f: Map<Text, Text>) -> Text {
+    let scope = text_of(f: f, k: "scope/kind")
+    let params = elements(f: f, prefix: "scope/parameters/")
+    let names = column(f: f, prefix: "scope/parameters/", suffix: "/name")
+    let bounds = for p in params: get(f: f, k: cat([p, "/bound"]))
+    let ordered = for p in params where get(f: f, k: cat([p, "/bound"])) == "\"Ord\"": text_of(f: f, k: cat([p, "/name"]))
+    let deps = elements(f: f, prefix: "runtime_dependencies/")
+    let axioms = elements(f: f, prefix: "trusted_axioms/")
+    let obligations = elements(f: f, prefix: "obligations/")
+    if not scope in ["concrete", "parametric"] { "unknown proof scope" }
+    else if (length(params) > 0) != (scope == "parametric") { "unknown proof scope" }
+    else if not (all b in bounds: b in ["null", "\"Eq\"", "\"Ord\""]) { "unknown type bound" }
+    else if not "runtime_dependencies" in f or not "trusted_axioms" in f { "no trust inventory" }
+    else if not (all d in deps: dependency_ok(f: f, d: d)) { "unknown runtime trust" }
+    else if not (all a in axioms: axiom_ok(f: f, a: a, ordered: ordered)) { "unknown trusted axiom" }
+    else if not (all o in obligations: obligation_ok(f: f, o: o, names: names)) { "incomplete stand-in" }
+    else { "" }
+}
+
+// `known` holds the codes the receipt reference lists. Evidence is resolved
+// by a second walk, as `found`.
+fn wire_problem(r: Report, known: List<Text>, found: Set<Text>) -> Text {
+    let defs = listed(r)
+    let problems = for f in defs where definition_problem(f) != "": definition_problem(f)
+    let codes = for k in keys(r.codes) where k in r.codes: r.codes[k]
+    let evidence = for k in keys(r.evidence) where k in r.evidence: r.evidence[k]
+    if r.receipt != "18" or r.status != "checked" { "unknown receipt contract" }
+    else if length(problems) > 0 { problems[0] }
+    else if not (all c in codes: c in known) { "unknown diagnostic code" }
+    else if not (all e in evidence: e == "" or e in found) { "unresolved diagnostic evidence" }
+    else { "" }
+}
+
+fn wanted(r: Report) -> List<Text> {
+    for k in keys(r.evidence) where seg(s: r.evidence, k: k) != "": seg(s: r.evidence, k: k)
+}
+
+fn openness(f: Map<Text, Text>) -> Text {
+    if "openness/open" in f { "open" }
+    else if truthy(get(f: f, k: "openness/determined")) { "determined" }
+    else { "undecided" }
+}
+
+fn runs(f: Map<Text, Text>) -> List<Text> { column(f: f, prefix: "examples/", suffix: "/run") }
+fn outcomes(f: Map<Text, Text>) -> List<Text> { column(f: f, prefix: "obligations/", suffix: "/outcome") }
+
+fn last_run(f: Map<Text, Text>) -> Text {
+    let xs = runs(f)
+    if length(xs) == 0 { "" } else { xs[length(xs) - 1] }
+}
+
+fn first_run(f: Map<Text, Text>) -> Text {
+    let xs = runs(f)
+    if length(xs) == 0 { "" } else { xs[0] }
+}
+
+fn first_definition(r: Report) -> Map<Text, Text> { if 0 in r.defs { r.defs[0] } else { Map.empty } }
+
+fn category_problem(t: Task, r: Report) -> Text {
+    let defs = listed(r)
+    let f = first_definition(r)
+    let xs = runs(f)
+    let os = outcomes(f)
+    let refuted = count o in os: o == "refuted"
+    let survivors = truthy(get(f: f, k: "strength/survivors"))
+    if length(defs) != 1 { "expected one definition" }
+    else if r.standing != t.standing { cat(["standing ", r.standing]) }
+    else if openness(f) != t.openness { cat(["openness ", openness(f)]) }
+    else if rat(length(elements(f: f, prefix: "examples/"))) != t.examples { "example count" }
+    else if length(xs) != length(elements(f: f, prefix: "examples/")) or not (all x in xs: x == "passed") { "an example didn't pass" }
+    else if (refuted > 0) != (t.category == "body") { "refutation doesn't match the category" }
+    else if not (all o in os: o in ["proved", "refuted"]) { "an obligation is neither proved nor refuted" }
+    else if t.category == "body" and get(f: f, k: "strength") != "null" { "a refuted baseline has no contract-strength claim" }
+    else if t.category != "body" and not "strength/survivors" in f { "no mutation result" }
+    else if t.category in ["weak_specification", "misdeclared_freedom"] and not survivors { "expected surviving mutants" }
+    else if not t.category in ["body", "weak_specification", "misdeclared_freedom"] and survivors { "unexpected surviving mutants" }
+    else if not "openness/free" in f { "no declared freedoms" }
+    else if truthy(get(f: f, k: "openness/free")) != (t.category == "misdeclared_freedom") { "declared freedom doesn't match the category" }
+    else { "" }
+}
+
+fn facts(xs: List<Text>) -> Report { walk(xs: xs, i: 0, w: start(collecting: true, wanted: Set.empty)).report }
+
+fn diagnosed(code: Text, evidence: Text, receipt: Text) -> List<Text> {
+    ["{", "  \"definitions\": [],", "  \"diagnostics\": [", "    {",
+        cat(["      \"code\": \"", code, "\","]), cat(["      \"evidence\": \"", evidence, "\""]), "    }", "  ],",
+        cat(["  \"receipt\": ", receipt, ","]), "  \"status\": \"checked\"", "}"]
+}
+
+// The cases of test_materials.py's wire tests.
+fn known_wire() -> Text {
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "18")),
+        known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
+}
+
+fn old_receipt() -> Text {
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "17")),
+        known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
+}
+
+fn unknown_code() -> Text {
+    wire_problem(r: facts(diagnosed(code: "ACC9999", evidence: "/definitions", receipt: "18")),
+        known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
+}
+
+fn unresolved() -> Text {
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/nowhere", receipt: "18")),
+        known: ["ACC0012"], found: Set.empty)
+}
+
+// A parametric counterexample, bound `K: Ord`, with and without its stand-in.
+fn stand_in_named() -> Text {
+    wire_problem(r: facts(["{", "  \"definitions\": [", "    {", "      \"obligations\": [", "        {",
+        "          \"counterexample\": [],", "          \"stand_in\": {", "            \"K\": \"i64\"", "          }",
+        "        }", "      ],", "      \"runtime_dependencies\": [],", "      \"scope\": {",
+        "        \"kind\": \"parametric\",", "        \"parameters\": [", "          {", "            \"bound\": \"Ord\",",
+        "            \"name\": \"K\"", "          }", "        ]", "      },", "      \"trusted_axioms\": []", "    }",
+        "  ],", "  \"diagnostics\": [],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]),
+        known: [], found: Set.empty)
+}
+
+fn stand_in_missing() -> Text {
+    wire_problem(r: facts(["{", "  \"definitions\": [", "    {", "      \"obligations\": [", "        {",
+        "          \"counterexample\": []", "        }", "      ],", "      \"runtime_dependencies\": [],",
+        "      \"scope\": {", "        \"kind\": \"parametric\",", "        \"parameters\": [", "          {",
+        "            \"bound\": \"Ord\",", "            \"name\": \"K\"", "          }", "        ]", "      },",
+        "      \"trusted_axioms\": []", "    }", "  ],", "  \"diagnostics\": [],", "  \"receipt\": 18,",
+        "  \"status\": \"checked\"", "}"]),
+        known: [], found: Set.empty)
+}
+
+fn usable(valid: Text) -> Bool {
+    complete(walk(xs: ["{", "  \"open\": {", "    \"source\": \"x\",", cat(["    \"valid\": ", valid]), "  }", "}"],
+        i: 0, w: start(collecting: false, wanted: Set.empty)))
+}
+
+// A null value doesn't resolve a pointer.
+fn resolved() -> Bool {
+    let w = walk(xs: ["{", "  \"a\": [", "    null,", "    {}", "  ]", "}"], i: 0,
+        w: start(collecting: false, wanted: insert(insert(Set.empty, "/a/0"), "/a/1")))
+    w.found == insert(Set.empty, "/a/1")
+}
+
+example known_wire() == ""
+example old_receipt() == "unknown receipt contract"
+example unknown_code() == "unknown diagnostic code"
+example unresolved() == "unresolved diagnostic evidence"
+example stand_in_named() == ""
+example stand_in_missing() == "incomplete stand-in"
+example usable("false") == false
+example usable("true") == true
+example resolved() == true
+example definition_problem(insert(insert(insert(insert(Map.empty,
+    "scope/kind", "\"concrete\""), "trusted_axioms", "[]"), "runtime_dependencies", "["),
+    "runtime_dependencies/000000", "{")) == "unknown runtime trust"
+example definition_problem(insert(insert(Map.empty, "scope/kind", "\"concrete\""), "trusted_axioms", "[]")) == "no trust inventory"

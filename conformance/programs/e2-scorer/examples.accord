@@ -1,4 +1,4 @@
-// expect: proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // Cases use the same JSON decoding, allocation and adjudication as the CLI.
 fn synthetic(arm: Text, clean: Bool, disposition: Text, claims: Text) -> Row {
     let data = cat(["{\"reviewer\":\"P001\",\"task\":\"R02\",\"arm\":\"", arm,
@@ -72,6 +72,20 @@ example seeded() == true
 example decision(complete: true, upper: rat(0)) == "true"
 example decision(complete: true, upper: rat(1)) == "false"
 example decision(complete: false, upper: rat(0)) == "null"
+example verdict(complete: false,
+    a: Arms { code: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        specification: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        review: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] } },
+    gate: Arms { code: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        specification: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        review: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] } },
+    cedar: Arms { code: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        specification: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        review: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] } },
+    common: Arms { code: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        specification: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] },
+        review: Summary { total: Totals { tasks: rat(0), seconds: rat(0), found: rat(0), errors: rat(0) }, recall: rat(-1), wrong: 0, wrong_rate: rat(-1), precision: rat(-1), rejected: rat(-1), accepted: rat(-1), first: [], unfinished: 0, completed: [] } },
+    c: Contrast { gain: rat(-1), speeds: [], errors: [] }, s: Contrast { gain: rat(-1), speeds: [], errors: [] }) == "null"
 
 fn grouped(reviewer: Text, task: Text, stratum: Text) -> Row {
     Row { id: Identity { reviewer: reviewer, task: task }, arm: "review", stratum: stratum,

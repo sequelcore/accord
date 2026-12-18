@@ -112,6 +112,21 @@ fn roots(function: &Function) -> Vec<&Expr> {
     out
 }
 
+/// Whether every record and enum `ty` names is one `program` declares. A
+/// normalized unit declares those its function and its direct callees'
+/// contracts name, while it keeps deeper callees' bodies; a map type only
+/// such a body uses names sorts its script never declares, and no term
+/// the script encodes reads it.
+fn declared(ty: &Type, program: &Program) -> bool {
+    match ty {
+        Type::Record(name) => program.records.iter().any(|r| r.name == *name),
+        Type::Enum(name) => program.enums.iter().any(|e| e.name == *name),
+        Type::List(element) | Type::Set(element) => declared(element, program),
+        Type::Map(key, value) => declared(key, program) && declared(value, program),
+        _ => true,
+    }
+}
+
 /// Every map or set type `program` uses: in a declaration, or as the value
 /// of an operation on one.
 fn collections(program: &Program) -> Vec<Type> {
@@ -148,6 +163,7 @@ fn collections(program: &Program) -> Vec<Type> {
         }
         pending.extend(expr.children());
     }
+    out.retain(|ty| declared(ty, program));
     out
 }
 

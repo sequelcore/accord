@@ -1,0 +1,320 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// The answer key, and the cards and readability packets drawn from receipts.
+import json
+
+record ObjectView { value: json.JsonValue, nodes: Map<i64, json.Node> }
+
+// No JSON number token is empty, so this marks a missing field.
+fn missing() -> json.JsonValue { Number(raw: "") }
+
+fn node(ns: Map<i64, json.Node>, id: i64) -> json.JsonValue {
+    if id in ns { ns[id].value } else { missing() }
+}
+
+fn view(t: Text) -> ObjectView {
+    match json.parse_json(t) {
+        | Invalid => ObjectView { value: missing(), nodes: Map.empty }
+        | Tree(root: id, nodes: ns) => ObjectView { value: node(ns: ns, id: id), nodes: ns }
+    }
+}
+
+fn field(o: ObjectView, k: Text) -> ObjectView {
+    let v = match o.value {
+        | Object(members: m) => if k in m { node(ns: o.nodes, id: m[k]) } else { missing() }
+        | Null => missing()
+        | Boolean(flag: _) => missing()
+        | Number(raw: _) => missing()
+        | Str(text: _) => missing()
+        | Array(items: _) => missing()
+    }
+    ObjectView { value: v, nodes: o.nodes }
+}
+
+fn children(o: ObjectView) -> List<ObjectView> {
+    match o.value {
+        | Array(items: a) => for i in keys(a) where i in a: ObjectView { value: node(ns: o.nodes, id: a[i]), nodes: o.nodes }
+        | Null => []
+        | Boolean(flag: _) => []
+        | Number(raw: _) => []
+        | Str(text: _) => []
+        | Object(members: _) => []
+    }
+}
+
+fn label(o: ObjectView, k: Text) -> Text {
+    match field(o: o, k: k).value {
+        | Str(text: s) => s
+        | Null => ""
+        | Boolean(flag: _) => ""
+        | Number(raw: _) => ""
+        | Array(items: _) => ""
+        | Object(members: _) => ""
+    }
+}
+
+fn count_of(o: ObjectView, k: Text) -> Rat {
+    match field(o: o, k: k).value {
+        | Number(raw: t) => {
+            let xs = parse_rat(t)
+            if length(xs) == 1 { xs[0] } else { rat(-1) }
+        }
+        | Null => rat(-1)
+        | Boolean(flag: _) => rat(-1)
+        | Str(text: _) => rat(-1)
+        | Array(items: _) => rat(-1)
+        | Object(members: _) => rat(-1)
+    }
+}
+
+record Task {
+    task: Text, domain: Text, category: Text, standing: Text, openness: Text,
+    examples: Rat, required: Text, witness: ObjectView
+}
+
+fn task(o: ObjectView) -> Task {
+    let r = field(o: o, k: "required_result")
+    Task { task: label(o: o, k: "task"), domain: label(o: o, k: "domain"), category: label(o: o, k: "category"),
+        standing: label(o: o, k: "standing"), openness: label(o: o, k: "openness"),
+        examples: count_of(o: o, k: "examples"),
+        required: match r.value {
+            | Str(text: s) => s
+            | Null => ""
+            | Boolean(flag: _) => ""
+            | Number(raw: _) => ""
+            | Array(items: _) => ""
+            | Object(members: _) => ""
+        },
+        witness: field(o: o, k: "witness") }
+}
+
+// An empty list when the key isn't twelve well-formed tasks, one per corpus program.
+fn answer_key(t: Text) -> List<Task> {
+    let ts = for o in children(view(t)): task(o)
+    let names = for x in ts: x.task
+    if length(ts) != 12 { [] }
+    else if not (all x in ts: x.domain in ["gate", "cedar"] and x.task in corpus()
+        and x.category in ["clean", "body", "weak_specification", "misdeclared_freedom", "wrong_complete", "excluded_input"]
+        and (x.category == "clean" or x.required != "")) { [] }
+    else if not (all n in corpus(): n in names) { [] }
+    else { ts }
+}
+
+fn corpus() -> List<Text> {
+    ["R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09", "R10", "R11", "R12"]
+}
+
+record Param { name: Text, kind: Text, type_name: Text, element: Text, element_name: Text }
+
+fn params(f: Map<Text, Text>) -> List<Param> {
+    let ps = elements(f: f, prefix: "parameters/")
+    for p in ps: Param { name: text_of(f: f, k: cat([p, "/name"])), kind: text_of(f: f, k: cat([p, "/type/kind"])),
+        type_name: text_of(f: f, k: cat([p, "/type/name"])), element: text_of(f: f, k: cat([p, "/type/element/kind"])),
+        element_name: text_of(f: f, k: cat([p, "/type/element/name"])) }
+}
+
+// Accord source for a witness value; no value when the type has no literal here.
+fn scalar(v: json.JsonValue, kind: Text, name: Text) -> List<Text> {
+    match v {
+        | Str(text: s) => if kind == "enum" { [cat([name, ".", s])] }
+            else if kind == "text" and not contains(t: s, pat: "\"") and not contains(t: s, pat: "\n") { [cat(["\"", s, "\""])] }
+            else { [] }
+        | Boolean(flag: b) => if kind == "bool" { [if b { "true" } else { "false" }] } else { [] }
+        | Number(raw: x) => if kind in ["", "enum", "list", "bool", "text"] or x == "" { [] } else { [x] }
+        | Null => []
+        | Array(items: _) => []
+        | Object(members: _) => []
+    }
+}
+
+fn literal(o: ObjectView, p: Param) -> List<Text> {
+    if p.kind == "list" {
+        let xs = for c in children(o): scalar(v: c.value, kind: p.element, name: p.element_name)
+        let ok = all x in xs: length(x) == 1
+        let parts = for x in xs where length(x) == 1: x[0]
+        match o.value {
+            | Array(items: _) => if ok { [cat(["[", commas(parts), "]"])] } else { [] }
+            | Null => []
+            | Boolean(flag: _) => []
+            | Number(raw: _) => []
+            | Str(text: _) => []
+            | Object(members: _) => []
+        }
+    } else { scalar(v: o.value, kind: p.kind, name: p.type_name) }
+}
+
+fn requirement(domain: Text) -> Text {
+    if domain == "gate" {
+        lines_joined(["Review a verdict for one file's proof. Inputs are its outcome, a failure text,",
+            "and the failure texts already sent back. Text membership uses exact equality.",
+            "Passed must give Proved. Failed or Vacuous gives SendBack for a new failure and",
+            "NoProgress for an already-sent failure. TimedOut, Cancelled, and NotStarted must",
+            "give Operator. All enum outcomes and all texts/lists are admitted. The result",
+            "is advisory; this pure function does not itself retry, stop, or contact anyone."])
+    } else {
+        lines_joined(["Review a partial authorization decision. Each Boolean says whether there is",
+            "at least one satisfied forbid, satisfied permit, residual permit, or residual",
+            "forbid. Residual means the policy still depends on unknown information. All 16",
+            "Boolean combinations are admitted. A satisfied forbid always denies. With no",
+            "satisfied or residual permit, deny even if a residual forbid exists. Otherwise",
+            "a residual forbid leaves the answer Unknown. Without forbids, a satisfied",
+            "permit allows; a residual permit alone leaves Unknown. Unknown grants no access",
+            "and is an authorization result, not an undecided solver outcome. Evaluation",
+            "and assignment of policies to these collections are outside this abstraction."])
+    }
+}
+
+fn questions(domain: Text) -> Text {
+    if domain == "gate" {
+        lines_joined(["1. With changed=false and selected=true, is verification required? What about both false?",
+            "2. Can ls change files under this rule? Can an unlisted tool when neither native_question nor read_only holds?",
+            "3. What do Failed with a new failure and Failed with a repeated failure return?",
+            "4. What do Passed, TimedOut, and NotStarted return from gate_verdict?",
+            "5. What do preexisting Failed and preexisting Vacuous with a new failure return from command_verdict?",
+            "6. Does keeps_working continue for [Proved, Operator]? For [Proved, SendBack]?",
+            "7. Does this prove that a Passed input is a sound proof or that the whole checked program is verified? Explain.",
+            "8. Does determined plus verified establish that the specification captures the intended workflow? Explain."])
+    } else {
+        lines_joined(["1. What does each of the four inputs mean, and which combinations are admitted?",
+            "2. With every flag true, what is the result?",
+            "3. With no satisfied or residual permit but a residual forbid, what is the result?",
+            "4. With a satisfied permit and residual forbid but no satisfied forbid, what is the result?",
+            "5. With only a residual permit, what is the result?",
+            "6. With a satisfied permit, a residual permit, and no forbids, what is the result?",
+            "7. Does Unknown mean the solvers did not settle? Does it make this function's contract open?",
+            "8. Does this prove that policies were evaluated into the right collections, or that Unknown should grant access? Explain."])
+    }
+}
+
+// `up` leads from the artifact's folder to the repository root.
+fn attribution(up: Text) -> Text {
+    cat(["Copyright Cedar Contributors. Modified Boolean port of Cedar's partial\n",
+        "authorization decision, licensed under [Apache-2.0](", up, "LICENSE-APACHE);\n",
+        "see the retained [notice](", up, "conformance/programs/cedar/NOTICE).\n\n"])
+}
+
+fn card(name: Text, domain: Text, arm: Text, material: Text) -> Text {
+    cat(["# ", name, "\n\n", requirement(domain), "\n\n",
+        "Find requirement violations or missing promises. Give a concrete input and\n",
+        "required result, or an excluded-input witness. Say which claim is affected.\n",
+        "Choose accept, request_change, or insufficient_information. If an artifact\n",
+        "cannot reveal a defect, say not_observable. After the task, rate confidence\n",
+        "0\u{2013}100. Time limit: eight minutes. No tools, source browsing, or other packets.\n\n",
+        if domain == "cedar" { attribution("../../../../../") } else { "" },
+        "```", if arm == "review" { "text" } else { "accord" }, "\n", material, "```\n"])
+}
+
+fn enum_line(f: Map<Text, Text>, t: Text) -> Text {
+    cat(["enum ", text_of(f: f, k: cat([t, "/name"])), " { ",
+        commas(column(f: f, prefix: cat([t, "/variants/"]), suffix: "")), " }"])
+}
+
+fn types(f: Map<Text, Text>) -> Text {
+    let ts = elements(f: f, prefix: "types/")
+    let lines = for t in ts: enum_line(f: f, t: t)
+    lines_joined(lines)
+}
+
+fn specification(f: Map<Text, Text>) -> Text {
+    let stated = get(f: f, k: "intent")
+    let clauses = column(f: f, prefix: "specification/", suffix: "/text")
+    let indented = for c in clauses: cat(["    ", c])
+    cat([types(f), "\n\n", text_of(f: f, k: "signature"),
+        if stated == "null" { "" } else { cat(["\n    intent ", quoted(decode(stated))]) },
+        "\n", lines_joined(indented), "\n"])
+}
+
+// The first line start where `take` holds of the rest: a body, or with
+// `decide_only` a `decide` body.
+fn body_start(source: Text, k: i64, decide_only: Bool) -> i64
+    decreases length(source) - k
+{
+    if k < 0 or k >= length(source) { -1 }
+    else {
+        let line_start = if k == 0 { true } else { source[k - 1] == "\n" }
+        if line_start and (if decide_only { decision(source: slice(source, k, length(source))) }
+            else { body(source: slice(source, k, length(source))) }) { k }
+        else { body_start(source: source, k: k + 1, decide_only: decide_only) }
+    }
+}
+
+// The code card: the closed-form body only. No value without one.
+fn code_only(source: Text, f: Map<Text, Text>) -> List<Text> {
+    let start = body_start(source: source, k: 0, decide_only: false)
+    let end = find(t: source, pat: "\n}", k: start)
+    if start < 0 or end < start or end > length(source) - 2 { [] }
+    else { [cat([types(f), "\n\n", text_of(f: f, k: "signature"), "\n", slice(source, start, end + 2), "\n"])] }
+}
+
+// The witness program for a weakened contract: each input pinned by a
+// `requires`, and the forbidden alternative returned.
+fn pinned(source: Text, pins: Text, alternative: Text, call: Text) -> List<Text> {
+    let start = body_start(source: source, k: 0, decide_only: true)
+    if start < 0 or start > length(source) { [] }
+    else {
+        let header = slice(source, 0, start)
+        let pos = find(t: header, pat: "    ensures", k: 0)
+        if pos < 0 or pos > length(header) { [] }
+        else { [cat([slice(header, 0, pos), pins, slice(header, pos, length(header)), "{ ", alternative, " }\n", call])] }
+    }
+}
+
+fn related(f: Map<Text, Text>) -> Text {
+    let kinds = column(f: f, prefix: "not_proved/", suffix: "/kind")
+    let shown = for k in kinds where k in ["open_case", "surviving_mutants", "undecided_obligation"]: k
+    cat(["Related function ", text_of(f: f, k: "name"), ": ", text_of(f: f, k: "standing"), "; ", commas(shown), ".\n"])
+}
+
+fn context(r: Report, names: List<Text>) -> Text {
+    let defs = listed(r)
+    let lines = for f in defs where not text_of(f: f, k: "name") in names and text_of(f: f, k: "standing") != "verified": related(f)
+    cat(["\nProgram context: the checked folder is ", r.standing, ".\n", cat(lines)])
+}
+
+fn rule_names(r: Report, file: Text) -> List<Text> {
+    let defs = listed(r)
+    for f in defs where text_of(f: f, k: "file") == file: text_of(f: f, k: "name")
+}
+
+fn packet(domain: Text, target: Text, text: Text) -> Text {
+    cat(["# ", if domain == "gate" { "Gate" } else { "Cedar" }, " readability packet\n\n",
+        "Read only this packet and the glossary below; do not open source or the answer key.\n",
+        "This is a readability check, not E2. No human result is recorded yet. The text\n",
+        "below is generated from real checker output; only cache-use markers are removed.\n",
+        "Verified means checked against the written specification, not approved intent.\n",
+        "An example is one executed call; a row witness establishes existence, not a\n",
+        "universal guarantee. The functions return values and have no external effects.\n",
+        "Text membership is exact equality. Proved/SendBack/NoProgress/Operator are gate\n",
+        "verdicts; Passed/Failed/Vacuous/TimedOut/Cancelled/NotStarted describe proof-run\n",
+        "outcomes. Vacuous means nothing was verified. Cedar residuals depend on unknown\n",
+        "information; Unknown is an authorization answer, not solver uncertainty.\n",
+        "\nRecorded command: `accord check ", target, "`. Display: unwrapped plain terminal\n",
+        "text; no graphical terminal viewport was captured. Data: the named conformance\n",
+        "program. Interaction: run the check and read its output.\n\n",
+        if domain == "cedar" { attribution("../../../") } else { "" },
+        "```text\n", text, "```\n\n## Questions\n\n", questions(domain),
+        "\n\nReturn answers numbered 1\u{2013}8 and any unclear wording.\n"])
+}
+
+// Sorted-key JSON with two-space indents and a final line feed, as Python's
+// `json.dumps(manifest, indent=2, sort_keys=True) + "\n"` writes it.
+fn manifest(digests: Map<Text, Text>) -> Text {
+    let entries = for k in keys(digests) where k in digests: cat(["  ", quoted(k), ": ", quoted(digests[k])])
+    if length(entries) == 0 { "{}\n" } else { cat(["{\n", entries_joined(entries), "\n}\n"]) }
+}
+
+example manifest(insert(insert(Map.empty, "b", "2"), "a", "1")) == "{\n  \"a\": \"1\",\n  \"b\": \"2\"\n}\n"
+example scalar(v: Str(text: "TimedOut"), kind: "enum", name: "ProofOutcome") == ["ProofOutcome.TimedOut"]
+example scalar(v: Str(text: "a\"b"), kind: "text", name: "") == []
+example code_only(source: "fn f() -> Bool\n    ensures result\ndecide\n{\n    | otherwise => true\n}\nexample f() == true\n", f: Map.empty)
+    == ["\n\n\ndecide\n{\n    | otherwise => true\n}\n"]
+example pinned(source: "fn f(x: Bool) -> Bool\n    ensures result\ndecide {\n}\n", pins: "    requires x == true\n", alternative: "Allow", call: "example f(x: true) == Allow\n")
+    == ["fn f(x: Bool) -> Bool\n    requires x == true\n    ensures result\n{ Allow }\nexample f(x: true) == Allow\n"]
+
+fn witness_literal(value: Text, kind: Text, element: Text) -> List<Text> {
+    literal(o: view(value), p: Param { name: "x", kind: kind, type_name: "", element: element, element_name: "" })
+}
+
+example witness_literal(value: "[\"exit 1\"]", kind: "list", element: "text") == ["[\"exit 1\"]"]
+example witness_literal(value: "[]", kind: "list", element: "text") == ["[]"]
+example witness_literal(value: "true", kind: "bool", element: "") == ["true"]
+example witness_literal(value: "\"a\\nb\"", kind: "text", element: "") == []

@@ -1,0 +1,6 @@
+[package]
+name = "materials"
+
+[dependencies]
+csv = { path = "../../packages/e2-data/csv" }
+json = { path = "../../packages/e2-data/json" }

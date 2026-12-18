@@ -117,10 +117,11 @@ fn collect_obligations<'a>(
     for call in &calls {
         crate::check::callees(call.expr, &mut callees);
     }
+    // A build's facts may range over a call, so the callees come first.
     let prelude = format!(
         "{prefix}{}{}{}",
-        list_facts(&[function]),
         declarations(program, &callees),
+        list_facts(&[function]),
         facts.script
     );
     let mut params: Vec<String> = function

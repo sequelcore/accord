@@ -1,0 +1,19 @@
+// expect: proved, proved, proved
+// A callee's body may hold a map of records its caller's contract never names.
+record Cell { value: i64 }
+
+fn none() -> Map<i64, Cell>
+    ensures length(result) == 0
+{
+    Map.empty
+}
+
+fn cells(n: i64) -> i64 {
+    length(insert(none(), 0, Cell { value: n }))
+}
+
+fn first(xs: List<i64>) -> i64
+    requires length(xs) == 1
+{
+    cells(xs[0])
+}

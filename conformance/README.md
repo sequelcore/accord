@@ -11,6 +11,7 @@ compiler code that produces it:
 Each folder in [`programs/`](programs) is one program of several files. Every
 file in it starts with its own `// expect:` line (empty when it declares
 nothing to check), and is checked with the other files' declarations in view.
+A program with an `accord.toml` also has the packages it imports in view.
 
 Each folder in [`packages/`](packages) holds packages, each a folder with an
 `accord.toml`. Each package is checked as a program's root, with every package

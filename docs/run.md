@@ -97,6 +97,7 @@ runtime fn temp_dir(prefix: Text) -> Temporary / { files_write }
 runtime fn list_dir(path: Text) -> Listing / { files_read }
 runtime fn run_process(program: Text, args: List<Text>, cwd: Text, timeout_ms: i64) -> ProcessResult / { process }
 runtime fn sha256(bytes: Bytes) -> Text
+runtime fn utf8(text: Text) -> Bytes
 ```
 
 - `write_file` creates or truncates a file and writes the exact bytes. A
@@ -122,6 +123,9 @@ runtime fn sha256(bytes: Bytes) -> Text
   `CaptureFailed`.
 - `sha256` gives the SHA-256 digest as 64 lowercase hexadecimal characters.
   It has no effects and its implementation is trusted.
+- `utf8` gives the UTF-8 encoding of `text`, so `write_file` and `sha256`
+  can take text: `utf8(text: "\u{E9}")` is `[195, 169]`. It has no effects
+  and its implementation is trusted.
 
 These operations also run in generated TypeScript. Native builds reject
 calls to them.

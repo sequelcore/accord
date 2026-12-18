@@ -1,0 +1,490 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed
+// Builds and checks E2's draft cards and the owner's code-free readability
+// packets, as `docs/design/e2-human-review/materials.py` does.
+//
+//     accord run conformance/programs/e2-materials -- <accord binary> [--write]
+//
+// Run it from the repository root. Without --write, a stale generated file is
+// an error. It validates materials; it never recruits or records responses.
+import json
+
+runtime type Chunks
+runtime type Items
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+enum WriteResult { Written, WriteFailed }
+enum Made { Created, CreateFailed }
+enum Removed { Deleted, DeleteFailed }
+enum Temporary { Ready(path: Text), TempFailed }
+enum Listing { Entries(names: List<Text>), Missing, ListFailed }
+enum ProcessResult { Exited(code: i64, output: Text, errors: Text), LaunchFailed, TimedOut, DecodeFailed, CaptureFailed }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn file_size(path: Text) -> FileSize / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn list_dir(path: Text) -> Listing / { files_read }
+runtime fn write_file(path: Text, content: Bytes) -> WriteResult / { files_write }
+runtime fn make_dir(path: Text) -> Made / { files_write }
+runtime fn remove_dir(path: Text) -> Removed / { files_write }
+runtime fn temp_dir(prefix: Text) -> Temporary / { files_write }
+runtime fn run_process(program: Text, args: List<Text>, cwd: Text, timeout_ms: i64) -> ProcessResult / { process }
+runtime fn sha256(bytes: Bytes) -> Text
+runtime fn utf8(text: Text) -> Bytes
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+
+fn here() -> Text { "docs/design/e2-human-review/" }
+
+record Read { text: Text, ok: Bool }
+
+fn append(acc: Read, part: Text) -> Read {
+    if length(acc.text) + length(part) >= 9007199254740991 { Read { text: "", ok: false } }
+    else { Read { text: acc.text + part + "\n", ok: true } }
+}
+
+// Reading by lines adds a line feed the file may lack; its size says whether.
+// `n` is the UTF-8 length of `r.text`.
+fn exact(r: Read, size: FileSize, n: i64) -> Read {
+    match size {
+        | Regular(bytes: b) => {
+            if not r.ok { r }
+            else if b == n { r }
+            else if n < 1 { Read { text: "", ok: false } }
+            else if b == n - 1 and length(r.text) > 0 { Read { text: slice(r.text, 0, length(r.text) - 1), ok: true } }
+            else { Read { text: "", ok: false } }
+        }
+        | Other => Read { text: "", ok: false }
+        | Unknown => Read { text: "", ok: false }
+    }
+}
+
+// A file's text, exactly as its bytes spell it in UTF-8.
+fn read_exact(path: Text) -> Read / { files_read }
+{
+    match open_file(path: path) {
+        | Missing(message: _) => Read { text: "", ok: false }
+        | File(chunks: stream) => {
+            match fold part in items(chunks: stream, separator: 10) from acc = Read { text: "", ok: true }: append(acc: acc, part: part) until not acc.ok {
+                | Interrupted(state: _, message: _) => Read { text: "", ok: false }
+                | Ended(last) => exact(r: last, size: file_size(path: path), n: length(utf8(text: last.text)))
+            }
+        }
+    }
+}
+
+fn walk_file(path: Text, first: Walk) -> Walk / { files_read }
+{
+    match open_file(path: path) {
+        | Missing(message: _) => failed(first)
+        | File(chunks: stream) => {
+            match fold line in items(chunks: stream, separator: 10) from w = first: step(w: w, line: line) until not w.ok {
+                | Interrupted(state: _, message: _) => failed(first)
+                | Ended(last) => last
+            }
+        }
+    }
+}
+
+// The terminal receipt without cache-use markers, and the sections whose
+// header names one of `names`.
+record Shown { text: Text, packet: Text, keep: Bool, ok: Bool, names: List<Text> }
+
+fn named(line: Text, names: List<Text>, i: i64) -> Bool
+    decreases length(names) - i
+{
+    if i < 0 or i >= length(names) { false }
+    else if length(names[i]) < 10000 {
+        if header(line: line, name: names[i]) { true } else { named(line: line, names: names, i: i + 1) }
+    }
+    else { named(line: line, names: names, i: i + 1) }
+}
+
+fn shown(s: Shown, line: Text) -> Shown {
+    let l = remove(t: line, pat: "  [reused]")
+    let keep = if section(line: l) { named(line: l, names: s.names, i: 0) } else { s.keep }
+    let text = cat([s.text, l, "\n"])
+    let packet = if keep { cat([s.packet, l, "\n"]) } else { s.packet }
+    Shown { text: text, packet: packet, keep: keep, ok: s.ok and text != "", names: s.names }
+}
+
+fn shown_file(path: Text, names: List<Text>) -> Shown / { files_read }
+{
+    let first = Shown { text: "", packet: "", keep: false, ok: true, names: names }
+    match open_file(path: path) {
+        | Missing(message: _) => Shown { text: "", packet: "", keep: false, ok: false, names: names }
+        | File(chunks: stream) => {
+            match fold line in items(chunks: stream, separator: 10) from s = first: shown(s: s, line: line) until not s.ok {
+                | Interrupted(state: _, message: _) => Shown { text: "", packet: "", keep: false, ok: false, names: names }
+                | Ended(last) => last
+            }
+        }
+    }
+}
+
+fn to_set(xs: List<Text>, i: i64, s: Set<Text>) -> Set<Text>
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) or length(s) >= 1000000 { s } else { to_set(xs: xs, i: i + 1, s: insert(s, xs[i])) }
+}
+
+record Checked { problem: Text, report: Report, text: Text, packet: Text }
+
+fn refused(path: Text, why: Text) -> Checked {
+    Checked { problem: cat([path, ": ", why]), report: empty_report(), text: "", packet: "" }
+}
+
+fn save(path: Text, text: Text) -> Bool / { files_write }
+{
+    match write_file(path: path, content: utf8(text: text)) {
+        | Written => true
+        | WriteFailed => false
+    }
+}
+
+record Context { binary: Text, scratch: Text, known: List<Text> }
+
+// The text receipt must end as the JSON one did. With `rule`, the packet
+// keeps the sections of that file's definitions.
+fn terminal(c: Context, path: Text, code: i64, r: Report, rule: Text) -> Checked / { process, files_read, files_write }
+{
+    let names = if rule == "" { [] } else { rule_names(r: r, file: rule) }
+    match run_process(program: c.binary, args: ["check", path], cwd: ".", timeout_ms: 120000) {
+        | Exited(code: k, output: out, errors: _) => {
+            let file = cat([c.scratch, "/receipt.txt"])
+            if k != code { refused(path: path, why: "the text and JSON receipts exit differently") }
+            else if not save(path: file, text: out) { refused(path: path, why: "can't hold the text receipt") }
+            else {
+                let s = shown_file(path: file, names: names)
+                if not s.ok { refused(path: path, why: "unreadable text receipt") }
+                else {
+                    Checked { problem: "", report: r, text: cat([rstrip(s.text), "\n"]),
+                        packet: if s.keep { cat([rstrip(s.packet), "\n"]) } else { s.packet } }
+                }
+            }
+        }
+        | LaunchFailed => refused(path: path, why: "accord didn't start")
+        | TimedOut => refused(path: path, why: "accord took more than 120 seconds")
+        | DecodeFailed => refused(path: path, why: "accord's output isn't text")
+        | CaptureFailed => refused(path: path, why: "accord's output wasn't captured")
+    }
+}
+
+fn receipt(c: Context, path: Text, code: i64, output: Text, rule: Text) -> Checked / { process, files_read, files_write }
+{
+    let file = cat([c.scratch, "/receipt.json"])
+    if not save(path: file, text: output) { refused(path: path, why: "can't hold the JSON receipt") }
+    else {
+        let w = walk_file(path: file, first: start(collecting: true, wanted: Set.empty))
+        if not complete(w) { refused(path: path, why: "the JSON receipt isn't the form this reader knows") }
+        else {
+            let wants = wanted(w.report)
+            let resolved = if length(wants) == 0 { w } else { walk_file(path: file, first: start(collecting: false, wanted: to_set(xs: wants, i: 0, s: Set.empty))) }
+            let problem = wire_problem(r: w.report, known: c.known, found: resolved.found)
+            if not complete(resolved) { refused(path: path, why: "the JSON receipt changed") }
+            else if problem != "" { refused(path: path, why: problem) }
+            else { terminal(c: c, path: path, code: code, r: w.report, rule: rule) }
+        }
+    }
+}
+
+// `accord check`, twice: JSON, then text. Each must exit 0, 1 or 3.
+fn check(c: Context, path: Text, rule: Text) -> Checked / { process, files_read, files_write }
+{
+    match run_process(program: c.binary, args: ["check", path, "--json"], cwd: ".", timeout_ms: 120000) {
+        | Exited(code: k, output: out, errors: err) =>
+            if k in [0, 1, 3] { receipt(c: c, path: path, code: k, output: out, rule: rule) }
+            else { refused(path: path, why: cat(["exit ", decimal(k), ": ", err])) }
+        | LaunchFailed => refused(path: path, why: "accord didn't start")
+        | TimedOut => refused(path: path, why: "accord took more than 120 seconds")
+        | DecodeFailed => refused(path: path, why: "accord's output isn't text")
+        | CaptureFailed => refused(path: path, why: "accord's output wasn't captured")
+    }
+}
+
+record Gen { out: Map<Text, Text>, problem: Text }
+
+fn stop(g: Gen, why: Text) -> Gen { Gen { out: g.out, problem: why } }
+fn put(g: Gen, name: Text, text: Text) -> Gen {
+    if length(g.out) >= 1000000 { stop(g: g, why: "too many generated files") }
+    else { Gen { out: insert(g.out, name, text), problem: g.problem } }
+}
+
+fn witness_check(c: Context, folder: Text, text: Text) -> Checked / { process, files_read, files_write }
+{
+    let path = cat([folder, "/witness.accord"])
+    if not save(path: path, text: text) { refused(path: path, why: "can't write the witness") }
+    else { check(c: c, path: path, rule: "") }
+}
+
+// A defect's recorded witness must separate the reference from the candidate.
+fn witness(c: Context, t: Task, source: Text, f: Map<Text, Text>) -> Text / { process, files_read, files_write }
+{
+    let ps = params(f)
+    let values = for p in ps: literal(o: field(o: t.witness, k: p.name), p: p)
+    let ok = all v in values: length(v) == 1
+    let parts = for i in indices(ps) where i < length(values) and length(values[i]) == 1: cat([ps[i].name, ": ", values[i][0]])
+    let pins = for i in indices(ps) where i < length(values) and length(values[i]) == 1: cat(["    requires ", ps[i].name, " == ", values[i][0], "\n"])
+    let args = commas(parts)
+    let name = text_of(f: f, k: "name")
+    let call = cat(["example ", name, "(", args, ") == ", t.required, "\n"])
+    let folder = cat([c.scratch, "/", t.task])
+    let reference = read_exact(cat([here(), "corpus/", if t.domain == "gate" { "R01" } else { "R07" }, ".accord"]))
+    if t.category == "clean" { "" }
+    else if not ok or length(values) != length(ps) { "the witness has no Accord literal" }
+    else if not reference.ok { "unreadable reference program" }
+    else {
+        match make_dir(path: folder) {
+            | CreateFailed => "can't make a witness folder"
+            | Created => {
+                let r = witness_check(c: c, folder: folder, text: cat([reference.text, call]))
+                if r.problem != "" { r.problem }
+                else if last_run(first_definition(r.report)) != "passed" { "the reference fails the witness" }
+                else if t.category in ["body", "wrong_complete", "excluded_input"] {
+                    let k = witness_check(c: c, folder: folder, text: cat([source, call]))
+                    if k.problem != "" { k.problem }
+                    else if last_run(first_definition(k.report)) != "failed" { "the candidate passes the witness" }
+                    else { "" }
+                } else {
+                    let alternative = if t.domain == "gate" { "Proved" } else { "Allow" }
+                    let program = pinned(source: source, pins: cat(pins), alternative: alternative,
+                        call: cat(["example ", name, "(", args, ") == ", alternative, "\n"]))
+                    if length(program) != 1 { "no decide body to replace" }
+                    else {
+                        let k = witness_check(c: c, folder: folder, text: program[0])
+                        let os = outcomes(first_definition(k.report))
+                        if k.problem != "" { k.problem }
+                        else if not (all o in os: o == "proved") { "the weakened contract rejects the alternative" }
+                        else if first_run(first_definition(k.report)) != "passed" { "the alternative fails its example" }
+                        else { "" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn say(text: Text) -> Bool / { stdout } { write_stdout(text: text) }
+
+fn task_cards(c: Context, t: Task, g: Gen) -> Gen / { process, files_read, files_write, stdout }
+{
+    let path = cat([here(), "corpus/", t.task, ".accord"])
+    let k = check(c: c, path: path, rule: "")
+    let problem = category_problem(t: t, r: k.report)
+    let source = read_exact(path)
+    let f = first_definition(k.report)
+    let code = code_only(source: source.text, f: f)
+    if k.problem != "" { stop(g: g, why: k.problem) }
+    else if problem != "" { stop(g: g, why: cat([t.task, ": ", problem])) }
+    else if not source.ok { stop(g: g, why: cat([path, ": unreadable"])) }
+    else if length(code) != 1 { stop(g: g, why: cat([t.task, ": no closed-form function body"])) }
+    else {
+        let w = witness(c: c, t: t, source: source.text, f: f)
+        if w != "" { stop(g: g, why: cat([t.task, ": ", w])) }
+        else {
+            let shown = say(cat(["validated ", t.task, ": ", k.report.standing, "\n"]))
+            let a = put(g: g, name: cat(["cards/code/", t.task, ".md"]), text: card(name: t.task, domain: t.domain, arm: "code", material: code[0]))
+            let b = put(g: a, name: cat(["cards/specification/", t.task, ".md"]), text: card(name: t.task, domain: t.domain, arm: "specification", material: specification(f)))
+            let d = put(g: b, name: cat(["cards/review/", t.task, ".md"]), text: card(name: t.task, domain: t.domain, arm: "review", material: k.text))
+            if shown { d } else { stop(g: d, why: "can't write to standard output") }
+        }
+    }
+}
+
+fn all_cards(c: Context, key: List<Task>, i: i64, g: Gen) -> Gen / { process, files_read, files_write, stdout }
+    decreases length(key) - i
+{
+    if i < 0 or i >= length(key) or g.problem != "" { g }
+    else { all_cards(c: c, key: key, i: i + 1, g: task_cards(c: c, t: key[i], g: g)) }
+}
+
+fn readability(c: Context, domain: Text, target: Text, g: Gen) -> Gen / { process, files_read, files_write }
+{
+    let k = check(c: c, path: target, rule: if domain == "gate" { "gate-rule.accord" } else { "" })
+    let text = if domain == "gate" { cat([k.packet, context(r: k.report, names: rule_names(r: k.report, file: "gate-rule.accord"))]) } else { k.text }
+    if g.problem != "" { g }
+    else if k.problem != "" { stop(g: g, why: k.problem) }
+    else { put(g: g, name: cat(["../stage-7-review/", domain, "-packet.md"]), text: packet(domain: domain, target: target, text: text)) }
+}
+
+// Digests of raw bytes: generated texts, the corpus and the hand-written files.
+fn digest_files(names: List<Text>, i: i64, prefix: Text, d: Map<Text, Text>) -> Map<Text, Text> / { files_read }
+    decreases length(names) - i
+{
+    if i < 0 or i >= length(names) or length(d) >= 1000000 { d }
+    else {
+        let r = read_exact(cat([here(), prefix, names[i]]))
+        let entry = cat([prefix, names[i]])
+        digest_files(names: names, i: i + 1, prefix: prefix,
+            d: insert(d, entry, if r.ok { sha256(bytes: utf8(text: r.text)) } else { "unreadable" }))
+    }
+}
+
+fn hashes(g: Gen) -> Gen / { files_read }
+{
+    let generated = for k in keys(g.out) where k in g.out: k
+    let base = digest_texts(names: generated, out: g.out, i: 0, d: Map.empty)
+    match list_dir(path: cat([here(), "corpus"])) {
+        | Entries(names: ns) => {
+            let programs = for n in ns where ends_with(t: n, suffix: ".accord"): n
+            let corpus = digest_files(names: programs, i: 0, prefix: "corpus/", d: base)
+            let d = digest_files(names: ["answer-key.json", "materials.py", "score.py", "test_score.py", "test_materials.py", "README.md"],
+                i: 0, prefix: "", d: corpus)
+            let bad = for k in keys(d) where get(f: d, k: k) == "unreadable": k
+            if length(bad) > 0 { stop(g: g, why: cat(["unreadable: ", commas(bad)])) }
+            else { put(g: g, name: "material-hashes.json", text: manifest(d)) }
+        }
+        | Missing => stop(g: g, why: "no corpus folder")
+        | ListFailed => stop(g: g, why: "can't list the corpus")
+    }
+}
+
+fn digest_texts(names: List<Text>, out: Map<Text, Text>, i: i64, d: Map<Text, Text>) -> Map<Text, Text>
+    decreases length(names) - i
+{
+    if i < 0 or i >= length(names) or length(d) >= 1000000 { d }
+    else {
+        let text = if names[i] in out { out[names[i]] } else { "" }
+        digest_texts(names: names, out: out, i: i + 1, d: insert(d, names[i], sha256(bytes: utf8(text: text))))
+    }
+}
+
+fn codes(path: Text) -> List<Text> / { files_read }
+{
+    match open_file(path: path) {
+        | Missing(message: _) => []
+        | File(chunks: stream) => {
+            match fold line in items(chunks: stream, separator: 10) from acc = Codes { found: Map.empty }: code_line(acc: acc, line: line) {
+                | Interrupted(state: _, message: _) => []
+                | Ended(last) => for k in keys(last.found) where k in last.found: last.found[k]
+            }
+        }
+    }
+}
+
+record Codes { found: Map<i64, Text> }
+
+fn code_line(acc: Codes, line: Text) -> Codes {
+    let c = receipt_code(line)
+    if c == "" or length(acc.found) >= 1000000 { acc } else { Codes { found: insert(acc.found, length(acc.found), c) } }
+}
+
+// Each generated file is current, or with `write` is written.
+fn settle(names: List<Text>, i: i64, g: Gen, write: Bool, stale: Map<i64, Text>) -> Map<i64, Text> / { files_read, files_write }
+    decreases length(names) - i
+{
+    if i < 0 or i >= length(names) { stale }
+    else {
+        let name = names[i]
+        let path = cat([here(), name])
+        let text = if name in g.out { g.out[name] } else { "" }
+        let current = if write { publish(path: path, text: text) } else { same(path: path, text: text) }
+        settle(names: names, i: i + 1, g: g, write: write,
+            stale: if current or length(stale) >= 1000 { stale } else { insert(stale, length(stale), name) })
+    }
+}
+
+fn same(path: Text, text: Text) -> Bool / { files_read }
+{
+    let r = read_exact(path)
+    r.ok and r.text == text
+}
+
+fn parent(path: Text, k: i64) -> Text
+    decreases k
+{
+    if k <= 0 or k > length(path) { "" }
+    else if path[k - 1] == "/" { slice(path, 0, k - 1) }
+    else { parent(path: path, k: k - 1) }
+}
+
+fn publish(path: Text, text: Text) -> Bool / { files_write }
+{
+    let folder = parent(path: path, k: length(path))
+    match make_dir(path: folder) {
+        | CreateFailed => false
+        | Created => save(path: path, text: text)
+    }
+}
+
+fn generate(c: Context, write: Bool) -> Text / { process, files_read, files_write, stdout }
+{
+    let key_text = read_exact(cat([here(), "answer-key.json"]))
+    let key = answer_key(key_text.text)
+    let tasks = for t in key: t.task
+    let slots = read_exact(cat([here(), "allocation.csv"]))
+    let balance = allocation_problem(t: slots.text, tasks: tasks)
+    if not key_text.ok or length(key) == 0 { "answer-key.json isn't twelve tasks" }
+    else if length(c.known) == 0 { "docs/receipt-json.md lists no diagnostic codes" }
+    else if not slots.ok { "unreadable allocation.csv" }
+    else if balance != "" { balance }
+    else {
+        let first = Gen { out: insert(Map.empty, "allocation.csv", slots.text), problem: "" }
+        let cards = all_cards(c: c, key: key, i: 0, g: first)
+        let gate = readability(c: c, domain: "gate", target: "conformance/programs/tesota", g: cards)
+        let cedar = readability(c: c, domain: "cedar", target: "conformance/programs/cedar", g: gate)
+        let done = if cedar.problem != "" { cedar } else { hashes(cedar) }
+        let names = for k in keys(done.out) where k in done.out: k
+        if done.problem != "" { done.problem }
+        else {
+            let marked = settle(names: names, i: 0, g: done, write: write, stale: Map.empty)
+            let stale = for k in keys(marked) where k in marked: marked[k]
+            if length(stale) > 0 { cat([if write { "unwritten: " } else { "stale generated artifacts: " }, commas(stale)]) }
+            else { "" }
+        }
+    }
+}
+
+fn run(binary: Text, write: Bool) -> i32 / { process, files_read, files_write, stdout, stderr }
+{
+    match temp_dir(prefix: "accord-e2-materials-") {
+        | TempFailed => if write_stderr(text: "Can't make a temporary folder.\n") { 1 } else { 1 }
+        | Ready(path: scratch) => {
+            let c = Context { binary: binary, scratch: scratch, known: codes("docs/receipt-json.md") }
+            let problem = generate(c: c, write: write)
+            let removed = remove_dir(path: scratch) == Deleted
+            if problem != "" { if write_stderr(text: cat(["FAIL: ", problem, "\n"])) { 1 } else { 1 } }
+            else if not removed { if write_stderr(text: cat(["FAIL: can't remove ", scratch, "\n"])) { 1 } else { 1 } }
+            else if write_stdout(text: cat(["PASS: 12 task categories, 36 cards, two readability packets, allocation and hashes (",
+                if write { "written" } else { "current" }, ").\n"])) { 0 }
+            else { 1 }
+        }
+    }
+}
+
+fn arguments(args: List<Text>) -> List<Text> {
+    if length(args) == 0 { args }
+    else if args[0] == "--" { for i in indices(args) where i > 0: args[i] }
+    else { args }
+}
+
+fn main(args: List<Text>) -> i32 / { process, files_read, files_write, stdout, stderr }
+{
+    let xs = arguments(args)
+    if xs == ["--self-test"] { if write_stdout(text: "Materials examples passed.\n") { 0 } else { 1 } }
+    else if length(xs) == 1 {
+        if xs[0] != "--write" { run(binary: xs[0], write: false) } else { usage() }
+    }
+    else if length(xs) == 2 {
+        if xs[1] == "--write" and xs[0] != "--write" { run(binary: xs[0], write: true) } else { usage() }
+    }
+    else { usage() }
+}
+
+fn usage() -> i32 / { stderr }
+{
+    if write_stderr(text: "Usage: accord run conformance/programs/e2-materials -- <accord binary> [--write] | --self-test\n") { 2 }
+    else { 2 }
+}
+
+example arguments(["--", "--self-test"]) == ["--self-test"]
+example arguments(["accord"]) == ["accord"]
+example parent(path: "a/b/c.md", k: 8) == "a/b"
+example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 1), n: 2) == Read { text: "a", ok: true }
+example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 2), n: 2) == Read { text: "a\n", ok: true }
+example exact(r: Read { text: "a\n", ok: true }, size: Regular(bytes: 5), n: 2) == Read { text: "", ok: false }
+example shown(s: Shown { text: "", packet: "", keep: false, ok: true, names: ["go"] },
+    line: "function     fn go(x: Bool) -> Bool (f.accord)  [reused]") ==
+    Shown { text: "function     fn go(x: Bool) -> Bool (f.accord)\n", packet: "function     fn go(x: Bool) -> Bool (f.accord)\n",
+        keep: true, ok: true, names: ["go"] }
+example code_line(acc: Codes { found: Map.empty }, line: "| ACC0001 | Source rejected | repair_source |") ==
+    Codes { found: insert(Map.empty, 0, "ACC0001") }

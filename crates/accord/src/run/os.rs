@@ -24,6 +24,9 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
     use Value::{Int, List, Text};
     Some(match (name, args) {
         ("sha256", [(_, List(data))]) => Text(format!("{:x}", Sha256::digest(bytes(data)?))),
+        ("utf8", [(_, Text(text))]) => {
+            Value::list(text.bytes().map(|b| Int(i128::from(b))).collect())
+        }
         ("write_file", [(_, Text(path)), (_, List(data))]) => variant(
             "WriteResult",
             if fs::write(path, bytes(data)?).is_ok() {

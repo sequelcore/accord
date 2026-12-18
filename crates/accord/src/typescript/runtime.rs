@@ -33,7 +33,7 @@ pub(super) const RAT_EXPORTS: [&str; 10] = [
     "formatRat$",
 ];
 
-pub(super) const EXPORTS: [&str; 16] = [
+pub(super) const EXPORTS: [&str; 17] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
@@ -50,6 +50,7 @@ pub(super) const EXPORTS: [&str; 16] = [
     "tempDir$",
     "runProcess$",
     "sha256$",
+    "utf8$",
 ];
 
 /// `accord-main.ts`: runs `main`, which `stem`'s module exports, with the

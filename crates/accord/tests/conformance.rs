@@ -185,7 +185,9 @@ fn every_case_gives_its_declared_outcomes() {
 }
 
 /// Each folder in `conformance/programs` is one program: every file in it is
-/// checked with the others' declarations in view, against its own lines.
+/// checked with the others' declarations and the packages its `accord.toml`
+/// imports in view, against its own lines; a program that is rejected gives
+/// each of its files `error`.
 #[test]
 fn every_program_gives_its_declared_outcomes() {
     let solvers =
@@ -200,16 +202,33 @@ fn every_program_gives_its_declared_outcomes() {
     assert!(!folders.is_empty(), "no conformance programs found");
     let mut checks = Vec::new();
     for folder in folders {
-        let sources = accord::load(&folder).expect("load program and its dependencies");
-        for (name, source) in sources.packages[0].files.clone() {
-            checks.push((folder.clone(), sources.clone(), name, source));
+        let mut files: Vec<(String, String)> = fs::read_dir(&folder)
+            .expect("readable folder")
+            .map(|entry| entry.expect("readable entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "accord"))
+            .map(|path| {
+                let name = path
+                    .file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned();
+                (name, fs::read_to_string(&path).expect("readable file"))
+            })
+            .collect();
+        files.sort();
+        let program = accord::load(&folder);
+        for (name, source) in files {
+            checks.push((folder.clone(), program.clone(), name, source));
         }
     }
     let failures: Vec<String> =
-        parallel::in_parallel(&checks, |(folder, sources, name, source)| {
+        parallel::in_parallel(&checks, |(folder, program, name, source)| {
             let mut failures = Vec::new();
             let want = expected(source);
-            let report = accord::verify_program(sources, Some(name), &solvers);
+            let report = program
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|program| accord::verify_program(program, Some(name), &solvers));
             let got: Vec<String> = match &report {
                 Ok(report) => outcomes(report),
                 Err(_) => vec!["error".to_string()],

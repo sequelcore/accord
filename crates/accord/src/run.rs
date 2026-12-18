@@ -136,7 +136,7 @@ fn given() -> [Given; 9] {
     ]
 }
 
-fn provided() -> [Provided; 14] {
+fn provided() -> [Provided; 15] {
     [
         Provided {
             name: "write_file",
@@ -183,6 +183,12 @@ fn provided() -> [Provided; 14] {
             name: "sha256",
             params: vec![("bytes", Type::Bytes)],
             ret: Type::Text,
+            effects: &[],
+        },
+        Provided {
+            name: "utf8",
+            params: vec![("text", Type::Text)],
+            ret: Type::Bytes,
             effects: &[],
         },
         Provided {

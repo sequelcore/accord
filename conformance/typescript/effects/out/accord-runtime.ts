@@ -104,7 +104,7 @@ export type Items = {
   readonly next: () => Promise<string | undefined>;
 };
 
-const utf8$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const decoder$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export function items$(chunks: Chunks, separator: number): Items {
   let pending: Uint8Array = new Uint8Array(0);
@@ -112,7 +112,7 @@ export function items$(chunks: Chunks, separator: number): Items {
   const text = (bytes: Uint8Array): string => {
     let decoded: string;
     try {
-      decoded = utf8$.decode(bytes);
+      decoded = decoder$.decode(bytes);
     } catch {
       throw new RangeError("isn't UTF-8");
     }
@@ -272,6 +272,10 @@ export function sha256$(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+export function utf8$(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
 export async function writeFile$(path: string, content: Uint8Array): Promise<"written" | "write_failed"> {
   try {
     await writeFile(path, content);
@@ -302,7 +306,7 @@ export async function removeDir$(path: string): Promise<"deleted" | "delete_fail
 }
 
 function decoded$(bytes: Uint8Array): string {
-  const text = utf8$.decode(bytes);
+  const text = decoder$.decode(bytes);
   if (/[^\u{0}-\u{2ffff}]/u.test(text)) throw new RangeError("outside Text");
   return text;
 }

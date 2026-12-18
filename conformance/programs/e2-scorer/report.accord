@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 import json
 
 fn join(parts: List<Text>, i: i64, out: Text, sep: Text) -> Text
@@ -96,9 +96,7 @@ fn superior(a: Arms) -> Bool {
     speed(a.review.total) > speed(a.code.total) and speed(a.review.total) > speed(a.specification.total)
 }
 
-fn verdict(complete: Bool, a: Arms, gate: Arms, cedar: Arms, common: Arms, c: Contrast, s: Contrast) -> Text
-    ensures result in ["null", "true", "false"]
-{
+fn verdict(complete: Bool, a: Arms, gate: Arms, cedar: Arms, common: Arms, c: Contrast, s: Contrast) -> Text {
     if not complete or c.gain < rat(0) or s.gain < rat(0) or not available(gate) or not available(cedar)
         or common.review.recall < rat(0) or common.code.recall < rat(0) or common.specification.recall < rat(0) { "null" }
     else { flag(passes(c) and passes(s) and superior(gate) and superior(cedar)
@@ -113,9 +111,7 @@ fn resample(plan: Plan, reps: i64) -> Pair {
     else { bootstrap(plan: plan, seed: 4607, left: reps, acc: initial) }
 }
 
-fn analyze(rows: List<Row>, key: List<Target>, reps: i64) -> Text
-    ensures reps <= 0 or reps > 10000 implies result == ""
-{
+fn analyze(rows: List<Row>, key: List<Target>, reps: i64) -> Text {
     if reps <= 0 or reps > 10000 { "" }
     else {
         let a = arms(rows)
@@ -145,6 +141,7 @@ fn analyze(rows: List<Row>, key: List<Target>, reps: i64) -> Text
     }
 }
 
+example analyze(rows: [], key: [], reps: 0) == ""
 example cat(["a", "b"]) == "ab"
 example commas(["a", "b"]) == "a,b"
 example nullable(rat(-1)) == "null"

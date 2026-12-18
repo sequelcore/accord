@@ -12,12 +12,15 @@ runtime fn temp_dir(prefix: Text) -> Temporary / { files_write }
 runtime fn list_dir(path: Text) -> Listing / { files_read }
 runtime fn run_process(program: Text, args: List<Text>, cwd: Text, timeout_ms: i64) -> ProcessResult / { process }
 runtime fn sha256(bytes: Bytes) -> Text
+runtime fn utf8(text: Text) -> Bytes
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 fn hashes() -> Bool
 {
     sha256(bytes: []) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" and
-    sha256(bytes: [97, 98, 99]) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    sha256(bytes: [97, 98, 99]) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" and
+    utf8(text: "") == [] and utf8(text: "\u{E9}\n\u{20AC}\u{1F600}") == [195, 169, 10, 226, 130, 172, 240, 159, 152, 128] and
+    sha256(bytes: utf8(text: "\u{E9}\n")) == "edd3a863872a04239eb29ad4bc12fc892b3d4ae57cc7e786a3697816f8e141c2"
 }
 
 fn workspace() -> Bool / { files_read, files_write }
