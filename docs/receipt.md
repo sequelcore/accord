@@ -144,6 +144,7 @@ last column are possible additions, **not fields in version 18**.
 | 3 | Checked program is incomplete or unverified |
 | 2 | Usage error; usage text on stderr, no result |
 | 4 | Source rejected, input unreadable, or solver unavailable; no proof standing |
+| 101 | Compiler fault: a bug in Accord, not in the program; no result |
 
 In JSON mode a parsed check command always emits one result document on stdout,
 including pre-check errors. Those errors have null standing and no definitions;

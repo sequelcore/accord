@@ -1,0 +1,71 @@
+// Values on the heap held inside records, inside variants and inside lists
+// of both: a list of records and a list of variants whose fields hold
+// records and lists. A field read outlives the value it was read from, a
+// value taken from a list outlives the list, and a value built from
+// another's fields shares them. The runtime checks at exit that every value
+// was freed once.
+pub record Tag { label: Text, parts: List<Text> }
+
+pub enum Slot { Empty, Held(tag: Tag), Pair(left: Tag, right: List<Tag>) }
+
+// The list a record holds, returned after the record is let go.
+pub fn parts_of(tag: Tag) -> List<Text>
+{
+    tag.parts
+}
+
+// A record taken from a list, returned after the list is let go.
+pub fn taken(tags: List<Tag>, at: i64) -> Tag
+    requires at >= 0 and at < length(tags)
+{
+    tags[at]
+}
+
+// The label of whichever tag a slot holds first.
+pub fn label_of(slot: Slot) -> Text
+{
+    match slot {
+        | Empty => ""
+        | Held(tag) => tag.label
+        | Pair(left: l, right: r) => l.label
+    }
+}
+
+// A new slot built from the fields of the old one: the label and the parts
+// are shared between both until the old slot is let go.
+pub fn swapped(slot: Slot) -> Slot
+{
+    match slot {
+        | Empty => Slot.Empty
+        | Held(tag) => Slot.Pair(left: tag, right: [tag])
+        | Pair(left: l, right: r) => Slot.Held(tag: Tag { label: l.label, parts: l.parts })
+    }
+}
+
+fn fresh(word: Text) -> Tag
+    requires length(word) < 100
+{
+    Tag { label: word + "!", parts: [word, word + word] }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let a = fresh("a")
+    let b = Tag { label: "b", parts: [] }
+    let tags = [a, b, fresh("c")]
+    let pair = Slot.Pair(left: a, right: tags)
+    let held = swapped(slot: pair)
+    let back = swapped(slot: held)
+    let slots = [Slot.Empty, held, back, swapped(slot: Slot.Held(tag: fresh("z")))]
+    if parts_of(tag: a) == ["a", "aa"] and parts_of(tag: fresh("x")) == ["x", "xx"]
+        and length(slots) == 4 and label_of(slot: slots[3]) == "z!" and slots[1] == held
+        and label_of(slot: slots[0]) == "" and slots[2] != slots[1]
+        and taken(tags: tags, at: 2).label == "c!" and taken(tags: [fresh("y")], at: 0).parts == ["y", "yy"]
+        and label_of(slot: pair) == "a!" and label_of(slot: held) == "a!"
+        and label_of(slot: back) == "a!" and label_of(slot: Slot.Empty) == ""
+        and back == Slot.Pair(left: a, right: [a]) and length(tags) == 3 {
+        0
+    } else {
+        1
+    }
+}

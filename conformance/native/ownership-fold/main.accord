@@ -1,0 +1,39 @@
+// A `fold` that threads a state holding values on the heap: each line of
+// this file replaces the state's text, and the first line is kept in its
+// list, so each step lets the previous state go while the list it shares
+// lives on, and the last state outlives the fold.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Lines {
+    seen: i64,
+    latest: Text,
+    first: List<Text>,
+}
+
+fn step(r: Lines, line: Text) -> Lines
+    requires 0 <= r.seen and r.seen < 1000000
+{
+    Lines {
+        seen: if r.seen < 999999 { r.seen + 1 } else { r.seen },
+        latest: line,
+        first: if r.seen == 0 { [line] } else { r.first },
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read }
+{
+    let start = Lines { seen: 0, latest: "", first: [] }
+    match open_file(path: "main.accord") {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line) until r.seen >= 999999 {
+            | Ended(s) => if s.latest == "}" and s.first == ["// A `fold` that threads a state holding values on the heap: each line of"] { 0 } else { 3 }
+            | Interrupted(state: s, message: _) => 1
+        }
+        | Missing(message) => 2
+    }
+}

@@ -1,0 +1,45 @@
+// Values on the heap chosen by `if` and `match`, both as a value and as
+// the result of a function: a branch can give a name it holds, a value it
+// builds or a literal, which is never counted, and each branch lets go of
+// what the others would have used.
+pub enum Pick { Same, Joined(suffix: Text), Listed(words: List<Text>) }
+
+// As the function's result: each arm ends the function.
+pub fn chosen(pick: Pick, base: Text) -> Text
+    requires length(base) < 100
+{
+    match pick {
+        | Same => base
+        | Joined(suffix) => if length(suffix) < 100 { base + suffix } else { base }
+        | Listed(words) => if length(words) > 0 { words[0] } else { "none" }
+    }
+}
+
+// As a value inside a larger expression, then compared and let go.
+pub fn both(pick: Pick, base: Text) -> Bool
+    requires length(base) < 100
+{
+    let first = match pick {
+        | Same => base
+        | Joined(suffix) => suffix
+        | Listed(words) => "listed"
+    }
+    let second = if first == base { [base, first] } else { [first] }
+    length(second) == 2 or second[0] == first
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let base = "base"
+    let words = ["w", "x"]
+    if chosen(pick: Pick.Same, base: base) == "base"
+        and chosen(pick: Pick.Joined(suffix: "+"), base: base) == "base+"
+        and chosen(pick: Pick.Listed(words: words), base: base) == "w"
+        and chosen(pick: Pick.Listed(words: []), base: base) == "none"
+        and both(pick: Pick.Same, base: base) and both(pick: Pick.Joined(suffix: "s"), base: base)
+        and both(pick: Pick.Listed(words: words), base: base) and words[1] == "x" {
+        0
+    } else {
+        1
+    }
+}

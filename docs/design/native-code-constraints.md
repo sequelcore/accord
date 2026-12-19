@@ -51,6 +51,12 @@ native backend later. Terms are defined in the [concepts](../concepts.md).
   not proved.
   `accord build` writes a machine only when its invariants are proved
   ([measurement](measurements/2026-11-12-stage-10-machines/README.md)).
+- **Reference counts in their own pass, from stage 14c.0**
+  ([design record](native-ownership-ir.md)): native code is written from an
+  IR with explicit control flow. A separate pass inserts the counts that
+  row 12 decided, and a verifier checks that each owned value is let go
+  exactly once on every path before any LLVM is written. Row 12's memory
+  strategy doesn't change, and reuse in place stays out.
 - **No new surface syntax** without evidence that the current one limits
   comprehension or productivity.
 - **A structured interface for agents** comes after

@@ -13,7 +13,13 @@
 
 #[cfg(test)]
 mod differential;
+// The IR with explicit ownership and its verifier are built and tested on
+// their own until lowering produces the IR (stage 14c.0c).
+#[cfg(test)]
+mod flow;
 mod ir;
+#[cfg(test)]
+mod ownership;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

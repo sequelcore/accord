@@ -1,0 +1,922 @@
+//! The ownership verifier: proof, path by path, that a function's
+//! reference counts balance, checked before any LLVM is written.
+//!
+//! For every value that holds a reference to count, on every path through
+//! the function: each owned reference is consumed exactly once, by a
+//! `release`, an operand the operation consumes, a `return` or a jump's
+//! argument; a `retain` makes one more; a borrowed operand, and a value an
+//! operation borrows from one of its operands, may be used only while
+//! some owned reference to it, or to the value it borrows from, is held.
+//! At a `return` or a jump no owned reference may be left; after a stop
+//! nothing is required. Every predecessor of a block must reach it holding
+//! the same references. Values that hold none are ignored, apart from
+//! being defined where they are used.
+//!
+//! The check walks a block's instructions once each time the block's entry
+//! state changes. An entry state can only lose defined values as more of
+//! the block's predecessors are seen, so the walk ends after a few rounds
+//! over the blocks. A failure is a fault of the compiler, never of the
+//! program it compiles, and names the function, the block and the value.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use super::flow::{Block, ENTRY, Function, Gives, Instruction, Operation, Terminator, Use, Value};
+
+/// A function whose counts don't balance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) function: String,
+    pub(crate) block: Block,
+    pub(crate) value: Option<Value>,
+    pub(crate) kind: FaultKind,
+}
+
+/// What went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FaultKind {
+    /// An owned reference is still held at a return or a jump.
+    Leak,
+    /// The value is consumed when no owned reference to it is left.
+    DoubleConsume,
+    /// The value is borrowed when no owned reference to it is left.
+    UseAfterConsume,
+    /// A value borrowed from another, with no reference of its own, is
+    /// consumed.
+    ConsumesBorrowed,
+    /// A borrowed value is used once no reference to the value it borrows
+    /// from, named here, is held.
+    BorrowOutlivesSource(Value),
+    /// Two predecessors reach the block holding different numbers of owned
+    /// references to the value: each with the number it holds.
+    Mismatch {
+        first: (Block, u32),
+        second: (Block, u32),
+    },
+    /// A `retain` or `release` of a value that holds no reference.
+    CountsUncounted,
+    /// The value is used on a path where it isn't defined, or defined
+    /// again on a path where it already is.
+    Undefined,
+    /// An operation or a jump is given a different number of values than
+    /// it takes.
+    Arity { expected: usize, found: usize },
+    /// A block that doesn't exist.
+    UnknownBlock(Block),
+    /// An operation's result borrows from an operand it doesn't have.
+    UnknownSource(usize),
+    /// A branch enters a block that takes parameters.
+    BranchIntoParameters(Block),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ownership fault in `{}`, {}: ",
+            self.function, self.block
+        )?;
+        let value = match self.value {
+            Some(value) => value.to_string(),
+            None => "a value".to_string(),
+        };
+        match &self.kind {
+            FaultKind::Leak => write!(f, "{value} is still owned where the block ends"),
+            FaultKind::DoubleConsume => {
+                write!(f, "{value} is consumed with no owned reference left")
+            }
+            FaultKind::UseAfterConsume => {
+                write!(f, "{value} is used with no owned reference left")
+            }
+            FaultKind::ConsumesBorrowed => write!(f, "{value} is consumed but only borrowed"),
+            FaultKind::BorrowOutlivesSource(source) => {
+                write!(f, "{value} is used after {source}, which it borrows from")
+            }
+            FaultKind::Mismatch { first, second } => write!(
+                f,
+                "{value} arrives owned {} times from {} and {} times from {}",
+                first.1, first.0, second.1, second.0
+            ),
+            FaultKind::CountsUncounted => write!(f, "{value} is counted but holds no reference"),
+            FaultKind::Undefined => write!(f, "{value} isn't defined once on this path"),
+            FaultKind::Arity { expected, found } => {
+                write!(f, "{expected} values are expected and {found} given")
+            }
+            FaultKind::UnknownBlock(block) => write!(f, "{block} doesn't exist"),
+            FaultKind::UnknownSource(at) => {
+                write!(f, "{value} borrows from operand {at}, which isn't there")
+            }
+            FaultKind::BranchIntoParameters(block) => {
+                write!(f, "a branch enters {block}, which takes parameters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Fault {}
+
+/// What a path holds at a point of the function.
+#[derive(Clone, Debug, PartialEq)]
+struct State {
+    /// Whether each value is defined on every path that reaches here.
+    defined: Vec<bool>,
+    /// How many owned references to each value are held.
+    owned: Vec<u32>,
+}
+
+/// A block's entry state, with the predecessor that first gave it: `None`
+/// for the function's start.
+struct Entry {
+    state: State,
+    from: Option<Block>,
+}
+
+struct Checker<'f, O> {
+    function: &'f Function<O>,
+    /// The value each borrowed value borrows from.
+    sources: Vec<Option<Value>>,
+    entries: Vec<Option<Entry>>,
+    pending: BTreeSet<usize>,
+}
+
+/// Checks that on every path through `function` each owned reference is
+/// consumed exactly once and nothing is used once its references are gone.
+pub(crate) fn verify<O: Operation>(function: &Function<O>) -> Result<(), Fault> {
+    let mut checker = Checker {
+        function,
+        sources: vec![None; function.values.len()],
+        entries: function.blocks.iter().map(|_| None).collect(),
+        pending: BTreeSet::new(),
+    };
+    checker.shape()?;
+    let Some(entry) = function.blocks.first() else {
+        return Ok(());
+    };
+    let mut state = State {
+        defined: vec![false; function.values.len()],
+        owned: vec![0; function.values.len()],
+    };
+    for &param in &entry.params {
+        checker.define(&mut state, ENTRY, param, true)?;
+    }
+    checker.entries[ENTRY.0] = Some(Entry { state, from: None });
+    checker.pending.insert(ENTRY.0);
+    while let Some(at) = checker.pending.pop_first() {
+        checker.walk(Block(at))?;
+    }
+    Ok(())
+}
+
+impl<O: Operation> Checker<'_, O> {
+    fn fault(&self, block: Block, value: Option<Value>, kind: FaultKind) -> Fault {
+        Fault {
+            function: self.function.name.clone(),
+            block,
+            value,
+            kind,
+        }
+    }
+
+    /// Checks what doesn't depend on the path: every value and block named
+    /// exists, every operation and jump has the values it takes, a branch
+    /// enters only blocks without parameters, and a borrowed result's
+    /// operand exists. Records what each borrowed value borrows from.
+    fn shape(&mut self) -> Result<(), Fault> {
+        for (at, block) in self.function.blocks.iter().enumerate() {
+            let here = Block(at);
+            for &param in &block.params {
+                self.known(here, param)?;
+            }
+            for instruction in &block.instructions {
+                match instruction {
+                    Instruction::Define {
+                        value,
+                        op,
+                        operands,
+                    } => {
+                        self.known(here, *value)?;
+                        for &operand in operands {
+                            self.known(here, operand)?;
+                        }
+                        let signature = op.signature();
+                        self.arity(here, signature.operands.len(), operands.len())?;
+                        if let Gives::BorrowedFrom(source) = signature.result {
+                            let Some(&from) = operands.get(source) else {
+                                let kind = FaultKind::UnknownSource(source);
+                                return Err(self.fault(here, Some(*value), kind));
+                            };
+                            self.sources[value.0] = Some(from);
+                        }
+                    }
+                    Instruction::Retain(value) | Instruction::Release(value) => {
+                        self.known(here, *value)?;
+                    }
+                }
+            }
+            match &block.end {
+                Terminator::Jump { target, args } => {
+                    let entered = self.target(here, *target)?;
+                    for &arg in args {
+                        self.known(here, arg)?;
+                    }
+                    self.arity(here, entered, args.len())?;
+                }
+                Terminator::Branch {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    self.known(here, *condition)?;
+                    for to in [*then, *otherwise] {
+                        if self.target(here, to)? > 0 {
+                            let kind = FaultKind::BranchIntoParameters(to);
+                            return Err(self.fault(here, None, kind));
+                        }
+                    }
+                }
+                Terminator::Return(value) => self.known(here, *value)?,
+                Terminator::Stop(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn known(&self, block: Block, value: Value) -> Result<(), Fault> {
+        if value.0 < self.function.values.len() {
+            Ok(())
+        } else {
+            Err(self.fault(block, Some(value), FaultKind::Undefined))
+        }
+    }
+
+    /// The number of parameters `target` takes, if it exists.
+    fn target(&self, block: Block, target: Block) -> Result<usize, Fault> {
+        match self.function.blocks.get(target.0) {
+            Some(data) => Ok(data.params.len()),
+            None => Err(self.fault(block, None, FaultKind::UnknownBlock(target))),
+        }
+    }
+
+    fn arity(&self, block: Block, expected: usize, found: usize) -> Result<(), Fault> {
+        if expected == found {
+            Ok(())
+        } else {
+            let kind = FaultKind::Arity { expected, found };
+            Err(self.fault(block, None, kind))
+        }
+    }
+
+    fn counted(&self, value: Value) -> bool {
+        self.function.values[value.0].counted
+    }
+
+    /// Defines `value` on this path, owned once if `owned` and it holds a
+    /// reference.
+    fn define(
+        &self,
+        state: &mut State,
+        block: Block,
+        value: Value,
+        owned: bool,
+    ) -> Result<(), Fault> {
+        if state.defined[value.0] {
+            return Err(self.fault(block, Some(value), FaultKind::Undefined));
+        }
+        state.defined[value.0] = true;
+        state.owned[value.0] = u32::from(owned && self.counted(value));
+        Ok(())
+    }
+
+    /// The value with no owned reference left that a use of `value` relies
+    /// on, or `None` while some owned reference keeps `value` valid.
+    fn dead(&self, state: &State, value: Value) -> Option<Value> {
+        let mut at = value;
+        // Each source is defined before what borrows from it, so the chain
+        // is no longer than the function's values.
+        for _ in 0..=self.function.values.len() {
+            if !self.counted(at) || state.owned[at.0] > 0 {
+                return None;
+            }
+            match self.sources[at.0] {
+                Some(source) => at = source,
+                None => return Some(at),
+            }
+        }
+        Some(at)
+    }
+
+    fn borrow(&self, state: &State, block: Block, value: Value) -> Result<(), Fault> {
+        if !state.defined[value.0] {
+            return Err(self.fault(block, Some(value), FaultKind::Undefined));
+        }
+        let kind = match self.dead(state, value) {
+            None => return Ok(()),
+            Some(gone) if gone == value => FaultKind::UseAfterConsume,
+            Some(gone) => FaultKind::BorrowOutlivesSource(gone),
+        };
+        Err(self.fault(block, Some(value), kind))
+    }
+
+    fn consume(&self, state: &mut State, block: Block, value: Value) -> Result<(), Fault> {
+        if !state.defined[value.0] {
+            return Err(self.fault(block, Some(value), FaultKind::Undefined));
+        }
+        if !self.counted(value) {
+            return Ok(());
+        }
+        if state.owned[value.0] > 0 {
+            state.owned[value.0] -= 1;
+            return Ok(());
+        }
+        let kind = match (self.sources[value.0], self.dead(state, value)) {
+            (None, _) => FaultKind::DoubleConsume,
+            (Some(_), None) => FaultKind::ConsumesBorrowed,
+            (Some(_), Some(gone)) => FaultKind::BorrowOutlivesSource(gone),
+        };
+        Err(self.fault(block, Some(value), kind))
+    }
+
+    /// Fails if any owned reference is still held as `block` ends.
+    fn settled(&self, state: &State, block: Block) -> Result<(), Fault> {
+        match state.owned.iter().position(|&held| held > 0) {
+            None => Ok(()),
+            Some(at) => Err(self.fault(block, Some(Value(at)), FaultKind::Leak)),
+        }
+    }
+
+    fn uncounted(&self, block: Block, value: Value) -> Result<(), Fault> {
+        if self.counted(value) {
+            Ok(())
+        } else {
+            Err(self.fault(block, Some(value), FaultKind::CountsUncounted))
+        }
+    }
+
+    /// Runs `block` from its entry state and hands what it leaves to its
+    /// successors.
+    fn walk(&mut self, block: Block) -> Result<(), Fault> {
+        let Some(entry) = &self.entries[block.0] else {
+            return Ok(());
+        };
+        let mut state = entry.state.clone();
+        let data = &self.function.blocks[block.0];
+        for instruction in &data.instructions {
+            match instruction {
+                Instruction::Define {
+                    value,
+                    op,
+                    operands,
+                } => {
+                    let signature = op.signature();
+                    let uses = || signature.operands.iter().zip(operands);
+                    // Every operand is read before any is let go.
+                    for (_, &operand) in uses().filter(|(u, _)| **u == Use::Borrow) {
+                        self.borrow(&state, block, operand)?;
+                    }
+                    for (_, &operand) in uses().filter(|(u, _)| **u == Use::Consume) {
+                        self.consume(&mut state, block, operand)?;
+                    }
+                    let owned = signature.result == Gives::Owned;
+                    self.define(&mut state, block, *value, owned)?;
+                }
+                Instruction::Retain(value) => {
+                    self.uncounted(block, *value)?;
+                    self.borrow(&state, block, *value)?;
+                    state.owned[value.0] += 1;
+                }
+                Instruction::Release(value) => {
+                    self.uncounted(block, *value)?;
+                    self.consume(&mut state, block, *value)?;
+                }
+            }
+        }
+        match &data.end {
+            Terminator::Jump { target, args } => {
+                for &arg in args {
+                    self.consume(&mut state, block, arg)?;
+                }
+                self.settled(&state, block)?;
+                for &param in &self.function.blocks[target.0].params {
+                    // A parameter is bound afresh each time its block is
+                    // entered, as a loop's are.
+                    state.defined[param.0] = false;
+                    self.define(&mut state, block, param, true)?;
+                }
+                self.enter(*target, block, state)
+            }
+            Terminator::Branch {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.borrow(&state, block, *condition)?;
+                self.enter(*then, block, state.clone())?;
+                self.enter(*otherwise, block, state)
+            }
+            Terminator::Return(value) => {
+                self.consume(&mut state, block, *value)?;
+                self.settled(&state, block)
+            }
+            Terminator::Stop(_) => Ok(()),
+        }
+    }
+
+    /// Merges `state`, reaching `target` from `from`, into its entry state.
+    fn enter(&mut self, target: Block, from: Block, state: State) -> Result<(), Fault> {
+        let Some(entry) = &mut self.entries[target.0] else {
+            self.entries[target.0] = Some(Entry {
+                state,
+                from: Some(from),
+            });
+            self.pending.insert(target.0);
+            return Ok(());
+        };
+        let differs = (0..state.owned.len()).find(|&v| entry.state.owned[v] != state.owned[v]);
+        if let Some(at) = differs {
+            let kind = FaultKind::Mismatch {
+                first: (entry.from.unwrap_or(ENTRY), entry.state.owned[at]),
+                second: (from, state.owned[at]),
+            };
+            return Err(self.fault(target, Some(Value(at)), kind));
+        }
+        let mut changed = false;
+        for (known, arriving) in entry.state.defined.iter_mut().zip(&state.defined) {
+            if *known && !*arriving {
+                *known = false;
+                changed = true;
+            }
+        }
+        if changed {
+            self.pending.insert(target.0);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fault, FaultKind, verify};
+    use crate::native::flow::testing::{Builder, Op, boolean, int, record, text};
+    use crate::native::flow::{Block, ENTRY, Function, Terminator, Value};
+
+    fn rejected(function: &Function<Op>) -> Fault {
+        match verify(function) {
+            Ok(()) => panic!("accepted:\n{function}"),
+            Err(fault) => {
+                assert_eq!(fault.function, function.name, "{fault}");
+                fault
+            }
+        }
+    }
+
+    fn accepted(function: &Function<Op>) {
+        if let Err(fault) = verify(function) {
+            panic!("{fault}\n{function}");
+        }
+    }
+
+    fn branch(b: &mut Builder, condition: Value, then: Block, otherwise: Block) {
+        b.end(Terminator::Branch {
+            condition,
+            then,
+            otherwise,
+        });
+    }
+
+    // Well-formed functions.
+
+    #[test]
+    fn a_straight_line_that_consumes_everything_passes() {
+        let mut b = Builder::new("greet", text());
+        let name = b.param(text());
+        let hello = b.op(Op::Text, &[], text());
+        let length = b.op(Op::Length, &[name], int());
+        let _ = length;
+        let joined = b.op(Op::Concat, &[hello, name], text());
+        b.end(Terminator::Return(joined));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_branch_whose_arms_both_consume_passes() {
+        let mut b = Builder::new("pick", text());
+        let s = b.param(text());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        let (join, joined) = b.block(&[text()]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![s],
+        });
+        b.at(no);
+        b.release(s);
+        let other = b.op(Op::Text, &[], text());
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![other],
+        });
+        b.at(join);
+        b.end(Terminator::Return(joined[0]));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_loop_through_the_entry_s_parameters_passes() {
+        // A self tail call: grow(s, n) = if done then s else grow(s ++ s, n).
+        let mut b = Builder::new("grow", text());
+        let s = b.param(text());
+        let n = b.param(int());
+        let done = b.op(Op::Constant, &[], boolean());
+        let (exit, _) = b.block(&[]);
+        let (again, _) = b.block(&[]);
+        branch(&mut b, done, exit, again);
+        b.at(exit);
+        b.end(Terminator::Return(s));
+        b.at(again);
+        b.retain(s);
+        let doubled = b.op(Op::Concat, &[s, s], text());
+        b.end(Terminator::Jump {
+            target: ENTRY,
+            args: vec![doubled, n],
+        });
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_borrowed_field_retained_into_an_owned_result_passes() {
+        let mut b = Builder::new("name_of", text());
+        let r = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        b.retain(field);
+        b.release(r);
+        b.end(Terminator::Return(field));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_stop_may_hold_references() {
+        let mut b = Builder::new("fail", text());
+        let s = b.param(text());
+        let t = b.op(Op::Text, &[], text());
+        let _ = (s, t);
+        b.end(Terminator::Stop("`xs[k]` is out of range".to_string()));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn values_that_hold_no_reference_are_ignored() {
+        let mut b = Builder::new("count", int());
+        let n = b.param(int());
+        let m = b.op(Op::Constant, &[], int());
+        let _ = m;
+        b.end(Terminator::Return(n));
+        accepted(&b.finish());
+    }
+
+    // Planted faults.
+
+    #[test]
+    fn a_missing_release_leaks_at_the_return() {
+        let mut b = Builder::new("forget", int());
+        let s = b.param(text());
+        let length = b.op(Op::Length, &[s], int());
+        b.end(Terminator::Return(length));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(s), FaultKind::Leak)
+        );
+    }
+
+    #[test]
+    fn a_double_release_is_a_double_consume() {
+        let mut b = Builder::new("twice", int());
+        let s = b.param(text());
+        b.release(s);
+        b.release(s);
+        let zero = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(zero));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(s), FaultKind::DoubleConsume)
+        );
+    }
+
+    #[test]
+    fn a_borrow_after_a_consume_is_a_use_after_consume() {
+        let mut b = Builder::new("late", int());
+        let s = b.param(text());
+        let t = b.param(text());
+        let joined = b.op(Op::Concat, &[s, t], text());
+        let length = b.op(Op::Length, &[s], int());
+        b.release(joined);
+        b.end(Terminator::Return(length));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(s), FaultKind::UseAfterConsume)
+        );
+    }
+
+    #[test]
+    fn a_value_consumed_on_only_one_branch_leaks_on_the_other() {
+        let mut b = Builder::new("half", int());
+        let s = b.param(text());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        b.release(s);
+        let one = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(one));
+        b.at(no);
+        let two = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(two));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (no, Some(s), FaultKind::Leak)
+        );
+    }
+
+    #[test]
+    fn a_borrowed_field_used_after_its_record_goes_outlives_it() {
+        let mut b = Builder::new("dangle", int());
+        let r = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        b.release(r);
+        let length = b.op(Op::Length, &[field], int());
+        b.end(Terminator::Return(length));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(field), FaultKind::BorrowOutlivesSource(r))
+        );
+    }
+
+    #[test]
+    fn predecessors_arriving_with_different_ownership_are_rejected() {
+        let mut b = Builder::new("merge", int());
+        let s = b.param(text());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        let (join, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        b.release(s);
+        branch(&mut b, c, join, join);
+        b.at(no);
+        branch(&mut b, c, join, join);
+        b.at(join);
+        let zero = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(zero));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (
+                join,
+                Some(s),
+                FaultKind::Mismatch {
+                    first: (yes, 0),
+                    second: (no, 1),
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn consuming_a_borrowed_value_is_rejected() {
+        let mut b = Builder::new("steal", text());
+        let r = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        b.release(r);
+        let _ = field;
+        b.end(Terminator::Return(field));
+        let fault = rejected(&b.finish());
+        assert_eq!(fault.value, Some(field));
+        assert_eq!(fault.kind, FaultKind::BorrowOutlivesSource(r));
+
+        let mut b = Builder::new("steal", text());
+        let r = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        b.end(Terminator::Return(field));
+        let fault = rejected(&b.finish());
+        assert_eq!(fault.value, Some(field));
+        assert_eq!(fault.kind, FaultKind::ConsumesBorrowed);
+    }
+
+    #[test]
+    fn a_leak_around_a_loop_is_a_mismatch_at_its_head() {
+        let mut b = Builder::new("spin", int());
+        let n = b.param(int());
+        let (head, _) = b.block(&[]);
+        let (exit, _) = b.block(&[]);
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![],
+        });
+        b.at(head);
+        let _ = b.op(Op::Text, &[], text());
+        let c = b.op(Op::Constant, &[], boolean());
+        branch(&mut b, c, head, exit);
+        b.at(exit);
+        b.end(Terminator::Stop("stop".to_string()));
+        let fault = rejected(&b.finish());
+        assert_eq!(fault.block, head);
+        assert!(matches!(fault.kind, FaultKind::Mismatch { .. }), "{fault}");
+        let _ = n;
+    }
+
+    #[test]
+    fn a_value_defined_on_one_arm_is_undefined_after_the_join() {
+        let mut b = Builder::new("arm", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        let (join, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        let n = b.op(Op::Constant, &[], int());
+        branch(&mut b, c, join, join);
+        b.at(no);
+        branch(&mut b, c, join, join);
+        b.at(join);
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (join, Some(n), FaultKind::Undefined)
+        );
+    }
+
+    #[test]
+    fn counting_a_value_that_holds_no_reference_is_rejected() {
+        let mut b = Builder::new("odd", int());
+        let n = b.param(int());
+        b.retain(n);
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.value, fault.kind),
+            (Some(n), FaultKind::CountsUncounted)
+        );
+    }
+
+    #[test]
+    fn malformed_functions_are_rejected() {
+        // A value used where it isn't defined.
+        let mut b = Builder::new("early", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        b.at(no);
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!((fault.block, fault.value), (no, Some(n)));
+        assert_eq!(fault.kind, FaultKind::Undefined);
+
+        // A jump with the wrong number of arguments.
+        let mut b = Builder::new("short", int());
+        let (next, _) = b.block(&[int()]);
+        b.end(Terminator::Jump {
+            target: next,
+            args: vec![],
+        });
+        b.at(next);
+        b.end(Terminator::Stop("stop".to_string()));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            fault.kind,
+            FaultKind::Arity {
+                expected: 1,
+                found: 0
+            }
+        );
+
+        // A jump to a block that doesn't exist.
+        let mut b = Builder::new("nowhere", int());
+        b.end(Terminator::Jump {
+            target: Block(7),
+            args: vec![],
+        });
+        let fault = rejected(&b.finish());
+        assert_eq!(fault.kind, FaultKind::UnknownBlock(Block(7)));
+    }
+
+    /// A small linear congruential generator: the property test needs
+    /// repeatable draws, not good ones.
+    struct Draws(u64);
+
+    impl Draws {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(self.0 >> 33).expect("31 bits fit") % n
+        }
+    }
+
+    /// A random straight-line function whose counts balance by
+    /// construction: it tracks how many owned references it holds to each
+    /// `Text` and counts one more before each use that consumes one.
+    fn balanced(seed: u64) -> Function<Op> {
+        let mut draws = Draws(seed);
+        let mut b = Builder::new("random", text());
+        let r = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        let mut held: Vec<(Value, u32)> = vec![(b.param(text()), 1)];
+        for _ in 0..24 {
+            let live: Vec<usize> = (0..held.len()).filter(|&i| held[i].1 > 0).collect();
+            match (draws.below(6), live.is_empty()) {
+                (0, _) | (_, true) => held.push((b.op(Op::Text, &[], text()), 1)),
+                (1, false) => {
+                    let i = live[draws.below(live.len())];
+                    b.retain(held[i].0);
+                    held[i].1 += 1;
+                }
+                (2, false) => {
+                    let i = live[draws.below(live.len())];
+                    let _ = b.op(Op::Length, &[held[i].0], int());
+                }
+                (3, false) => {
+                    let _ = b.op(Op::Length, &[field], int());
+                }
+                (4, false) => {
+                    let i = live[draws.below(live.len())];
+                    let j = live[draws.below(live.len())];
+                    // Taking one value twice needs two references.
+                    if i == j && held[i].1 < 2 {
+                        b.retain(held[i].0);
+                        held[i].1 += 1;
+                    }
+                    held[i].1 -= 1;
+                    held[j].1 -= 1;
+                    let op = if draws.below(2) == 0 {
+                        Op::Concat
+                    } else {
+                        Op::Call("join")
+                    };
+                    held.push((b.op(op, &[held[i].0, held[j].0], text()), 1));
+                }
+                _ => {
+                    let i = live[draws.below(live.len())];
+                    b.release(held[i].0);
+                    held[i].1 -= 1;
+                }
+            }
+        }
+        b.release(r);
+        let result = b.op(Op::Text, &[], text());
+        for (value, count) in held {
+            for _ in 0..count {
+                b.release(value);
+            }
+        }
+        b.end(Terminator::Return(result));
+        b.finish()
+    }
+
+    #[test]
+    fn balanced_functions_pass_and_lose_balance_without_any_one_count() {
+        use crate::native::flow::Instruction;
+        for seed in 0..200 {
+            let function = balanced(seed);
+            accepted(&function);
+            let counts = function.blocks[0]
+                .instructions
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| matches!(i, Instruction::Retain(_) | Instruction::Release(_)));
+            for (at, _) in counts {
+                let mut broken = function.clone();
+                broken.blocks[0].instructions.remove(at);
+                let _ = rejected(&broken);
+            }
+        }
+    }
+
+    #[test]
+    fn faults_name_the_function_the_block_and_the_value() {
+        let fault = Fault {
+            function: "forget".to_string(),
+            block: Block(2),
+            value: Some(Value(3)),
+            kind: FaultKind::Leak,
+        };
+        assert_eq!(
+            fault.to_string(),
+            "ownership fault in `forget`, b2: %3 is still owned where the block ends"
+        );
+    }
+}
