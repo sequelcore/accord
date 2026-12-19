@@ -22,7 +22,7 @@
 //!
 //! The function must contain no `retain` or `release`, and a block a
 //! branch enters must have no other predecessor. Lowering writes functions
-//! of this shape. If one isn't, the verifier finds the counts unbalanced.
+//! of this shape. The verifier rejects one that isn't, naming the block.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -319,9 +319,13 @@ fn live_in<O: Operation>(function: &Function<O>, facts: &Facts) -> Vec<Live> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::insert;
     use crate::native::flow::testing::{Builder, Op, boolean, int, record, text};
-    use crate::native::flow::{Block, ENTRY, Function, Instruction, Terminator, Value, ValueInfo};
+    use crate::native::flow::{
+        Block, ENTRY, Function, Gives, Instruction, Operation, Terminator, Use, Value, ValueInfo,
+    };
     use crate::native::ownership::verify;
 
     fn counted(function: Function<Op>) -> Function<Op> {
@@ -711,6 +715,9 @@ mod tests {
                 .any(|b| matches!(b.end, Terminator::Jump { target, .. } if target == ENTRY));
             let kept = kept_across_a_join(&function);
             let function = counted(function);
+            if let Some(point) = held_while_dead(&function) {
+                panic!("seed {seed}: {point}:\n{function}");
+            }
             let instructions = || function.blocks.iter().flat_map(|b| &b.instructions);
             let retains = instructions().any(|i| matches!(i, Instruction::Retain(_)));
             let releases = instructions().any(|i| matches!(i, Instruction::Release(_)));
@@ -720,6 +727,183 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&n| n >= 100), "{seen:?}");
+    }
+
+    /// What is live just before each instruction of the block, and just
+    /// before its terminator, last: what a later use on some path needs,
+    /// with everything a needed value borrows from. A `release` isn't a use.
+    fn live_before(
+        function: &Function<Op>,
+        source: &[Option<Value>],
+        live_in: &[BTreeSet<Value>],
+        at: usize,
+    ) -> Vec<BTreeSet<Value>> {
+        let needs = |v: Value, live: &mut BTreeSet<Value>| {
+            let mut next = Some(v);
+            while let Some(v) = next {
+                live.insert(v);
+                next = source[v.0];
+            }
+        };
+        let block = &function.blocks[at];
+        let mut live = BTreeSet::new();
+        match &block.end {
+            Terminator::Jump { target, args } => {
+                live.extend(live_in[target.0].iter().copied());
+                for &arg in args {
+                    needs(arg, &mut live);
+                }
+            }
+            Terminator::Branch {
+                condition,
+                then,
+                otherwise,
+            } => {
+                live.extend(live_in[then.0].iter().copied());
+                live.extend(live_in[otherwise.0].iter().copied());
+                needs(*condition, &mut live);
+            }
+            Terminator::Return(value) => needs(*value, &mut live),
+            Terminator::Stop(_) => {}
+        }
+        let mut out = vec![live.clone()];
+        for instruction in block.instructions.iter().rev() {
+            match instruction {
+                Instruction::Define {
+                    value, operands, ..
+                } => {
+                    live.remove(value);
+                    for &operand in operands {
+                        needs(operand, &mut live);
+                    }
+                }
+                Instruction::Retain(value) => needs(*value, &mut live),
+                Instruction::Release(_) => {}
+            }
+            out.push(live.clone());
+        }
+        out.reverse();
+        out
+    }
+
+    /// The first point where a path holds an owned reference to a value no
+    /// later use needs, if there is one, since the counts let a value go
+    /// as soon as it is dead. A point just before a `release` is skipped,
+    /// as is one just before a stop. It works out liveness itself, so as not
+    /// to share a mistake with the pass.
+    fn held_while_dead(function: &Function<Op>) -> Option<String> {
+        let counted = |v: &Value| function.values[v.0].counted;
+        let mut source = vec![None; function.values.len()];
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Define {
+                    value,
+                    op,
+                    operands,
+                } = instruction
+                    && let Gives::BorrowedFrom(at) = op.signature().result
+                {
+                    source[value.0] = Some(operands[at]);
+                }
+            }
+        }
+        let mut live_in = vec![BTreeSet::new(); function.blocks.len()];
+        loop {
+            let mut changed = false;
+            for at in (0..function.blocks.len()).rev() {
+                let mut live = live_before(function, &source, &live_in, at).swap_remove(0);
+                for param in &function.blocks[at].params {
+                    live.remove(param);
+                }
+                if live != live_in[at] {
+                    live_in[at] = live;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut entry: Vec<Option<Vec<i64>>> = vec![None; function.blocks.len()];
+        let mut start = vec![0; function.values.len()];
+        for param in function.blocks[ENTRY.0]
+            .params
+            .iter()
+            .filter(|p| counted(p))
+        {
+            start[param.0] = 1;
+        }
+        entry[ENTRY.0] = Some(start);
+        let mut pending = vec![ENTRY.0];
+        while let Some(at) = pending.pop() {
+            let block = &function.blocks[at];
+            let live = live_before(function, &source, &live_in, at);
+            let mut owned = entry[at].clone().expect("reached");
+            let dead = |owned: &[i64], live: &BTreeSet<Value>, k: usize| {
+                (0..owned.len())
+                    .find(|&v| owned[v] > 0 && !live.contains(&Value(v)))
+                    .map(|v| format!("%{v} is held but dead in b{at} before step {k}"))
+            };
+            for (k, instruction) in block.instructions.iter().enumerate() {
+                if !matches!(instruction, Instruction::Release(_))
+                    && let Some(point) = dead(&owned, &live[k], k)
+                {
+                    return Some(point);
+                }
+                match instruction {
+                    Instruction::Define {
+                        value,
+                        op,
+                        operands,
+                    } => {
+                        let signature = op.signature();
+                        for (u, operand) in signature.operands.iter().zip(operands) {
+                            if *u == Use::Consume && counted(operand) {
+                                owned[operand.0] -= 1;
+                            }
+                        }
+                        if signature.result == Gives::Owned && counted(value) {
+                            owned[value.0] += 1;
+                        }
+                    }
+                    Instruction::Retain(value) => owned[value.0] += 1,
+                    Instruction::Release(value) => owned[value.0] -= 1,
+                }
+            }
+            let last = block.instructions.len();
+            if !matches!(block.end, Terminator::Stop(_))
+                && let Some(point) = dead(&owned, &live[last], last)
+            {
+                return Some(point);
+            }
+            let mut enter = |to: Block, state: Vec<i64>| {
+                if entry[to.0].is_none() {
+                    entry[to.0] = Some(state);
+                    pending.push(to.0);
+                }
+            };
+            match &block.end {
+                Terminator::Jump { target, args } => {
+                    let mut state = owned;
+                    for arg in args.iter().filter(|a| counted(a)) {
+                        state[arg.0] -= 1;
+                    }
+                    let params = &function.blocks[target.0].params;
+                    for param in params.iter().filter(|p| counted(p)) {
+                        state[param.0] += 1;
+                    }
+                    enter(*target, state);
+                }
+                Terminator::Branch {
+                    then, otherwise, ..
+                } => {
+                    enter(*then, owned.clone());
+                    enter(*otherwise, owned);
+                }
+                Terminator::Return(_) | Terminator::Stop(_) => {}
+            }
+        }
+        None
     }
 
     /// Whether a join (a block other than the entry, with parameters) uses

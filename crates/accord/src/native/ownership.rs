@@ -82,6 +82,11 @@ pub(crate) enum FaultKind {
     BorrowsConsumed(usize),
     /// A branch enters a block that takes parameters.
     BranchIntoParameters(Block),
+    /// A branch enters a block that is also entered another way: by the
+    /// other side of the branch, another branch, a jump or, for the entry
+    /// block, the call. Count insertion lets go where a branch's side
+    /// starts, which needs that side to be entered only from the branch.
+    BranchIntoShared(Block),
 }
 
 impl fmt::Display for Fault {
@@ -150,6 +155,10 @@ impl fmt::Display for Finding<'_> {
             FaultKind::BranchIntoParameters(block) => {
                 write!(f, "a branch enters {block}, which takes parameters")
             }
+            FaultKind::BranchIntoShared(block) => write!(
+                f,
+                "a branch enters {block}, which is also entered another way"
+            ),
         }
     }
 }
@@ -222,11 +231,31 @@ impl<O: Operation> Checker<'_, O> {
     /// exists, every value is defined once in the whole function, every
     /// operation and jump has the values it takes, each jump's arguments
     /// and the returned value have the types they are taken as, a branch
-    /// enters only blocks without parameters, and a borrowed result's
-    /// operand exists and isn't one the operation consumes. Records what
-    /// each borrowed value borrows from.
+    /// enters only blocks without parameters that nothing else enters, and
+    /// a borrowed result's operand exists and isn't one the operation
+    /// consumes. Records what each borrowed value borrows from.
     fn shape(&mut self) -> Result<(), Fault> {
         let mut defined = vec![false; self.function.values.len()];
+        // How many ways each block is entered, the call counting as one
+        // way into the entry block.
+        let mut entries = vec![0usize; self.function.blocks.len()];
+        if let Some(entry) = entries.get_mut(ENTRY.0) {
+            *entry = 1;
+        }
+        for block in &self.function.blocks {
+            let targets = match &block.end {
+                Terminator::Jump { target, .. } => vec![*target],
+                Terminator::Branch {
+                    then, otherwise, ..
+                } => vec![*then, *otherwise],
+                Terminator::Return(_) | Terminator::Stop(_) => vec![],
+            };
+            for to in targets {
+                if let Some(count) = entries.get_mut(to.0) {
+                    *count += 1;
+                }
+            }
+        }
         for (at, block) in self.function.blocks.iter().enumerate() {
             let here = Block(at);
             for &param in &block.params {
@@ -286,6 +315,10 @@ impl<O: Operation> Checker<'_, O> {
                     for to in [*then, *otherwise] {
                         if self.target(here, to)? > 0 {
                             let kind = FaultKind::BranchIntoParameters(to);
+                            return Err(self.fault(here, None, kind));
+                        }
+                        if entries[to.0] > 1 {
+                            let kind = FaultKind::BranchIntoShared(to);
                             return Err(self.fault(here, None, kind));
                         }
                     }
@@ -756,9 +789,15 @@ mod tests {
         branch(&mut b, c, yes, no);
         b.at(yes);
         b.release(s);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(no);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(join);
         let zero = b.op(Op::Constant, &[], int());
         b.end(Terminator::Return(zero));
@@ -802,6 +841,7 @@ mod tests {
         let mut b = Builder::new("spin", int());
         let n = b.param(int());
         let (head, _) = b.block(&[]);
+        let (again, _) = b.block(&[]);
         let (exit, _) = b.block(&[]);
         b.end(Terminator::Jump {
             target: head,
@@ -810,7 +850,12 @@ mod tests {
         b.at(head);
         let _ = b.op(Op::Text, &[], text());
         let c = b.op(Op::Constant, &[], boolean());
-        branch(&mut b, c, head, exit);
+        branch(&mut b, c, again, exit);
+        b.at(again);
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![],
+        });
         b.at(exit);
         b.end(Terminator::Stop("stop".to_string()));
         let fault = rejected(&b.finish());
@@ -829,9 +874,15 @@ mod tests {
         branch(&mut b, c, yes, no);
         b.at(yes);
         let n = b.op(Op::Constant, &[], int());
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(no);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(join);
         b.end(Terminator::Return(n));
         let fault = rejected(&b.finish());
@@ -1123,6 +1174,50 @@ mod tests {
         assert_eq!(
             (fault.block, fault.value, fault.kind),
             (ENTRY, Some(kept), FaultKind::BorrowsConsumed(1))
+        );
+    }
+
+    #[test]
+    fn a_branch_into_a_block_a_jump_also_enters_is_rejected() {
+        let mut b = Builder::new("merge", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(no);
+        b.end(Terminator::Jump {
+            target: yes,
+            args: vec![],
+        });
+        b.at(yes);
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, None, FaultKind::BranchIntoShared(yes))
+        );
+    }
+
+    #[test]
+    fn two_branches_into_one_block_are_rejected() {
+        let mut b = Builder::new("fail", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (next, _) = b.block(&[]);
+        let (stop, _) = b.block(&[]);
+        let (done, _) = b.block(&[]);
+        branch(&mut b, c, next, stop);
+        b.at(next);
+        branch(&mut b, c, done, stop);
+        b.at(stop);
+        b.end(Terminator::Stop("out of range".to_string()));
+        b.at(done);
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, None, FaultKind::BranchIntoShared(stop))
         );
     }
 
