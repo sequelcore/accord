@@ -5,6 +5,8 @@
 mod check;
 mod diagnostic;
 pub mod diff;
+#[cfg(test)]
+mod differential;
 mod evidence;
 mod explore;
 mod identity;

@@ -31,12 +31,12 @@ use std::process::Command;
 
 use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
 use super::{Clang, Native, compile, ir};
+use crate::differential::inputs::{Seeded, inputs, member_inputs};
+use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Effect, Program, Record, Role, Type};
-use crate::typescript::differential::inputs::{Seeded, inputs, member_inputs};
-use crate::typescript::differential::{Checked, checked, sampled_in_node};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {

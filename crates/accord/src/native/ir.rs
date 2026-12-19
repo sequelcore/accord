@@ -12,7 +12,6 @@
 //! fails. A `fold` that threads a state is a loop of the same shape over
 //! the runtime's items, calling its step, and stopping early when `until`
 //! holds.
-
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
 //! LLVM struct passed and returned by value, with no allocation: no type

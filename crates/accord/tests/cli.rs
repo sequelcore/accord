@@ -140,6 +140,48 @@ fn check_reports_intent_as_unchecked_and_does_not_count_it_as_evidence() {
     );
 }
 
+/// Every command that needs the solvers rejects the program the same way
+/// when they can't be found, as a receipt for `check --json`.
+#[test]
+fn missing_solvers_reject_the_program_with_exit_code_4() {
+    let dir = std::env::temp_dir().join(format!("accord-no-solvers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temporary folder");
+    let file = dir.join("main.accord");
+    std::fs::write(&file, "fn main(args: List<Text>) -> i32\n{\n    0\n}\n").expect("written");
+    let file = file.to_string_lossy().into_owned();
+    let out = dir.join("out").to_string_lossy().into_owned();
+    let missing = dir.join("no-such-z3").to_string_lossy().into_owned();
+    let commands: [&[&str]; 5] = [
+        &["check", &file],
+        &["check", &file, "--json"],
+        &["build", &file, "--out", &out],
+        &["build", &file, "--target", "native", "--out", &out],
+        &["run", &file],
+    ];
+    let outputs: Vec<_> = commands
+        .iter()
+        .map(|args| {
+            Command::new(env!("CARGO_BIN_EXE_accord"))
+                .args(*args)
+                .env("ACCORD_Z3", &missing)
+                .output()
+                .expect("the accord binary runs")
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    for (args, output) in commands.iter().zip(&outputs) {
+        assert_eq!(output.status.code(), Some(4), "{args:?}");
+        let said = if args.contains(&"--json") {
+            &output.stdout
+        } else {
+            &output.stderr
+        };
+        let said = String::from_utf8_lossy(said);
+        assert!(said.contains("ACCORD_Z3 names no file"), "{args:?}: {said}");
+        assert!(said.contains("ACC0009"), "{args:?}: {said}");
+    }
+}
+
 #[test]
 fn check_exits_3_when_nothing_is_checked() {
     let dir = std::env::temp_dir().join(format!("accord-cli-{}", std::process::id()));
