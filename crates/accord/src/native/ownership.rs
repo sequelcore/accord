@@ -7,9 +7,12 @@
 //! argument; a `retain` makes one more; a borrowed operand, and a value an
 //! operation borrows from one of its operands, may be used only while
 //! some owned reference to it, or to the value it borrows from, is held.
-//! At a `return` or a jump no owned reference may be left; after a stop
-//! nothing is required. Every predecessor of a block must reach it holding
-//! the same references. Values that hold none are ignored, apart from
+//! At a `return` no owned reference may be left, and a jump may bind a
+//! parameter afresh only once its previous binding is let go; after a stop
+//! nothing is required. A jump keeps what else is held in scope, as Lean's
+//! join points keep their free variables: every predecessor of a block must
+//! reach it holding the same references, so a loop back to a block holding
+//! one more is caught where it re-enters. Values that hold none are ignored, apart from
 //! being defined where they are used.
 //!
 //! The check walks a block's instructions once each time the block's entry
@@ -21,7 +24,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::flow::{Block, ENTRY, Function, Gives, Instruction, Operation, Terminator, Use, Value};
+use super::flow::{
+    Block, ENTRY, Function, Gives, Instruction, Operation, Terminator, Use, Value, type_name,
+};
+use super::ir::Ty;
 
 /// A function whose counts don't balance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +41,8 @@ pub(crate) struct Fault {
 /// What went wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FaultKind {
-    /// An owned reference is still held at a return or a jump.
+    /// An owned reference is still held at a return, or when a jump binds
+    /// its parameter afresh.
     Leak,
     /// The value is consumed when no owned reference to it is left.
     DoubleConsume,
@@ -55,9 +62,14 @@ pub(crate) enum FaultKind {
     },
     /// A `retain` or `release` of a value that holds no reference.
     CountsUncounted,
-    /// The value is used on a path where it isn't defined, or defined
-    /// again on a path where it already is.
+    /// The value is used on a path where it isn't defined.
     Undefined,
+    /// The value is defined a second time: by another instruction or
+    /// block parameter, or again on a path where it already is.
+    DefinedTwice,
+    /// A jump's argument or a returned value doesn't have the type its
+    /// parameter or the function's result has.
+    Retyped { expected: String, found: String },
     /// An operation or a jump is given a different number of values than
     /// it takes.
     Arity { expected: usize, found: usize },
@@ -65,22 +77,48 @@ pub(crate) enum FaultKind {
     UnknownBlock(Block),
     /// An operation's result borrows from an operand it doesn't have.
     UnknownSource(usize),
+    /// An operation's result borrows from the operand at this place, which
+    /// the same operation consumes.
+    BorrowsConsumed(usize),
     /// A branch enters a block that takes parameters.
     BranchIntoParameters(Block),
+    /// A branch enters a block that is also entered another way: by the
+    /// other side of the branch, another branch, a jump or, for the entry
+    /// block, the call. Count insertion lets go where a branch's side
+    /// starts, which needs that side to be entered only from the branch.
+    BranchIntoShared(Block),
 }
 
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "ownership fault in `{}`, {}: ",
-            self.function, self.block
-        )?;
-        let value = match self.value {
+            "ownership fault in `{}`, {}",
+            self.function,
+            self.finding()
+        )
+    }
+}
+
+/// What the verifier found, without the function's name: the block, and
+/// what went wrong there.
+pub(crate) struct Finding<'a>(&'a Fault);
+
+impl Fault {
+    pub(crate) fn finding(&self) -> Finding<'_> {
+        Finding(self)
+    }
+}
+
+impl fmt::Display for Finding<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fault = self.0;
+        write!(f, "{}: ", fault.block)?;
+        let value = match fault.value {
             Some(value) => value.to_string(),
             None => "a value".to_string(),
         };
-        match &self.kind {
+        match &fault.kind {
             FaultKind::Leak => write!(f, "{value} is still owned where the block ends"),
             FaultKind::DoubleConsume => {
                 write!(f, "{value} is consumed with no owned reference left")
@@ -98,7 +136,11 @@ impl fmt::Display for Fault {
                 first.1, first.0, second.1, second.0
             ),
             FaultKind::CountsUncounted => write!(f, "{value} is counted but holds no reference"),
-            FaultKind::Undefined => write!(f, "{value} isn't defined once on this path"),
+            FaultKind::Undefined => write!(f, "{value} isn't defined on this path"),
+            FaultKind::DefinedTwice => write!(f, "{value} is defined a second time"),
+            FaultKind::Retyped { expected, found } => {
+                write!(f, "{value} is a `{found}` taken as a `{expected}`")
+            }
             FaultKind::Arity { expected, found } => {
                 write!(f, "{expected} values are expected and {found} given")
             }
@@ -106,9 +148,17 @@ impl fmt::Display for Fault {
             FaultKind::UnknownSource(at) => {
                 write!(f, "{value} borrows from operand {at}, which isn't there")
             }
+            FaultKind::BorrowsConsumed(at) => write!(
+                f,
+                "{value} borrows from operand {at}, which its operation consumes"
+            ),
             FaultKind::BranchIntoParameters(block) => {
                 write!(f, "a branch enters {block}, which takes parameters")
             }
+            FaultKind::BranchIntoShared(block) => write!(
+                f,
+                "a branch enters {block}, which is also entered another way"
+            ),
         }
     }
 }
@@ -178,14 +228,39 @@ impl<O: Operation> Checker<'_, O> {
     }
 
     /// Checks what doesn't depend on the path: every value and block named
-    /// exists, every operation and jump has the values it takes, a branch
-    /// enters only blocks without parameters, and a borrowed result's
-    /// operand exists. Records what each borrowed value borrows from.
+    /// exists, every value is defined once in the whole function, every
+    /// operation and jump has the values it takes, each jump's arguments
+    /// and the returned value have the types they are taken as, a branch
+    /// enters only blocks without parameters that nothing else enters, and
+    /// a borrowed result's operand exists and isn't one the operation
+    /// consumes. Records what each borrowed value borrows from.
     fn shape(&mut self) -> Result<(), Fault> {
+        let mut defined = vec![false; self.function.values.len()];
+        // How many ways each block is entered, the call counting as one
+        // way into the entry block.
+        let mut entries = vec![0usize; self.function.blocks.len()];
+        if let Some(entry) = entries.get_mut(ENTRY.0) {
+            *entry = 1;
+        }
+        for block in &self.function.blocks {
+            let targets = match &block.end {
+                Terminator::Jump { target, .. } => vec![*target],
+                Terminator::Branch {
+                    then, otherwise, ..
+                } => vec![*then, *otherwise],
+                Terminator::Return(_) | Terminator::Stop(_) => vec![],
+            };
+            for to in targets {
+                if let Some(count) = entries.get_mut(to.0) {
+                    *count += 1;
+                }
+            }
+        }
         for (at, block) in self.function.blocks.iter().enumerate() {
             let here = Block(at);
             for &param in &block.params {
                 self.known(here, param)?;
+                self.once(&mut defined, here, param)?;
             }
             for instruction in &block.instructions {
                 match instruction {
@@ -195,6 +270,7 @@ impl<O: Operation> Checker<'_, O> {
                         operands,
                     } => {
                         self.known(here, *value)?;
+                        self.once(&mut defined, here, *value)?;
                         for &operand in operands {
                             self.known(here, operand)?;
                         }
@@ -205,6 +281,10 @@ impl<O: Operation> Checker<'_, O> {
                                 let kind = FaultKind::UnknownSource(source);
                                 return Err(self.fault(here, Some(*value), kind));
                             };
+                            if signature.operands.get(source) == Some(&Use::Consume) {
+                                let kind = FaultKind::BorrowsConsumed(source);
+                                return Err(self.fault(here, Some(*value), kind));
+                            }
                             self.sources[value.0] = Some(from);
                         }
                     }
@@ -220,6 +300,11 @@ impl<O: Operation> Checker<'_, O> {
                         self.known(here, arg)?;
                     }
                     self.arity(here, entered, args.len())?;
+                    let params = &self.function.blocks[target.0].params;
+                    for (&arg, &param) in args.iter().zip(params) {
+                        let expected = &self.function.values[param.0].ty;
+                        self.typed(here, arg, expected)?;
+                    }
                 }
                 Terminator::Branch {
                     condition,
@@ -232,13 +317,42 @@ impl<O: Operation> Checker<'_, O> {
                             let kind = FaultKind::BranchIntoParameters(to);
                             return Err(self.fault(here, None, kind));
                         }
+                        if entries[to.0] > 1 {
+                            let kind = FaultKind::BranchIntoShared(to);
+                            return Err(self.fault(here, None, kind));
+                        }
                     }
                 }
-                Terminator::Return(value) => self.known(here, *value)?,
+                Terminator::Return(value) => {
+                    self.known(here, *value)?;
+                    self.typed(here, *value, &self.function.result)?;
+                }
                 Terminator::Stop(_) => {}
             }
         }
         Ok(())
+    }
+
+    /// Fails if `value` was defined before, anywhere in the function.
+    fn once(&self, defined: &mut [bool], block: Block, value: Value) -> Result<(), Fault> {
+        if std::mem::replace(&mut defined[value.0], true) {
+            Err(self.fault(block, Some(value), FaultKind::DefinedTwice))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Fails unless `value` has type `expected`.
+    fn typed(&self, block: Block, value: Value, expected: &Ty) -> Result<(), Fault> {
+        let found = &self.function.values[value.0].ty;
+        if found == expected {
+            return Ok(());
+        }
+        let kind = FaultKind::Retyped {
+            expected: type_name(expected),
+            found: type_name(found),
+        };
+        Err(self.fault(block, Some(value), kind))
     }
 
     fn known(&self, block: Block, value: Value) -> Result<(), Fault> {
@@ -280,7 +394,7 @@ impl<O: Operation> Checker<'_, O> {
         owned: bool,
     ) -> Result<(), Fault> {
         if state.defined[value.0] {
-            return Err(self.fault(block, Some(value), FaultKind::Undefined));
+            return Err(self.fault(block, Some(value), FaultKind::DefinedTwice));
         }
         state.defined[value.0] = true;
         state.owned[value.0] = u32::from(owned && self.counted(value));
@@ -395,10 +509,15 @@ impl<O: Operation> Checker<'_, O> {
                 for &arg in args {
                     self.consume(&mut state, block, arg)?;
                 }
-                self.settled(&state, block)?;
+                // What else is held stays in scope across the jump; the
+                // target's entry checks that every predecessor holds it.
                 for &param in &self.function.blocks[target.0].params {
                     // A parameter is bound afresh each time its block is
-                    // entered, as a loop's are.
+                    // entered, as a loop's are, once its last binding is
+                    // let go.
+                    if state.owned[param.0] > 0 {
+                        return Err(self.fault(block, Some(param), FaultKind::Leak));
+                    }
                     state.defined[param.0] = false;
                     self.define(&mut state, block, param, true)?;
                 }
@@ -670,9 +789,15 @@ mod tests {
         branch(&mut b, c, yes, no);
         b.at(yes);
         b.release(s);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(no);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(join);
         let zero = b.op(Op::Constant, &[], int());
         b.end(Terminator::Return(zero));
@@ -716,6 +841,7 @@ mod tests {
         let mut b = Builder::new("spin", int());
         let n = b.param(int());
         let (head, _) = b.block(&[]);
+        let (again, _) = b.block(&[]);
         let (exit, _) = b.block(&[]);
         b.end(Terminator::Jump {
             target: head,
@@ -724,7 +850,12 @@ mod tests {
         b.at(head);
         let _ = b.op(Op::Text, &[], text());
         let c = b.op(Op::Constant, &[], boolean());
-        branch(&mut b, c, head, exit);
+        branch(&mut b, c, again, exit);
+        b.at(again);
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![],
+        });
         b.at(exit);
         b.end(Terminator::Stop("stop".to_string()));
         let fault = rejected(&b.finish());
@@ -743,9 +874,15 @@ mod tests {
         branch(&mut b, c, yes, no);
         b.at(yes);
         let n = b.op(Op::Constant, &[], int());
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(no);
-        branch(&mut b, c, join, join);
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
         b.at(join);
         b.end(Terminator::Return(n));
         let fault = rejected(&b.finish());
@@ -811,6 +948,277 @@ mod tests {
         });
         let fault = rejected(&b.finish());
         assert_eq!(fault.kind, FaultKind::UnknownBlock(Block(7)));
+    }
+
+    #[test]
+    fn a_value_that_is_also_another_block_s_parameter_is_rejected() {
+        // `b1` rebinds the entry's record, so the field it reads would
+        // point into the record already let go.
+        let mut b = Builder::new("alias", int());
+        let r = b.param(record());
+        let other = b.param(record());
+        let field = b.op(Op::Field(0), &[r], text());
+        b.release(r);
+        let (next, _) = b.block(&[record()]);
+        b.end(Terminator::Jump {
+            target: next,
+            args: vec![other],
+        });
+        b.at(next);
+        let length = b.op(Op::Length, &[field], int());
+        b.release(r);
+        b.end(Terminator::Return(length));
+        let mut function = b.finish();
+        function.blocks[next.0].params = vec![r];
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (next, Some(r), FaultKind::DefinedTwice)
+        );
+    }
+
+    #[test]
+    fn a_value_defined_on_each_side_of_a_branch_is_rejected() {
+        // Each path defines `n` once, but the function defines it twice.
+        let mut b = Builder::new("both", text());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        let (join, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(yes);
+        let n = b.op(Op::Text, &[], text());
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
+        b.at(no);
+        let m = b.op(Op::Text, &[], text());
+        b.end(Terminator::Jump {
+            target: join,
+            args: vec![],
+        });
+        b.at(join);
+        b.end(Terminator::Return(n));
+        let mut function = b.finish();
+        if let crate::native::flow::Instruction::Define { value, .. } =
+            &mut function.blocks[no.0].instructions[0]
+        {
+            *value = n;
+        }
+        let _ = m;
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (no, Some(n), FaultKind::DefinedTwice)
+        );
+    }
+
+    #[test]
+    fn a_parameter_named_twice_in_one_block_is_rejected() {
+        let mut b = Builder::new("pair", int());
+        let s = b.param(text());
+        let (next, params) = b.block(&[text(), text()]);
+        b.end(Terminator::Jump {
+            target: next,
+            args: vec![s, s],
+        });
+        b.at(next);
+        b.release(params[0]);
+        let zero = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(zero));
+        let mut function = b.finish();
+        function.blocks[next.0].params = vec![params[0], params[0]];
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (next, Some(params[0]), FaultKind::DefinedTwice)
+        );
+    }
+
+    #[test]
+    fn a_counted_value_taken_as_one_that_isn_t_is_rejected() {
+        let mut b = Builder::new("hide", int());
+        let t = b.op(Op::Text, &[], text());
+        let (next, params) = b.block(&[int()]);
+        b.end(Terminator::Jump {
+            target: next,
+            args: vec![t],
+        });
+        b.at(next);
+        b.end(Terminator::Return(params[0]));
+        let fault = rejected(&b.finish());
+        let kind = FaultKind::Retyped {
+            expected: "i64".to_string(),
+            found: "Text".to_string(),
+        };
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(t), kind)
+        );
+
+        let mut b = Builder::new("hide", int());
+        let t = b.op(Op::Text, &[], text());
+        b.end(Terminator::Return(t));
+        let fault = rejected(&b.finish());
+        assert!(matches!(fault.kind, FaultKind::Retyped { .. }), "{fault}");
+    }
+
+    #[test]
+    fn a_value_held_across_a_join_stays_in_scope() {
+        let mut b = Builder::new("around", int());
+        let s = b.param(text());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        let (join, joined) = b.block(&[int()]);
+        branch(&mut b, c, yes, no);
+        for side in [yes, no] {
+            b.at(side);
+            let n = b.op(Op::Constant, &[], int());
+            b.end(Terminator::Jump {
+                target: join,
+                args: vec![n],
+            });
+        }
+        b.at(join);
+        let length = b.op(Op::Length, &[s], int());
+        let _ = (length, joined);
+        b.release(s);
+        b.end(Terminator::Return(length));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_back_edge_holding_one_more_reference_is_a_mismatch() {
+        let mut b = Builder::new("gather", int());
+        let n = b.param(int());
+        let (head, _) = b.block(&[]);
+        let (again, _) = b.block(&[]);
+        let (exit, _) = b.block(&[]);
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![],
+        });
+        b.at(head);
+        let t = b.op(Op::Text, &[], text());
+        let c = b.op(Op::Constant, &[], boolean());
+        branch(&mut b, c, again, exit);
+        b.at(again);
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![],
+        });
+        b.at(exit);
+        b.release(t);
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(fault.block, head);
+        assert!(matches!(fault.kind, FaultKind::Mismatch { .. }), "{fault}");
+    }
+
+    #[test]
+    fn a_parameter_bound_again_while_still_owned_leaks() {
+        let mut b = Builder::new("rebind", text());
+        let s = b.param(text());
+        let (head, params) = b.block(&[text()]);
+        let p = params[0];
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![s],
+        });
+        b.at(head);
+        let c = b.op(Op::Constant, &[], boolean());
+        let (again, _) = b.block(&[]);
+        let (exit, _) = b.block(&[]);
+        branch(&mut b, c, again, exit);
+        b.at(again);
+        let fresh = b.op(Op::Text, &[], text());
+        b.end(Terminator::Jump {
+            target: head,
+            args: vec![fresh],
+        });
+        b.at(exit);
+        b.end(Terminator::Return(p));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (again, Some(p), FaultKind::Leak)
+        );
+    }
+
+    #[test]
+    fn a_value_two_instructions_define_is_rejected() {
+        let mut b = Builder::new("again", int());
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let mut function = b.finish();
+        let first = function.blocks[0].instructions[0].clone();
+        function.blocks[0].instructions.push(first);
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(n), FaultKind::DefinedTwice)
+        );
+    }
+
+    #[test]
+    fn a_result_borrowed_from_an_operand_its_operation_consumes_is_rejected() {
+        let mut b = Builder::new("swallow", text());
+        let r = b.param(record());
+        let t = b.param(text());
+        let kept = b.op(Op::Swallow, &[r, t], text());
+        b.release(r);
+        b.end(Terminator::Return(kept));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(kept), FaultKind::BorrowsConsumed(1))
+        );
+    }
+
+    #[test]
+    fn a_branch_into_a_block_a_jump_also_enters_is_rejected() {
+        let mut b = Builder::new("merge", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (yes, _) = b.block(&[]);
+        let (no, _) = b.block(&[]);
+        branch(&mut b, c, yes, no);
+        b.at(no);
+        b.end(Terminator::Jump {
+            target: yes,
+            args: vec![],
+        });
+        b.at(yes);
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, None, FaultKind::BranchIntoShared(yes))
+        );
+    }
+
+    #[test]
+    fn two_branches_into_one_block_are_rejected() {
+        let mut b = Builder::new("fail", int());
+        let c = b.op(Op::Constant, &[], boolean());
+        let (next, _) = b.block(&[]);
+        let (stop, _) = b.block(&[]);
+        let (done, _) = b.block(&[]);
+        branch(&mut b, c, next, stop);
+        b.at(next);
+        branch(&mut b, c, done, stop);
+        b.at(stop);
+        b.end(Terminator::Stop("out of range".to_string()));
+        b.at(done);
+        let n = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(n));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, None, FaultKind::BranchIntoShared(stop))
+        );
     }
 
     /// A small linear congruential generator: the property test needs
