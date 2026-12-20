@@ -166,7 +166,7 @@ jobs:
           npm ci --prefix site
           npm ci --prefix site/wasm
           node site/wasm/node_modules/playwright-core/cli.js install --with-deps chromium
-      - uses: actions/cache@v5.1.0
+      - uses: actions/cache@v6.1.0
         id: solver
         with:
           path: |
