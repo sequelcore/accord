@@ -42,7 +42,7 @@ jobs:
           cargo clippy --locked -p accord --lib --target wasm32-unknown-unknown -- -D warnings
       - uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       # Node strips types without checking them.
       - name: Install the pinned TypeScript compiler
         run: npm ci --prefix scripts/typecheck
@@ -75,7 +75,7 @@ jobs:
       - name: Install Node, which runs the generated TypeScript
         uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       - name: Install the pinned TypeScript compiler
         run: npm ci --prefix scripts/typecheck
       # Native code is tested with the lowest and highest LLVM major in its
@@ -157,7 +157,7 @@ jobs:
       - run: rustup component add rust-docs
       - uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       - name: Install the pinned native solvers
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
       - name: Prepare native Accord and Chromium
@@ -212,7 +212,7 @@ jobs:
       - name: Install Node, which runs the generated TypeScript
         uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
       # Apple's clang numbers its versions apart from LLVM's.
       - name: Name the clang native code is built with
