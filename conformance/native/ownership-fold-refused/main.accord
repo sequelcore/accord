@@ -1,0 +1,55 @@
+// A `fold` stopped by its step's `requires`
+// while its state holds values on the heap.
+// This third line is longer than the step admits, so the run stops on it.
+// Before that, a `fold` over a folder ends Interrupted on Linux and macOS,
+// with its state and message on the heap; elsewhere it doesn't open.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+record Lines { seen: i64, last: Text, kept: List<Text> }
+
+fn step(r: Lines, line: Text, wanted: List<Text>) -> Lines
+    requires 0 <= r.seen and r.seen < 1000
+    requires length(line) < 60
+{
+    Lines {
+        seen: if r.seen < 999 { r.seen + 1 } else { r.seen },
+        last: line,
+        kept: if line in wanted or r.seen == 0 { [line, r.last] } else { r.kept },
+    }
+}
+
+/// Whether reading `path` ends Interrupted, after no line, or can't open.
+fn unread(path: Text, wanted: List<Text>) -> Bool / { files_read }
+{
+    let start = Lines { seen: 0, last: path, kept: wanted }
+    match open_file(path: path) {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) {
+            | Ended(s) => false
+            | Interrupted(state: s, message: m) => s.seen == 0 and s.kept == wanted and length(m) > 0
+        }
+        | Missing(message) => length(message) > 0
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read }
+{
+    let wanted = ["// while its state holds values on the heap."]
+    let start = Lines { seen: 0, last: "", kept: [] }
+    if unread(path: ".", wanted: wanted) {
+        match open_file(path: "main.accord") {
+            | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) {
+                | Ended(s) => 1
+                | Interrupted(state: s, message: _) => 2
+            }
+            | Missing(message) => 3
+        }
+    } else {
+        5
+    }
+}

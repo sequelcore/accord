@@ -1,27 +1,22 @@
-//! A program's functions as LLVM IR, written by one of two paths while the
-//! backend moves to the IR with explicit ownership ([`route`]). A function
-//! whose values are all scalars is lowered ([`super::lower`]), has its
-//! reference counts inserted ([`super::counts`]) and verified
-//! ([`super::ownership`]), and is written from that IR
-//! ([`super::emit`]). Every other function is written by [`Emitter`], as
-//! the rest of this page describes. Both give a function the same symbol,
-//! signature, runtime calls, messages and counting of calls, so each calls
-//! the other's functions.
+//! A program's functions as an LLVM module: the types native code holds
+//! and how they are laid out, the symbol of each function, and the
+//! [`Module`] that collects the functions' definitions with the constants,
+//! stop messages and helpers they use. Every function is lowered to the IR
+//! with explicit ownership ([`super::lower`]), has its reference counts
+//! inserted ([`super::counts`]) and verified ([`super::ownership`]), and
+//! is written from that IR ([`super::emit`]); nothing else writes one
+//! ([`Module::code`]). A function lowering declines is refused with the
+//! construct and the line lowering names, unless a function it calls
+//! before that construct is refused first ([`super::lower::Declined`]).
 //!
-//! The emitter builds `Bool`, `u8`, `i32`, `i64`, enums,
-//! records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
-//! calls, calls to the runtime's `write_stdout`, `write_stderr`,
-//! `environment`, `stdin_chunks`, `items`, `open_file` and `file_size`, and
-//! both kinds of `fold`.
-//!
-//! A machine's init and events are functions that give its state, the
-//! record `check` declares for it; its observers are functions its members
-//! call. A `fold` becomes a call of its traversal, a loop that runs the init,
-//! then reads each chunk through the runtime, checks it against the event's
-//! `requires`, and applies the event to it, until the input ends or a read
-//! fails. A `fold` that threads a state is a loop of the same shape over
-//! the runtime's items, calling its step, and stopping early when `until`
-//! holds.
+//! Native code builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
+//! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, calls to
+//! the runtime's `write_stdout`, `write_stderr`, `environment`,
+//! `stdin_chunks`, `items`, `open_file` and `file_size`, and both kinds of
+//! `fold`. A machine's init and events are functions that give its state,
+//! the record `check` declares for it; its observers are functions its
+//! members call. A `fold` is a call of its traversal, a function of its
+//! own.
 //!
 //! A record or an enum whose variants carry fields is a plain value, an
 //! LLVM struct passed and returned by value, with no allocation: no type
@@ -37,14 +32,11 @@
 //! `i64`, the count of references and the number of elements, then the
 //! elements, a `Text`'s code points as `i32`, `Bytes` as `i8`, a list's as
 //! their own type. A count of 0 marks a literal, a constant never counted
-//! or freed. Every value an expression gives is owned. Reading a name
-//! counts one more reference unless indexing borrows the named collection
-//! for the load. An operation lets its owned operands go once it
-//! has read them, a call hands its arguments to the callee, and a function
-//! lets its parameters and names go when it returns or jumps back to its
-//! start. The last reference to go frees the value, and its elements'
-//! references with it. The runtime allocates and frees, and stops a run
-//! that ends with a value still allocated.
+//! or freed. Where a reference is counted or let go is the IR's, as
+//! [`super::counts`] inserts it. The last reference to go frees the value,
+//! and its elements' references with it, through the helpers here. The
+//! runtime allocates and frees, and stops a run that ends with a value
+//! still allocated.
 //!
 //! Every value is evaluated as the interpreter evaluates it, left to right,
 //! both operands of `and` and `or` included. Each arithmetic operation is
@@ -65,11 +57,7 @@
 //! the code that runs.
 
 use super::flow::Function as Flow;
-use crate::check::holds_handle;
-use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH, Op,
-    Ordered, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type, Width,
-};
+use crate::syntax::{Function, Program, Type, Width};
 
 /// A value native code holds, as LLVM holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,7 +175,7 @@ pub(crate) fn elements(ty: &Ty, program: &Program) -> Vec<Ty> {
 }
 
 /// Where the named field of `variant` sits in its enum's struct.
-fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usize> {
+pub(super) fn offset(program: &Program, e: usize, variant: &str, field: &str) -> Option<usize> {
     let declared = &program.enums[e];
     let at = declared.variants.iter().position(|v| v == variant)?;
     let before: usize = declared.fields[..at].iter().map(Vec::len).sum();
@@ -331,28 +319,6 @@ impl Code {
     }
 }
 
-/// Which of the two writers builds a function, while both exist.
-#[derive(Debug)]
-pub(crate) enum Route {
-    /// Lowered to the IR with explicit ownership, its counts inserted and
-    /// verified, and written from that IR.
-    Flow(Flow<super::lower::Op>),
-    /// Written by [`Emitter`].
-    Emitter,
-}
-
-/// A function takes the new path when every value it holds is a scalar
-/// (`Bool`, an integer or an enum without fields, none of which holds a
-/// reference to count) and its body calls no runtime function and holds
-/// no `fold`: exactly when lowering accepts it. The emitter writes every
-/// other function.
-pub(crate) fn route(program: &Program, code: Code) -> Route {
-    match super::lower::function(program, code) {
-        Ok(function) => Route::Flow(function),
-        Err(_) => Route::Emitter,
-    }
-}
-
 /// `function` with its reference counts inserted, once the verifier has
 /// accepted them. A function it rejects is a fault of the compiler: the
 /// build panics, naming the function and what the verifier found, which
@@ -403,6 +369,11 @@ impl<'a> Module<'a> {
         }
     }
 
+    /// The program whose functions it writes.
+    pub(super) fn program(&self) -> &'a Program {
+        self.program
+    }
+
     /// The symbol of `program.functions[index]`, which is written along
     /// with every function it calls.
     pub(crate) fn function(&mut self, index: usize) -> Result<String, Unsupported> {
@@ -428,10 +399,25 @@ impl<'a> Module<'a> {
         while self.written < self.order.len() {
             let next = self.order[self.written];
             self.written += 1;
-            let definition = match route(self.program, next) {
-                Route::Flow(function) => super::emit::define(self, next, &settled(function))?,
-                Route::Emitter => Emitter::define(self, next)?,
+            let lowered = match super::lower::function(self.program, next) {
+                Ok(lowered) => lowered,
+                Err(declined) => {
+                    // Evaluation reaches what the function calls before the
+                    // construct lowering declined, and a call builds its
+                    // callee first: a callee native code doesn't build is
+                    // refused before it.
+                    for callee in declined.calls {
+                        self.code(callee)?;
+                    }
+                    let (function, _) = next.of(self.program);
+                    return Err(Unsupported {
+                        line: declined.line,
+                        file: function.file,
+                        what: declined.what,
+                    });
+                }
             };
+            let definition = super::emit::define(self, next, &settled(lowered))?;
             self.definitions.push(definition);
         }
         Ok(code.symbol())
@@ -640,7 +626,13 @@ impl Lines {
 
     /// Whether `l` comes before `r` and whether they are equal, both of
     /// type `ty`, in the built-in order. Neither is let go.
-    fn compare(&mut self, module: &mut Module, l: &str, r: &str, ty: &Ty) -> (String, String) {
+    pub(super) fn compare(
+        &mut self,
+        module: &mut Module,
+        l: &str,
+        r: &str,
+        ty: &Ty,
+    ) -> (String, String) {
         let t = ty.llvm();
         if ty.compound() {
             let helper = module.helper(Helper::Compare, ty);
@@ -674,7 +666,7 @@ impl Lines {
     }
 
     /// A pointer to element `k` of `value`, of type `items`.
-    fn element(&mut self, value: &str, k: &str, items: &Ty) -> String {
+    pub(super) fn element(&mut self, value: &str, k: &str, items: &Ty) -> String {
         let at = self.temp();
         self.emit(format!(
             "{at} = getelementptr {}, ptr {value}, i64 0, i32 2, i64 {k}",
@@ -684,7 +676,7 @@ impl Lines {
     }
 
     /// How many elements `value` holds.
-    fn length(&mut self, value: &str) -> String {
+    pub(super) fn length(&mut self, value: &str) -> String {
         let at = self.temp();
         self.emit(format!(
             "{at} = getelementptr {{ i64, i64 }}, ptr {value}, i64 0, i32 1"
@@ -821,1653 +813,12 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
     out
 }
 
-/// A name in scope: its value, or what native code can't read of it yet.
-type Bound = (String, Result<(String, Ty), String>);
-
-/// Writes one function's definition.
-struct Emitter<'m, 'a> {
-    module: &'m mut Module<'a>,
-    program: &'a Program,
-    function: &'a Function,
-    ret: Ty,
-    out: Lines,
-    names: Vec<Bound>,
-    /// Each parameter's slot and type, which a tail call stores into.
-    slots: Vec<Option<(String, Ty)>>,
-    /// The block the next instruction lands in.
-    block: String,
-    /// The machine the function belongs to, if it does: its observers are
-    /// among the functions it calls, and its `next` is its state.
-    machine: Option<usize>,
-    /// Stack slots, made once on entry so a loop doesn't grow the stack.
-    allocas: Vec<String>,
-    /// For a function that may open files, the slot holding where the
-    /// files it opens start, and whether a call it makes to itself in tail
-    /// position closes them, since no parameter can carry one on.
-    files: Option<(&'static str, bool)>,
-}
-
-impl<'m, 'a> Emitter<'m, 'a> {
-    fn define(module: &'m mut Module<'a>, code: Code) -> Result<String, Unsupported> {
-        let program = module.program;
-        let (function, machine) = code.of(program);
-        let here = |line: usize, what: String| Unsupported {
-            line,
-            file: function.file,
-            what,
-        };
-        let traversal = match &function.body {
-            Body::Fold(traversal) => Some(&**traversal),
-            Body::Runtime => {
-                return Err(here(function.line, "the runtime's functions".to_string()));
-            }
-            Body::Expr(_) | Body::Decide(..) => None,
-        };
-        // An init's or an event's value is its `next`: the machine's state.
-        let ret = match (machine, function.machine) {
-            (Some(machine), Some(member)) if member.role != Role::Observer => {
-                state_type(program, machine).map_err(|what| here(function.line, what))?
-            }
-            _ => lower(&function.ret, program).map_err(|what| here(function.line, what))?,
-        };
-        let mut emitter = Emitter {
-            module,
-            program,
-            function,
-            ret,
-            out: Lines {
-                lines: Vec::new(),
-                temps: 0,
-            },
-            names: Vec::new(),
-            slots: Vec::new(),
-            block: "start".to_string(),
-            machine,
-            allocas: Vec::new(),
-            files: None,
-        };
-        // A function that may open files owns them: it takes where they
-        // start on entry and closes those still open when it returns.
-        let mut entry = Vec::new();
-        if crate::check::owns_files(function) {
-            let carries = function
-                .params
-                .iter()
-                .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
-            entry.push("  %files.slot = alloca i64".to_string());
-            entry.push("  %files.mark = call i64 @accord_files_mark()".to_string());
-            entry.push("  store i64 %files.mark, ptr %files.slot".to_string());
-            emitter.files = Some(("%files.slot", !carries));
-        }
-        let mut params = Vec::new();
-        let mut loads = Vec::new();
-        let mut given = Vec::new();
-        for (position, (name, ty)) in function.params.iter().enumerate() {
-            let ty = lower(ty, program).map_err(|what| here(function.line, what))?;
-            let t = ty.llvm();
-            params.push(format!("{t} %arg.{position}"));
-            entry.push(format!("  %slot.{position} = alloca {t}"));
-            entry.push(format!("  store {t} %arg.{position}, ptr %slot.{position}"));
-            loads.push(format!(
-                "  %param.{position} = load {t}, ptr %slot.{position}"
-            ));
-            emitter
-                .slots
-                .push(Some((format!("%slot.{position}"), ty.clone())));
-            given.push((name.clone(), Ok((format!("%arg.{position}"), ty.clone()))));
-            emitter
-                .names
-                .push((name.clone(), Ok((format!("%param.{position}"), ty))));
-        }
-        // `main` is entered from the runtime, whose arguments no proof
-        // covers: its `requires` is checked on them first, as `accord run`
-        // checks it, in a block a tail call doesn't jump back to.
-        let first = if crate::run::is_main(function)
-            && function
-                .clauses
-                .iter()
-                .any(|c| c.kind == ClauseKind::Requires)
-        {
-            let body = std::mem::replace(&mut emitter.names, given);
-            emitter.block = "boundary".to_string();
-            for clause in function
-                .clauses
-                .iter()
-                .filter(|c| c.kind == ClauseKind::Requires)
-            {
-                let (holds, _) = emitter.value(&clause.expr, Some(Ty::Bool))?;
-                let broken = emitter.temp();
-                emitter.emit(format!("{broken} = xor i1 {holds}, true"));
-                emitter.check(&broken, &format!("the arguments break `{}`", clause.text));
-            }
-            emitter.names = body;
-            emitter.emit("br label %start".to_string());
-            emitter.start("start");
-            "boundary"
-        } else {
-            "start"
-        };
-        emitter.out.lines.extend(loads);
-        if let Some(traversal) = traversal {
-            params.push("ptr %arg.fold".to_string());
-            params.push("i64 %arg.fold.length".to_string());
-            match traversal {
-                Traversal::Machine(feed) => emitter.traverse(feed)?,
-                Traversal::State(stepped) => emitter.thread(stepped)?,
-            }
-        }
-        match &function.body {
-            Body::Fold(_) => {}
-            Body::Expr(body) => emitter.tail(body)?,
-            Body::Decide(rows, _) => {
-                for row in rows {
-                    match &row.condition {
-                        None => {
-                            emitter.tail(&row.result)?;
-                            break;
-                        }
-                        Some(condition) => {
-                            let (holds, _) = emitter.value(condition, Some(Ty::Bool))?;
-                            let (this, rest) = (emitter.label("row"), emitter.label("next"));
-                            emitter.branch(&holds, &this, &rest);
-                            emitter.start(&this);
-                            emitter.tail(&row.result)?;
-                            emitter.start(&rest);
-                        }
-                    }
-                }
-                if rows.last().is_none_or(|row| row.condition.is_some()) {
-                    emitter.stop("no row matches");
-                }
-            }
-            Body::Runtime => unreachable!("refused above"),
-        }
-        let mut out = format!(
-            "; {}\ndefine internal {} {}({}) {{\nentry:\n",
-            function.name.replace('\n', " "),
-            emitter.ret.llvm(),
-            code.symbol(),
-            params.join(", ")
-        );
-        for line in entry.iter().chain(&emitter.allocas) {
-            out.push_str(line);
-            out.push('\n');
-        }
-        out.push_str(&format!("  br label %{first}\n{first}:\n"));
-        for line in emitter.out.lines {
-            out.push_str(&line);
-            out.push('\n');
-        }
-        out.push_str("}\n");
-        Ok(out)
-    }
-
-    fn unsupported(&self, line: usize, what: impl Into<String>) -> Unsupported {
-        Unsupported {
-            line: if line == 0 { self.function.line } else { line },
-            file: self.function.file,
-            what: what.into(),
-        }
-    }
-
-    fn temp(&mut self) -> String {
-        self.out.temp()
-    }
-
-    fn label(&mut self, what: &str) -> String {
-        self.out.label(what)
-    }
-
-    fn emit(&mut self, line: String) {
-        self.out.emit(line);
-    }
-
-    fn start(&mut self, label: &str) {
-        self.out.start(label);
-        self.block = label.to_string();
-    }
-
-    fn branch(&mut self, condition: &str, then: &str, otherwise: &str) {
-        self.emit(format!(
-            "br i1 {condition}, label %{then}, label %{otherwise}"
-        ));
-    }
-
-    /// Counts one more reference to every value on the heap `value` holds.
-    fn retain(&mut self, value: &str, ty: &Ty) {
-        self.out.count(self.module, Helper::Retain, value, ty);
-    }
-
-    /// Lets go of one reference to every value on the heap `value` holds.
-    fn release(&mut self, value: &str, ty: &Ty) {
-        self.out.count(self.module, Helper::Release, value, ty);
-    }
-
-    /// Lets go of every name in scope, parameters included: done before
-    /// the function returns or jumps back to its start.
-    fn release_names(&mut self) {
-        let held: Vec<(String, Ty)> = self
-            .names
-            .iter()
-            .filter_map(|(_, bound)| bound.as_ref().ok().cloned())
-            .collect();
-        for (value, ty) in held {
-            self.release(&value, &ty);
-        }
-    }
-
-    fn compare(&mut self, l: &str, r: &str, ty: &Ty) -> (String, String) {
-        self.out.compare(self.module, l, r, ty)
-    }
-
-    /// Stops the run with `message`, then returns a placeholder the stop
-    /// never lets anyone read.
-    fn stop(&mut self, message: &str) {
-        let (constant, length) = self.module.message(message);
-        self.emit(format!(
-            "call void @accord_stop(ptr {constant}, i64 {length})"
-        ));
-        let ret = self.ret.clone();
-        self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
-    }
-
-    /// Stops with `message` when `failed` holds, and goes on otherwise.
-    fn check(&mut self, failed: &str, message: &str) {
-        let (stop, go) = (self.label("stop"), self.label("go"));
-        self.branch(failed, &stop, &go);
-        self.start(&stop);
-        self.stop(message);
-        self.start(&go);
-    }
-
-    /// Writes `expr`, whose value is the function's: returned, or for a
-    /// call the function makes to itself, a jump back to its start.
-    fn tail(&mut self, expr: &Expr) -> Result<(), Unsupported> {
-        match expr {
-            Expr::If(condition, then, otherwise) => {
-                let (holds, _) = self.value(condition, Some(Ty::Bool))?;
-                let (a, b) = (self.label("then"), self.label("else"));
-                self.branch(&holds, &a, &b);
-                self.start(&a);
-                self.tail(then)?;
-                self.start(&b);
-                self.tail(otherwise)
-            }
-            Expr::Let(name, ty, value, rest, line) => {
-                self.bind(name, ty.as_ref(), value, *line)?;
-                let done = self.tail(rest);
-                self.names.pop();
-                done
-            }
-            Expr::Match(_, arms, _) => {
-                for arm in arms {
-                    let next = self.arm(arm)?;
-                    self.tail(&arm.result)?;
-                    self.start(&next);
-                }
-                self.stop("no arm matches");
-                Ok(())
-            }
-            Expr::Call(_, args, _) if self.function.is_tail_call(expr) => {
-                let mut values = Vec::new();
-                for (position, (_, arg)) in args.iter().enumerate() {
-                    let want = self.slots[position].as_ref().map(|(_, ty)| ty.clone());
-                    values.push(self.value(arg, want)?);
-                }
-                self.release_names();
-                if let Some((slot, true)) = self.files {
-                    self.close_files(slot);
-                    let mark = self.temp();
-                    self.emit(format!("{mark} = call i64 @accord_files_mark()"));
-                    self.emit(format!("store i64 {mark}, ptr {slot}"));
-                }
-                for (position, (value, ty)) in values.into_iter().enumerate() {
-                    if let Some((slot, _)) = &self.slots[position] {
-                        let slot = slot.clone();
-                        self.emit(format!("store {} {value}, ptr {slot}", ty.llvm()));
-                    }
-                }
-                self.emit("br label %start".to_string());
-                Ok(())
-            }
-            _ => {
-                let ret = self.ret.clone();
-                let (value, _) = self.value(expr, Some(ret.clone()))?;
-                self.release_names();
-                if let Some((slot, _)) = self.files {
-                    self.close_files(slot);
-                }
-                self.emit(format!("ret {} {value}", ret.llvm()));
-                Ok(())
-            }
-        }
-    }
-
-    /// Closes the files opened since the mark in `slot` that are still open.
-    fn close_files(&mut self, slot: &str) {
-        let mark = self.temp();
-        self.emit(format!("{mark} = load i64, ptr {slot}"));
-        self.emit(format!("call void @accord_files_release(i64 {mark})"));
-    }
-
-    /// Branches to the code for `arm` when it holds, and gives the block
-    /// that tries the next arm. Every arm's test is the checker's, and a
-    /// `match` covers every variant, so one arm always holds; the stop after
-    /// the last is there so no path through the code ends without one.
-    fn arm(&mut self, arm: &Arm) -> Result<String, Unsupported> {
-        let (this, next) = (self.label("arm"), self.label("next"));
-        match &arm.test {
-            Some(test) => {
-                let (holds, _) = self.value(test, Some(Ty::Bool))?;
-                self.branch(&holds, &this, &next);
-            }
-            None => self.emit(format!("br label %{this}")),
-        }
-        self.start(&this);
-        Ok(next)
-    }
-
-    fn bind(
-        &mut self,
-        name: &str,
-        ty: Option<&Type>,
-        value: &Expr,
-        line: usize,
-    ) -> Result<(), Unsupported> {
-        let want = match ty {
-            Some(ty) => Some(lower(ty, self.program).map_err(|what| self.unsupported(line, what))?),
-            None => None,
-        };
-        let bound = self.value(value, want)?;
-        self.names.push((name.to_string(), Ok(bound)));
-        Ok(())
-    }
-
-    /// The function a call names: one of the program's, or an observer of
-    /// the machine this function belongs to.
-    fn callee(&self, name: &str) -> Option<(Code, &'a Function)> {
-        let program = self.program;
-        if let Some(index) = program.functions.iter().position(|f| f.name == name) {
-            return Some((Code::Function(index), &program.functions[index]));
-        }
-        let machine = self.machine?;
-        program.machines[machine]
-            .members()
-            .enumerate()
-            .find(|(_, f)| f.name == name && f.machine.is_some_and(|m| m.role == Role::Observer))
-            .map(|(member, f)| (Code::Member { machine, member }, f))
-    }
-
-    /// The type of `expr` where it has one of its own; an integer literal
-    /// takes the type of what it meets.
-    fn hint(&self, expr: &Expr, names: &[(String, Option<Ty>)]) -> Option<Ty> {
-        match expr {
-            Expr::Bool(_)
-            | Expr::Not(_)
-            | Expr::Binary(..)
-            | Expr::Order(..)
-            | Expr::Is(..)
-            | Expr::StartsWith(..)
-            | Expr::Quantified(Quantifier::All | Quantifier::Any, ..) => Some(Ty::Bool),
-            Expr::Quantified(Quantifier::Count, ..) | Expr::Length(..) | Expr::TextLength(..) => {
-                Some(Ty::Int(Width::I64))
-            }
-            Expr::Text(..) | Expr::Concat(..) | Expr::Decimal(..) | Expr::Slice(..) => {
-                Some(Ty::Text)
-            }
-            Expr::List(_, Some(element), _) => self.list_type(element).ok(),
-            Expr::Index(list, ..) => self.hint(list, names).and_then(|list| list.items()),
-            Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
-                lower(&Type::Enum(owner.clone()), self.program).ok()
-            }
-            Expr::Record(name, ..) => lower(&Type::Record(name.clone()), self.program).ok(),
-            Expr::Next(..) => self
-                .machine
-                .and_then(|machine| state_type(self.program, machine).ok()),
-
-            Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
-            Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
-            Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
-            Expr::Name(name, _) => names
-                .iter()
-                .rev()
-                .find(|(n, _)| n == name)
-                .and_then(|(_, ty)| ty.clone())
-                .or_else(|| self.named(name)),
-            Expr::Call(name, ..) => self
-                .callee(name)
-                .and_then(|(_, f)| lower(&f.ret, self.program).ok()),
-            Expr::If(_, then, otherwise) => self
-                .hint(then, names)
-                .or_else(|| self.hint(otherwise, names)),
-            Expr::Let(name, ty, _, rest, _) => {
-                let mut inner = names.to_vec();
-                inner.push((
-                    name.clone(),
-                    ty.as_ref().and_then(|ty| lower(ty, self.program).ok()),
-                ));
-                self.hint(rest, &inner)
-            }
-            _ => None,
-        }
-    }
-
-    fn binding(&self, name: &str) -> Option<&Bound> {
-        self.names.iter().rev().find(|(n, _)| n == name)
-    }
-
-    fn named(&self, name: &str) -> Option<Ty> {
-        self.binding(name)
-            .and_then(|(_, bound)| bound.as_ref().ok().map(|(_, ty)| ty.clone()))
-    }
-
-    /// The binding owns the value until its scope ends. A caller that
-    /// needs its own reference must retain it.
-    fn borrow_name(&self, name: &str, line: usize) -> Result<(String, Ty), Unsupported> {
-        match self.binding(name) {
-            Some((_, Ok(bound))) => Ok(bound.clone()),
-            Some((_, Err(what))) => Err(self.unsupported(line, what.clone())),
-            None => Err(self.unsupported(line, format!("`{name}` here"))),
-        }
-    }
-
-    /// The type of a list of `element`: `Bytes` for `u8`.
-    fn list_type(&self, element: &Type) -> Result<Ty, String> {
-        match lower(element, self.program)? {
-            Ty::Int(Width::U8) => Ok(Ty::Bytes),
-            element => Ok(Ty::List(Box::new(element))),
-        }
-    }
-
-    /// `value`, an integer of type `ty`, as an `i64`.
-    fn widened(&mut self, value: &str, ty: &Ty) -> String {
-        let how = match ty {
-            Ty::Int(Width::I64) => return value.to_string(),
-            Ty::Int(Width::U8) => "zext",
-            _ => "sext",
-        };
-        let out = self.temp();
-        self.emit(format!("{out} = {how} {} {value} to i64", ty.llvm()));
-        out
-    }
-
-    /// Writes `expr` and gives its value, as an operand, with its type;
-    /// `want` is the type an integer literal takes. The value is owned:
-    /// whoever takes it lets it go.
-    fn value(&mut self, expr: &Expr, want: Option<Ty>) -> Result<(String, Ty), Unsupported> {
-        match expr {
-            Expr::Bool(b) => Ok((b.to_string(), Ty::Bool)),
-            Expr::Int(n, line) => self.literal(*n, *line, want),
-            Expr::Name(name, line) => {
-                let (value, ty) = self.borrow_name(name, *line)?;
-                self.retain(&value, &ty);
-                Ok((value, ty))
-            }
-            Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
-            Expr::Construct(owner, variant, args, line) => {
-                self.construct(owner, variant, args, *line)
-            }
-            Expr::Record(name, fields, line) => {
-                let ty = lower(&Type::Record(name.clone()), self.program)
-                    .map_err(|what| self.unsupported(*line, what))?;
-                self.record(ty, fields)
-            }
-            // A machine's next state, its fields in their declared order.
-            Expr::Next(fields, line) => {
-                let Some(machine) = self.machine else {
-                    return Err(self.unsupported(*line, "`next` here"));
-                };
-                let ty = state_type(self.program, machine)
-                    .map_err(|what| self.unsupported(*line, what))?;
-                self.record(ty, fields)
-            }
-            Expr::Field(value, owner, field, line) => {
-                let Some((at, ty)) = self.field(owner.as_ref(), field) else {
-                    return Err(self.unsupported(*line, format!("the field `{field}` here")));
-                };
-                let (whole, whole_ty) = self.value(value, None)?;
-                let out = self.temp();
-                self.emit(format!(
-                    "{out} = extractvalue {} {whole}, {at}",
-                    whole_ty.llvm()
-                ));
-                self.retain(&out, &ty);
-                self.release(&whole, &whole_ty);
-                Ok((out, ty))
-            }
-            Expr::Is(value, owner, variant) => {
-                let (whole, ty) = self.value(value, None)?;
-                let tag = match ty {
-                    Ty::Variant(_) => {
-                        let tag = self.temp();
-                        self.emit(format!("{tag} = extractvalue {} {whole}, 0", ty.llvm()));
-                        tag
-                    }
-                    _ => whole.clone(),
-                };
-                self.release(&whole, &ty);
-                let e = self.program.enums.iter().find(|e| e.name == *owner);
-                let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
-                let Some(place) = place else {
-                    return Err(self.unsupported(value.line(), format!("`{owner}.{variant}`")));
-                };
-                let out = self.temp();
-                self.emit(format!("{out} = icmp eq i32 {tag}, {place}"));
-                Ok((out, Ty::Bool))
-            }
-            Expr::Match(_, arms, _) => {
-                let ty = self.hint(expr, &[]).or(want);
-                let end = self.label("end");
-                let mut incoming = Vec::new();
-                let mut result = ty;
-                for arm in arms {
-                    let next = self.arm(arm)?;
-                    let (value, got) = self.value(&arm.result, result)?;
-                    result = Some(got);
-                    incoming.push((value, self.block.clone()));
-                    self.emit(format!("br label %{end}"));
-                    self.start(&next);
-                }
-                let Some(ty) = result else {
-                    return Err(self.unsupported(expr.line(), "a `match` without arms"));
-                };
-                self.stop("no arm matches");
-                self.start(&end);
-                let out = self.temp();
-                let incoming: Vec<String> = incoming
-                    .iter()
-                    .map(|(value, block)| format!("[ {value}, %{block} ]"))
-                    .collect();
-                self.emit(format!("{out} = phi {} {}", ty.llvm(), incoming.join(", ")));
-                Ok((out, ty))
-            }
-            Expr::Not(inner) => {
-                let (value, _) = self.value(inner, Some(Ty::Bool))?;
-                let out = self.temp();
-                self.emit(format!("{out} = xor i1 {value}, true"));
-                Ok((out, Ty::Bool))
-            }
-            Expr::Binary(op, left, right) | Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
-                self.binary(*op, left, right)
-            }
-            Expr::Order(op, left, right, ordered) => self.order(*op, left, right, ordered),
-            Expr::Arith(arith, left, right, site) => {
-                let width = self.width(site)?;
-                let (l, _) = self.value(left, Some(Ty::Int(width)))?;
-                let (r, _) = self.value(right, Some(Ty::Int(width)))?;
-                let op = match arith {
-                    Arith::Add => "add",
-                    Arith::Sub => "sub",
-                    Arith::Mul => "mul",
-                    Arith::Div => return Err(self.unsupported(site.line, "Rat")),
-                };
-                Ok((self.checked(op, width, &l, &r, site), Ty::Int(width)))
-            }
-            // A literal's negation is a literal: `-9223372036854775808`
-            // negates a value no `i64` holds.
-            Expr::Neg(inner, site) if matches!(**inner, Expr::Int(..)) => {
-                let Expr::Int(n, _) = **inner else {
-                    unreachable!("matched above")
-                };
-                let width = self.width(site)?;
-                if (width.min()..=width.max()).contains(&-n) {
-                    return Ok(((-n).to_string(), Ty::Int(width)));
-                }
-                self.stop(&format!("`{}` overflows `{}`", site.text, width.name()));
-                let after = self.label("after");
-                self.start(&after);
-                Ok(("0".to_string(), Ty::Int(width)))
-            }
-            Expr::Neg(inner, site) => {
-                let width = self.width(site)?;
-                let (value, _) = self.value(inner, Some(Ty::Int(width)))?;
-                Ok((
-                    self.checked("sub", width, "0", &value, site),
-                    Ty::Int(width),
-                ))
-            }
-            Expr::If(condition, then, otherwise) => {
-                let ty = self.hint(expr, &[]).or(want);
-                let (holds, _) = self.value(condition, Some(Ty::Bool))?;
-                let (a, b, end) = (self.label("then"), self.label("else"), self.label("end"));
-                self.branch(&holds, &a, &b);
-                self.start(&a);
-                let (x, tx) = self.value(then, ty)?;
-                let from_a = self.block.clone();
-                self.emit(format!("br label %{end}"));
-                self.start(&b);
-                let (y, _) = self.value(otherwise, Some(tx.clone()))?;
-                let from_b = self.block.clone();
-                self.emit(format!("br label %{end}"));
-                self.start(&end);
-                let out = self.temp();
-                self.emit(format!(
-                    "{out} = phi {} [ {x}, %{from_a} ], [ {y}, %{from_b} ]",
-                    tx.llvm()
-                ));
-                Ok((out, tx))
-            }
-            Expr::Let(name, ty, value, rest, line) => {
-                self.bind(name, ty.as_ref(), value, *line)?;
-                let out = self.value(rest, want);
-                if let Some((_, Ok((value, ty)))) = self.names.pop() {
-                    self.release(&value, &ty);
-                }
-                out
-            }
-            Expr::Call(name, args, site) => self.call(name, args, site),
-            Expr::Text(text, _) => Ok((self.module.text(text), Ty::Text)),
-            Expr::List(items, element, line) => {
-                let Some(element) = element else {
-                    return Err(self.unsupported(*line, "a list whose type isn't known"));
-                };
-                let ty = self
-                    .list_type(element)
-                    .map_err(|what| self.unsupported(*line, what))?;
-                let of = ty.items().expect("a list holds items");
-                let mut values = Vec::new();
-                for item in items {
-                    values.push(self.value(item, Some(of.clone()))?.0);
-                }
-                let size = self.temp();
-                self.emit(format!(
-                    "{size} = getelementptr {}, ptr null, i64 1",
-                    of.llvm()
-                ));
-                let bytes = self.temp();
-                self.emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
-                let list = self.temp();
-                self.emit(format!(
-                    "{list} = call ptr @accord_alloc(i64 {}, i64 {bytes})",
-                    values.len()
-                ));
-                for (k, value) in values.iter().enumerate() {
-                    let at = self.out.element(&list, &k.to_string(), &of);
-                    self.emit(format!("store {} {value}, ptr {at}", of.llvm()));
-                }
-                Ok((list, ty))
-            }
-            Expr::Length(list, _) | Expr::TextLength(list, _) => {
-                let (value, ty) = self.value(list, None)?;
-                let length = self.out.length(&value);
-                self.release(&value, &ty);
-                Ok((length, Ty::Int(Width::I64)))
-            }
-            Expr::Index(list, index, site) => {
-                // Evaluating the index cannot end an enclosing binding's
-                // scope. A temporary, however, belongs to this expression.
-                let ((value, ty), owned) = match list.as_ref() {
-                    Expr::Name(name, line) => (self.borrow_name(name, *line)?, false),
-                    other => (self.value(other, None)?, true),
-                };
-                let Some(of) = ty.items() else {
-                    return Err(self.unsupported(site.line, "maps and sets"));
-                };
-                let (k, kt) = self.value(index, Some(Ty::Int(Width::I64)))?;
-                let k = self.widened(&k, &kt);
-                let length = self.out.length(&value);
-                let outside = self.temp();
-                self.emit(format!("{outside} = icmp uge i64 {k}, {length}"));
-                self.check(&outside, &format!("`{}` is out of range", site.text));
-                let at = self.out.element(&value, &k, &of);
-                let out = self.temp();
-                self.emit(format!("{out} = load {}, ptr {at}", of.llvm()));
-                // The element may outlive either kind of collection.
-                self.retain(&out, &of);
-                if owned {
-                    self.release(&value, &ty);
-                }
-                Ok((out, of))
-            }
-            Expr::Quantified(quantifier, name, range, condition, _) => {
-                self.quantified(*quantifier, name, range, condition)
-            }
-            Expr::Concat(left, right, site) => {
-                let (l, _) = self.value(left, Some(Ty::Text))?;
-                let (r, _) = self.value(right, Some(Ty::Text))?;
-                let (constant, length) = self
-                    .module
-                    .message(&format!("`{}` is longer than a `Text` holds", site.text));
-                let out = self.temp();
-                self.emit(format!(
-                    "{out} = call ptr @accord_text_concat(ptr {l}, ptr {r}, ptr {constant}, i64 {length})"
-                ));
-                self.release(&l, &Ty::Text);
-                self.release(&r, &Ty::Text);
-                Ok((out, Ty::Text))
-            }
-            Expr::Decimal(value, site) => {
-                let width = self.width(site)?;
-                let (n, ty) = self.value(value, Some(Ty::Int(width)))?;
-                let n = self.widened(&n, &ty);
-                let out = self.temp();
-                self.emit(format!("{out} = call ptr @accord_decimal(i64 {n})"));
-                Ok((out, Ty::Text))
-            }
-            Expr::Slice(text, from, to, site) => {
-                let (t, _) = self.value(text, Some(Ty::Text))?;
-                let (f, ft) = self.value(from, Some(Ty::Int(Width::I64)))?;
-                let f = self.widened(&f, &ft);
-                let (to, one) = match to {
-                    Some(to) => {
-                        let (to, tt) = self.value(to, Some(Ty::Int(Width::I64)))?;
-                        (self.widened(&to, &tt), 0)
-                    }
-                    None => ("0".to_string(), 1),
-                };
-                let (constant, length) = self
-                    .module
-                    .message(&format!("`{}` is out of range", site.text));
-                let out = self.temp();
-                self.emit(format!(
-                    "{out} = call ptr @accord_text_slice(ptr {t}, i64 {f}, i64 {to}, i64 {one}, ptr {constant}, i64 {length})"
-                ));
-                self.release(&t, &Ty::Text);
-                Ok((out, Ty::Text))
-            }
-            Expr::StartsWith(text, prefix, _) => {
-                let (t, _) = self.value(text, Some(Ty::Text))?;
-                let (p, _) = self.value(prefix, Some(Ty::Text))?;
-                let answer = self.temp();
-                self.emit(format!(
-                    "{answer} = call i8 @accord_text_starts_with(ptr {t}, ptr {p})"
-                ));
-                self.release(&t, &Ty::Text);
-                self.release(&p, &Ty::Text);
-                let out = self.temp();
-                self.emit(format!("{out} = icmp ne i8 {answer}, 0"));
-                Ok((out, Ty::Bool))
-            }
-            Expr::Rational(.., site) => Err(self.unsupported(site.line, "Rat")),
-            Expr::Keyed(.., site) => Err(self.unsupported(site.line, "maps and sets")),
-            Expr::Build(build) => Err(self.unsupported(
-                build.site.line,
-                format!("`{}` over a list", build.form.name()),
-            )),
-            Expr::Fold(fold) => Err(self.unsupported(fold.site.line, "`fold`")),
-        }
-    }
-
-    /// A record of type `ty`, its fields in the order its struct holds them.
-    fn record(&mut self, ty: Ty, fields: &[(String, Expr)]) -> Result<(String, Ty), Unsupported> {
-        let types = elements(&ty, self.program);
-        let mut out = ty.zero().to_string();
-        for (at, ((_, field), want)) in fields.iter().zip(types).enumerate() {
-            let (value, _) = self.value(field, Some(want.clone()))?;
-            let next = self.temp();
-            self.emit(format!(
-                "{next} = insertvalue {} {out}, {} {value}, {at}",
-                ty.llvm(),
-                want.llvm()
-            ));
-            out = next;
-        }
-        Ok((out, ty))
-    }
-
-    /// `all`, `any` or `count` over a list's elements or its indices: the
-    /// condition is evaluated for every element, as the interpreter does,
-    /// and the holds are counted.
-    fn quantified(
-        &mut self,
-        quantifier: Quantifier,
-        name: &str,
-        range: &Range,
-        condition: &Expr,
-    ) -> Result<(String, Ty), Unsupported> {
-        let (list, ty) = self.value(range.list(), None)?;
-        let Some(of) = ty.items() else {
-            return Err(self.unsupported(range.list().line(), "maps and sets"));
-        };
-        let length = self.out.length(&list);
-        let before = self.block.clone();
-        let (head, body, done) = (self.label("head"), self.label("body"), self.label("done"));
-        let (k, holds, next, more) = (self.temp(), self.temp(), self.temp(), self.temp());
-        let counted = self.temp();
-        self.emit(format!("br label %{head}"));
-        self.start(&head);
-        // The block the loop comes back from is known only once its body is
-        // written: the phis name it through a placeholder.
-        let back = format!("%back.{}", self.out.temps + 1);
-        let phis = self.out.lines.len();
-        self.emit(format!(
-            "{k} = phi i64 [ 0, %{before} ], [ {next}, {back} ]"
-        ));
-        self.emit(format!(
-            "{holds} = phi i64 [ 0, %{before} ], [ {counted}, {back} ]"
-        ));
-        self.emit(format!("{more} = icmp slt i64 {k}, {length}"));
-        self.branch(&more, &body, &done);
-        self.start(&body);
-        let bound = match range {
-            Range::Elements(_) => {
-                let at = self.out.element(&list, &k, &of);
-                let element = self.temp();
-                self.emit(format!("{element} = load {}, ptr {at}", of.llvm()));
-                self.retain(&element, &of);
-                (element, of)
-            }
-            Range::Indices(_) => (k.clone(), Ty::Int(Width::I64)),
-        };
-        self.names.push((name.to_string(), Ok(bound)));
-        let (holds_here, _) = self.value(condition, Some(Ty::Bool))?;
-        if let Some((_, Ok((value, ty)))) = self.names.pop() {
-            self.release(&value, &ty);
-        }
-        let one = self.temp();
-        self.emit(format!("{one} = zext i1 {holds_here} to i64"));
-        self.emit(format!("{counted} = add i64 {holds}, {one}"));
-        self.emit(format!("{next} = add i64 {k}, 1"));
-        self.emit(format!("br label %{head}"));
-        let latch = format!("%{}", self.block);
-        for line in &mut self.out.lines[phis..phis + 2] {
-            *line = line.replace(&back, &latch);
-        }
-        self.start(&done);
-        self.release(&list, &ty);
-        let out = self.temp();
-        match quantifier {
-            Quantifier::All => self.emit(format!("{out} = icmp eq i64 {holds}, {length}")),
-            Quantifier::Any => self.emit(format!("{out} = icmp ne i64 {holds}, 0")),
-            Quantifier::Count => return Ok((holds, Ty::Int(Width::I64))),
-        }
-        Ok((out, Ty::Bool))
-    }
-
-    /// An integer literal, in the type it meets, or `i64` where it meets
-    /// none; one its type can't hold is refused rather than wrapped.
-    fn literal(&self, n: i128, line: usize, want: Option<Ty>) -> Result<(String, Ty), Unsupported> {
-        let width = match want {
-            Some(Ty::Int(width)) => width,
-            _ => Width::I64,
-        };
-        if !(width.min()..=width.max()).contains(&n) {
-            return Err(self.unsupported(line, format!("`{n}` as a `{}`", width.name())));
-        }
-        Ok((n.to_string(), Ty::Int(width)))
-    }
-
-    /// A variant, with its fields where it has any: an enum without fields
-    /// is its place; one with fields, a struct of its place and its fields,
-    /// every other variant's fields zero.
-    fn construct(
-        &mut self,
-        owner: &str,
-        variant: &str,
-        args: &[(Option<String>, Expr)],
-        line: usize,
-    ) -> Result<(String, Ty), Unsupported> {
-        let ty = lower(&Type::Enum(owner.to_string()), self.program)
-            .map_err(|what| self.unsupported(line, what))?;
-        let e = self.program.enums.iter().position(|e| e.name == owner);
-        let place = e.and_then(|e| {
-            let declared = &self.program.enums[e];
-            declared.variants.iter().position(|v| v == variant)
-        });
-        let (Some(e), Some(place)) = (e, place) else {
-            return Err(self.unsupported(line, format!("`{owner}.{variant}`")));
-        };
-        if ty == Ty::Enum {
-            return Ok((place.to_string(), ty));
-        }
-        let mut out = self.temp();
-        self.emit(format!(
-            "{out} = insertvalue {} zeroinitializer, i32 {place}, 0",
-            ty.llvm()
-        ));
-        let fields = &self.program.enums[e].fields[place];
-        for ((_, arg), (field, field_ty)) in args.iter().zip(fields) {
-            let want =
-                lower(field_ty, self.program).map_err(|what| self.unsupported(line, what))?;
-            let at = offset(self.program, e, variant, field).expect("a declared field");
-            let (value, _) = self.value(arg, Some(want.clone()))?;
-            let next = self.temp();
-            self.emit(format!(
-                "{next} = insertvalue {} {out}, {} {value}, {at}",
-                ty.llvm(),
-                want.llvm()
-            ));
-            out = next;
-        }
-        Ok((out, ty))
-    }
-
-    /// Where the field a [`Expr::Field`] reads sits in its struct, and its
-    /// type.
-    fn field(&self, owner: Option<&Owner>, field: &str) -> Option<(usize, Ty)> {
-        let program = self.program;
-        match owner? {
-            Owner::Record(name) => {
-                let record = program.records.iter().find(|r| r.name == *name)?;
-                let at = record.fields.iter().position(|(f, _)| f == field)?;
-                Some((at, lower(&record.fields[at].1, program).ok()?))
-            }
-            Owner::Variant(owner, variant) => {
-                let e = program.enums.iter().position(|e| e.name == *owner)?;
-                let at = offset(program, e, variant, field)?;
-                let ty = program.enums[e]
-                    .fields_of(variant)
-                    .iter()
-                    .find(|(f, _)| f == field)?;
-                Some((at, lower(&ty.1, program).ok()?))
-            }
-        }
-    }
-
-    fn width(&self, site: &Site) -> Result<Width, Unsupported> {
-        site.width.ok_or_else(|| self.unsupported(site.line, "Rat"))
-    }
-
-    /// `l op r` in `width`, stopping the run when it overflows.
-    fn checked(&mut self, op: &str, width: Width, l: &str, r: &str, site: &Site) -> String {
-        let signed = if width == Width::U8 { "u" } else { "s" };
-        let t = Ty::Int(width).llvm();
-        let pair = self.temp();
-        self.emit(format!(
-            "{pair} = call {{{t}, i1}} @llvm.{signed}{op}.with.overflow.{t}({t} {l}, {t} {r})"
-        ));
-        let overflowed = self.temp();
-        self.emit(format!("{overflowed} = extractvalue {{{t}, i1}} {pair}, 1"));
-        self.check(
-            &overflowed,
-            &format!("`{}` overflows `{}`", site.text, width.name()),
-        );
-        let out = self.temp();
-        self.emit(format!("{out} = extractvalue {{{t}, i1}} {pair}, 0"));
-        out
-    }
-
-    fn binary(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<(String, Ty), Unsupported> {
-        if op == Op::In {
-            return self.member(left, right);
-        }
-        let ty = self
-            .hint(left, &[])
-            .or_else(|| self.hint(right, &[]))
-            .unwrap_or(Ty::Int(Width::I64));
-        let (l, _) = self.value(left, Some(ty.clone()))?;
-        let (r, _) = self.value(right, Some(ty.clone()))?;
-        let out = self.temp();
-        let t = ty.llvm();
-        if ty.compound() && matches!(op, Op::Eq | Op::Ne) {
-            let (_, equal) = self.compare(&l, &r, &ty);
-            self.release(&l, &ty);
-            self.release(&r, &ty);
-            if op == Op::Eq {
-                return Ok((equal, Ty::Bool));
-            }
-            self.emit(format!("{out} = xor i1 {equal}, true"));
-            return Ok((out, Ty::Bool));
-        }
-        let unsigned = matches!(ty, Ty::Int(Width::U8));
-        let compare = |signed: &str, unsigned_form: &str| {
-            if unsigned {
-                unsigned_form.to_string()
-            } else {
-                signed.to_string()
-            }
-        };
-        let line = match op {
-            Op::And => format!("{out} = and i1 {l}, {r}"),
-            Op::Or => format!("{out} = or i1 {l}, {r}"),
-            Op::Implies => {
-                let not = self.temp();
-                self.emit(format!("{not} = xor i1 {l}, true"));
-                format!("{out} = or i1 {not}, {r}")
-            }
-            Op::Eq => format!("{out} = icmp eq {t} {l}, {r}"),
-            Op::Ne => format!("{out} = icmp ne {t} {l}, {r}"),
-            Op::Lt => format!("{out} = icmp {} {t} {l}, {r}", compare("slt", "ult")),
-            Op::Le => format!("{out} = icmp {} {t} {l}, {r}", compare("sle", "ule")),
-            Op::Gt => format!("{out} = icmp {} {t} {l}, {r}", compare("sgt", "ugt")),
-            Op::Ge => format!("{out} = icmp {} {t} {l}, {r}", compare("sge", "uge")),
-            Op::In => unreachable!("refused above"),
-        };
-        self.emit(line);
-        Ok((out, Ty::Bool))
-    }
-
-    /// Whether `right`, a list or `Bytes`, holds `left`, each evaluated in
-    /// turn: every element is compared, as the interpreter compares them,
-    /// and both are let go.
-    fn member(&mut self, left: &Expr, right: &Expr) -> Result<(String, Ty), Unsupported> {
-        let of = match self.hint(right, &[]) {
-            Some(Ty::List(element)) => *element,
-            Some(Ty::Bytes) => Ty::Int(Width::U8),
-            _ => return Err(self.unsupported(right.line(), "`in` here")),
-        };
-        let (item, _) = self.value(left, Some(of.clone()))?;
-        let (list, ty) = self.value(right, None)?;
-
-        let length = self.out.length(&list);
-        let before = self.block.clone();
-        let (head, body, done) = (self.label("head"), self.label("body"), self.label("done"));
-        let (k, found, next, more, seen) = (
-            self.temp(),
-            self.temp(),
-            self.temp(),
-            self.temp(),
-            self.temp(),
-        );
-        self.emit(format!("br label %{head}"));
-        self.start(&head);
-        let back = format!("%back.{}", self.out.temps + 1);
-        let phis = self.out.lines.len();
-        self.emit(format!(
-            "{k} = phi i64 [ 0, %{before} ], [ {next}, {back} ]"
-        ));
-        self.emit(format!(
-            "{found} = phi i1 [ false, %{before} ], [ {seen}, {back} ]"
-        ));
-        self.emit(format!("{more} = icmp slt i64 {k}, {length}"));
-        self.branch(&more, &body, &done);
-        self.start(&body);
-        let at = self.out.element(&list, &k, &of);
-        let element = self.temp();
-        self.emit(format!("{element} = load {}, ptr {at}", of.llvm()));
-        let (_, equal) = self.compare(&element, &item, &of);
-        self.emit(format!("{seen} = or i1 {found}, {equal}"));
-        self.emit(format!("{next} = add i64 {k}, 1"));
-        self.emit(format!("br label %{head}"));
-        let latch = format!("%{}", self.block);
-        for line in &mut self.out.lines[phis..phis + 2] {
-            *line = line.replace(&back, &latch);
-        }
-        self.start(&done);
-        self.release(&item, &of);
-        self.release(&list, &ty);
-        Ok((found, Ty::Bool))
-    }
-
-    /// An ordering in the built-in order: `false` first, an enum's variants
-    /// as declared and then by their fields, a record by its fields in turn,
-    /// a `Text` by its code points in turn, a shorter one first.
-    fn order(
-        &mut self,
-        op: Op,
-        left: &Expr,
-        right: &Expr,
-        ordered: &Ordered,
-    ) -> Result<(String, Ty), Unsupported> {
-        let ty =
-            lower(&ordered.ty, self.program).map_err(|what| self.unsupported(left.line(), what))?;
-        let (l, _) = self.value(left, Some(ty.clone()))?;
-        let (r, _) = self.value(right, Some(ty.clone()))?;
-        let (before, equal) = self.compare(&l, &r, &ty);
-        self.release(&l, &ty);
-        self.release(&r, &ty);
-        let out = self.temp();
-        match op {
-            Op::Lt => return Ok((before, Ty::Bool)),
-            Op::Le => self.emit(format!("{out} = or i1 {before}, {equal}")),
-            Op::Gt => {
-                let not_after = self.temp();
-                self.emit(format!("{not_after} = or i1 {before}, {equal}"));
-                self.emit(format!("{out} = xor i1 {not_after}, true"));
-            }
-            Op::Ge => self.emit(format!("{out} = xor i1 {before}, true")),
-            _ => unreachable!("`check` writes only orderings as an `Order`"),
-        }
-        Ok((out, Ty::Bool))
-    }
-
-    /// A call that isn't a jump: it runs inside this one, so it counts
-    /// toward the calls a run may hold inside one another. The callee takes
-    /// the arguments and lets them go.
-    fn call(
-        &mut self,
-        name: &str,
-        args: &[(Option<String>, Expr)],
-        site: &Site,
-    ) -> Result<(String, Ty), Unsupported> {
-        let Some((code, callee)) = self.callee(name) else {
-            return Err(self.unsupported(site.line, format!("`{name}` here")));
-        };
-        match callee.body {
-            Body::Runtime => return self.runtime(callee, args, site),
-            Body::Fold(_) => return self.fold(code, callee, args, site),
-            Body::Expr(_) | Body::Decide(..) => {}
-        }
-        let mut values = Vec::new();
-        for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
-            let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
-            let (value, _) = self.value(arg, Some(want.clone()))?;
-            values.push(format!("{} {value}", want.llvm()));
-        }
-        let ret =
-            lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
-        let symbol = self.module.code(code)?;
-        let depth = self.temp();
-
-        self.emit(format!("{depth} = load i64, ptr @accord.depth"));
-        let deeper = self.temp();
-        self.emit(format!("{deeper} = add i64 {depth}, 1"));
-        let too_deep = self.temp();
-        self.emit(format!("{too_deep} = icmp uge i64 {deeper}, {MAX_DEPTH}"));
-        self.check(
-            &too_deep,
-            &format!(
-                "`{}` runs more than {MAX_DEPTH} calls inside one another",
-                site.text
-            ),
-        );
-        self.emit(format!("store i64 {deeper}, ptr @accord.depth"));
-        let out = self.temp();
-        self.emit(format!(
-            "{out} = call {} {symbol}({})",
-            ret.llvm(),
-            values.join(", ")
-        ));
-        self.emit(format!("store i64 {depth}, ptr @accord.depth"));
-        Ok((out, ret))
-    }
-
-    /// A call to a function the runtime provides, which borrows its
-    /// arguments: they are let go once it returns. It runs no Accord code,
-    /// so it doesn't count toward the calls inside one another, as in the
-    /// interpreter.
-    fn runtime(
-        &mut self,
-        callee: &Function,
-        args: &[(Option<String>, Expr)],
-        site: &Site,
-    ) -> Result<(String, Ty), Unsupported> {
-        let name = callee.name.as_str();
-        if name == "items" {
-            let [(_, chunks), (_, separator)] = args else {
-                return Err(self.unsupported(site.line, format!("`{name}` here")));
-            };
-            let (chunks, _) = self.value(chunks, Some(Ty::Chunks))?;
-            let (separator, _) = self.value(separator, Some(Ty::Int(Width::U8)))?;
-            let out = self.temp();
-            self.emit(format!(
-                "{out} = call i64 @accord_items(i64 {chunks}, i8 {separator})"
-            ));
-            return Ok((out, Ty::Items));
-        }
-        if name == "stdin_chunks" {
-            let out = self.temp();
-            self.emit(format!("{out} = call i64 @accord_stdin_chunks()"));
-            return Ok((out, Ty::Chunks));
-        }
-        let known = [
-            "write_stdout",
-            "write_stderr",
-            "environment",
-            "open_file",
-            "file_size",
-        ];
-        if !known.contains(&name) {
-            return Err(self.unsupported(site.line, format!("the runtime's `{name}`")));
-        }
-        let [(_, arg)] = args else {
-            return Err(self.unsupported(site.line, format!("`{name}` here")));
-        };
-        let (text, _) = self.value(arg, Some(Ty::Text))?;
-        if matches!(name, "write_stdout" | "write_stderr") {
-            let out = self.temp();
-            self.emit(format!("{out} = call i8 @accord_{name}(ptr {text})"));
-            self.release(&text, &Ty::Text);
-            let written = self.temp();
-            self.emit(format!("{written} = icmp ne i8 {out}, 0"));
-            return Ok((written, Ty::Bool));
-        }
-        let ty =
-            lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
-        let Ty::Variant(e) = ty else {
-            return Err(self.unsupported(site.line, format!("`{name}` here")));
-        };
-        let at = |variant: &str, field: &str| offset(self.program, e, variant, field);
-        let place = |variant: &str| {
-            self.program.enums[e]
-                .variants
-                .iter()
-                .position(|v| v == variant)
-        };
-        let refused = || self.unsupported(site.line, format!("`{name}` here"));
-        match name {
-            // `Set(value)` with the value the runtime gave, or `Unset` for
-            // null.
-            "environment" => {
-                let (Some(set), Some(unset), Some(value_at)) =
-                    (place("Set"), place("Unset"), at("Set", "value"))
-                else {
-                    return Err(refused());
-                };
-                let out = self.temp();
-                self.emit(format!("{out} = call ptr @accord_environment(ptr {text})"));
-                self.release(&text, &Ty::Text);
-                let missing = self.temp();
-                self.emit(format!("{missing} = icmp eq ptr {out}, null"));
-                let tag = self.temp();
-                self.emit(format!(
-                    "{tag} = select i1 {missing}, i32 {unset}, i32 {set}"
-                ));
-                Ok((self.variant(&ty, &tag, &[(value_at, "ptr", &out)]), ty))
-            }
-            // `File(chunks)`, or `Missing(message)` with the reason the
-            // runtime gave, which it writes to a slot it is given.
-            "open_file" => {
-                let (Some(file), Some(missing), Some(chunks_at), Some(message_at)) = (
-                    place("File"),
-                    place("Missing"),
-                    at("File", "chunks"),
-                    at("Missing", "message"),
-                ) else {
-                    return Err(refused());
-                };
-                let slot = self.slot("ptr");
-                self.emit(format!("store ptr null, ptr {slot}"));
-                let handle = self.temp();
-                self.emit(format!(
-                    "{handle} = call i64 @accord_open_file(ptr {text}, ptr {slot})"
-                ));
-                self.release(&text, &Ty::Text);
-                let message = self.temp();
-                self.emit(format!("{message} = load ptr, ptr {slot}"));
-                let opened = self.temp();
-                self.emit(format!("{opened} = icmp sge i64 {handle}, 0"));
-                let tag = self.temp();
-                self.emit(format!(
-                    "{tag} = select i1 {opened}, i32 {file}, i32 {missing}"
-                ));
-                let chunks = self.temp();
-                self.emit(format!(
-                    "{chunks} = select i1 {opened}, i64 {handle}, i64 0"
-                ));
-                let fields = [(chunks_at, "i64", &chunks), (message_at, "ptr", &message)];
-                Ok((self.variant(&ty, &tag, &fields), ty))
-            }
-            // `Regular(bytes)` for a size, `Other` for -1, `Unknown` for -2.
-            _ => {
-                let (Some(regular), Some(other), Some(unknown), Some(bytes_at)) = (
-                    place("Regular"),
-                    place("Other"),
-                    place("Unknown"),
-                    at("Regular", "bytes"),
-                ) else {
-                    return Err(refused());
-                };
-                let size = self.temp();
-                self.emit(format!("{size} = call i64 @accord_file_size(ptr {text})"));
-                self.release(&text, &Ty::Text);
-                let (sized, is_other) = (self.temp(), self.temp());
-                self.emit(format!("{sized} = icmp sge i64 {size}, 0"));
-                self.emit(format!("{is_other} = icmp eq i64 {size}, -1"));
-                let (unsized_tag, tag) = (self.temp(), self.temp());
-                self.emit(format!(
-                    "{unsized_tag} = select i1 {is_other}, i32 {other}, i32 {unknown}"
-                ));
-                self.emit(format!(
-                    "{tag} = select i1 {sized}, i32 {regular}, i32 {unsized_tag}"
-                ));
-                let bytes = self.temp();
-                self.emit(format!("{bytes} = select i1 {sized}, i64 {size}, i64 0"));
-                Ok((self.variant(&ty, &tag, &[(bytes_at, "i64", &bytes)]), ty))
-            }
-        }
-    }
-
-    /// A value of `ty`, an enum with fields, of the variant at place `tag`,
-    /// with each field given at its offset: the fields of every variant
-    /// it isn't must be given as zero.
-    fn variant(&mut self, ty: &Ty, tag: &str, fields: &[(usize, &str, &String)]) -> String {
-        let t = ty.llvm();
-        let mut out = self.temp();
-        self.emit(format!(
-            "{out} = insertvalue {t} zeroinitializer, i32 {tag}, 0"
-        ));
-        for (at, field_ty, value) in fields {
-            let next = self.temp();
-            self.emit(format!(
-                "{next} = insertvalue {t} {out}, {field_ty} {value}, {at}"
-            ));
-            out = next;
-        }
-        out
-    }
-
-    /// A stack slot of LLVM type `ty`, made on entry.
-    fn slot(&mut self, ty: &str) -> String {
-        let slot = format!("%local.{}", self.temp().trim_start_matches("%t."));
-        self.allocas.push(format!("  {slot} = alloca {ty}"));
-        slot
-    }
-
-    /// A `fold`: a call of its traversal, the runtime's loop, which runs no
-    /// code of the function's own, so it doesn't count toward the calls
-    /// inside one another, as in the interpreter. It takes the init's
-    /// arguments, then the chunks, then the `fold` as written, which a stop
-    /// inside the traversal names.
-    fn fold(
-        &mut self,
-        code: Code,
-        callee: &Function,
-        args: &[(Option<String>, Expr)],
-        site: &Site,
-    ) -> Result<(String, Ty), Unsupported> {
-        let mut values = Vec::new();
-        for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
-            let want = lower(ty, self.program).map_err(|what| self.unsupported(site.line, what))?;
-            let (value, _) = self.value(arg, Some(want.clone()))?;
-            values.push(format!("{} {value}", want.llvm()));
-        }
-        let ret =
-            lower(&callee.ret, self.program).map_err(|what| self.unsupported(site.line, what))?;
-        let symbol = self.module.code(code)?;
-        let (written, length) = self.module.message(&site.text);
-        values.push(format!("ptr {written}"));
-        values.push(format!("i64 {length}"));
-        let out = self.temp();
-        self.emit(format!(
-            "{out} = call {} {symbol}({})",
-            ret.llvm(),
-            values.join(", ")
-        ));
-        Ok((out, ret))
-    }
-
-    /// Checks each `requires` of `taker` of the names bound to its
-    /// parameters, and stops the run when one breaks, as the interpreter
-    /// does: what the `fold` read, its `noun` number `count`, breaks it.
-    fn admitted(&mut self, taker: &Function, noun: &str, count: &str) -> Result<(), Unsupported> {
-        for clause in taker
-            .clauses
-            .iter()
-            .filter(|c| c.kind == ClauseKind::Requires)
-        {
-            let (holds, _) = self.value(&clause.expr, Some(Ty::Bool))?;
-            let (stop, go) = (self.label("refused"), self.label("admitted"));
-            self.branch(&holds, &go, &stop);
-            self.start(&stop);
-            let (noun, noun_length) = self.module.message(noun);
-            let (rest, length) = self
-                .module
-                .message(&format!(" breaks `{}` of `{}`", clause.text, taker.name));
-            self.emit(format!(
-                "call void @accord_refused(ptr %arg.fold, i64 %arg.fold.length, ptr {noun}, i64 {noun_length}, i64 {count}, ptr {rest}, i64 {length})"
-            ));
-            let ret = self.ret.clone();
-            self.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
-            self.start(&go);
-        }
-        Ok(())
-    }
-
-    /// A traversal that threads a state through a step: for each item the
-    /// runtime gives, which it stops on when the item isn't UTF-8 up to
-    /// U+2FFFF, the step's `requires` checked of its arguments and the step
-    /// called on them, until the input ends, a read fails, or `until` holds
-    /// of the state the step gave. The step is called from here as from the
-    /// function holding the `fold`, as in the interpreter.
-    fn thread(&mut self, stepped: &'a Stepped) -> Result<(), Unsupported> {
-        let program = self.program;
-        let line = self.function.line;
-        let refused =
-            |emitter: &Self| emitter.unsupported(line, format!("`{}` here", stepped.step));
-        let (Some((_, step)), Expr::Call(_, step_args, _)) =
-            (self.callee(&stepped.step), &stepped.call)
-        else {
-            return Err(refused(self));
-        };
-        let Ty::Variant(e) = self.ret else {
-            return Err(refused(self));
-        };
-        let tag = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
-        let (Some(ended), Some(stopped), Some(ended_at), Some(stopped_at), Some(message_at)) = (
-            tag(ENDED),
-            tag(INTERRUPTED),
-            offset(program, e, ENDED, "state"),
-            offset(program, e, INTERRUPTED, "state"),
-            offset(program, e, INTERRUPTED, "message"),
-        ) else {
-            return Err(refused(self));
-        };
-        // The traversal's parameters: the first state, the items, then the
-        // step's other arguments, each named as the step's parameter.
-        let given = std::mem::take(&mut self.names);
-        let [(_, Ok((first, state))), (_, Ok((items, _))), others @ ..] = given.as_slice() else {
-            return Err(refused(self));
-        };
-        let others: Vec<Bound> = others.to_vec();
-        let s = state.llvm();
-        let state_slot = self.slot(&s);
-        let read_slot = self.slot("i64");
-        let message_slot = self.slot("ptr");
-        self.emit(format!("store {s} {first}, ptr {state_slot}"));
-        self.emit(format!("store i64 0, ptr {read_slot}"));
-        let (read, take, over) = (self.label("read"), self.label("take"), self.label("over"));
-        self.emit(format!("br label %{read}"));
-        self.start(&read);
-        self.emit(format!("store ptr null, ptr {message_slot}"));
-        let (before, count) = (self.temp(), self.temp());
-        self.emit(format!("{before} = load i64, ptr {read_slot}"));
-        self.emit(format!("{count} = add i64 {before}, 1"));
-        let item = self.temp();
-        self.emit(format!(
-            "{item} = call ptr @accord_item(i64 {items}, i64 {count}, ptr %arg.fold, i64 %arg.fold.length, ptr {message_slot})"
-        ));
-        let end = self.temp();
-        self.emit(format!("{end} = icmp eq ptr {item}, null"));
-        self.branch(&end, &over, &take);
-        self.start(&take);
-        self.emit(format!("store i64 {count}, ptr {read_slot}"));
-        let now = self.temp();
-        self.emit(format!("{now} = load {s}, ptr {state_slot}"));
-        let mut bound = vec![
-            (STATE.to_string(), Ok((now.clone(), state.clone()))),
-            (ITEM.to_string(), Ok((item.clone(), Ty::Text))),
-        ];
-        bound.extend(others.iter().cloned());
-        // The step's `requires`, of its parameters bound to its arguments.
-        self.names = step
-            .params
-            .iter()
-            .zip(step_args)
-            .map(|((param, _), (_, arg))| {
-                let value = match arg {
-                    Expr::Name(name, _) => bound
-                        .iter()
-                        .find(|(n, _)| n == name)
-                        .map(|(_, b)| b.clone()),
-                    _ => None,
-                };
-                (
-                    param.clone(),
-                    value.unwrap_or_else(|| Err("an argument here".to_string())),
-                )
-            })
-            .collect();
-        self.admitted(step, "item", &count)?;
-        self.names = bound;
-        let (next, _) = self.value(&stepped.call, Some(state.clone()))?;
-        self.release(&now, state);
-        self.release(&item, &Ty::Text);
-        self.emit(format!("store {s} {next}, ptr {state_slot}"));
-        match &stepped.until {
-            Some(until) => {
-                self.names = vec![(STATE.to_string(), Ok((next, state.clone())))];
-                let (stops, _) = self.value(until, Some(Ty::Bool))?;
-                self.branch(&stops, &over, &read);
-            }
-            None => self.emit(format!("br label %{read}")),
-        }
-        self.names = others;
-        self.start(&over);
-        self.release_names();
-        let (message, last) = (self.temp(), self.temp());
-        self.emit(format!("{message} = load ptr, ptr {message_slot}"));
-        self.emit(format!("{last} = load {s}, ptr {state_slot}"));
-        let failed = self.temp();
-        self.emit(format!("{failed} = icmp ne ptr {message}, null"));
-        let (ended_block, stopped_block) = (self.label("ended"), self.label("interrupted"));
-        self.branch(&failed, &stopped_block, &ended_block);
-        let ret = self.ret.clone();
-        self.start(&ended_block);
-        let value = self.variant(&ret, &ended.to_string(), &[(ended_at, &s, &last)]);
-        self.emit(format!("ret {} {value}", ret.llvm()));
-        self.start(&stopped_block);
-        let fields = [
-            (stopped_at, s.as_str(), &last),
-            (message_at, "ptr", &message),
-        ];
-        let value = self.variant(&ret, &stopped.to_string(), &fields);
-        self.emit(format!("ret {} {value}", ret.llvm()));
-        Ok(())
-    }
-
-    /// A traversal's body: the init on its arguments, then, for each chunk
-    /// the runtime reads, the event's `requires` checked of it and the
-    /// event applied to it, until the input ends, giving `Ended`, or a read
-    /// fails, giving `Interrupted` with the reason. The init and the events
-    /// run as the interpreter runs them: none of the calls around the
-    /// `fold` counts toward the calls inside one another, and a stop inside
-    /// them names the `fold`.
-    fn traverse(&mut self, feed: &'a Feed) -> Result<(), Unsupported> {
-        let program = self.program;
-        let line = self.function.line;
-        let refused =
-            |emitter: &Self| emitter.unsupported(line, format!("`{}` here", feed.machine.name));
-        let Some(machine) = program
-            .machines
-            .iter()
-            .position(|m| m.name == feed.machine.name)
-        else {
-            return Err(refused(self));
-        };
-        let declared = &program.machines[machine];
-        let place = |name: &str| declared.members().position(|f| f.name == name);
-        let (Some(init), Some(event)) = (place(&feed.init), place(&feed.event)) else {
-            return Err(refused(self));
-        };
-        let event_fn = declared.members().nth(event).expect("placed above");
-        let state = state_type(program, machine).map_err(|what| self.unsupported(line, what))?;
-        let Ty::Variant(e) = self.ret else {
-            return Err(refused(self));
-        };
-        let tag = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
-        let (Some(ended), Some(stopped), Some(ended_at), Some(stopped_at), Some(message_at)) = (
-            tag(ENDED),
-            tag(INTERRUPTED),
-            offset(program, e, ENDED, "state"),
-            offset(program, e, INTERRUPTED, "state"),
-            offset(program, e, INTERRUPTED, "message"),
-        ) else {
-            return Err(refused(self));
-        };
-        let init_symbol = self.module.code(Code::Member {
-            machine,
-            member: init,
-        })?;
-        let event_symbol = self.module.code(Code::Member {
-            machine,
-            member: event,
-        })?;
-        let s = state.llvm();
-        let fields = elements(&state, program);
-        let state_slot = self.slot(&s);
-        let read_slot = self.slot("i64");
-        let message_slot = self.slot("ptr");
-        // The traversal's parameters: the init's own, then the chunks.
-        let given: Vec<(String, Ty)> = std::mem::take(&mut self.names)
-            .into_iter()
-            .filter_map(|(_, bound)| bound.ok())
-            .collect();
-        let Some(((chunks, _), init_args)) = given.split_last() else {
-            return Err(refused(self));
-        };
-        self.emit("call void @accord_within(ptr %arg.fold, i64 %arg.fold.length)".to_string());
-        let saved = self.temp();
-        self.emit(format!("{saved} = load i64, ptr @accord.depth"));
-        self.emit("store i64 0, ptr @accord.depth".to_string());
-        let mut args: Vec<String> = fields
-            .iter()
-            .map(|ty| format!("{} {}", ty.llvm(), ty.zero()))
-            .collect();
-        args.extend(
-            init_args
-                .iter()
-                .map(|(value, ty)| format!("{} {value}", ty.llvm())),
-        );
-        let first = self.temp();
-        self.emit(format!(
-            "{first} = call {s} {init_symbol}({})",
-            args.join(", ")
-        ));
-        self.emit(format!("store {s} {first}, ptr {state_slot}"));
-        self.emit(format!("store i64 0, ptr {read_slot}"));
-        let (read, take, over) = (self.label("read"), self.label("take"), self.label("over"));
-        self.emit(format!("br label %{read}"));
-        self.start(&read);
-        self.emit(format!("store ptr null, ptr {message_slot}"));
-        let chunk = self.temp();
-        self.emit(format!(
-            "{chunk} = call ptr @accord_chunk(i64 {chunks}, ptr {message_slot})"
-        ));
-        let end = self.temp();
-        self.emit(format!("{end} = icmp eq ptr {chunk}, null"));
-        self.branch(&end, &over, &take);
-        self.start(&take);
-        let (before, count) = (self.temp(), self.temp());
-        self.emit(format!("{before} = load i64, ptr {read_slot}"));
-        self.emit(format!("{count} = add i64 {before}, 1"));
-        self.emit(format!("store i64 {count}, ptr {read_slot}"));
-        let now = self.temp();
-        self.emit(format!("{now} = load {s}, ptr {state_slot}"));
-        for (at, ((name, _), ty)) in declared.state.iter().zip(&fields).enumerate() {
-            let field = self.temp();
-            self.emit(format!("{field} = extractvalue {s} {now}, {at}"));
-            self.retain(&field, ty);
-            self.names.push((name.clone(), Ok((field, ty.clone()))));
-        }
-        let Some((chunk_name, _)) = event_fn.params.get(declared.state.len()) else {
-            return Err(refused(self));
-        };
-        self.names
-            .push((chunk_name.clone(), Ok((chunk.clone(), Ty::Bytes))));
-        self.admitted(event_fn, "chunk", &count)?;
-        // The event takes the fields and the chunk, and lets them go.
-        let args: Vec<String> = std::mem::take(&mut self.names)
-            .into_iter()
-            .filter_map(|(_, bound)| bound.ok())
-            .map(|(value, ty)| format!("{} {value}", ty.llvm()))
-            .collect();
-        let next = self.temp();
-        self.emit(format!(
-            "{next} = call {s} {event_symbol}({})",
-            args.join(", ")
-        ));
-        self.emit(format!("store {s} {next}, ptr {state_slot}"));
-        self.emit(format!("br label %{read}"));
-        self.start(&over);
-        self.emit(format!("store i64 {saved}, ptr @accord.depth"));
-        self.emit("call void @accord_within(ptr null, i64 0)".to_string());
-        let (message, last) = (self.temp(), self.temp());
-        self.emit(format!("{message} = load ptr, ptr {message_slot}"));
-        self.emit(format!("{last} = load {s}, ptr {state_slot}"));
-        let failed = self.temp();
-        self.emit(format!("{failed} = icmp ne ptr {message}, null"));
-        let (ended_block, stopped_block) = (self.label("ended"), self.label("interrupted"));
-        self.branch(&failed, &stopped_block, &ended_block);
-        let ret = self.ret.clone();
-        self.start(&ended_block);
-        let value = self.variant(&ret, &ended.to_string(), &[(ended_at, &s, &last)]);
-        self.emit(format!("ret {} {value}", ret.llvm()));
-        self.start(&stopped_block);
-        let fields = [
-            (stopped_at, s.as_str(), &last),
-            (message_at, "ptr", &message),
-        ];
-        let value = self.variant(&ret, &stopped.to_string(), &fields);
-        self.emit(format!("ret {} {value}", ret.llvm()));
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Ty, settled};
+    use super::{Code, Program, Ty, settled};
     use crate::native::flow::{BlockData, Function, Terminator, Value, ValueInfo};
+    use crate::native::lower::{Declined, function};
+    use crate::syntax::Body;
 
     #[test]
     #[should_panic(
@@ -2490,5 +841,177 @@ mod tests {
             }],
         };
         settled(function);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "compiler fault: size: lowering met a result of another type; this is a bug in Accord, please report it"
+    )]
+    fn a_checked_program_lowering_finds_ill_typed_stops_the_build() {
+        // The checker never gives lowering a body of another type than
+        // its function's: one that does is a fault, not a refusal.
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            "fn size(t: Text) -> i64 { length(t) }".into(),
+        )]);
+        let (mut program, _) = crate::package::program_of(&sources).expect("checks");
+        program.functions[0].ret = crate::syntax::Type::Bool;
+        let _ = function(&program, Code::Function(0));
+    }
+
+    /// Each conformance program as `accord build` reads it, named by its
+    /// path under `conformance`.
+    fn conformance_sources() -> Vec<(String, crate::Sources)> {
+        let root = crate::differential::conformance();
+        let relative = |path: &std::path::Path| {
+            let path = path.strip_prefix(&root).unwrap_or(path);
+            path.display().to_string().replace('\\', "/")
+        };
+        let mut sources: Vec<(String, crate::Sources)> = crate::differential::programs()
+            .into_iter()
+            .map(|(name, files)| {
+                let path = std::path::Path::new(&name);
+                let sources = if path.is_absolute() && path.join(crate::MANIFEST).is_file() {
+                    crate::load(path).expect("load program and its dependencies")
+                } else {
+                    crate::Sources::files(files)
+                };
+                (relative(path), sources)
+            })
+            .collect();
+        for entry in std::fs::read_dir(root.join("native")).expect("conformance/native") {
+            let case = entry.expect("a case").path();
+            let source = std::fs::read_to_string(case.join("main.accord")).expect("the case");
+            let files = vec![("main.accord".to_string(), source)];
+            sources.push((relative(&case), crate::Sources::files(files)));
+        }
+        sources.sort_by(|a, b| a.0.cmp(&b.0));
+        sources
+    }
+
+    /// A conformance program that checks, with its files' names and the
+    /// record each machine's state is declared for every machine, as the
+    /// differential test gives it, so that every member is lowered.
+    fn conformance_programs() -> Vec<(String, Program, Vec<String>)> {
+        conformance_sources()
+            .into_iter()
+            .filter_map(|(name, sources)| {
+                let (mut program, names) = crate::package::program_of(&sources).ok()?;
+                for machine in program.machines.clone() {
+                    if !program.records.iter().any(|r| r.name == machine.name) {
+                        program.records.push(crate::syntax::Record {
+                            generic: Default::default(),
+                            name: machine.name.clone(),
+                            public: machine.public,
+                            fields: machine.state.clone(),
+                            line: machine.line,
+                            file: machine.file,
+                        });
+                    }
+                }
+                Some((name, program, names))
+            })
+            .collect()
+    }
+
+    /// What native code does with every conformance program and function,
+    /// as `refusals.txt` pins it: each program `accord build` reads, built
+    /// or refused with its diagnostic, then each function and machine
+    /// member that lowering declines, with the file, line and construct
+    /// it names. The functions it doesn't name are lowered.
+    fn coverage() -> (String, [usize; 4]) {
+        use std::fmt::Write;
+        let mut out = String::new();
+        for (name, sources) in conformance_sources() {
+            match crate::native::program(&sources) {
+                Ok(_) => writeln!(out, "build {name}: built").expect("written"),
+                Err(d) if d.code == crate::DiagnosticCode::TargetUnsupported => {
+                    let file = d.file.as_deref().unwrap_or("");
+                    writeln!(out, "build {name}: {file}:{}: {}", d.line, d.message)
+                        .expect("written");
+                }
+                Err(_) => {}
+            }
+        }
+        // How many functions were lowered, how many of those hold values on
+        // the heap, how many call the runtime, open files or are a
+        // traversal, and how many were refused, so the sweep is known to
+        // reach each.
+        let (mut flow, mut heap, mut runtime, mut refusals) = (0, 0, 0, 0);
+        for (name, program, names) in conformance_programs() {
+            let functions = (0..program.functions.len())
+                .filter(|&at| !matches!(program.functions[at].body, Body::Runtime))
+                .map(Code::Function);
+            let members = program
+                .machines
+                .iter()
+                .enumerate()
+                .flat_map(|(machine, m)| {
+                    (0..m.members().count()).map(move |member| Code::Member { machine, member })
+                });
+            for code in functions.chain(members) {
+                let (f, machine) = code.of(&program);
+                if f.spec {
+                    continue;
+                }
+                match function(&program, code) {
+                    Ok(lowered) => {
+                        flow += 1;
+                        heap += usize::from(lowered.values.iter().any(|v| v.counted));
+                        let text = lowered.to_string();
+                        let reaches = [" runtime ", " fold ", " = mark", " = chunk", " = item"];
+                        runtime += usize::from(reaches.iter().any(|op| text.contains(op)));
+                        settled(lowered);
+                    }
+                    Err(Declined { line, what, .. }) => {
+                        refusals += 1;
+                        let owner = machine
+                            .map(|m| format!("{}.", program.machines[m].name))
+                            .unwrap_or_default();
+                        let file = names.get(f.file).map_or("", String::as_str);
+                        writeln!(out, "{name} {owner}{}: {file}:{line}: {what}", f.name)
+                            .expect("written");
+                    }
+                }
+            }
+        }
+        (out, [flow, heap, runtime, refusals])
+    }
+
+    /// Every function and machine member of every conformance program that
+    /// checks is lowered, its counts inserted and verified, those that call
+    /// the runtime, open files or are a `fold`'s traversal included, unless
+    /// it holds a construct native code doesn't build. Which functions are
+    /// refused, and with what diagnostic, is pinned in `refusals.txt`, so a
+    /// function lowering stops building, or a diagnostic that names another
+    /// construct or line, fails here. A change that builds more removes
+    /// its lines from the file.
+    #[test]
+    fn every_function_is_lowered_or_refused_as_pinned() {
+        let (found, [flow, heap, runtime, refusals]) = coverage();
+        eprintln!(
+            "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}; refused {refusals}"
+        );
+        assert!(
+            flow > 950 && heap > 500 && runtime > 75 && refusals > 300,
+            "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}, refused {refusals}"
+        );
+        let pinned = include_str!("refusals.txt");
+        if found != pinned {
+            let path = std::env::temp_dir().join("accord-native-refusals.txt");
+            std::fs::write(&path, &found).expect("written");
+            let differs = found
+                .lines()
+                .zip(pinned.lines())
+                .find(|(a, b)| a != b)
+                .map_or_else(
+                    || "one list is longer".to_string(),
+                    |(a, b)| format!("found `{a}` where `{b}` is pinned"),
+                );
+            panic!(
+                "native coverage differs from refusals.txt: {differs}; the list found is in {}",
+                path.display()
+            );
+        }
     }
 }

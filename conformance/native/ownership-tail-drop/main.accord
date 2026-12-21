@@ -1,0 +1,48 @@
+// Values on the heap across calls a function makes to itself in tail
+// position, beyond `ownership-tail`: each jump is made from a `match` arm,
+// two parameters trade places, one is let go and replaced, a variant
+// argument carries the values its arm bound or a new one built from them,
+// and the arm that ends the loop gives a value built from all of them. Ten
+// thousand steps make new values at every jump, so a count missed at a jump
+// leaves thousands allocated, and one let go too often frees a value still
+// in use. The caller's own values outlive the loop unchanged.
+pub record Tag { label: Text, parts: List<Text> }
+
+pub enum Carry { Nothing, One(tag: Tag), Two(left: Tag, right: List<Text>) }
+
+fn spin(n: i64, left: Text, right: Text, dropped: List<Text>, carry: Carry) -> Carry
+    requires n >= 0 and n <= 10000 and length(left) <= 10 and length(right) <= 10
+    decreases n
+{
+    if n == 0 {
+        match carry {
+            | Nothing => Carry.One(tag: Tag { label: left + right, parts: dropped })
+            | One(tag) => Carry.Two(left: Tag { label: left + right, parts: tag.parts }, right: dropped)
+            | Two(left: l, right: r) => Carry.Two(left: l, right: [left, right])
+        }
+    } else {
+        match carry {
+            | Nothing => spin(n: n - 1, left: right, right: left, dropped: [decimal(n)], carry: Carry.One(tag: Tag { label: left, parts: dropped }))
+            | One(tag) => spin(n: n - 1, left: right, right: left, dropped: dropped, carry: Carry.Two(left: tag, right: [tag.label, right]))
+            | Two(left: l, right: r) => spin(n: n - 1, left: right, right: left, dropped: r, carry: Carry.Nothing)
+        }
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let d = ["d"]
+    let t = Tag { label: "t", parts: ["p"] }
+    let far = spin(n: 10000, left: "L", right: "R", dropped: [], carry: Carry.Nothing)
+    let near = spin(n: 2, left: "a", right: "b", dropped: d, carry: Carry.Two(left: t, right: ["r"]))
+    if far == Carry.Two(left: Tag { label: "LR", parts: ["L", "L"] }, right: ["1"])
+        and near == Carry.Two(left: Tag { label: "ab", parts: ["r"] }, right: ["1"])
+        and spin(n: 0, left: "a", right: "b", dropped: d, carry: Carry.Nothing) == Carry.One(tag: Tag { label: "ab", parts: ["d"] })
+        and spin(n: 0, left: "a", right: "b", dropped: d, carry: Carry.One(tag: t)) == Carry.Two(left: Tag { label: "ab", parts: ["p"] }, right: ["d"])
+        and spin(n: 0, left: "a", right: "b", dropped: d, carry: Carry.Two(left: t, right: ["r"])) == Carry.Two(left: t, right: ["a", "b"])
+        and d == ["d"] and t.parts == ["p"] {
+        0
+    } else {
+        1
+    }
+}

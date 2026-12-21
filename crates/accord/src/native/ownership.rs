@@ -9,7 +9,7 @@
 //! some owned reference to it, or to the value it borrows from, is held.
 //! At a `return` no owned reference may be left, and a jump may bind a
 //! parameter afresh only once its previous binding is let go; after a stop
-//! nothing is required. A jump keeps what else is held in scope, as Lean's
+//! or a refusal nothing is required. A jump keeps what else is held in scope, as Lean's
 //! join points keep their free variables: every predecessor of a block must
 //! reach it holding the same references, so a loop back to a block holding
 //! one more is caught where it re-enters. Values that hold none are ignored, apart from
@@ -248,7 +248,7 @@ impl<O: Operation> Checker<'_, O> {
                 Terminator::Branch {
                     then, otherwise, ..
                 } => vec![*then, *otherwise],
-                Terminator::Return(_) | Terminator::Stop(_) => vec![],
+                Terminator::Return(_) | Terminator::Stop(_) | Terminator::Refused { .. } => vec![],
             };
             for to in targets {
                 if let Some(count) = entries.get_mut(to.0) {
@@ -327,6 +327,7 @@ impl<O: Operation> Checker<'_, O> {
                     self.known(here, *value)?;
                     self.typed(here, *value, &self.function.result)?;
                 }
+                Terminator::Refused { read, .. } => self.known(here, *read)?,
                 Terminator::Stop(_) => {}
             }
         }
@@ -536,6 +537,7 @@ impl<O: Operation> Checker<'_, O> {
                 self.consume(&mut state, block, *value)?;
                 self.settled(&state, block)
             }
+            Terminator::Refused { read, .. } => self.borrow(&state, block, *read),
             Terminator::Stop(_) => Ok(()),
         }
     }

@@ -1,7 +1,7 @@
 # Stage 14c.0: a native IR with explicit ownership
 
 Design record for the step before [14c.1](../../ROADMAP.md#14c-native-coverage).
-The direction and the four choices under [Decisions](#decisions) were
+The direction and the choices under [Decisions](#decisions) were
 approved on 2026-12-18.
 Research cutoff: 2026-12-18. Accord baseline: `4cc3937`.
 
@@ -14,15 +14,13 @@ reopen that decision. It changes where the decision is carried out.
 
 ## The problem
 
-The native backend writes LLVM IR directly from the checked program
-([`native/ir.rs`](../../crates/accord/src/native/ir.rs)). The same walk
-decides what each expression computes and which reference counts change:
-reading a name counts one more reference, an operation lets its operands go
-once it has read them, and a function lets its names go when it returns or
-jumps back to its start. The rules are correct for what 14a builds, and
-the tests check them at run time. The runtime stops a run that ends with a
-value still allocated or frees one twice, and every case also runs under
-AddressSanitizer on Linux.
+Before 14c.0, the native backend wrote LLVM IR directly from the checked
+program. The same walk decided what each expression computed and which
+reference counts changed. Reading a name counted one more reference, an
+operation let its operands go once it had read them, and a function let
+its names go when it returned or jumped back to its start.
+The runtime still checks for leaks at normal exit and detects double
+frees. The native cases also run under AddressSanitizer on Linux.
 
 14c.1 adds maps and sets, and its check asks for "an older map visible after
 an update" and cleanup of nested values. 14c.2 adds collection
@@ -72,22 +70,21 @@ constructs at a time and keeps the existing checks passing after each group.
 
 ## The design
 
-The native backend gets three passes between the checked program and the
-LLVM text:
+The native backend runs three passes before writing LLVM for each function.
 
 1. **Lower** each function to an IR with explicit control flow. Each value
-   gets a name, each block ends in a jump, a branch, a return or a stop,
+   gets a name, each block ends in a jump, a branch, a return, a stop or a refusal,
    and the IR contains no reference counts. Types are the backend's existing
    `Ty`.
 2. **Insert reference counts** as Lean's pass does. Each operation declares
    which of its operands it consumes and which it only reads. A liveness
    analysis then inserts `retain` where a value is used again after an
    operation consumes it, and `release` where a value stops being live.
-3. **Verify ownership** before any LLVM is written. On every path through a
-   function, each owned value is consumed exactly once, and no value is used
-   after it is consumed. A failure is a compiler fault, reported as
-   decision 5 describes: the build stops, names the function and writes
-   nothing.
+3. **Verify ownership** before writing LLVM for the function. Each owned
+   reference must be consumed exactly once on paths that return. No path
+   may use a value after consuming it. A stop or refusal ends execution
+   and can leave references live. A verifier failure is a compiler fault
+   under decision 5. The build stops, names the function and writes nothing.
 
 Writing LLVM then becomes a translation of the IR, with no decisions about
 memory. The layout of values, the runtime's entry points and the checks for
@@ -105,9 +102,9 @@ overflow, bounds and call depth stay as
   independent compilers
   ([PLDI 2011](https://www-old.cs.utah.edu/~regehr/papers/pldi11-preprint.pdf)).
 - **Program behavior.** Results, stops, messages and exit codes stay as they
-  are. What can change is when a value is freed: under the proposal in
-  decision 1, at its last use instead of at the end of its scope. No program
-  can observe sharing (row 5), so only memory use can differ.
+  are. Decision 1 allows a value to be freed at its last use instead of at
+  the end of its scope. No program can observe sharing (row 5), so only
+  memory use can differ.
 
 ## Decisions
 
@@ -156,7 +153,8 @@ Each was approved on 2026-12-18 as recommended.
 
 ## Steps and their checks
 
-Each step starts with its expected results, as the
+**Completed 21 December 2026.** All six steps passed their checks.
+Each step started with its expected results, as the
 [rules](../../AGENTS.md#rules) require.
 
 | Step | Delivers | Check before moving on |
@@ -167,6 +165,23 @@ Each step starts with its expected results, as the
 | 14c.0d | Values on the heap: `Text`, `Bytes`, lists, and records and variants that hold them, with their helpers | Same checks, plus the 14c.0a cases, with these constructs built only by the new path |
 | 14c.0e | The runtime's functions, files and both kinds of `fold` | Same checks, plus `scripts/check-wc.sh` with uutils' tests |
 | 14c.0f | The old emitter removed | No code path writes LLVM outside the new passes. The [14b scan](measurements/2026-12-17-stage-14b-wc/README.md) shows no slowdown beyond its measured spread |
+
+The old emitter is gone. [Native compilation](../../crates/accord/src/native/ir.rs)
+now runs lowering, reference counting and ownership verification for
+every supported function, including runtime calls, file handling and
+both kinds of `fold`. The [native cases](../../conformance/native)
+exercise nested values, tail calls, early exits and interrupted reads.
+
+The [coverage test](../../crates/accord/src/native/ir.rs) compares
+build results and local refusals with the [expected diagnostics](../../crates/accord/src/native/refusals.txt).
+A function can call another unsupported function before it reaches its
+own unsupported operation. The [callee case](../../conformance/native/refused-callee)
+checks that the build still reports the first error in evaluation order.
+
+The [14c.0f scan](measurements/2026-12-21-native-ownership-wc/README.md)
+found no slowdown beyond the measured variation against either baseline
+on one Linux host under WSL. The scan covers `wc -lc`. Performance of
+the two stage 13 applications remains a [14d question](../../ROADMAP.md#14d-compiler-and-runtime-performance).
 
 ## Not verified for this record
 

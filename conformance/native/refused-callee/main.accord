@@ -1,0 +1,21 @@
+// A function native code refuses is refused before anything is written,
+// for the first construct the build reaches in evaluation order: a call
+// builds its callee first, so `plain` is refused for the runtime's `utf8`
+// that `encoded` calls, on that call's line, before it reaches its own
+// `Rat`.
+runtime fn utf8(text: Text) -> Bytes
+
+fn encoded(text: Text) -> i64
+{
+    length(utf8(text: text))
+}
+
+fn plain(text: Text) -> Bool
+{
+    encoded(text: text) == length(text) and rat(1) == rat(1)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if plain(text: "e") { 0 } else { 1 }
+}
