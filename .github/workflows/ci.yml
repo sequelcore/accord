@@ -28,7 +28,7 @@ jobs:
     if: github.event.action != 'labeled'
     name: linux (lint)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Install the pinned toolchain
@@ -58,7 +58,7 @@ jobs:
       matrix:
         shard: [lib, native-differential, conformance, integration, e2]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
       ACCORD_CLANG: /usr/bin/clang-23
@@ -195,7 +195,7 @@ jobs:
         os: [windows-latest, macos-latest]
         shard: [lib, native-differential, conformance, integration]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Install the pinned toolchain

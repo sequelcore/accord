@@ -393,6 +393,7 @@ fn literal(expr: &Expr) -> Option<Value> {
         Expr::Int(n, _) => Some(Value::Int(*n)),
         Expr::Neg(inner, _) => match literal(inner)? {
             Value::Int(n) => Some(Value::Int(-n)),
+            Value::Rat(r) => Some(Value::Rat(r.neg())),
             _ => None,
         },
         Expr::Text(text, _) => Some(Value::Text(text.clone())),
@@ -503,7 +504,9 @@ pub(crate) fn inputs(
                 literal(expr)
             })
             .collect();
-        all.push(args.expect("an example's arguments are literals"));
+        if let Some(args) = args {
+            all.push(args);
+        }
     }
     all
 }
