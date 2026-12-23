@@ -34,6 +34,7 @@ self.onmessage = async ({ data: { source, module, pipe } }) => {
       // native allocation during a browser check would be a compiler bug.
       env: {
         malloc() { throw new Error('Unexpected native allocation.') },
+        realloc() { throw new Error('Unexpected native reallocation.') },
         free() { throw new Error('Unexpected native deallocation.') },
       },
     })
