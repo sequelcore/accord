@@ -1,3 +1,7 @@
+build native/build-first-stop: built
+build native/build-sum: built
+build native/build-sum-overflow: built
+build native/build-where-guard: built
 build native/bytes: built
 build native/exit-code: built
 build native/exit-negative: built
@@ -15,6 +19,7 @@ build native/overflow-add-i32: built
 build native/overflow-mul-i64: built
 build native/overflow-neg-i64: built
 build native/overflow-sub-u8: built
+build native/ownership-builds: built
 build native/ownership-fold: built
 build native/ownership-fold-machine: built
 build native/ownership-fold-refused: built
@@ -40,29 +45,10 @@ build native/text-loop: built
 build native/variants: built
 build native/widths: built
 build native/zero: built
-build programs/e2-materials: main.accord:541: native code doesn't build `for` over a list yet; `--target typescript` builds this program
-build programs/e2-scorer: csv/csv.accord:10: native code doesn't build `for` over a list yet; `--target typescript` builds this program
+build programs/e2-materials: main.accord:524: native code doesn't build the runtime's `temp_dir` yet; `--target typescript` builds this program
+build programs/e2-scorer: main.accord:42: native code doesn't build Rat yet; `--target typescript` builds this program
 build programs/wc: built
 build typescript/wc: built
-build-for-callee.accord second: build-for-callee.accord:10: `for` over a list
-build-for-fault.accord long_tasks: build-for-fault.accord:8: `for` over a list
-build-for-overflow-fault.accord doubled: build-for-overflow-fault.accord:6: `for` over a list
-build-for.accord minutes: build-for.accord:10: `for` over a list
-build-for.accord long_tasks: build-for.accord:18: `for` over a list
-build-group-fault.accord arm_rows: build-group-fault.accord:9: `group` over a list
-build-group.accord by_arm: build-group.accord:12: `group` over a list
-build-group.accord arm_rows: build-group.accord:18: `group` over a list
-build-sort-fault.accord ascending: build-sort-fault.accord:7: `sort` over a list
-build-sort-stable.accord by_minutes: build-sort-stable.accord:6: `sort` over a list
-build-sort-stable.accord by_reviewer: build-sort-stable.accord:10: `group` over a list
-build-sort.accord ordered: build-sort.accord:13: `sort` over a list
-build-sort.accord ascending: build-sort.accord:19: `sort` over a list
-build-sum-fault.accord total: build-sum-fault.accord:7: `sum` over a list
-build-sum.accord total: build-sum.accord:11: `sum` over a list
-e2-analyze-grouping.accord grouped: e2-analyze-grouping.accord:19: `sort` over a list
-e2-analyze-grouping.accord rows_at: e2-analyze-grouping.accord:28: `for` over a list
-e2-analyze-grouping.accord by_reviewer: e2-analyze-grouping.accord:33: `group` over a list
-e2-analyze-grouping.accord by_stratum: e2-analyze-grouping.accord:40: `group` over a list
 effects-files.accord present: effects-files.accord:10: the runtime's `file_exists`
 effects-files.accord tidy: effects-files.accord:16: the runtime's `remove_file`
 effects-run-process-allowed.accord attempt: effects-run-process-allowed.accord:7: the runtime's `run_process`
@@ -82,20 +68,9 @@ native/refused-callee plain: main.accord:15: Rat
 native/refused-maps seen: main.accord:3: Rat
 native/refused-maps main: main.accord:10: Rat
 native/refused-runtime encoded: main.accord:9: the runtime's `utf8`
-programs/e2-materials arm_problem: allocation.accord:26: `for` over a list
-programs/e2-materials allocation_problem: allocation.accord:43: `for` over a list
-programs/e2-materials children: cards.accord:35: `for` over a list
 programs/e2-materials count_of: cards.accord:55: Rat
 programs/e2-materials task: cards.accord:74: Rat
 programs/e2-materials answer_key: cards.accord:91: Rat
-programs/e2-materials params: cards.accord:110: `for` over a list
-programs/e2-materials literal: cards.accord:131: `for` over a list
-programs/e2-materials types: cards.accord:213: `for` over a list
-programs/e2-materials specification: cards.accord:220: `for` over a list
-programs/e2-materials related: cards.accord:263: `for` over a list
-programs/e2-materials context: cards.accord:269: `for` over a list
-programs/e2-materials rule_names: cards.accord:275: `for` over a list
-programs/e2-materials manifest: cards.accord:301: `for` over a list
 programs/e2-materials read_exact: main.accord:78: the runtime's `utf8`
 programs/e2-materials save: main.accord:171: the runtime's `write_file`
 programs/e2-materials terminal: main.accord:186: the runtime's `run_process`
@@ -105,28 +80,13 @@ programs/e2-materials task_cards: main.accord:316: Rat
 programs/e2-materials all_cards: main.accord:341: Rat
 programs/e2-materials digest_files: main.accord:368: the runtime's `sha256`
 programs/e2-materials sources: main.accord:378: the runtime's `list_dir`
-programs/e2-materials hashes: main.accord:394: `for` over a list
+programs/e2-materials hashes: main.accord:396: the runtime's `list_dir`
 programs/e2-materials digest_texts: main.accord:423: the runtime's `sha256`
-programs/e2-materials codes: main.accord:434: `for` over a list
 programs/e2-materials publish: main.accord:485: the runtime's `make_dir`
 programs/e2-materials generate: main.accord:494: Rat
 programs/e2-materials run: main.accord:524: the runtime's `temp_dir`
-programs/e2-materials arguments: main.accord:541: `for` over a list
-programs/e2-materials elements: validate.accord:18: `for` over a list
-programs/e2-materials column: validate.accord:23: `for` over a list
-programs/e2-materials under: validate.accord:27: `for` over a list
-programs/e2-materials listed: validate.accord:30: `for` over a list
-programs/e2-materials definition_problem: validate.accord:58: `for` over a list
-programs/e2-materials wire_problem: validate.accord:78: `for` over a list
-programs/e2-materials wanted: validate.accord:92: `for` over a list
 programs/e2-materials category_problem: validate.accord:116: Rat
-programs/e2-materials csv.fields: csv/csv.accord:6: `for` over a list
-programs/e2-materials csv.finish: csv/csv.accord:10: `for` over a list
-programs/e2-materials csv.lookup: csv/csv.accord:50: `for` over a list
-programs/e2-materials csv.write_row: csv/csv.accord:81: `for` over a list
-programs/e2-materials csv.write_csv: csv/csv.accord:88: `for` over a list
 programs/e2-materials json.member: json/json.accord:342: an unspecialized type
-programs/e2-materials json.render: json/json.accord:356: `for` over a list
 programs/e2-scorer bucket: bootstrap.accord:8: Rat
 programs/e2-scorer strata: bootstrap.accord:17: Rat
 programs/e2-scorer empty_total: bootstrap.accord:23: Rat
@@ -148,13 +108,11 @@ programs/e2-scorer seeded: examples.accord:47: Rat
 programs/e2-scorer decision: examples.accord:56: Rat
 programs/e2-scorer grouped: examples.accord:90: Rat
 programs/e2-scorer clusters: examples.accord:97: Rat
-programs/e2-scorer children: input.accord:45: `for` over a list
 programs/e2-scorer scale: input.accord:90: Rat
 programs/e2-scorer scientific: input.accord:99: Rat
 programs/e2-scorer number: input.accord:114: Rat
 programs/e2-scorer observe: input.accord:151: Rat
-programs/e2-scorer allocation: input.accord:182: `for` over a list
-programs/e2-scorer score: main.accord:41: `for` over a list
+programs/e2-scorer score: main.accord:42: Rat
 programs/e2-scorer fixed: report.accord:21: Rat
 programs/e2-scorer nullable: report.accord:22: Rat
 programs/e2-scorer values: report.accord:23: Rat
@@ -182,13 +140,7 @@ programs/e2-scorer speed: score.accord:62: Rat
 programs/e2-scorer noise: score.accord:63: Rat
 programs/e2-scorer summarize: score.accord:70: Rat
 programs/e2-scorer guard: score.accord:89: Rat
-programs/e2-scorer csv.fields: csv/csv.accord:6: `for` over a list
-programs/e2-scorer csv.finish: csv/csv.accord:10: `for` over a list
-programs/e2-scorer csv.lookup: csv/csv.accord:50: `for` over a list
-programs/e2-scorer csv.write_row: csv/csv.accord:81: `for` over a list
-programs/e2-scorer csv.write_csv: csv/csv.accord:88: `for` over a list
 programs/e2-scorer json.member: json/json.accord:342: an unspecialized type
-programs/e2-scorer json.render: json/json.accord:356: `for` over a list
 rat-fault.accord divide: rat-fault.accord:2: Rat
 rat-fault.accord fraction: rat-fault.accord:3: Rat
 rat-fault.accord negative_places: rat-fault.accord:5: Rat
@@ -216,23 +168,10 @@ runtime-transitive-fault.accord one: runtime-transitive-fault.accord:3: the runt
 runtime-wrapper-bound.accord one: runtime-wrapper-bound.accord:3: the runtime's `read_byte`
 runtime-wrapper-fault.accord one: runtime-wrapper-fault.accord:4: the runtime's `read_byte`
 runtime.accord byte_or_zero: runtime.accord:26: the runtime's `read_byte`
-ts-nested-match.accord positive: ts-nested-match.accord:9: `for` over a list
-typescript/builds minutes: builds.accord:9: `for` over a list
-typescript/builds long_tasks: builds.accord:16: `for` over a list
-typescript/builds positions: builds.accord:23: `for` over a list
-typescript/builds ordered: builds.accord:30: `sort` over a list
-typescript/builds widths: builds.accord:37: `sort` over a list
-typescript/helper-names sort_by: helpers.accord:41: `sort` over a list
-typescript/helper-names group_by: helpers.accord:45: `group` over a list
-typescript/helper-names total: helpers.accord:66: `sum` over a list
 typescript/inferred-types held: bounds.accord:136: an unspecialized type
-typescript/inferred-types built: bounds.accord:166: `for` over a list
-typescript/inferred-types sorted: bounds.accord:173: `sort` over a list
 typescript/maps buckets: maps.accord:89: Rat
 typescript/maps fractions: maps.accord:93: Rat
 typescript/maps prices: maps.accord:99: Rat
-typescript/maps large: maps.accord:115: `for` over a list
-typescript/maps digits: maps.accord:120: `for` over a list
 typescript/name-collisions rat_less: names.accord:6: Rat
 typescript/name-collisions half: names.accord:13: Rat
 typescript/name-collisions over: names.accord:19: Rat

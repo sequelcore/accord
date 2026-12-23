@@ -95,6 +95,13 @@ pub(crate) enum FaultKind {
     /// block, the call. Count insertion lets go where a branch's side
     /// starts, which needs that side to be entered only from the branch.
     BranchIntoShared(Block),
+    /// A `retain` on a linear builder value, which cannot be duplicated.
+    DuplicatesLinear,
+    /// A `release` on a linear builder value, which must be consumed by its
+    /// freeze or finish operation instead.
+    ReleasesLinear,
+    /// An operation borrows a linear builder value instead of consuming it.
+    BorrowsLinear,
 }
 
 impl fmt::Display for Fault {
@@ -178,6 +185,15 @@ impl fmt::Display for Finding<'_> {
                 f,
                 "a branch enters {block}, which is also entered another way"
             ),
+            FaultKind::DuplicatesLinear => {
+                write!(f, "{value} is linear and cannot be retained")
+            }
+            FaultKind::ReleasesLinear => {
+                write!(f, "{value} is linear and cannot be released")
+            }
+            FaultKind::BorrowsLinear => {
+                write!(f, "{value} is linear and cannot be borrowed")
+            }
         }
     }
 }
@@ -409,6 +425,10 @@ impl<O: Operation> Checker<'_, O> {
         self.function.values[value.0].counted
     }
 
+    fn linear(&self, value: Value) -> bool {
+        self.function.values[value.0].ty.linear()
+    }
+
     /// Defines `value` on this path, owned once if `owned` and it holds a
     /// reference.
     fn define(
@@ -447,6 +467,9 @@ impl<O: Operation> Checker<'_, O> {
     fn borrow(&self, state: &State, block: Block, value: Value) -> Result<(), Fault> {
         if !state.defined[value.0] {
             return Err(self.fault(block, Some(value), FaultKind::Undefined));
+        }
+        if self.linear(value) {
+            return Err(self.fault(block, Some(value), FaultKind::BorrowsLinear));
         }
         let kind = match self.dead(state, value) {
             None => return Ok(()),
@@ -520,11 +543,17 @@ impl<O: Operation> Checker<'_, O> {
                 }
                 Instruction::Retain(value) => {
                     self.uncounted(block, *value)?;
+                    if self.linear(*value) {
+                        return Err(self.fault(block, Some(*value), FaultKind::DuplicatesLinear));
+                    }
                     self.borrow(&state, block, *value)?;
                     state.owned[value.0] += 1;
                 }
                 Instruction::Release(value) => {
                     self.uncounted(block, *value)?;
+                    if self.linear(*value) {
+                        return Err(self.fault(block, Some(*value), FaultKind::ReleasesLinear));
+                    }
                     self.consume(&mut state, block, *value)?;
                 }
             }
@@ -1426,5 +1455,64 @@ mod tests {
             fault.to_string(),
             "ownership fault in `forget`, b2: %3 is still owned where the block ends"
         );
+    }
+
+    fn linear_builder() -> crate::native::flow::ValueInfo {
+        crate::native::flow::ValueInfo {
+            ty: super::Ty::VecBuilder(Box::new(super::Ty::Text)),
+            counted: true,
+        }
+    }
+
+    fn text_list() -> crate::native::flow::ValueInfo {
+        crate::native::flow::ValueInfo {
+            ty: super::Ty::List(Box::new(super::Ty::Text)),
+            counted: true,
+        }
+    }
+
+    #[test]
+    fn linear_builders_pass_when_threaded_and_frozen() {
+        let mut b = Builder::new("build", text_list());
+        let x = b.param(text());
+        let buf = b.op(Op::NewBuilder, &[], linear_builder());
+        let buf = b.op(Op::PushBuilder, &[buf, x], linear_builder());
+        let list = b.op(Op::FreezeBuilder, &[buf], text_list());
+        b.end(Terminator::Return(list));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn linear_builders_reject_retain_release_borrow_and_leak() {
+        // Retain linear builder -> DuplicatesLinear
+        let mut b = Builder::new("dup_linear", text_list());
+        let buf = b.op(Op::NewBuilder, &[], linear_builder());
+        b.retain(buf);
+        let list = b.op(Op::FreezeBuilder, &[buf], text_list());
+        b.end(Terminator::Return(list));
+        assert_eq!(rejected(&b.finish()).kind, FaultKind::DuplicatesLinear);
+
+        // Release linear builder -> ReleasesLinear
+        let mut b = Builder::new("rel_linear", int());
+        let buf = b.op(Op::NewBuilder, &[], linear_builder());
+        b.release(buf);
+        let zero = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(zero));
+        assert_eq!(rejected(&b.finish()).kind, FaultKind::ReleasesLinear);
+
+        // Borrow linear builder -> BorrowsLinear
+        let mut b = Builder::new("borrow_linear", text_list());
+        let buf = b.op(Op::NewBuilder, &[], linear_builder());
+        let _len = b.op(Op::Length, &[buf], int());
+        let list = b.op(Op::FreezeBuilder, &[buf], text_list());
+        b.end(Terminator::Return(list));
+        assert_eq!(rejected(&b.finish()).kind, FaultKind::BorrowsLinear);
+
+        // Leak linear builder -> Leak
+        let mut b = Builder::new("leak_linear", int());
+        let _buf = b.op(Op::NewBuilder, &[], linear_builder());
+        let zero = b.op(Op::Constant, &[], int());
+        b.end(Terminator::Return(zero));
+        assert_eq!(rejected(&b.finish()).kind, FaultKind::Leak);
     }
 }

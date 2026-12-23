@@ -1,0 +1,41 @@
+// Unproved: integer `sum` leaves its running-total overflow obligation undecided.
+// Tests empty inputs, negative numbers, filtering, `indices`, and widths.
+fn sum_i64(xs: List<i64>) -> i64
+{
+    sum x in xs: x
+}
+
+fn sum_positive(xs: List<i64>) -> i64
+{
+    sum x in xs where x > 0: x
+}
+
+fn sum_i32(xs: List<i32>) -> i32
+{
+    sum x in xs: x
+}
+
+fn sum_u8(xs: Bytes) -> u8
+{
+    sum x in xs: x
+}
+
+fn sum_indices(xs: List<i64>) -> i64
+{
+    sum k in indices(xs) where xs[k] > 0: k
+}
+
+fn empty_i64() -> List<i64> { [] }
+fn empty_i32() -> List<i32> { [] }
+fn empty_u8() -> Bytes { [] }
+
+fn main(args: List<Text>) -> i32
+{
+    let a = sum_i64(xs: [10, -3, 5]) == 12
+    let b = sum_i64(xs: empty_i64()) == 0
+    let c = sum_positive(xs: [10, -3, 5, -1]) == 15
+    let d = sum_i32(xs: [1, 2, -5, 10]) == 8 and sum_i32(xs: empty_i32()) == 0
+    let e = sum_u8(xs: [10, 20, 30]) == 60 and sum_u8(xs: empty_u8()) == 0
+    let f = sum_indices(xs: [-1, 5, -2, 7]) == 4
+    if a and b and c and d and e and f { 0 } else { 1 }
+}

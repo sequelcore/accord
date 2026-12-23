@@ -86,6 +86,12 @@ pub(crate) enum Ty {
     Chunks,
     /// An input split into items, as the runtime numbers it.
     Items,
+    /// A linear exact-size list buffer being initialized before freezing.
+    ListBuilder(Box<Ty>),
+    /// A linear growable scratch buffer being populated before freezing.
+    VecBuilder(Box<Ty>),
+    /// A linear growable `(key, u32 index)` buffer for `sort` and `group`.
+    PairBuilder(Box<Ty>),
 }
 
 impl Ty {
@@ -97,7 +103,13 @@ impl Ty {
             Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
-            Ty::Text | Ty::Bytes | Ty::List(_) | Ty::Map(..) => "ptr".to_string(),
+            Ty::Text
+            | Ty::Bytes
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::ListBuilder(_)
+            | Ty::VecBuilder(_)
+            | Ty::PairBuilder(_) => "ptr".to_string(),
         }
     }
 
@@ -107,7 +119,13 @@ impl Ty {
         match self {
             Ty::Bool => "false",
             Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
-            Ty::Text | Ty::Bytes | Ty::List(_) | Ty::Map(..) => "null",
+            Ty::Text
+            | Ty::Bytes
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::ListBuilder(_)
+            | Ty::VecBuilder(_)
+            | Ty::PairBuilder(_) => "null",
             _ => "0",
         }
     }
@@ -144,7 +162,19 @@ impl Ty {
             Ty::Map(key, Some(value)) => format!("map.{}.{}", key.key(), value.key()),
             Ty::Chunks => "chunks".to_string(),
             Ty::Items => "items".to_string(),
+            Ty::ListBuilder(element) => format!("list-builder.{}", element.key()),
+            Ty::VecBuilder(element) => format!("vec-builder.{}", element.key()),
+            Ty::PairBuilder(key) => format!("pair-builder.{}", key.key()),
         }
+    }
+
+    /// Whether it is a linear mutable builder token: non-duplicable,
+    /// non-borrowable, and consumed exactly once before returning.
+    pub(crate) fn linear(&self) -> bool {
+        matches!(
+            self,
+            Ty::ListBuilder(_) | Ty::VecBuilder(_) | Ty::PairBuilder(_)
+        )
     }
 
     /// Whether it is a value with a header, rather than one held inline.
@@ -161,7 +191,7 @@ impl Ty {
 /// Whether a value of type `ty` holds a reference to count: it is on the
 /// heap, or holds such a value among its fields.
 pub(crate) fn counted(ty: &Ty, program: &Program) -> bool {
-    ty.heap() || elements(ty, program).iter().any(|e| counted(e, program))
+    ty.heap() || ty.linear() || elements(ty, program).iter().any(|e| counted(e, program))
 }
 
 /// The elements of a record or an enum with fields, in the order its
@@ -292,6 +322,14 @@ pub(crate) enum Helper {
     Find,
     /// The keys of a map or a set, as a list.
     Keys,
+    /// Retains a value stored at a pointer, for the runtime's [`TypeDesc`].
+    RetainPtr,
+    /// Releases a value stored at a pointer, for the runtime's [`TypeDesc`].
+    ReleasePtr,
+    /// Compares two values stored at pointers, for the runtime's stable sort.
+    ComparePtr,
+    /// Allocates one map node from a key pointer, value list and children.
+    MakeNode,
 }
 
 impl Helper {
@@ -303,6 +341,10 @@ impl Helper {
             Helper::Insert => "insert",
             Helper::Find => "find",
             Helper::Keys => "keys",
+            Helper::RetainPtr => "retain_ptr",
+            Helper::ReleasePtr => "release_ptr",
+            Helper::ComparePtr => "compare_ptr",
+            Helper::MakeNode => "make_node",
         }
     }
 }
@@ -498,6 +540,25 @@ impl<'a> Module<'a> {
         format!("@accord.{}.{}", helper.name(), ty.key())
     }
 
+    /// A static `TypeDesc` constant (`{ size, align, retain, release }`) for `ty`.
+    pub(crate) fn type_desc(&mut self, ty: &Ty) -> String {
+        let t = ty.llvm();
+        let (retain, release) = if counted(ty, self.program) {
+            (
+                self.helper(Helper::RetainPtr, ty),
+                self.helper(Helper::ReleasePtr, ty),
+            )
+        } else {
+            ("null".to_string(), "null".to_string())
+        };
+        self.global(
+            "{ i64, i64, ptr, ptr }".to_string(),
+            format!(
+                "{{ i64 ptrtoint (ptr getelementptr ({t}, ptr null, i32 1) to i64), i64 8, ptr {retain}, ptr {release} }}"
+            ),
+        )
+    }
+
     /// The module's globals, its definitions and its declarations, before
     /// the entry point the caller adds.
     pub(crate) fn finish(mut self) -> String {
@@ -558,6 +619,13 @@ declare i64 @accord_file_size(ptr)
 declare ptr @accord_chunk(i64, ptr)
 declare void @accord_within(ptr, i64)
 declare void @accord_refused(ptr, i64, ptr, i64, i64, ptr, i64)
+declare ptr @accord_vec_new(i64)
+declare ptr @accord_vec_push(ptr, ptr)
+declare ptr @accord_vec_freeze(ptr)
+declare ptr @accord_pairs_new(i64)
+declare ptr @accord_pairs_push(ptr, ptr, i64)
+declare ptr @accord_pairs_sort_gather(ptr, ptr, ptr, ptr, ptr)
+declare ptr @accord_pairs_group(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i64 @accord_items(i64, i8)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
@@ -714,7 +782,12 @@ impl Lines {
 
 /// The definition of `helper` for `ty`.
 fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
-    if matches!(ty, Ty::Map(..)) && helper != Helper::Retain {
+    if matches!(ty, Ty::Map(..))
+        && !matches!(
+            helper,
+            Helper::Retain | Helper::RetainPtr | Helper::ReleasePtr | Helper::ComparePtr
+        )
+    {
         return super::maps::define(module, helper, ty);
     }
     let t = ty.llvm();
@@ -727,11 +800,36 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
     let (ret, params) = match helper {
         Helper::Compare => ("i32", format!("{t} %a, {t} %b")),
         Helper::Retain | Helper::Release => ("void", format!("{t} %a")),
-        Helper::Insert | Helper::Find | Helper::Keys => {
+        Helper::RetainPtr | Helper::ReleasePtr => ("void", "ptr %p".to_string()),
+        Helper::ComparePtr => ("i32", "ptr %a, ptr %b".to_string()),
+        Helper::Insert | Helper::Find | Helper::Keys | Helper::MakeNode => {
             unreachable!("only a map or a set is asked for it")
         }
     };
     match (helper, ty.items()) {
+        (Helper::RetainPtr, _) => {
+            let x = f.temp();
+            f.emit(format!("{x} = load {t}, ptr %p"));
+            f.count(module, Helper::Retain, &x, ty);
+            f.emit("ret void".to_string());
+        }
+        (Helper::ReleasePtr, _) => {
+            let x = f.temp();
+            f.emit(format!("{x} = load {t}, ptr %p"));
+            f.count(module, Helper::Release, &x, ty);
+            f.emit("ret void".to_string());
+        }
+        (Helper::ComparePtr, _) => {
+            let (x, y) = (f.temp(), f.temp());
+            f.emit(format!("{x} = load {t}, ptr %a"));
+            f.emit(format!("{y} = load {t}, ptr %b"));
+            let (before, equal) = f.compare(module, &x, &y, ty);
+            let diff = f.temp();
+            f.emit(format!("{diff} = select i1 {before}, i32 -1, i32 1"));
+            let order = f.temp();
+            f.emit(format!("{order} = select i1 {equal}, i32 0, i32 {diff}"));
+            f.emit(format!("ret i32 {order}"));
+        }
         (Helper::Retain | Helper::Release, None) => {
             for (at, part) in parts.iter().enumerate() {
                 if counted(part, module.program) {
@@ -834,7 +932,7 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
             f.emit(format!("{order} = select i1 {longer}, i32 1, i32 {first}"));
             f.emit(format!("ret i32 {order}"));
         }
-        (Helper::Insert | Helper::Find | Helper::Keys, _) => {
+        (Helper::Insert | Helper::Find | Helper::Keys | Helper::MakeNode, _) => {
             unreachable!("only a map or a set is asked for it")
         }
     }
@@ -1031,7 +1129,7 @@ mod tests {
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}; refused {refusals}"
         );
         assert!(
-            flow > 1200 && heap > 750 && runtime > 75 && refusals > 150,
+            flow > 1300 && heap > 800 && runtime > 75 && refusals > 100,
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}, refused {refusals}"
         );
         let pinned = include_str!("refusals.txt");

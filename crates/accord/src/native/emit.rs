@@ -496,6 +496,140 @@ impl Writer<'_> {
             Op::Close => self
                 .out
                 .emit(format!("call void @accord_files_release(i64 {})", names[0])),
+            Op::ListNewExact => {
+                let Ty::ListBuilder(of) = self.ty(value).clone() else {
+                    unreachable!("`ListNewExact` returns a `ListBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_alloc(i64 {}, i64 {bytes})",
+                    names[0]
+                ));
+            }
+            Op::ListSetExact => {
+                let Ty::ListBuilder(of) = self.ty(operands[0]).clone() else {
+                    unreachable!("`ListSetExact` takes a `ListBuilder`")
+                };
+                let at = self.out.element(&names[0], &names[1], &of);
+                self.out
+                    .emit(format!("store {} {}, ptr {at}", of.llvm(), names[2]));
+                self.out
+                    .emit(format!("{out} = getelementptr i8, ptr {}, i64 0", names[0]));
+            }
+            Op::ListFreezeExact => {
+                self.out
+                    .emit(format!("{out} = getelementptr i8, ptr {}, i64 0", names[0]));
+            }
+            Op::VecNew => {
+                let Ty::VecBuilder(of) = self.ty(value).clone() else {
+                    unreachable!("`VecNew` returns a `VecBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out
+                    .emit(format!("{out} = call ptr @accord_vec_new(i64 {bytes})"));
+            }
+            Op::VecPush => {
+                let elem_ty = self.llvm(operands[1]);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {elem_ty}"));
+                self.out
+                    .emit(format!("store {elem_ty} {}, ptr {slot}", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_vec_push(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+            }
+            Op::VecFreeze => {
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_vec_freeze(ptr {})",
+                    names[0]
+                ));
+            }
+            Op::PairsNew => {
+                let Ty::PairBuilder(key) = self.ty(value).clone() else {
+                    unreachable!("`PairsNew` returns a `PairBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    key.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out
+                    .emit(format!("{out} = call ptr @accord_pairs_new(i64 {bytes})"));
+            }
+            Op::PairsPush => {
+                let key_ty = self.llvm(operands[1]);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {key_ty}"));
+                self.out
+                    .emit(format!("store {key_ty} {}, ptr {slot}", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_push(ptr {}, ptr {slot}, i64 {})",
+                    names[0], names[2]
+                ));
+            }
+            Op::PairsSort { by_index } => {
+                let Ty::PairBuilder(key_ty) = self.ty(operands[0]).clone() else {
+                    unreachable!("`PairsSort` takes a `PairBuilder`")
+                };
+                let Ty::List(elem_ty) = self.ty(value).clone() else {
+                    unreachable!("`PairsSort` returns a `List`")
+                };
+                let elem_desc = module.type_desc(&elem_ty);
+                let key_desc = module.type_desc(&key_ty);
+                let cmp_key = module.helper(Helper::ComparePtr, &key_ty);
+                let xs = if *by_index {
+                    "null".to_string()
+                } else {
+                    names[1].clone()
+                };
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_sort_gather(ptr {}, ptr {xs}, ptr {elem_desc}, ptr {key_desc}, ptr {cmp_key})",
+                    names[0]
+                ));
+            }
+            Op::PairsGroup { by_index } => {
+                let Ty::PairBuilder(key_ty) = self.ty(operands[0]).clone() else {
+                    unreachable!("`PairsGroup` takes a `PairBuilder`")
+                };
+                let map_ty = self.ty(value).clone();
+                let Ty::Map(_, Some(list_ty)) = &map_ty else {
+                    unreachable!("`PairsGroup` returns a `Map`")
+                };
+                let Ty::List(elem_ty) = list_ty.as_ref() else {
+                    unreachable!("`PairsGroup` values are lists")
+                };
+                let elem_desc = module.type_desc(elem_ty);
+                let key_desc = module.type_desc(&key_ty);
+                let cmp_key = module.helper(Helper::ComparePtr, &key_ty);
+                let make_node = module.helper(Helper::MakeNode, &map_ty);
+                let xs = if *by_index {
+                    "null".to_string()
+                } else {
+                    names[1].clone()
+                };
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_group(ptr {}, ptr {xs}, ptr {elem_desc}, ptr {key_desc}, ptr {cmp_key}, ptr {make_node})",
+                    names[0]
+                ));
+            }
             Op::Call { code, message, .. } => {
                 let args: Vec<String> = operands
                     .iter()

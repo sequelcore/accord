@@ -1,0 +1,50 @@
+// Nested heap values (`Text` and `List<Text>`) across `for`, `group` (with
+// duplicate heap-allocated keys), and `sort` (with ties). Verified by the
+// runtime leak counter and AddressSanitizer.
+pub record Item { tag: Text, notes: List<Text>, score: i64 }
+
+fn build_rows() -> List<Item>
+{
+    [
+        Item { tag: "k" + decimal(2), notes: ["n" + decimal(1)], score: 5 },
+        Item { tag: "k" + decimal(1), notes: ["n" + decimal(2), "extra"], score: 3 },
+        Item { tag: "k" + decimal(2), notes: ["n" + decimal(3)], score: 5 },
+        Item { tag: "k" + decimal(1), notes: ["n" + decimal(4)], score: 3 },
+        Item { tag: "k" + decimal(3), notes: ["n" + decimal(5)], score: 1 },
+    ]
+}
+
+fn group_len(m: Map<Text, List<Item>>, k: Text) -> i64
+{
+    if k in m { length(m[k]) } else { 0 }
+}
+
+fn first_note(xs: List<Item>, at: i64) -> Text
+{
+    if at >= 0 and at < length(xs) {
+        let notes = xs[at].notes
+        if length(notes) > 0 { notes[0] } else { "" }
+    } else {
+        ""
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let rows = build_rows()
+    let kept = for r in rows where r.score >= 3: r.notes
+    let grouped = group r in rows by r.tag
+    let ordered = sort r in rows by r.tag
+    let filtered_grouped = group r in rows where r.score >= 3 by r.tag
+    let ok = length(kept) == 4
+        and length(grouped) == 3
+        and group_len(m: grouped, k: "k1") == 2
+        and group_len(m: grouped, k: "k2") == 2
+        and length(ordered) == 5
+        and first_note(xs: ordered, at: 0) == "n2"
+        and first_note(xs: ordered, at: 1) == "n4"
+        and first_note(xs: ordered, at: 2) == "n1"
+        and first_note(xs: ordered, at: 3) == "n3"
+        and length(filtered_grouped) == 2
+    if ok { 0 } else { 1 }
+}

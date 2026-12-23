@@ -33,6 +33,13 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod collections;
+pub use collections::{
+    CmpFn, MakeNodeFn, PairBuilder, TypeDesc, VecBuilder, accord_pairs_group, accord_pairs_new,
+    accord_pairs_push, accord_pairs_sort_gather, accord_vec_freeze, accord_vec_new,
+    accord_vec_push,
+};
+
 /// The exit code of a run that couldn't finish.
 const STOPPED: i32 = 4;
 

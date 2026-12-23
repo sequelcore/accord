@@ -154,6 +154,7 @@ fn unproved_cases_stop_as_the_interpreter_does() {
         let entry = entry.expect("a main");
         let given = vec![(entry.params[0].0.clone(), Value::list(Vec::new()))];
         let interpreted = match interpret::execute(entry, &given, &program.functions, None) {
+            Ok(Value::Int(code)) => (i32::try_from(code).ok(), String::new(), String::new()),
             Ok(value) => panic!("{name}: the interpreter gives {}", value.source()),
             Err(reason) => (Some(4), String::new(), format!("main.accord: {reason}\n")),
         };

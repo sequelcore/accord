@@ -1,0 +1,13 @@
+// Unproved: `where` must gate `body` so filtered-out elements never trap,
+// while the first kept element that overflows stops the run.
+fn guarded(xs: List<i64>) -> List<i64>
+{
+    for x in xs where x > 0: x + 1
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let safe = guarded(xs: [-1, 0, 1])
+    let bad = guarded(xs: [-5, 9223372036854775807, 1])
+    if length(safe) == 1 and length(bad) == 2 { 0 } else { 1 }
+}

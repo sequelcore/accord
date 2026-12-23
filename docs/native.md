@@ -20,8 +20,8 @@ calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
 a state through an input's `Items`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
-`Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any` and
-`count`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
+`Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any`,
+`count`, `for`, `sum`, `group` and `sort`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
 `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file` and `file_size`:
@@ -40,10 +40,10 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as `Rat`, `for`, `sum`,
-`group` or `sort`, is refused, naming what native code doesn't build yet
-(ACC0018). Functions `main` doesn't reach aren't written, so they may use
-anything.
+A program whose `main` reaches anything else, such as `Rat` or runtime
+functions beyond the list above, is refused, naming what native code doesn't
+build yet (ACC0018). Functions `main` doesn't reach aren't written, so they
+may use anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
 or `native`. `--target` and `--out` come once each, in either order.

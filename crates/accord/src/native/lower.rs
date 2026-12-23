@@ -58,9 +58,9 @@ use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_
 use super::ownership::{Fault, FaultKind};
 use crate::check::holds_handle;
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH,
-    Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type,
-    Width,
+    Arith, Arm, Body, Build, ClauseKind, ENDED, Expr, Feed, Form, Function, INTERRUPTED, ITEM,
+    Keyed, MAX_DEPTH, Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site,
+    Stepped, Traversal, Type, Width,
 };
 
 /// An operation of a lowered function.
@@ -204,6 +204,30 @@ pub(crate) enum Op {
     Mark,
     /// Closes the files opened since the mark that are still open.
     Close,
+    /// Allocates an exact-size linear list builder for `length` elements.
+    ListNewExact,
+    /// Writes an element at index `k` of a linear exact-size list builder.
+    ListSetExact,
+    /// Consumes a linear exact-size list builder, freezing it into a `List<T>`.
+    ListFreezeExact,
+    /// Allocates a growable linear scratch builder for filtered `for`.
+    VecNew,
+    /// Appends one element to a growable linear builder.
+    VecPush,
+    /// Consumes a growable linear builder, freezing it into an exact `List<T>`.
+    VecFreeze,
+    /// Allocates a growable linear `(key, u32 index)` builder for `sort`/`group`.
+    PairsNew,
+    /// Appends `(key, index)` to a linear pair builder.
+    PairsPush,
+    /// Consumes a linear pair builder, stably sorting and gathering into `List<T>`.
+    PairsSort {
+        by_index: bool,
+    },
+    /// Consumes a linear pair builder, stably sorting and grouping into `Map<K, List<T>>`.
+    PairsGroup {
+        by_index: bool,
+    },
 }
 
 /// A function of the runtime's that native code calls, with where its
@@ -311,6 +335,16 @@ impl fmt::Display for Op {
             Op::Null => write!(f, "null"),
             Op::Mark => write!(f, "mark"),
             Op::Close => write!(f, "close"),
+            Op::ListNewExact => write!(f, "list_new_exact"),
+            Op::ListSetExact => write!(f, "list_set_exact"),
+            Op::ListFreezeExact => write!(f, "list_freeze_exact"),
+            Op::VecNew => write!(f, "vec_new"),
+            Op::VecPush => write!(f, "vec_push"),
+            Op::VecFreeze => write!(f, "vec_freeze"),
+            Op::PairsNew => write!(f, "pairs_new"),
+            Op::PairsPush => write!(f, "pairs_push"),
+            Op::PairsSort { .. } => write!(f, "pairs_sort"),
+            Op::PairsGroup { .. } => write!(f, "pairs_group"),
         }
     }
 }
@@ -329,6 +363,8 @@ impl Operation for Op {
             | Op::Enter
             | Op::Failure
             | Op::Mark
+            | Op::VecNew
+            | Op::PairsNew
             | Op::Runtime(Runtime::StdinChunks) => (Vec::new(), Gives::Owned),
             Op::Not
             | Op::Decimal
@@ -338,7 +374,20 @@ impl Operation for Op {
             | Op::Leave
             | Op::Chunk
             | Op::Null
-            | Op::Close => (vec![Use::Borrow], Gives::Owned),
+            | Op::Close
+            | Op::ListNewExact => (vec![Use::Borrow], Gives::Owned),
+            Op::ListFreezeExact | Op::VecFreeze => (vec![Use::Consume], Gives::Owned),
+            Op::VecPush => (vec![Use::Consume, Use::Consume], Gives::Owned),
+            Op::ListSetExact => (vec![Use::Consume, Use::Borrow, Use::Consume], Gives::Owned),
+            Op::PairsPush => (vec![Use::Consume, Use::Consume, Use::Borrow], Gives::Owned),
+            Op::PairsSort { by_index } | Op::PairsGroup { by_index } => {
+                let operands = if *by_index {
+                    vec![Use::Consume]
+                } else {
+                    vec![Use::Consume, Use::Borrow]
+                };
+                (operands, Gives::Owned)
+            }
             Op::Runtime(Runtime::Items) | Op::Item => {
                 (vec![Use::Borrow, Use::Borrow], Gives::Owned)
             }
@@ -849,6 +898,7 @@ impl<'a> Lowering<'a> {
             Expr::Keyed(keyed, _, ordered, site) => {
                 self.keyed_type(*keyed, &ordered.ty, site.line).ok()
             }
+            Expr::Build(build) => build.built().and_then(|ty| lower_type(&ty, program).ok()),
             Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
                 lower_type(&Type::Enum(owner.clone()), program).ok()
             }
@@ -1244,10 +1294,7 @@ impl<'a> Lowering<'a> {
             Expr::Keyed(keyed, operands, ordered, site) => {
                 self.keyed(*keyed, operands, &ordered.ty, site)
             }
-            Expr::Build(build) => declined(
-                build.site.line,
-                format!("`{}` over a list", build.form.name()),
-            ),
+            Expr::Build(build) => self.build_form(build),
             Expr::Fold(fold) => declined(fold.site.line, "`fold`"),
         }
     }
@@ -1438,6 +1485,87 @@ impl<'a> Lowering<'a> {
         Ok(self.define(Op::Member, vec![item, list], Ty::Bool))
     }
 
+    /// Shared loop skeleton over `0..length(range.list())`, binding `name` to
+    /// each element or index and threading one accumulator `acc` across
+    /// iterations. Used by quantifiers (`all`, `any`, `count`) and collection
+    /// transformations (`for`, `sum`, `group`, `sort`).
+    fn each_in_range<Init, Step>(
+        &mut self,
+        name: &str,
+        range: &Range,
+        filter: Option<&Expr>,
+        acc_ty: Ty,
+        init: Init,
+        step: Step,
+    ) -> Result<(Value, Value, Value, Ty), Declined>
+    where
+        Init: FnOnce(&mut Self, Value) -> Value,
+        Step: FnOnce(&mut Self, Value, Value) -> Result<Value, Declined>,
+    {
+        let list = self.value(range.list(), None)?;
+        let of = self.collection(list);
+        if *self.ty(list) == Ty::Text {
+            self.fault("a loop over a `Text`");
+        }
+        let i64 = Ty::Int(Width::I64);
+        let length = self.define(Op::Length, vec![list], i64.clone());
+        let zero = self.constant("0".to_string(), i64.clone());
+        let start_acc = init(self, length);
+        let head = self.block(&[i64.clone(), acc_ty.clone()]);
+        self.jump(head, vec![zero, start_acc]);
+        self.at = head;
+        let (k, acc) = (self.blocks[head.0].params[0], self.blocks[head.0].params[1]);
+        let more = self.define(Op::Compare("slt"), vec![k, length], Ty::Bool);
+        let (body, done) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: more,
+            then: body,
+            otherwise: done,
+        });
+        self.at = body;
+        let bound = match range {
+            Range::Elements(_) => {
+                self.define(Op::Index { message: None }, vec![list, k], of.clone())
+            }
+            Range::Indices(_) => k,
+        };
+        self.names.push((name.to_string(), bound));
+        let next_acc = match filter {
+            None => step(self, k, acc),
+            Some(predicate) => match self.value(predicate, Some(Ty::Bool)) {
+                Err(declined) => Err(declined),
+                Ok(keep) => {
+                    self.boolean(keep);
+                    let (then_block, else_block) = (self.block(&[]), self.block(&[]));
+                    let join = self.block(&[acc_ty]);
+                    self.end(Terminator::Branch {
+                        condition: keep,
+                        then: then_block,
+                        otherwise: else_block,
+                    });
+                    self.at = then_block;
+                    let updated = step(self, k, acc);
+                    match updated {
+                        Err(declined) => Err(declined),
+                        Ok(updated) => {
+                            self.jump(join, vec![updated]);
+                            self.at = else_block;
+                            self.jump(join, vec![acc]);
+                            self.at = join;
+                            Ok(self.blocks[join.0].params[0])
+                        }
+                    }
+                }
+            },
+        };
+        self.names.pop();
+        let next_acc = next_acc?;
+        let next = self.define(Op::Next, vec![k], i64);
+        self.jump(head, vec![next, next_acc]);
+        self.at = done;
+        Ok((list, length, acc, of))
+    }
+
     /// `all`, `any` or `count` over a list's elements or its indices: a
     /// loop over the indices that evaluates the condition for every
     /// element, as the interpreter does, and counts the times it holds.
@@ -1448,44 +1576,137 @@ impl<'a> Lowering<'a> {
         range: &Range,
         condition: &Expr,
     ) -> Result<Value, Declined> {
-        let list = self.value(range.list(), None)?;
-        let of = self.collection(list);
-        if *self.ty(list) == Ty::Text {
-            self.fault("a quantifier over a `Text`");
-        }
         let i64 = Ty::Int(Width::I64);
-        let length = self.define(Op::Length, vec![list], i64.clone());
         let zero = self.constant("0".to_string(), i64.clone());
-        let head = self.block(&[i64.clone(), i64.clone()]);
-        self.jump(head, vec![zero, zero]);
-        self.at = head;
-        let (k, holds) = (self.blocks[head.0].params[0], self.blocks[head.0].params[1]);
-        let more = self.define(Op::Compare("slt"), vec![k, length], Ty::Bool);
-        let (body, done) = (self.block(&[]), self.block(&[]));
-        self.end(Terminator::Branch {
-            condition: more,
-            then: body,
-            otherwise: done,
-        });
-        self.at = body;
-        let bound = match range {
-            Range::Elements(_) => self.define(Op::Index { message: None }, vec![list, k], of),
-            Range::Indices(_) => k,
-        };
-        self.names.push((name.to_string(), bound));
-        let holds_here = self.value(condition, Some(Ty::Bool));
-        self.names.pop();
-        let holds_here = holds_here?;
-        self.boolean(holds_here);
-        let tally = self.define(Op::Tally, vec![holds, holds_here], i64.clone());
-        let next = self.define(Op::Next, vec![k], i64);
-        self.jump(head, vec![next, tally]);
-        self.at = done;
+        let (_, length, holds, _) = self.each_in_range(
+            name,
+            range,
+            None,
+            i64.clone(),
+            |_, _| zero,
+            |this, _, acc| {
+                let holds_here = this.value(condition, Some(Ty::Bool))?;
+                this.boolean(holds_here);
+                Ok(this.define(Op::Tally, vec![acc, holds_here], i64.clone()))
+            },
+        )?;
         Ok(match quantifier {
             Quantifier::All => self.define(Op::Compare("eq"), vec![holds, length], Ty::Bool),
             Quantifier::Any => self.define(Op::Compare("ne"), vec![holds, zero], Ty::Bool),
             Quantifier::Count => holds,
         })
+    }
+
+    /// `for`, `sum`, `group` or `sort` over a list or `Bytes`, or its indices.
+    fn build_form(&mut self, build: &Build) -> Result<Value, Declined> {
+        let line = build.site.line;
+        let body_type = build
+            .body_type
+            .as_ref()
+            .unwrap_or_else(|| self.fault("an unchecked build form"));
+        let body_ty = typed(body_type, self.program, line)?;
+        let filter = build.filter.as_ref();
+        match build.form {
+            Form::For if filter.is_none() => {
+                let builder_ty = Ty::ListBuilder(Box::new(body_ty.clone()));
+                let (_, _, final_builder, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    None,
+                    builder_ty.clone(),
+                    |this, length| this.define(Op::ListNewExact, vec![length], builder_ty.clone()),
+                    |this, k, acc| {
+                        let val = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::ListSetExact, vec![acc, k, val], builder_ty.clone()))
+                    },
+                )?;
+                Ok(self.define(
+                    Op::ListFreezeExact,
+                    vec![final_builder],
+                    Ty::List(Box::new(body_ty)),
+                ))
+            }
+            Form::For => {
+                let builder_ty = Ty::VecBuilder(Box::new(body_ty.clone()));
+                let (_, _, final_builder, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    builder_ty.clone(),
+                    |this, _| this.define(Op::VecNew, vec![], builder_ty.clone()),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::VecPush, vec![acc, val], builder_ty.clone()))
+                    },
+                )?;
+                Ok(self.define(
+                    Op::VecFreeze,
+                    vec![final_builder],
+                    Ty::List(Box::new(body_ty)),
+                ))
+            }
+            Form::Sum => {
+                let Ty::Int(width) = body_ty else {
+                    self.fault("`sum` of a non-integer");
+                };
+                let acc_ty = Ty::Int(width);
+                let message = format!("`{}` overflows `{}`", build.site.text, width.name());
+                let (_, _, total, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    acc_ty.clone(),
+                    |this, _| this.constant("0".to_string(), acc_ty.clone()),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(acc_ty.clone()))?;
+                        let op = Op::Checked {
+                            arith: Arith::Add,
+                            width,
+                            message: message.clone(),
+                        };
+                        Ok(this.define(op, vec![acc, val], acc_ty.clone()))
+                    },
+                )?;
+                Ok(total)
+            }
+            Form::Sort | Form::Group => {
+                let by_index = matches!(build.range, Range::Indices(_));
+                let builder_ty = Ty::PairBuilder(Box::new(body_ty.clone()));
+                let (list, _, pairs, of) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    builder_ty.clone(),
+                    |this, _| this.define(Op::PairsNew, vec![], builder_ty.clone()),
+                    |this, k, acc| {
+                        let key = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::PairsPush, vec![acc, key, k], builder_ty.clone()))
+                    },
+                )?;
+                let elem_ty = if by_index { Ty::Int(Width::I64) } else { of };
+                let operands = if by_index {
+                    vec![pairs]
+                } else {
+                    vec![pairs, list]
+                };
+                match build.form {
+                    Form::Sort => Ok(self.define(
+                        Op::PairsSort { by_index },
+                        operands,
+                        Ty::List(Box::new(elem_ty)),
+                    )),
+                    Form::Group => Ok(self.define(
+                        Op::PairsGroup { by_index },
+                        operands,
+                        Ty::Map(
+                            Box::new(body_ty),
+                            Some(Box::new(Ty::List(Box::new(elem_ty)))),
+                        ),
+                    )),
+                    Form::For | Form::Sum => unreachable!(),
+                }
+            }
+        }
     }
 
     /// A record of type `ty`, its fields in the order its struct holds them.
