@@ -13,7 +13,8 @@
 //! which no jump can enter. Checked arithmetic, indexing, joins, slices and
 //! calls write their own check, which stops the run through
 //! `accord_stop`, in the middle of their block, and `in` writes its own
-//! loop over the list. A `Text` literal is a constant on the heap whose
+//! loop over the list. What an operation on a map or a set does is a
+//! helper's ([`super::maps`]). A `Text` literal is a constant on the heap whose
 //! count is 0, written where it is used; `retain` and `release` leave it
 //! as it is. Values on the heap, and records and variants that hold them,
 //! are laid out, allocated, counted and compared as [`super::ir`] describes,
@@ -22,6 +23,7 @@
 use super::flow::{Block, Function, Instruction, Terminator, Value};
 use super::ir::{Code, Helper, Lines, Module, Ty, Unsupported};
 use super::lower::{Op, Runtime};
+use crate::obligation::MAX_LENGTH;
 use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
 
 /// The LLVM definition of `function`, the lowered form of `code`.
@@ -298,6 +300,12 @@ impl Writer<'_> {
                 ));
                 self.out.emit(format!("{out} = icmp ne i8 {answer}, 0"));
             }
+            Op::Length if matches!(self.ty(operands[0]), Ty::Map(..)) => {
+                self.out.emit(format!(
+                    "{out} = call i64 @accord.map.size(ptr {})",
+                    names[0]
+                ));
+            }
             Op::Length => {
                 let at = self.out.temp();
                 self.out.emit(format!(
@@ -305,6 +313,16 @@ impl Writer<'_> {
                     names[0]
                 ));
                 self.out.emit(format!("{out} = load i64, ptr {at}"));
+            }
+            Op::Index { message } if matches!(self.ty(operands[0]), Ty::Map(..)) => {
+                let place = self.find(module, operands[0], operands[1]);
+                let message = message.as_ref().expect("a lookup is checked");
+                let missing = self.out.temp();
+                self.out
+                    .emit(format!("{missing} = icmp eq ptr {place}, null"));
+                self.check(module, &missing, message);
+                self.out
+                    .emit(format!("{out} = load {}, ptr {place}", self.llvm(value)));
             }
             Op::Index { message } => {
                 let of = self.ty(value).clone();
@@ -377,6 +395,30 @@ impl Writer<'_> {
                     }
                 };
                 self.out.emit(line);
+            }
+            Op::Insert { message, .. } => {
+                let ty = self.ty(value).clone();
+                let insert = module.helper(Helper::Insert, &ty);
+                let args = self.arguments(operands, &names);
+                self.out
+                    .emit(format!("{out} = call ptr {insert}({})", args.join(", ")));
+                let size = self.out.temp();
+                self.out
+                    .emit(format!("{size} = call i64 @accord.map.size(ptr {out})"));
+                let over = self.out.temp();
+                self.out
+                    .emit(format!("{over} = icmp ugt i64 {size}, {MAX_LENGTH}"));
+                self.check(module, &over, message);
+            }
+            Op::Keys => {
+                let ty = self.ty(operands[0]).clone();
+                let keys = module.helper(Helper::Keys, &ty);
+                self.out
+                    .emit(format!("{out} = call ptr {keys}(ptr {})", names[0]));
+            }
+            Op::Member if matches!(self.ty(operands[1]), Ty::Map(..)) => {
+                let place = self.find(module, operands[1], operands[0]);
+                self.out.emit(format!("{out} = icmp ne ptr {place}, null"));
             }
             Op::Member => self.member(module, &out, operands),
             Op::Next => self.out.emit(format!("{out} = add i64 {}, 1", names[0])),
@@ -658,6 +700,19 @@ impl Writer<'_> {
                 self.tagged(out, value, &tag, &[(*bytes_at, "i64", bytes)]);
             }
         }
+    }
+
+    /// Where `map` holds `key`, or null.
+    fn find(&mut self, module: &mut Module, map: Value, key: Value) -> String {
+        let find = module.helper(Helper::Find, self.ty(map));
+        let place = self.out.temp();
+        self.out.emit(format!(
+            "{place} = call ptr {find}(ptr {}, {} {})",
+            self.name(map),
+            self.llvm(key),
+            self.name(key)
+        ));
+        place
     }
 
     /// Whether the list or `Bytes` `operands[1]` holds `operands[0]`, named

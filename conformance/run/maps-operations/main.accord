@@ -1,0 +1,226 @@
+// Every operation on maps and sets, over each kind of key and value: lookup
+// with a guard, missing keys, replacement, size, equality and keys in the
+// built-in order. Each older version is read again after the change that
+// followed it.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+enum Suit { Spades, Hearts, Clubs }
+enum Shape { Dot, Box(w: i64, tag: Text), Ring(r: i64) }
+record Place { suit: Suit, name: Text }
+record Bag { note: Text, items: Map<i64, Text> }
+enum Slot { Free, Held(items: Map<i64, Text>, seen: Set<Text>) }
+
+fn no_map_i64_text() -> Map<i64, Text> { Map.empty }
+fn no_set_text() -> Set<Text> { Set.empty }
+fn no_map_u8_bool() -> Map<u8, Bool> { Map.empty }
+fn no_map_bool_i64() -> Map<Bool, i64> { Map.empty }
+fn no_set_suit() -> Set<Suit> { Set.empty }
+fn no_map_place_i64() -> Map<Place, i64> { Map.empty }
+fn no_set_shape() -> Set<Shape> { Set.empty }
+fn no_map_i64_list_text() -> Map<i64, List<Text>> { Map.empty }
+fn no_map_text_map_i64_list_text() -> Map<Text, Map<i64, List<Text>>> { Map.empty }
+fn no_map_i64_i64() -> Map<i64, i64> { Map.empty }
+
+fn put<K: Ord, V>(m: Map<K, V>, k: K, v: V) -> Map<K, V> {
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+fn add<K: Ord>(s: Set<K>, k: K) -> Set<K> {
+    if length(s) >= 4294967295 { s } else { insert(s, k) }
+}
+
+fn get_or<K: Ord, V>(m: Map<K, V>, k: K, fallback: V) -> V {
+    if k in m { m[k] } else { fallback }
+}
+
+fn say(text: Text) -> Bool / { stdout } {
+    write_stdout(text: text) and write_stdout(text: "\n")
+}
+
+fn yes(b: Bool) -> Bool / { stdout } {
+    write_stdout(text: if b { "T" } else { "F" })
+}
+
+fn texts(xs: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { write_stdout(text: ";") } else {
+        let wrote = write_stdout(text: xs[i]) and write_stdout(text: ",")
+        texts(xs: xs, i: i + 1)
+    }
+}
+
+fn entries(m: Map<i64, Text>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: ";") } else {
+        let k = ks[i]
+        let wrote = write_stdout(text: decimal(k)) and write_stdout(text: "=")
+            and write_stdout(text: get_or(m: m, k: k, fallback: "?"))
+            and write_stdout(text: ",")
+        entries(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn show(m: Map<i64, Text>) -> Bool / { stdout } {
+    write_stdout(text: decimal(length(m))) and write_stdout(text: ":") and entries(m: m, ks: keys(m), i: 0)
+}
+
+fn integers() -> Bool / { stdout } {
+    let empty = no_map_i64_text()
+    let one = put(m: empty, k: 3, v: "three")
+    let two = put(m: one, k: 1, v: "one")
+    let three = put(m: two, k: 2, v: decimal(2))
+    let replaced = put(m: three, k: 1, v: "uno")
+    let low = put(m: replaced, k: -9223372036854775808, v: "min")
+    let high = put(m: low, k: 9223372036854775807, v: "max")
+    let shown = show(m: empty) and show(m: one) and show(m: two) and show(m: three)
+        and show(m: replaced) and show(m: low) and show(m: high)
+    let missing = yes(b: 0 in high) and yes(b: 4 in high) and yes(b: 1 in empty) and yes(b: 1 in high)
+    say(text: "")
+}
+
+fn equality() -> Bool / { stdout } {
+    let none = no_map_i64_text()
+    let nothing = no_set_text()
+    let a = put(m: put(m: put(m: none, k: 1, v: "a"), k: 2, v: "b"), k: 3, v: "c")
+    let b = put(m: put(m: put(m: none, k: 3, v: "c"), k: 2, v: "b"), k: 1, v: "a")
+    let c = put(m: a, k: 3, v: "d")
+    let d = put(m: put(m: put(m: none, k: 1, v: "a"), k: 2, v: "b"), k: 4, v: "c")
+    let e = put(m: put(m: none, k: 1, v: "a"), k: 2, v: "b")
+    let back = put(m: c, k: 3, v: "c")
+    let s = add(s: add(s: nothing, k: "x"), k: "y")
+    let t = add(s: add(s: add(s: nothing, k: "y"), k: "x"), k: "y")
+    let wrote = yes(b: a == b) and yes(b: a == c) and yes(b: a == d) and yes(b: a == e)
+        and yes(b: a == back) and yes(b: a != b) and yes(b: a != c) and yes(b: s == t)
+        and yes(b: s == add(s: s, k: "z")) and yes(b: e == none)
+    let within = yes(b: a in [c, b]) and yes(b: a in [c, d, e])
+        and yes(b: Bag { note: "n", items: a } == Bag { note: "n", items: b })
+        and yes(b: Bag { note: "n", items: a } == Bag { note: "n", items: c })
+        and yes(b: Slot.Held(items: a, seen: s) == Slot.Held(items: b, seen: t))
+        and yes(b: Slot.Held(items: a, seen: s) == Slot.Free)
+        and yes(b: [a, c] == [b, c]) and yes(b: [a, c] == [c, b])
+    say(text: "")
+}
+
+fn bytes(b: Bytes, i: i64) -> Bool / { stdout }
+    decreases length(b) - i
+{
+    if i < 0 or i >= length(b) { write_stdout(text: ";") } else {
+        let wrote = write_stdout(text: decimal(b[i])) and write_stdout(text: ",")
+        bytes(b: b, i: i + 1)
+    }
+}
+
+fn suit(s: Suit) -> Text {
+    match s {
+        | Spades => "S"
+        | Hearts => "H"
+        | Clubs  => "C"
+    }
+}
+
+fn suits(xs: List<Suit>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { write_stdout(text: ";") } else {
+        let wrote = write_stdout(text: suit(s: xs[i]))
+        suits(xs: xs, i: i + 1)
+    }
+}
+
+fn places(xs: List<Place>, m: Map<Place, i64>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { write_stdout(text: ";") } else {
+        let p = xs[i]
+        let wrote = write_stdout(text: suit(s: p.suit)) and write_stdout(text: p.name)
+            and write_stdout(text: decimal(get_or(m: m, k: p, fallback: -1))) and write_stdout(text: ",")
+        places(xs: xs, m: m, i: i + 1)
+    }
+}
+
+fn shape(s: Shape) -> Bool / { stdout } {
+    match s {
+        | Dot         => write_stdout(text: "dot,")
+        | Box(w: w, tag: tag) => write_stdout(text: decimal(w)) and write_stdout(text: "/") and write_stdout(text: tag) and write_stdout(text: ",")
+        | Ring(r)     => write_stdout(text: "ring") and write_stdout(text: decimal(r)) and write_stdout(text: ",")
+    }
+}
+
+fn shapes(xs: List<Shape>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { write_stdout(text: ";") } else {
+        let wrote = shape(s: xs[i])
+        shapes(xs: xs, i: i + 1)
+    }
+}
+
+fn small_keys() -> Bool / { stdout } {
+    let none = no_map_u8_bool()
+    let small = put(m: put(m: put(m: none, k: 200, v: true), k: 7, v: false), k: 255, v: true)
+    let unset = no_map_bool_i64()
+    let flags = put(m: put(m: unset, k: true, v: 1), k: false, v: 0)
+    bytes(b: keys(small), i: 0) and yes(b: get_or(m: small, k: 7, fallback: true))
+        and yes(b: get_or(m: small, k: 200, fallback: false))
+        and write_stdout(text: decimal(get_or(m: flags, k: false, fallback: -1))) and write_stdout(text: ",")
+        and write_stdout(text: decimal(get_or(m: flags, k: true, fallback: -1))) and write_stdout(text: ",")
+}
+
+fn ordering() -> Bool / { stdout } {
+    let silent = no_set_text()
+    let words = add(s: add(s: add(s: silent, k: "\u{1F600}"), k: "b"), k: "\u{FFFD}")
+    let more = add(s: add(s: add(s: words, k: ""), k: "B"), k: "ba")
+    let hand = no_set_suit()
+    let cards = add(s: add(s: add(s: hand, k: Suit.Clubs), k: Suit.Spades), k: Suit.Hearts)
+    let nowhere = no_map_place_i64()
+    let near = put(m: put(m: nowhere, k: Place { suit: Suit.Hearts, name: "b" }, v: 1), k: Place { suit: Suit.Hearts, name: "a" }, v: 2)
+    let spots = put(m: put(m: near, k: Place { suit: Suit.Spades, name: "z" }, v: 3), k: Place { suit: Suit.Hearts, name: decimal(5) }, v: 4)
+    let formless = no_set_shape()
+    let round = add(s: add(s: formless, k: Shape.Ring(r: 1)), k: Shape.Box(w: 2, tag: "a"))
+    let forms = add(s: add(s: add(s: round, k: Shape.Box(w: 1, tag: "z")), k: Shape.Dot), k: Shape.Box(w: 2, tag: "a"))
+    let wrote = small_keys() and texts(xs: keys(more), i: 0) and suits(xs: keys(cards), i: 0)
+        and places(xs: keys(spots), m: spots, i: 0) and shapes(xs: keys(forms), i: 0)
+        and write_stdout(text: decimal(length(forms)))
+    say(text: "")
+}
+
+fn inner(m: Map<Text, Map<i64, List<Text>>>, k: Text) -> Map<i64, List<Text>> {
+    let none = no_map_i64_list_text()
+    get_or(m: m, k: k, fallback: none)
+}
+
+fn lines(m: Map<i64, List<Text>>, k: i64) -> Bool / { stdout } {
+    let none = ["none"]
+    texts(xs: get_or(m: m, k: k, fallback: none), i: 0)
+}
+
+fn nested() -> Bool / { stdout } {
+    let seven = decimal(7)
+    let none = no_map_i64_list_text()
+    let blank = no_map_text_map_i64_list_text()
+    let base = put(m: put(m: none, k: 1, v: [seven, seven]), k: 2, v: ["nine"])
+    let outer = put(m: put(m: blank, k: "p", v: base), k: "q", v: base)
+    let changed = put(m: outer, k: "q", v: put(m: inner(m: outer, k: "q"), k: 2, v: [seven, "ten"]))
+    let wrote = lines(m: inner(m: outer, k: "q"), k: 2) and lines(m: inner(m: changed, k: "q"), k: 2)
+        and lines(m: inner(m: changed, k: "q"), k: 1) and lines(m: inner(m: changed, k: "p"), k: 2)
+        and lines(m: inner(m: changed, k: "r"), k: 2)
+        and yes(b: outer == changed) and yes(b: inner(m: outer, k: "p") == inner(m: changed, k: "p"))
+        and yes(b: outer == put(m: changed, k: "q", v: base))
+        and texts(xs: keys(changed), i: 0)
+    say(text: "")
+}
+
+fn over_keys() -> Bool / { stdout } {
+    let none = no_map_i64_i64()
+    let m = put(m: put(m: put(m: none, k: 3, v: 3), k: 1, v: 1), k: 2, v: 2)
+    let ks = keys(m)
+    let wrote = yes(b: all k in ks: k in m) and yes(b: any k in ks: k > 3)
+        and write_stdout(text: decimal(count k in ks: k < 3))
+    say(text: "")
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    if integers() and equality() and ordering() and nested() and over_keys() { 0 } else { 1 }
+}

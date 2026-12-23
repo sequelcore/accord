@@ -64,8 +64,8 @@ key. The same distinction holds for a stored empty list.
 - A recursive call preserves its type arguments. A call that replaces
   `T` with `List<T>` would require an unbounded family of functions.
   Concrete calls use specialized copies in the interpreter, TypeScript
-  and native code. See [TypeScript maps and sets](typescript.md#maps-and-sets)
-  for their representation. [Native code](native.md) still refuses them.
+  and native code. Maps and sets are represented differently in
+  [TypeScript](typescript.md#maps-and-sets) and [native code](native.md#how-it-runs).
 
 See [verification results](receipt.md#generic-proofs) for what a single
 proof says about all these calls.

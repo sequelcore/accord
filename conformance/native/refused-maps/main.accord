@@ -1,11 +1,11 @@
-// Maps and sets aren't built natively yet: refused before anything is
-// written.
-fn seen() -> Set<i64>
+// A map or a set of a type native code doesn't build yet is refused before
+// anything is written.
+fn seen() -> Set<Rat>
 {
     Set.empty
 }
 
 fn main(args: List<Text>) -> i32
 {
-    if 1 in seen() { 1 } else { 0 }
+    if rat(1) in seen() { 1 } else { 0 }
 }

@@ -6,6 +6,8 @@ build native/fold-event-too-deep: built
 build native/helpers: built
 build native/index-out-of-range: built
 build native/lists: built
+build native/maps-first-stop: built
+build native/maps-missing-key: built
 build native/nested-999: built
 build native/nested-too-deep: built
 build native/operators: built
@@ -17,6 +19,7 @@ build native/ownership-fold: built
 build native/ownership-fold-machine: built
 build native/ownership-fold-refused: built
 build native/ownership-fold-until: built
+build native/ownership-maps: built
 build native/ownership-match: built
 build native/ownership-match-arms: built
 build native/ownership-nested: built
@@ -27,7 +30,7 @@ build native/ownership-tail: built
 build native/ownership-tail-drop: built
 build native/records: built
 build native/refused-callee: main.accord:10: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
-build native/refused-maps: main.accord:10: native code doesn't build maps and sets yet; `--target typescript` builds this program
+build native/refused-maps: main.accord:10: native code doesn't build Rat yet; `--target typescript` builds this program
 build native/refused-runtime: main.accord:9: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
 build native/scalars: built
 build native/slice-out-of-range: built
@@ -38,7 +41,7 @@ build native/variants: built
 build native/widths: built
 build native/zero: built
 build programs/e2-materials: main.accord:541: native code doesn't build `for` over a list yet; `--target typescript` builds this program
-build programs/e2-scorer: main.accord:37: native code doesn't build maps and sets yet; `--target typescript` builds this program
+build programs/e2-scorer: csv/csv.accord:10: native code doesn't build `for` over a list yet; `--target typescript` builds this program
 build programs/wc: built
 build typescript/wc: built
 build-for-callee.accord second: build-for-callee.accord:10: `for` over a list
@@ -46,21 +49,20 @@ build-for-fault.accord long_tasks: build-for-fault.accord:8: `for` over a list
 build-for-overflow-fault.accord doubled: build-for-overflow-fault.accord:6: `for` over a list
 build-for.accord minutes: build-for.accord:10: `for` over a list
 build-for.accord long_tasks: build-for.accord:18: `for` over a list
-build-group-fault.accord arm_rows: build-group-fault.accord:9: maps and sets
-build-group.accord by_arm: build-group.accord:8: maps and sets
-build-group.accord arm_rows: build-group.accord:18: maps and sets
+build-group-fault.accord arm_rows: build-group-fault.accord:9: `group` over a list
+build-group.accord by_arm: build-group.accord:12: `group` over a list
+build-group.accord arm_rows: build-group.accord:18: `group` over a list
 build-sort-fault.accord ascending: build-sort-fault.accord:7: `sort` over a list
 build-sort-stable.accord by_minutes: build-sort-stable.accord:6: `sort` over a list
-build-sort-stable.accord by_reviewer: build-sort-stable.accord:9: maps and sets
+build-sort-stable.accord by_reviewer: build-sort-stable.accord:10: `group` over a list
 build-sort.accord ordered: build-sort.accord:13: `sort` over a list
 build-sort.accord ascending: build-sort.accord:19: `sort` over a list
 build-sum-fault.accord total: build-sum-fault.accord:7: `sum` over a list
 build-sum.accord total: build-sum.accord:11: `sum` over a list
-e2-analyze-grouping.accord grouped: e2-analyze-grouping.accord:16: maps and sets
+e2-analyze-grouping.accord grouped: e2-analyze-grouping.accord:19: `sort` over a list
 e2-analyze-grouping.accord rows_at: e2-analyze-grouping.accord:28: `for` over a list
-e2-analyze-grouping.accord by_reviewer: e2-analyze-grouping.accord:33: maps and sets
-e2-analyze-grouping.accord by_stratum: e2-analyze-grouping.accord:40: maps and sets
-e2-analyze-grouping.accord strata: e2-analyze-grouping.accord:47: maps and sets
+e2-analyze-grouping.accord by_reviewer: e2-analyze-grouping.accord:33: `group` over a list
+e2-analyze-grouping.accord by_stratum: e2-analyze-grouping.accord:40: `group` over a list
 effects-files.accord present: effects-files.accord:10: the runtime's `file_exists`
 effects-files.accord tidy: effects-files.accord:16: the runtime's `remove_file`
 effects-run-process-allowed.accord attempt: effects-run-process-allowed.accord:7: the runtime's `run_process`
@@ -69,181 +71,70 @@ generic-find-fault.accord find: generic-find-fault.accord:4: an unspecialized ty
 generic-find-fault.accord wrong_key_read: generic-find-fault.accord:11: an unspecialized type
 generic-find-fault.accord wrong_missing_branch: generic-find-fault.accord:17: an unspecialized type
 generic-find-fault.accord find_or: generic-find-fault.accord:23: an unspecialized type
-generic-find-fault.accord caller_assumes_present: generic-find-fault.accord:29: maps and sets
+generic-find-fault.accord caller_assumes_present: generic-find-fault.accord:29: an unspecialized type
 generic-find-fault.accord find$instance5: generic-find-fault.accord:4: an unspecialized type
 generic-find.accord find: generic-find.accord:4: an unspecialized type
-generic-find.accord flags: generic-find.accord:11: maps and sets
-generic-find.accord lists: generic-find.accord:12: maps and sets
-generic-find.accord find$instance3: generic-find.accord:4: maps and sets
-generic-find.accord find$instance4: generic-find.accord:4: maps and sets
 generic-record.accord pair: generic-record.accord:3: an unspecialized type
 generic-scope.accord same: generic-scope.accord:3: an unspecialized type
-map-callee-record.accord none: map-callee-record.accord:5: maps and sets
-map-callee-record.accord cells: map-callee-record.accord:12: maps and sets
-map-equal-fault.accord reordered: map-equal-fault.accord:4: maps and sets
-map-equal-fault.accord same_keys: map-equal-fault.accord:11: maps and sets
-map-equal-fault.accord consistent: map-equal-fault.accord:18: maps and sets
-map-equal-nested-fault.accord sets: map-equal-nested-fault.accord:3: maps and sets
-map-equal-nested.accord sets: map-equal-nested.accord:4: maps and sets
-map-equal-nested.accord maps: map-equal-nested.accord:12: maps and sets
-map-equal-unknown.accord far: map-equal-unknown.accord:4: maps and sets
-map-equal-widths-fault.accord narrow: map-equal-widths-fault.accord:3: maps and sets
-map-equal-widths.accord narrow: map-equal-widths.accord:3: maps and sets
-map-equal.accord reordered: map-equal.accord:4: maps and sets
-map-equal.accord both_empty: map-equal.accord:11: maps and sets
-map-equal.accord same_keys: map-equal.accord:19: maps and sets
-map-equal.accord replaced: map-equal.accord:26: maps and sets
-map-guarded-lookup-fault.accord read: map-guarded-lookup-fault.accord:4: maps and sets
-map-guarded-lookup.accord read: map-guarded-lookup.accord:3: maps and sets
-map-insert-fault.accord grow: map-insert-fault.accord:4: maps and sets
-map-insert.accord tally: map-insert.accord:4: maps and sets
-map-insert.accord size_after: map-insert.accord:12: maps and sets
-map-insert.accord unchanged: map-insert.accord:20: maps and sets
-map-key-variant-record.accord add: map-key-variant-record.accord:7: maps and sets
-map-key-variant-record.accord order: map-key-variant-record.accord:14: maps and sets
-map-keys.accord first: map-keys.accord:6: maps and sets
-map-keys.accord sorted: map-keys.accord:13: maps and sets
-map-lookup-fault.accord get: map-lookup-fault.accord:3: maps and sets
-map-widths-fault.accord nonnegative: map-widths-fault.accord:3: maps and sets
-map-widths.accord key_width: map-widths.accord:3: maps and sets
-map-widths.accord value_width: map-widths.accord:7: maps and sets
-membership-order.accord in_map: membership-order.accord:4: maps and sets
-membership-order.accord in_set: membership-order.accord:10: maps and sets
-membership-order.accord specified: membership-order.accord:21: maps and sets
+native/ownership-maps put: main.accord:14: an unspecialized type
 native/refused-callee encoded: main.accord:10: the runtime's `utf8`
 native/refused-callee plain: main.accord:15: Rat
-native/refused-maps seen: main.accord:3: maps and sets
-native/refused-maps main: main.accord:10: maps and sets
+native/refused-maps seen: main.accord:3: Rat
+native/refused-maps main: main.accord:10: Rat
 native/refused-runtime encoded: main.accord:9: the runtime's `utf8`
 programs/e2-materials arm_problem: allocation.accord:26: `for` over a list
 programs/e2-materials allocation_problem: allocation.accord:43: `for` over a list
-programs/e2-materials missing: cards.accord:8: maps and sets
-programs/e2-materials node: cards.accord:10: maps and sets
-programs/e2-materials view: cards.accord:14: maps and sets
-programs/e2-materials field: cards.accord:21: maps and sets
-programs/e2-materials children: cards.accord:33: maps and sets
-programs/e2-materials label: cards.accord:44: maps and sets
+programs/e2-materials children: cards.accord:35: `for` over a list
 programs/e2-materials count_of: cards.accord:55: Rat
 programs/e2-materials task: cards.accord:74: Rat
 programs/e2-materials answer_key: cards.accord:91: Rat
-programs/e2-materials params: cards.accord:108: maps and sets
-programs/e2-materials scalar: cards.accord:116: maps and sets
-programs/e2-materials literal: cards.accord:129: maps and sets
-programs/e2-materials enum_line: cards.accord:206: maps and sets
-programs/e2-materials types: cards.accord:211: maps and sets
-programs/e2-materials specification: cards.accord:217: maps and sets
-programs/e2-materials code_only: cards.accord:241: maps and sets
-programs/e2-materials related: cards.accord:261: maps and sets
-programs/e2-materials context: cards.accord:267: maps and sets
-programs/e2-materials rule_names: cards.accord:273: maps and sets
-programs/e2-materials manifest: cards.accord:300: maps and sets
-programs/e2-materials witness_literal: cards.accord:314: maps and sets
+programs/e2-materials params: cards.accord:110: `for` over a list
+programs/e2-materials literal: cards.accord:131: `for` over a list
+programs/e2-materials types: cards.accord:213: `for` over a list
+programs/e2-materials specification: cards.accord:220: `for` over a list
+programs/e2-materials related: cards.accord:263: `for` over a list
+programs/e2-materials context: cards.accord:269: `for` over a list
+programs/e2-materials rule_names: cards.accord:275: `for` over a list
+programs/e2-materials manifest: cards.accord:301: `for` over a list
 programs/e2-materials read_exact: main.accord:78: the runtime's `utf8`
-programs/e2-materials walk_file: main.accord:89: maps and sets
-programs/e2-materials to_set: main.accord:147: maps and sets
-programs/e2-materials refused: main.accord:157: maps and sets
 programs/e2-materials save: main.accord:171: the runtime's `write_file`
-programs/e2-materials terminal: main.accord:182: maps and sets
-programs/e2-materials receipt: main.accord:209: maps and sets
-programs/e2-materials check: main.accord:229: maps and sets
-programs/e2-materials stop: main.accord:248: maps and sets
-programs/e2-materials put: main.accord:251: maps and sets
-programs/e2-materials witness_check: main.accord:256: maps and sets
+programs/e2-materials terminal: main.accord:186: the runtime's `run_process`
+programs/e2-materials check: main.accord:232: the runtime's `run_process`
 programs/e2-materials witness: main.accord:264: Rat
-programs/e2-materials task_cards: main.accord:316: maps and sets
-programs/e2-materials all_cards: main.accord:341: maps and sets
-programs/e2-materials readability: main.accord:348: maps and sets
-programs/e2-materials digest_files: main.accord:359: maps and sets
-programs/e2-materials sources: main.accord:374: maps and sets
-programs/e2-materials hashes: main.accord:391: maps and sets
-programs/e2-materials digest_texts: main.accord:417: maps and sets
-programs/e2-materials codes: main.accord:432: maps and sets
-programs/e2-materials code_line: main.accord:442: maps and sets
-programs/e2-materials settle: main.accord:448: maps and sets
+programs/e2-materials task_cards: main.accord:316: Rat
+programs/e2-materials all_cards: main.accord:341: Rat
+programs/e2-materials digest_files: main.accord:368: the runtime's `sha256`
+programs/e2-materials sources: main.accord:378: the runtime's `list_dir`
+programs/e2-materials hashes: main.accord:394: `for` over a list
+programs/e2-materials digest_texts: main.accord:423: the runtime's `sha256`
+programs/e2-materials codes: main.accord:434: `for` over a list
 programs/e2-materials publish: main.accord:485: the runtime's `make_dir`
 programs/e2-materials generate: main.accord:494: Rat
 programs/e2-materials run: main.accord:524: the runtime's `temp_dir`
 programs/e2-materials arguments: main.accord:541: `for` over a list
-programs/e2-materials quoted: text.accord:67: maps and sets
-programs/e2-materials get: validate.accord:5: maps and sets
-programs/e2-materials text_of: validate.accord:6: maps and sets
-programs/e2-materials elements: validate.accord:17: maps and sets
-programs/e2-materials column: validate.accord:22: maps and sets
-programs/e2-materials under: validate.accord:26: maps and sets
-programs/e2-materials listed: validate.accord:30: maps and sets
-programs/e2-materials dependency_ok: validate.accord:32: maps and sets
-programs/e2-materials axiom_ok: validate.accord:40: maps and sets
-programs/e2-materials obligation_ok: validate.accord:47: maps and sets
-programs/e2-materials definition_problem: validate.accord:54: maps and sets
-programs/e2-materials wire_problem: validate.accord:76: maps and sets
-programs/e2-materials wanted: validate.accord:91: maps and sets
-programs/e2-materials openness: validate.accord:95: maps and sets
-programs/e2-materials runs: validate.accord:101: maps and sets
-programs/e2-materials outcomes: validate.accord:102: maps and sets
-programs/e2-materials last_run: validate.accord:104: maps and sets
-programs/e2-materials first_run: validate.accord:109: maps and sets
-programs/e2-materials first_definition: validate.accord:114: maps and sets
+programs/e2-materials elements: validate.accord:18: `for` over a list
+programs/e2-materials column: validate.accord:23: `for` over a list
+programs/e2-materials under: validate.accord:27: `for` over a list
+programs/e2-materials listed: validate.accord:30: `for` over a list
+programs/e2-materials definition_problem: validate.accord:58: `for` over a list
+programs/e2-materials wire_problem: validate.accord:78: `for` over a list
+programs/e2-materials wanted: validate.accord:92: `for` over a list
 programs/e2-materials category_problem: validate.accord:116: Rat
-programs/e2-materials facts: validate.accord:139: maps and sets
-programs/e2-materials known_wire: validate.accord:149: maps and sets
-programs/e2-materials old_receipt: validate.accord:154: maps and sets
-programs/e2-materials unknown_code: validate.accord:159: maps and sets
-programs/e2-materials unresolved: validate.accord:164: maps and sets
-programs/e2-materials stand_in_named: validate.accord:170: maps and sets
-programs/e2-materials stand_in_missing: validate.accord:180: maps and sets
-programs/e2-materials usable: validate.accord:190: maps and sets
-programs/e2-materials resolved: validate.accord:196: maps and sets
-programs/e2-materials string_at: wire.accord:71: maps and sets
-programs/e2-materials decode: wire.accord:90: maps and sets
-programs/e2-materials empty_report: wire.accord:118: maps and sets
-programs/e2-materials seg: wire.accord:123: maps and sets
-programs/e2-materials at: wire.accord:124: maps and sets
-programs/e2-materials relative: wire.accord:127: maps and sets
-programs/e2-materials kept: wire.accord:139: maps and sets
-programs/e2-materials collect: wire.accord:151: maps and sets
-programs/e2-materials finish: wire.accord:183: maps and sets
-programs/e2-materials start: wire.accord:199: maps and sets
-programs/e2-materials failed: wire.accord:205: maps and sets
-programs/e2-materials frame: wire.accord:215: maps and sets
-programs/e2-materials value: wire.accord:221: maps and sets
-programs/e2-materials close: wire.accord:249: maps and sets
-programs/e2-materials root: wire.accord:260: maps and sets
-programs/e2-materials step: wire.accord:274: maps and sets
-programs/e2-materials walk: wire.accord:290: maps and sets
-programs/e2-materials complete: wire.accord:296: maps and sets
-programs/e2-materials check_diagnostic: wire_cases.accord:4: maps and sets
-programs/e2-materials check_inventory: wire_cases.accord:13: maps and sets
-programs/e2-materials check_trust: wire_cases.accord:18: maps and sets
-programs/e2-materials csv.fields: csv/csv.accord:5: maps and sets
-programs/e2-materials csv.finish: csv/csv.accord:9: maps and sets
-programs/e2-materials csv.scan: csv/csv.accord:13: maps and sets
-programs/e2-materials csv.parse_csv: csv/csv.accord:46: maps and sets
+programs/e2-materials csv.fields: csv/csv.accord:6: `for` over a list
+programs/e2-materials csv.finish: csv/csv.accord:10: `for` over a list
 programs/e2-materials csv.lookup: csv/csv.accord:50: `for` over a list
 programs/e2-materials csv.write_row: csv/csv.accord:81: `for` over a list
 programs/e2-materials csv.write_csv: csv/csv.accord:88: `for` over a list
-programs/e2-materials json.fresh: json/json.accord:136: maps and sets
-programs/e2-materials json.change: json/json.accord:140: maps and sets
-programs/e2-materials json.atom: json/json.accord:144: maps and sets
-programs/e2-materials json.read: json/json.accord:161: maps and sets
-programs/e2-materials json.parse_json: json/json.accord:220: maps and sets
-programs/e2-materials json.child: json/json.accord:338: maps and sets
-programs/e2-materials json.member: json/json.accord:342: maps and sets
-programs/e2-materials json.render: json/json.accord:346: maps and sets
-programs/e2-materials json.build: json/json.accord:365: maps and sets
-programs/e2-materials json.format_json: json/json.accord:379: maps and sets
-programs/e2-materials json.pretty: json/json.accord:386: maps and sets
-programs/e2-materials json.member$instance201: json/json.accord:342: maps and sets
-programs/e2-materials json.member$instance202: json/json.accord:342: maps and sets
-programs/e2-materials fold(Items, w = step until not w.ok): wire.accord:97: maps and sets
-programs/e2-materials fold(Items, acc = code_line): main.accord:432: maps and sets
+programs/e2-materials json.member: json/json.accord:342: an unspecialized type
+programs/e2-materials json.render: json/json.accord:356: `for` over a list
 programs/e2-scorer bucket: bootstrap.accord:8: Rat
 programs/e2-scorer strata: bootstrap.accord:17: Rat
 programs/e2-scorer empty_total: bootstrap.accord:23: Rat
 programs/e2-scorer draw: bootstrap.accord:27: Rat
 programs/e2-scorer sample: bootstrap.accord:44: Rat
-programs/e2-scorer bump: bootstrap.accord:62: maps and sets
-programs/e2-scorer record_diff: bootstrap.accord:67: maps and sets
-programs/e2-scorer bootstrap: bootstrap.accord:74: maps and sets
+programs/e2-scorer bump: bootstrap.accord:62: Rat
+programs/e2-scorer record_diff: bootstrap.accord:67: Rat
+programs/e2-scorer bootstrap: bootstrap.accord:74: Rat
 programs/e2-scorer percentile: bootstrap.accord:92: Rat
 programs/e2-scorer interval: bootstrap.accord:103: Rat
 programs/e2-scorer synthetic: examples.accord:3: Rat
@@ -257,24 +148,13 @@ programs/e2-scorer seeded: examples.accord:47: Rat
 programs/e2-scorer decision: examples.accord:56: Rat
 programs/e2-scorer grouped: examples.accord:90: Rat
 programs/e2-scorer clusters: examples.accord:97: Rat
-programs/e2-scorer missing: input.accord:8: maps and sets
-programs/e2-scorer node: input.accord:10: maps and sets
-programs/e2-scorer root: input.accord:14: maps and sets
-programs/e2-scorer field: input.accord:21: maps and sets
-programs/e2-scorer array: input.accord:32: maps and sets
-programs/e2-scorer children: input.accord:43: maps and sets
-programs/e2-scorer string: input.accord:55: maps and sets
-programs/e2-scorer label: input.accord:66: maps and sets
-programs/e2-scorer boolean: input.accord:77: maps and sets
+programs/e2-scorer children: input.accord:45: `for` over a list
 programs/e2-scorer scale: input.accord:90: Rat
 programs/e2-scorer scientific: input.accord:99: Rat
 programs/e2-scorer number: input.accord:114: Rat
-programs/e2-scorer target: input.accord:128: maps and sets
-programs/e2-scorer claim: input.accord:134: maps and sets
-programs/e2-scorer select_target: input.accord:142: maps and sets
 programs/e2-scorer observe: input.accord:151: Rat
 programs/e2-scorer allocation: input.accord:182: `for` over a list
-programs/e2-scorer score: main.accord:37: maps and sets
+programs/e2-scorer score: main.accord:41: `for` over a list
 programs/e2-scorer fixed: report.accord:21: Rat
 programs/e2-scorer nullable: report.accord:22: Rat
 programs/e2-scorer values: report.accord:23: Rat
@@ -284,7 +164,6 @@ programs/e2-scorer arms: report.accord:47: Rat
 programs/e2-scorer summaries: report.accord:55: Rat
 programs/e2-scorer confidence: report.accord:59: Rat
 programs/e2-scorer category: report.accord:65: Rat
-programs/e2-scorer quoted: report.accord:70: maps and sets
 programs/e2-scorer contrast: report.accord:76: Rat
 programs/e2-scorer bounds: report.accord:80: Rat
 programs/e2-scorer comparison: report.accord:81: Rat
@@ -292,7 +171,7 @@ programs/e2-scorer passes: report.accord:86: Rat
 programs/e2-scorer available: report.accord:90: Rat
 programs/e2-scorer superior: report.accord:95: Rat
 programs/e2-scorer verdict: report.accord:99: Rat
-programs/e2-scorer resample: report.accord:107: maps and sets
+programs/e2-scorer resample: report.accord:107: Rat
 programs/e2-scorer analyze: report.accord:114: Rat
 programs/e2-scorer measured: score.accord:11: Rat
 programs/e2-scorer observable: score.accord:34: Rat
@@ -303,33 +182,20 @@ programs/e2-scorer speed: score.accord:62: Rat
 programs/e2-scorer noise: score.accord:63: Rat
 programs/e2-scorer summarize: score.accord:70: Rat
 programs/e2-scorer guard: score.accord:89: Rat
-programs/e2-scorer csv.fields: csv/csv.accord:5: maps and sets
-programs/e2-scorer csv.finish: csv/csv.accord:9: maps and sets
-programs/e2-scorer csv.scan: csv/csv.accord:13: maps and sets
-programs/e2-scorer csv.parse_csv: csv/csv.accord:46: maps and sets
+programs/e2-scorer csv.fields: csv/csv.accord:6: `for` over a list
+programs/e2-scorer csv.finish: csv/csv.accord:10: `for` over a list
 programs/e2-scorer csv.lookup: csv/csv.accord:50: `for` over a list
 programs/e2-scorer csv.write_row: csv/csv.accord:81: `for` over a list
 programs/e2-scorer csv.write_csv: csv/csv.accord:88: `for` over a list
-programs/e2-scorer json.fresh: json/json.accord:136: maps and sets
-programs/e2-scorer json.change: json/json.accord:140: maps and sets
-programs/e2-scorer json.atom: json/json.accord:144: maps and sets
-programs/e2-scorer json.read: json/json.accord:161: maps and sets
-programs/e2-scorer json.parse_json: json/json.accord:220: maps and sets
-programs/e2-scorer json.child: json/json.accord:338: maps and sets
-programs/e2-scorer json.member: json/json.accord:342: maps and sets
-programs/e2-scorer json.render: json/json.accord:346: maps and sets
-programs/e2-scorer json.build: json/json.accord:365: maps and sets
-programs/e2-scorer json.format_json: json/json.accord:379: maps and sets
-programs/e2-scorer json.pretty: json/json.accord:386: maps and sets
-programs/e2-scorer json.member$instance128: json/json.accord:342: maps and sets
-programs/e2-scorer json.member$instance129: json/json.accord:342: maps and sets
+programs/e2-scorer json.member: json/json.accord:342: an unspecialized type
+programs/e2-scorer json.render: json/json.accord:356: `for` over a list
 rat-fault.accord divide: rat-fault.accord:2: Rat
 rat-fault.accord fraction: rat-fault.accord:3: Rat
 rat-fault.accord negative_places: rat-fault.accord:5: Rat
 rat-fault.accord too_many_places: rat-fault.accord:6: Rat
 rat-irrational.accord square: rat-irrational.accord:3: Rat
-rat-keys.accord member: rat-keys.accord:2: maps and sets
-rat-keys.accord present: rat-keys.accord:3: maps and sets
+rat-keys.accord member: rat-keys.accord:2: Rat
+rat-keys.accord present: rat-keys.accord:3: Rat
 rat-operators.accord quotient: rat-operators.accord:2: Rat
 rat-operators.accord multiply: rat-operators.accord:7: Rat
 rat-operators.accord compare: rat-operators.accord:8: Rat
@@ -350,17 +216,6 @@ runtime-transitive-fault.accord one: runtime-transitive-fault.accord:3: the runt
 runtime-wrapper-bound.accord one: runtime-wrapper-bound.accord:3: the runtime's `read_byte`
 runtime-wrapper-fault.accord one: runtime-wrapper-fault.accord:4: the runtime's `read_byte`
 runtime.accord byte_or_zero: runtime.accord:26: the runtime's `read_byte`
-set-equal-fault.accord reordered: set-equal-fault.accord:3: maps and sets
-set-equal.accord reordered: set-equal.accord:6: maps and sets
-set-equal.accord duplicate: set-equal.accord:13: maps and sets
-set-equal.accord grown: set-equal.accord:20: maps and sets
-set-equal.accord bags: set-equal.accord:27: maps and sets
-set-insert.accord seen: set-insert.accord:5: maps and sets
-set-insert.accord twice: set-insert.accord:14: maps and sets
-set-widths.accord narrow_first: set-widths.accord:3: maps and sets
-set-widths.accord wide_first: set-widths.accord:7: maps and sets
-set-widths.accord same_width: set-widths.accord:11: maps and sets
-spec-fn-insert.accord add: spec-fn-insert.accord:11: maps and sets
 ts-nested-match.accord positive: ts-nested-match.accord:9: `for` over a list
 typescript/builds minutes: builds.accord:9: `for` over a list
 typescript/builds long_tasks: builds.accord:16: `for` over a list
@@ -368,33 +223,16 @@ typescript/builds positions: builds.accord:23: `for` over a list
 typescript/builds ordered: builds.accord:30: `sort` over a list
 typescript/builds widths: builds.accord:37: `sort` over a list
 typescript/helper-names sort_by: helpers.accord:41: `sort` over a list
-typescript/helper-names group_by: helpers.accord:44: maps and sets
+typescript/helper-names group_by: helpers.accord:45: `group` over a list
 typescript/helper-names total: helpers.accord:66: `sum` over a list
 typescript/inferred-types held: bounds.accord:136: an unspecialized type
 typescript/inferred-types built: bounds.accord:166: `for` over a list
 typescript/inferred-types sorted: bounds.accord:173: `sort` over a list
-typescript/maps tally: maps.accord:14: maps and sets
-typescript/maps overwrite: maps.accord:23: maps and sets
-typescript/maps arms: maps.accord:31: maps and sets
-typescript/maps book: maps.accord:36: maps and sets
-typescript/maps noted: maps.accord:44: maps and sets
-typescript/maps same: maps.accord:49: maps and sets
-typescript/maps either_order: maps.accord:54: maps and sets
-typescript/maps size: maps.accord:62: maps and sets
-typescript/maps lookup: maps.accord:67: maps and sets
-typescript/maps known: maps.accord:72: maps and sets
-typescript/maps total: maps.accord:79: maps and sets
-typescript/maps buckets: maps.accord:89: maps and sets
-typescript/maps fractions: maps.accord:93: maps and sets
+typescript/maps buckets: maps.accord:89: Rat
+typescript/maps fractions: maps.accord:93: Rat
 typescript/maps prices: maps.accord:99: Rat
-typescript/maps members: maps.accord:104: maps and sets
-typescript/maps marked: maps.accord:109: maps and sets
-typescript/maps large: maps.accord:114: maps and sets
+typescript/maps large: maps.accord:115: `for` over a list
 typescript/maps digits: maps.accord:120: `for` over a list
-typescript/maps listed: maps.accord:124: maps and sets
 typescript/name-collisions rat_less: names.accord:6: Rat
 typescript/name-collisions half: names.accord:13: Rat
 typescript/name-collisions over: names.accord:19: Rat
-typescript/requires-literals mapped: literals.accord:142: maps and sets
-typescript/requires-literals keyed: literals.accord:150: maps and sets
-typescript/requires-literals no_such_key: literals.accord:172: maps and sets

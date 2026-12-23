@@ -14,8 +14,14 @@ All four gave the expected results, and every planted fault was rejected.
 The faster layout changed between the two call paths in two of 40 synthetic
 cases. The paths also used different compilers. Isolate the cost of the
 calls before ranking layouts, as step 2 below requires. These
-times cover no application and no rational keys. Nothing is selected, and
-Accord still refuses maps natively.
+times cover no application and no rational keys. Nothing is selected.
+
+The compiler now [builds maps and sets](../native.md#how-it-runs) as a
+weight-balanced tree with operations written for each type, so that both
+applications can reach native code and settle the choice. Only
+`crates/accord/src/native/maps.rs` knows the layout. That is no selection:
+sorted arrays stay the control, and a compact B+ tree and a tree with several
+entries in each leaf remain unmeasured.
 
 A [follow-up](measurements/2026-12-21-native-call-paths/README.md) used one
 compiler and one implementation of each layout, and changed only the call. On

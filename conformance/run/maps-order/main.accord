@@ -1,0 +1,55 @@
+// Each operand writes its own letter, so the output is the order they ran in.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn at(letter: Text, n: i64) -> i64 / { stdout }
+    ensures result == n
+{
+    let wrote = write_stdout(text: letter)
+    n
+}
+
+fn of(letter: Text, m: Map<i64, i64>) -> Map<i64, i64> / { stdout }
+    ensures result == m
+{
+    let wrote = write_stdout(text: letter)
+    m
+}
+
+fn those(letter: Text, s: Set<i64>) -> Set<i64> / { stdout }
+    ensures result == s
+{
+    let wrote = write_stdout(text: letter)
+    s
+}
+
+fn no_map() -> Map<i64, i64>
+    ensures result == Map.empty
+{ Map.empty }
+
+fn no_set() -> Set<i64>
+    ensures result == Set.empty
+{ Set.empty }
+
+fn space() -> Bool / { stdout } { write_stdout(text: " ") }
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let m = insert(no_map(), 1, 10)
+    let s = insert(no_set(), 1)
+    let grown = insert(of(letter: "M", m: m), at(letter: "K", n: 2), at(letter: "V", n: 20))
+    let a = space()
+    let more = insert(those(letter: "S", s: s), at(letter: "E", n: 2))
+    let b = space()
+    let got = of(letter: "M", m: m)[at(letter: "K", n: 1)]
+    let c = space()
+    let same = of(letter: "L", m: m) == of(letter: "R", m: grown)
+    let d = space()
+    let size = length(of(letter: "Z", m: grown))
+    let listed = length(keys(those(letter: "Y", s: more)))
+    let e = space()
+    let has = at(letter: "K", n: 2) in of(letter: "M", m: grown)
+    let f = space()
+    let holds = at(letter: "E", n: 3) in those(letter: "S", s: more)
+    let g = space()
+    let ok = got == 10 and not same and size == 2 and listed == 2 and has and not holds
+    if write_stdout(text: if ok { "ok\n" } else { "bad\n" }) { 0 } else { 1 }
+}

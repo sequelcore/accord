@@ -1,0 +1,72 @@
+// One update at a time over maps whose values hold texts, records and maps
+// they share. Every version still held is written again after each step, so
+// a value let go too early, or changed in place, shows in an older map.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Duo { a: Text, b: Text }
+enum Load { Nothing, Two(d: Duo), Deep(m: Map<i64, Text>) }
+
+fn no_map_i64_load() -> Map<i64, Load> { Map.empty }
+fn no_map_i64_text() -> Map<i64, Text> { Map.empty }
+
+fn put<V>(m: Map<i64, V>, k: i64, v: V) -> Map<i64, V> {
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+fn part(t: Text) -> Bool / { stdout } {
+    write_stdout(text: t) and write_stdout(text: ",")
+}
+
+fn deep(m: Map<i64, Text>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: ")") } else {
+        let k = ks[i]
+        let wrote = write_stdout(text: decimal(k)) and write_stdout(text: "=") and part(t: if k in m { m[k] } else { "?" })
+        deep(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn load(v: Load) -> Bool / { stdout } {
+    match v {
+        | Nothing => write_stdout(text: "nothing")
+        | Two(d)  => part(t: d.a) and part(t: d.b)
+        | Deep(m) => write_stdout(text: "(") and deep(m: m, ks: keys(m), i: 0)
+    }
+}
+
+fn each(m: Map<i64, Load>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: "\n") } else {
+        let k = ks[i]
+        let wrote = write_stdout(text: decimal(k)) and write_stdout(text: ":")
+            and (if k in m { load(v: m[k]) } else { false }) and write_stdout(text: " ")
+        each(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn show(m: Map<i64, Load>) -> Bool / { stdout } {
+    write_stdout(text: "#") and write_stdout(text: decimal(length(m))) and write_stdout(text: " ") and each(m: m, ks: keys(m), i: 0)
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let s = decimal(7)
+    let n = decimal(9)
+    let none = no_map_i64_load()
+    let few = no_map_i64_text()
+    let m1 = put(m: put(m: none, k: 1, v: Load.Two(d: Duo { a: s, b: s })), k: 2, v: Load.Two(d: Duo { a: n, b: n }))
+    let w1 = show(m: m1)
+    let m2 = put(m: m1, k: 2, v: Load.Two(d: Duo { a: s, b: s }))
+    let w2 = show(m: m1) and show(m: m2)
+    let inner = put(m: put(m: few, k: 1, v: s), k: 2, v: n)
+    let m3 = put(m: m2, k: 5, v: Load.Deep(m: inner))
+    let w3 = show(m: m1) and show(m: m2) and show(m: m3)
+    let m4 = put(m: m3, k: 5, v: Load.Deep(m: put(m: inner, k: 1, v: n)))
+    let w4 = show(m: m2) and show(m: m3) and show(m: m4)
+    let m5 = put(m: m4, k: 1, v: Load.Nothing)
+    let w5 = show(m: m4) and show(m: m5)
+    let m6 = put(m: m5, k: 7, v: Load.Two(d: Duo { a: s, b: "end" }))
+    let w6 = show(m: m6)
+    if w1 and w2 and w3 and w4 and w5 and w6 { 0 } else { 1 }
+}

@@ -1,0 +1,15 @@
+// Unproved: the lookup's obligation is refuted, so `accord build` refuses
+// it. Built without the proof, native code stops at a key the map doesn't
+// hold, between two it does, as the interpreter does, while the map, an
+// older version and texts are held.
+fn at(m: Map<Text, List<Text>>, k: Text) -> List<Text>
+{
+    m[k]
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let old = insert(insert(Map.empty, decimal(1), ["a"]), decimal(3), ["c"])
+    let new = insert(old, decimal(4), at(m: old, k: "3"))
+    if at(m: new, k: decimal(2)) == at(m: old, k: "1") { 0 } else { 1 }
+}

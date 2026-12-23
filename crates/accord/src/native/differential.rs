@@ -30,13 +30,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
-use super::{Clang, Native, compile, ir};
+use super::{Clang, Native, compile, ir, maps};
 use crate::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::run::{Scripted, Std};
-use crate::syntax::{Effect, Program, Record, Role, Type};
+use crate::syntax::{Effect, Program, Record, Role, Type, Width};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {
@@ -187,6 +187,25 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
                 .map(|item| constant(module, item, &of, program))
                 .collect();
             module.literal(&of, &parts)
+        }
+        (Ty::Map(key, Some(held)), Value::Map(entries)) => {
+            let entries: Vec<Vec<String>> = entries
+                .iter()
+                .map(|(k, v)| {
+                    vec![
+                        constant(module, k, key, program),
+                        constant(module, v, held, program),
+                    ]
+                })
+                .collect();
+            maps::literal(module, ty, &entries)
+        }
+        (Ty::Map(key, None), Value::Set(values)) => {
+            let entries: Vec<Vec<String>> = values
+                .iter()
+                .map(|k| vec![constant(module, k, key, program)])
+                .collect();
+            maps::literal(module, ty, &entries)
         }
         (Ty::Record(_), Value::Record(_, fields)) => {
             let parts: Vec<String> = fields
@@ -852,6 +871,113 @@ fn built_cases() -> Vec<(String, String, Option<i32>)> {
             (name, ir("main.accord", &functions, &main), exit)
         })
         .collect()
+}
+
+/// The map each insertion gives is a balanced tree of the size expected with
+/// its keys in order, whether the keys come in order, in reverse or
+/// scattered. So is the one that replaces a key's value, wherever the key
+/// sits. The map each is made from is let go at once, so a part shared but
+/// not counted is freed while the new map holds it. The maps the three
+/// orders give are equal, and one that differs in a single value isn't. No
+/// program can tell a tree out of balance from one in balance except by the
+/// time it takes.
+#[test]
+fn every_insertion_leaves_a_balanced_tree() {
+    let Some(clang) = clang() else { return };
+    let sources = Sources::files(vec![("main.accord".into(), "fn one() -> i64 { 1 }".into())]);
+    let program = crate::package::program_of(&sources).expect("checks").0;
+    let mut module = Module::new(&program);
+    let i64 = Ty::Int(Width::I64);
+    let ty = Ty::Map(Box::new(i64.clone()), Some(Box::new(i64)));
+    let check = maps::check(&mut module, &ty);
+    let [insert, release, compare] =
+        [Helper::Insert, Helper::Release, Helper::Compare].map(|helper| module.helper(helper, &ty));
+    let (shape, shape_length) = module.message("an insertion left a tree out of shape");
+    let (equal, equal_length) = module.message("maps compare as they shouldn't");
+    let mut functions = module.finish();
+    functions.push_str(&check);
+    // 919 shares no factor with 1000, so the last takes every key once.
+    for (at, key) in [
+        "%key = add i64 %j, 0",
+        "%key = sub i64 999, %j",
+        "%far = mul i64 %j, 919\n  %key = urem i64 %far, 1000",
+    ]
+    .iter()
+    .enumerate()
+    {
+        functions.push_str(&format!(
+            "
+define internal ptr @accord.grown.{at}() {{
+start:
+  br label %head
+head:
+  %k = phi i64 [ 0, %start ], [ %next, %good ]
+  %map = phi ptr [ null, %start ], [ %grown, %good ]
+  %more = icmp ult i64 %k, 2000
+  br i1 %more, label %body, label %done
+body:
+  %j = urem i64 %k, 1000
+  {key}
+  %value = mul i64 %key, 3
+  %grown = call ptr {insert}(ptr %map, i64 %key, i64 %value)
+  call void {release}(ptr %map)
+  %size = call i64 @accord.check.{type_key}(ptr %grown)
+  %next = add i64 %k, 1
+  %growing = icmp ult i64 %next, 1000
+  %expected = select i1 %growing, i64 %next, i64 1000
+  %right = icmp eq i64 %size, %expected
+  br i1 %right, label %good, label %bad
+bad:
+  call void @accord_stop(ptr {shape}, i64 {shape_length})
+  ret ptr null
+good:
+  br label %head
+done:
+  ret ptr %map
+}}
+",
+            type_key = ty.key()
+        ));
+    }
+    functions.push_str(&format!(
+        "
+define internal i32 @accord.shapes(ptr %args) {{
+start:
+  call void @accord_free(ptr %args)
+  %a = call ptr @accord.grown.0()
+  %b = call ptr @accord.grown.1()
+  %c = call ptr @accord.grown.2()
+  %d = call ptr {insert}(ptr %a, i64 500, i64 0)
+  %ab = call i32 {compare}(ptr %a, ptr %b)
+  %bc = call i32 {compare}(ptr %b, ptr %c)
+  %ad = call i32 {compare}(ptr %a, ptr %d)
+  %db = call i32 {compare}(ptr %d, ptr %b)
+  call void {release}(ptr %a)
+  call void {release}(ptr %b)
+  call void {release}(ptr %c)
+  call void {release}(ptr %d)
+  %same = or i32 %ab, %bc
+  %equal = icmp eq i32 %same, 0
+  %differ = and i32 %ad, %db
+  %other = icmp eq i32 %differ, 1
+  %right = and i1 %equal, %other
+  br i1 %right, label %good, label %bad
+bad:
+  call void @accord_stop(ptr {equal}, i64 {equal_length})
+  ret i32 1
+good:
+  ret i32 0
+}}
+"
+    ));
+    let dir = scratch("shapes");
+    let got = compile_and_run(
+        &clang,
+        &dir,
+        &ir("main.accord", &functions, "@accord.shapes"),
+    );
+    assert_eq!(got, (Some(0), String::new(), String::new()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A run that ends with a value still allocated, or frees one more often

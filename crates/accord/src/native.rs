@@ -27,6 +27,7 @@ mod emit;
 mod flow;
 mod ir;
 mod lower;
+mod maps;
 mod ownership;
 
 use std::path::{Path, PathBuf};
@@ -354,6 +355,27 @@ mod tests {
         assert!(iteration.contains("load i8,"), "{iteration}");
         assert!(!iteration.contains("@accord.retain("), "{iteration}");
         assert!(!iteration.contains("@accord.release."), "{iteration}");
+    }
+
+    /// No test can hold a map this large, so the stop is read from the IR.
+    #[test]
+    fn an_insertion_past_the_largest_map_stops_the_run() {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            "fn put(s: Set<i64>) -> Set<i64> { insert(s, 1) }\n\
+             fn main(args: List<Text>) -> i32 { if 1 in put(s: Set.empty) { 0 } else { 1 } }"
+                .into(),
+        )]);
+        let ir = super::program(&sources).expect("builds").functions;
+        let (_, put) = ir.split_once("; put\n").expect("put");
+        let (put, _) = put.split_once("\n}").expect("end of put");
+        let (_, checked) = put.split_once("@accord.insert.").expect("the insertion");
+        let (_, over) = checked
+            .split_once(" = icmp ugt i64 ")
+            .expect("the size compared");
+        assert!(over.contains(", 4294967295\n"), "{put}");
+        assert!(over.contains("call void @accord_stop("), "{put}");
+        assert!(ir.contains("`insert(s, 1)` holds more entries than a map holds"));
     }
 
     #[test]
