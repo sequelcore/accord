@@ -48,7 +48,7 @@ build native/text-loop: built
 build native/variants: built
 build native/widths: built
 build native/zero: built
-build programs/e2-materials: main.accord:524: native code doesn't build the runtime's `temp_dir` yet; `--target typescript` builds this program
+build programs/e2-materials: main.accord:78: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
 build programs/e2-scorer: built
 build programs/wc: built
 build typescript/wc: built
@@ -70,16 +70,11 @@ native/refused-callee encoded: main.accord:11: the runtime's `utf8`
 native/refused-callee plain: main.accord:16: the runtime's `sha256`
 native/refused-runtime encoded: main.accord:9: the runtime's `utf8`
 programs/e2-materials read_exact: main.accord:78: the runtime's `utf8`
-programs/e2-materials save: main.accord:171: the runtime's `write_file`
+programs/e2-materials save: main.accord:171: the runtime's `utf8`
 programs/e2-materials terminal: main.accord:186: the runtime's `run_process`
 programs/e2-materials check: main.accord:232: the runtime's `run_process`
-programs/e2-materials witness: main.accord:280: the runtime's `make_dir`
 programs/e2-materials digest_files: main.accord:368: the runtime's `sha256`
-programs/e2-materials sources: main.accord:378: the runtime's `list_dir`
-programs/e2-materials hashes: main.accord:396: the runtime's `list_dir`
 programs/e2-materials digest_texts: main.accord:423: the runtime's `sha256`
-programs/e2-materials publish: main.accord:485: the runtime's `make_dir`
-programs/e2-materials run: main.accord:524: the runtime's `temp_dir`
 programs/e2-materials json.member: json/json.accord:342: an unspecialized type
 programs/e2-scorer json.member: json/json.accord:342: an unspecialized type
 runtime-fresh-fault.accord same: runtime-fresh-fault.accord:9: the runtime's `read_byte`

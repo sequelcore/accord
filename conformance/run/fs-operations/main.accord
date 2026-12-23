@@ -1,0 +1,94 @@
+// Native and cross-executor file and directory operations: temp_dir, make_dir,
+// write_file, list_dir (sorted order & Missing), file_size, failed writes, and
+// remove_dir cleanup.
+enum WriteResult { Written, WriteFailed }
+enum Made { Created, CreateFailed }
+enum Removed { Deleted, DeleteFailed }
+enum Temporary { Ready(path: Text), TempFailed }
+enum Listing { Entries(names: List<Text>), Missing, ListFailed }
+enum FileSize { Regular(bytes: i64), Other, Unknown }
+
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_file(path: Text, content: Bytes) -> WriteResult / { files_write }
+runtime fn make_dir(path: Text) -> Made / { files_write }
+runtime fn remove_dir(path: Text) -> Removed / { files_write }
+runtime fn temp_dir(prefix: Text) -> Temporary / { files_write }
+runtime fn list_dir(path: Text) -> Listing / { files_read }
+runtime fn file_size(path: Text) -> FileSize / { files_read }
+
+fn line(ok: Bool) -> Text
+{
+    if ok { "ok\n" } else { "bad\n" }
+}
+
+fn exercise(root: Text) -> Bool / { files_read, files_write }
+    requires length(root) <= 10000
+{
+    let sub = root + "/sub"
+    let ok_mk = match make_dir(path: sub) {
+        | Created => true
+        | CreateFailed => false
+    }
+    let ok_mk_empty = match make_dir(path: "") {
+        | Created => false
+        | CreateFailed => true
+    }
+    let b_path = sub + "/b.bin"
+    let a_path = sub + "/a.bin"
+    let ok_w1 = match write_file(path: b_path, content: [98, 0, 255]) {
+        | Written => true
+        | WriteFailed => false
+    }
+    let ok_w2 = match write_file(path: a_path, content: [97, 10]) {
+        | Written => true
+        | WriteFailed => false
+    }
+    let ok_w_fail = match write_file(path: root + "/nope/x.bin", content: [1]) {
+        | Written => false
+        | WriteFailed => true
+    }
+    let ok_size = match file_size(path: b_path) {
+        | Regular(bytes) => bytes == 3
+        | Other => false
+        | Unknown => false
+    }
+    let ok_list = match list_dir(path: sub) {
+        | Entries(names) => names == ["a.bin", "b.bin"]
+        | Missing => false
+        | ListFailed => false
+    }
+    let ok_missing = match list_dir(path: root + "/missing") {
+        | Entries(_) => false
+        | Missing => true
+        | ListFailed => false
+    }
+    let ok_rm = match remove_dir(path: root) {
+        | Deleted => true
+        | DeleteFailed => false
+    }
+    let ok_gone = match list_dir(path: root) {
+        | Entries(_) => false
+        | Missing => true
+        | ListFailed => false
+    }
+    let ok_rm_again = match remove_dir(path: root) {
+        | Deleted => false
+        | DeleteFailed => true
+    }
+    ok_mk and ok_mk_empty and ok_w1 and ok_w2 and ok_w_fail and ok_size and ok_list and ok_missing and ok_rm and ok_gone and ok_rm_again
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, files_write, stdout }
+{
+    let ok_bad_prefix = match temp_dir(prefix: "bad/prefix") {
+        | Ready(_) => false
+        | TempFailed => true
+    }
+    let ok_all = match temp_dir(prefix: "accord-fs-") {
+        | Ready(path) => if length(path) <= 10000 { exercise(root: path) } else { false }
+        | TempFailed => false
+    }
+    let _w1 = write_stdout(text: line(ok: ok_bad_prefix))
+    let _w2 = write_stdout(text: line(ok: ok_all))
+    if ok_bad_prefix and ok_all { 0 } else { 1 }
+}

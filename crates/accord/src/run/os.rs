@@ -1,7 +1,6 @@
 //! Whole-value host operations. No open handle crosses the Accord boundary.
 use super::Value;
 use sha2::{Digest, Sha256};
-use std::fs;
 use std::io::{self, Read};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -29,7 +28,7 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
         }
         ("write_file", [(_, Text(path)), (_, List(data))]) => variant(
             "WriteResult",
-            if fs::write(path, bytes(data)?).is_ok() {
+            if accord_runtime::os::write_file(path, &bytes(data)?) {
                 "Written"
             } else {
                 "WriteFailed"
@@ -38,7 +37,7 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
         ),
         ("make_dir", [(_, Text(path))]) => variant(
             "Made",
-            if !path.is_empty() && fs::create_dir_all(path).is_ok() {
+            if accord_runtime::os::make_dir(path) {
                 "Created"
             } else {
                 "CreateFailed"
@@ -47,18 +46,31 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
         ),
         ("remove_dir", [(_, Text(path))]) => variant(
             "Removed",
-            if fs::remove_dir_all(path).is_ok() {
+            if accord_runtime::os::remove_dir(path) {
                 "Deleted"
             } else {
                 "DeleteFailed"
             },
             vec![],
         ),
-        ("temp_dir", [(_, Text(prefix))]) => match temporary(prefix) {
+        ("temp_dir", [(_, Text(prefix))]) => match accord_runtime::os::temp_dir(prefix) {
             Some(path) => variant("Temporary", "Ready", vec![("path".into(), Text(path))]),
             None => variant("Temporary", "TempFailed", vec![]),
         },
-        ("list_dir", [(_, Text(path))]) => listing(path),
+        ("list_dir", [(_, Text(path))]) => match accord_runtime::os::list_dir(path) {
+            accord_runtime::os::Listing::Entries(names) => variant(
+                "Listing",
+                "Entries",
+                vec![(
+                    "names".into(),
+                    Value::List(std::sync::Arc::new(
+                        names.into_iter().map(Value::Text).collect(),
+                    )),
+                )],
+            ),
+            accord_runtime::os::Listing::Missing => variant("Listing", "Missing", vec![]),
+            accord_runtime::os::Listing::Failed => variant("Listing", "ListFailed", vec![]),
+        },
         (
             "run_process",
             [
@@ -79,72 +91,6 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
         }
         _ => return None,
     })
-}
-
-fn temporary(prefix: &str) -> Option<String> {
-    use std::hash::{BuildHasher, RandomState};
-    if prefix.contains(['/', '\\', ':']) {
-        return None;
-    }
-    let builder = &mut fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    for _ in 0..16 {
-        let suffix = RandomState::new().hash_one(prefix);
-        let path = std::env::temp_dir()
-            .join(format!("{prefix}{suffix:016x}"))
-            .into_os_string()
-            .into_string()
-            .ok()?;
-        accord_runtime::holdable(0, &path).ok()?;
-        match builder.create(&path) {
-            Ok(()) => return Some(path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    None
-}
-
-fn listing(path: &str) -> Value {
-    let failed = || variant("Listing", "ListFailed", vec![]);
-    let entries = match fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return variant("Listing", "Missing", vec![]);
-        }
-        Err(_) => return failed(),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let Ok(entry) = entry else { return failed() };
-        let Ok(kind) = entry.file_type() else {
-            return failed();
-        };
-        if kind.is_file() {
-            let Ok(name) = entry.file_name().into_string() else {
-                return failed();
-            };
-            if accord_runtime::holdable(0, &name).is_err() {
-                return failed();
-            }
-            names.push(name);
-        }
-    }
-    names.sort_unstable();
-    variant(
-        "Listing",
-        "Entries",
-        vec![(
-            "names".into(),
-            Value::List(std::sync::Arc::new(
-                names.into_iter().map(Value::Text).collect(),
-            )),
-        )],
-    )
 }
 
 const LIMIT: u64 = 16 * 1024 * 1024;

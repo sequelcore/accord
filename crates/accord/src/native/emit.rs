@@ -897,6 +897,90 @@ impl Writer<'_> {
                 "{out} = call i64 @accord_items(i64 {}, i8 {})",
                 names[0], names[1]
             )),
+            Runtime::WriteFile { written, failed } => {
+                let ok = self.out.temp();
+                self.out.emit(format!(
+                    "{ok} = call i8 @accord_write_file(ptr {}, ptr {})",
+                    names[0], names[1]
+                ));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {written}, i32 {failed}"
+                ));
+            }
+            Runtime::MakeDir { created, failed } => {
+                let ok = self.out.temp();
+                self.out
+                    .emit(format!("{ok} = call i8 @accord_make_dir(ptr {})", names[0]));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {created}, i32 {failed}"
+                ));
+            }
+            Runtime::RemoveDir { deleted, failed } => {
+                let ok = self.out.temp();
+                self.out.emit(format!(
+                    "{ok} = call i8 @accord_remove_dir(ptr {})",
+                    names[0]
+                ));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {deleted}, i32 {failed}"
+                ));
+            }
+            Runtime::TempDir {
+                ready,
+                failed,
+                path: at,
+            } => {
+                let given = self.out.temp();
+                self.out.emit(format!(
+                    "{given} = call ptr @accord_temp_dir(ptr {})",
+                    names[0]
+                ));
+                let is_null = self.out.temp();
+                self.out
+                    .emit(format!("{is_null} = icmp eq ptr {given}, null"));
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{tag} = select i1 {is_null}, i32 {failed}, i32 {ready}"
+                ));
+                self.tagged(out, value, &tag, &[(*at, "ptr", given)]);
+            }
+            Runtime::ListDir {
+                entries,
+                missing,
+                failed,
+                names: names_at,
+            } => {
+                let slot = format!("%list.{}", out.trim_start_matches('%'));
+                self.allocas.push(format!("{slot} = alloca ptr"));
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                let status = self.out.temp();
+                self.out.emit(format!(
+                    "{status} = call i32 @accord_list_dir(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+                let list_ptr = self.out.temp();
+                self.out.emit(format!("{list_ptr} = load ptr, ptr {slot}"));
+                let is_ok = self.out.temp();
+                let is_missing = self.out.temp();
+                self.out.emit(format!("{is_ok} = icmp eq i32 {status}, 0"));
+                self.out
+                    .emit(format!("{is_missing} = icmp eq i32 {status}, 1"));
+                let err_tag = self.out.temp();
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{err_tag} = select i1 {is_missing}, i32 {missing}, i32 {failed}"
+                ));
+                self.out.emit(format!(
+                    "{tag} = select i1 {is_ok}, i32 {entries}, i32 {err_tag}"
+                ));
+                self.tagged(out, value, &tag, &[(*names_at, "ptr", list_ptr)]);
+            }
             // `Set(value)` with the value the runtime gave, or `Unset` for
             // null.
             Runtime::Environment {

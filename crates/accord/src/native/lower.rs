@@ -278,6 +278,34 @@ pub(crate) enum Runtime {
     StdinChunks,
     /// The items of a `Chunks`, split at a byte.
     Items,
+    /// `write_file(path, content)` -> `Written` | `WriteFailed`.
+    WriteFile {
+        written: usize,
+        failed: usize,
+    },
+    /// `make_dir(path)` -> `Created` | `CreateFailed`.
+    MakeDir {
+        created: usize,
+        failed: usize,
+    },
+    /// `remove_dir(path)` -> `Deleted` | `DeleteFailed`.
+    RemoveDir {
+        deleted: usize,
+        failed: usize,
+    },
+    /// `temp_dir(prefix)` -> `Ready(path)` | `TempFailed`.
+    TempDir {
+        ready: usize,
+        failed: usize,
+        path: usize,
+    },
+    /// `list_dir(path)` -> `Entries(names)` | `Missing` | `ListFailed`.
+    ListDir {
+        entries: usize,
+        missing: usize,
+        failed: usize,
+        names: usize,
+    },
 }
 
 impl Runtime {
@@ -289,6 +317,11 @@ impl Runtime {
             Runtime::FileSize { .. } => "file_size",
             Runtime::StdinChunks => "stdin_chunks",
             Runtime::Items => "items",
+            Runtime::WriteFile { .. } => "write_file",
+            Runtime::MakeDir { .. } => "make_dir",
+            Runtime::RemoveDir { .. } => "remove_dir",
+            Runtime::TempDir { .. } => "temp_dir",
+            Runtime::ListDir { .. } => "list_dir",
         }
     }
 }
@@ -433,7 +466,7 @@ impl Operation for Op {
                 };
                 (operands, Gives::Owned)
             }
-            Op::Runtime(Runtime::Items) | Op::Item => {
+            Op::Runtime(Runtime::Items | Runtime::WriteFile { .. }) | Op::Item => {
                 (vec![Use::Borrow, Use::Borrow], Gives::Owned)
             }
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
@@ -1956,7 +1989,35 @@ impl<'a> Lowering<'a> {
                 let op = Op::Runtime(Runtime::StdinChunks);
                 return Ok(self.define(op, Vec::new(), Ty::Chunks));
             }
-            "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size" => {}
+            "write_file" => {
+                let [(_, path), (_, content)] = args else {
+                    return here();
+                };
+                let path = self.value(path, Some(Ty::Text))?;
+                self.text(path);
+                let content = self.value(content, Some(Ty::Bytes))?;
+                if *self.ty(content) != Ty::Bytes {
+                    self.fault("an argument of another type");
+                }
+                let ty = typed(&callee.ret, self.program, line)?;
+                if ty != Ty::Enum {
+                    return here();
+                }
+                let Type::Enum(enum_name) = &callee.ret else {
+                    return here();
+                };
+                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                    return here();
+                };
+                let place = |v: &str| e.variants.iter().position(|name| name == v);
+                let (Some(written), Some(failed)) = (place("Written"), place("WriteFailed")) else {
+                    return here();
+                };
+                let op = Op::Runtime(Runtime::WriteFile { written, failed });
+                return Ok(self.define(op, vec![path, content], Ty::Enum));
+            }
+            "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size"
+            | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" => {}
             _ => return declined(line, format!("the runtime's `{name}`")),
         }
         let [(_, arg)] = args else {
@@ -1967,6 +2028,33 @@ impl<'a> Lowering<'a> {
         let (runtime, ty) = match name {
             "write_stdout" => (Runtime::Write("write_stdout"), Ty::Bool),
             "write_stderr" => (Runtime::Write("write_stderr"), Ty::Bool),
+            "make_dir" | "remove_dir" => {
+                let ty = typed(&callee.ret, self.program, line)?;
+                if ty != Ty::Enum {
+                    return here();
+                }
+                let Type::Enum(enum_name) = &callee.ret else {
+                    return here();
+                };
+                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                    return here();
+                };
+                let place = |v: &str| e.variants.iter().position(|n| n == v);
+                let runtime = if name == "make_dir" {
+                    let (Some(created), Some(failed)) = (place("Created"), place("CreateFailed"))
+                    else {
+                        return here();
+                    };
+                    Runtime::MakeDir { created, failed }
+                } else {
+                    let (Some(deleted), Some(failed)) = (place("Deleted"), place("DeleteFailed"))
+                    else {
+                        return here();
+                    };
+                    Runtime::RemoveDir { deleted, failed }
+                };
+                (runtime, Ty::Enum)
+            }
             _ => {
                 let ty = typed(&callee.ret, self.program, line)?;
                 let Ty::Variant(e) = ty else {
@@ -1984,6 +2072,34 @@ impl<'a> Lowering<'a> {
                             return here();
                         };
                         Runtime::Environment { set, unset, value }
+                    }
+                    "temp_dir" => {
+                        let (Some(ready), Some(failed), Some(path)) =
+                            (place("Ready"), place("TempFailed"), at("Ready", "path"))
+                        else {
+                            return here();
+                        };
+                        Runtime::TempDir {
+                            ready,
+                            failed,
+                            path,
+                        }
+                    }
+                    "list_dir" => {
+                        let (Some(entries), Some(missing), Some(failed), Some(names)) = (
+                            place("Entries"),
+                            place("Missing"),
+                            place("ListFailed"),
+                            at("Entries", "names"),
+                        ) else {
+                            return here();
+                        };
+                        Runtime::ListDir {
+                            entries,
+                            missing,
+                            failed,
+                            names,
+                        }
                     }
                     "open_file" => {
                         let (Some(file), Some(missing), Some(chunks), Some(message)) = (
