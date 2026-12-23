@@ -30,10 +30,10 @@ export function next(light: Light, held: boolean, waited: number, total: number)
   if (!((BigInt(waited) >= 0n) && (BigInt(total) >= 0n))) {
     throw new RangeError("next: requires waited >= 0 and total >= 0");
   }
-  return next$(light, held, waited, BigInt(total));
+  return fn$next(light, held, waited, BigInt(total));
 }
 
-function next$(light: Light, held: boolean, waited: number, total: bigint): Light {
+function fn$next(light: Light, held: boolean, waited: number, total: bigint): Light {
   if (held) return light;
   if (light === "red") return "green";
   if (light === "green") return "amber";

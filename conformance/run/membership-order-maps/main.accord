@@ -1,0 +1,35 @@
+// `in` evaluates the key before the map or the set, as every operator
+// evaluates its left operand first: each operand writes its own letter.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn at(letter: Text, n: i64) -> i64 / { stdout }
+    ensures result == n
+{
+    let wrote = write_stdout(text: letter)
+    n
+}
+
+fn map(letter: Text, m: Map<i64, Bool>) -> Map<i64, Bool> / { stdout }
+    ensures result == m
+{
+    let wrote = write_stdout(text: letter)
+    m
+}
+
+fn set(letter: Text, s: Set<i64>) -> Set<i64> / { stdout }
+    ensures result == s
+{
+    let wrote = write_stdout(text: letter)
+    s
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let a = at(letter: "K", n: 1) in map(letter: "M", m: insert(Map.empty, 1, true))
+    let b = at(letter: "E", n: 2) in set(letter: "S", s: insert(Set.empty, 1))
+    // An `insert` names its map first, so the map is evaluated first.
+    let none = map(letter: "M", m: Map.empty)
+    let c = insert(map(letter: "M", m: Map.empty), at(letter: "K", n: 2), true)
+    let shown = write_stdout(text: "\n")
+    if a and not b and length(c) == length(none) + 1 { 0 } else { 1 }
+}

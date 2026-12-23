@@ -21,10 +21,10 @@ export function countdown(n: number, acc: number): number {
   if (!(((BigInt(n) >= 0n) && (BigInt(acc) >= 0n)) && ((BigInt(n) + BigInt(acc)) <= 2000000n))) {
     throw new RangeError("countdown: requires n >= 0 and acc >= 0 and n + acc <= 2000000");
   }
-  return countdown$(n, acc);
+  return fn$countdown(n, acc);
 }
 
-function countdown$(n: number, acc: number): number {
+function fn$countdown(n: number, acc: number): number {
   for (;;) {
     if (n === 0) return acc;
     [n, acc] = [n - 1, acc + 1];

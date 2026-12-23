@@ -29,7 +29,7 @@ pub(crate) use value::insert;
 pub(crate) use value::{Value, read};
 
 use crate::Inputs;
-use crate::syntax::{ClauseKind, Example, Function, Role};
+use crate::syntax::{ClauseKind, Example, Function, Program, Role, Type};
 
 /// The first clause of `kind` that doesn't hold, as written. A clause may
 /// call the spec functions among `functions`.
@@ -191,13 +191,14 @@ pub(crate) fn run(
 }
 
 /// A solver's values for `function`'s parameters, read as values, provided
-/// every `requires` holds of them; a clause may call the spec functions
-/// among `functions`.
+/// `program` can hold each and every `requires` holds of them; a clause may
+/// call `program`'s spec functions.
 pub(crate) fn admitted(
     function: &Function,
     inputs: &Inputs,
-    functions: &[Function],
+    program: &Program,
 ) -> Result<Names, String> {
+    let functions = &program.functions;
     let names = function
         .params
         .iter()
@@ -207,7 +208,7 @@ pub(crate) fn admitted(
                 .find(|(n, _)| n == name)
                 .map(|(_, v)| v.as_str())
                 .ok_or(format!("no value for `{name}`"))?;
-            read(raw, ty)
+            given(raw, ty, function, program)
                 .map(|value| (name.clone(), value))
                 .ok_or(format!("`{raw}` isn't a value of `{name}`'s type"))
         })
@@ -222,6 +223,15 @@ pub(crate) fn admitted(
         return Err(format!("it breaks `{clause}`"));
     }
     Ok(names)
+}
+
+/// A solver's value for a parameter or the result of `function`, of type
+/// `ty`, where `program` can hold it. A solver that gives up may still print
+/// a model, and that model may break the script's own assertions, so what
+/// they say of a value is asked again here. A spec function's integers are
+/// mathematical, so any will do.
+pub(crate) fn given(raw: &str, ty: &Type, function: &Function, program: &Program) -> Option<Value> {
+    read(raw, ty).filter(|value| function.spec || value.fits(ty, program))
 }
 
 /// Parameter names with their values.

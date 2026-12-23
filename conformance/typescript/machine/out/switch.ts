@@ -39,10 +39,10 @@ function checkSwitch$(where$: string, state$: Switch): Switch {
 }
 
 export function start(): Switch {
-  return start$();
+  return fn$start();
 }
 
-function start$(): Switch {
+function fn$start(): Switch {
   return { light: "off", presses: 0 };
 }
 
@@ -59,10 +59,10 @@ export function resume(fromLight: Light, fromPresses: number): Switch {
   if (!(((BigInt(fromPresses) >= 0n) && (BigInt(fromPresses) <= 100n)) && ((fromLight === "off") || (BigInt(fromPresses) > 0n)))) {
     throw new RangeError("resume: requires from_presses >= 0 and from_presses <= 100 and (from_light == Off or from_presses > 0)");
   }
-  return resume$(fromLight, fromPresses);
+  return fn$resume(fromLight, fromPresses);
 }
 
-function resume$(fromLight: Light, fromPresses: number): Switch {
+function fn$resume(fromLight: Light, fromPresses: number): Switch {
   return { light: fromLight, presses: fromPresses };
 }
 
@@ -71,28 +71,28 @@ export function press(state$: Switch): Switch {
   if (!(BigInt(presses) < 100n)) {
     throw new RangeError("press: requires presses < 100");
   }
-  return press$(light, presses);
+  return fn$press(light, presses);
 }
 
-function press$(light: Light, presses: number): Switch {
+function fn$press(light: Light, presses: number): Switch {
   if (light === "off") return { light: "on", presses: presses + 1 };
   return { light: "off", presses: presses + 1 };
 }
 
 export function turnOff(state$: Switch): Switch {
   const { light, presses } = checkSwitch$("turnOff", state$);
-  return turnOff$(light, presses);
+  return fn$turnOff(light, presses);
 }
 
-function turnOff$(light: Light, presses: number): Switch {
+function fn$turnOff(light: Light, presses: number): Switch {
   return { light: "off", presses: presses };
 }
 
 export function atLimit(state$: Switch): boolean {
   const { light, presses } = checkSwitch$("atLimit", state$);
-  return atLimit$(light, presses);
+  return fn$atLimit(light, presses);
 }
 
-function atLimit$(light: Light, presses: number): boolean {
+function fn$atLimit(light: Light, presses: number): boolean {
   return presses === 100;
 }

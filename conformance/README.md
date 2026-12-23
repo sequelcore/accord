@@ -64,7 +64,9 @@ on a file. Each program is also built with `accord build` and run in Node
 through `accord-main.ts`, which must give the same exit code and output; where
 `accord run` says why it stopped, Node must exit 4 and say why in its own
 words. A program `accord build` doesn't write must be one `accord run`
-rejects or doesn't run.
+rejects or doesn't run. A case with a `native-refused` file uses what native
+code doesn't build yet: `accord build --target native` must exit 4, write
+nothing and give that file as its standard error.
 `cargo test --test run` runs each in a temporary folder
 ([run reference](../docs/run.md)).
 

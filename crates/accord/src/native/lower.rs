@@ -54,6 +54,7 @@ use super::flow::{
     Terminator, Use, Value, ValueInfo, type_name,
 };
 use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
+use super::ownership::{Fault, FaultKind};
 use crate::check::holds_handle;
 use crate::syntax::{
     Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH,
@@ -348,6 +349,65 @@ impl Operation for Op {
             Op::Variant { offsets, .. } => (vec![Use::Consume; offsets.len()], Gives::Owned),
         };
         Signature { operands, result }
+    }
+}
+
+/// Checks that each operation's result comes from where `signature` says,
+/// against the types of its operands: a value read out of a record, a
+/// variant, a list or `Bytes` borrows from an operand that holds a value of
+/// its type at the place read, and every other result is a new one.
+pub(crate) fn origins(
+    function: &Flow<Op>,
+    program: &Program,
+    signature: impl Fn(&Op) -> Signature,
+) -> Result<(), Fault> {
+    for (at, block) in function.blocks.iter().enumerate() {
+        for instruction in &block.instructions {
+            let Instruction::Define {
+                value,
+                op,
+                operands,
+            } = instruction
+            else {
+                continue;
+            };
+            let read = matches!(op, Op::Field(_) | Op::Index { .. });
+            let kind = match signature(op).result {
+                Gives::Owned if read => FaultKind::OwnsRead,
+                Gives::Owned => continue,
+                Gives::BorrowedFrom(source) => match operands.get(source) {
+                    None => FaultKind::UnknownSource(source),
+                    Some(from) => {
+                        let held = op.reads(&function.values[from.0].ty, program);
+                        if held.as_ref() == Some(&function.values[value.0].ty) {
+                            continue;
+                        }
+                        FaultKind::BorrowsUnrelated(source)
+                    }
+                },
+            };
+            return Err(Fault {
+                function: function.name.clone(),
+                block: Block(at),
+                value: Some(*value),
+                kind,
+            });
+        }
+    }
+    Ok(())
+}
+
+impl Op {
+    /// The type of what the operation reads out of a value of type `ty`, if
+    /// it reads anything out of one.
+    fn reads(&self, ty: &Ty, program: &Program) -> Option<Ty> {
+        match (self, ty) {
+            (Op::Field(at), Ty::Record(_) | Ty::Variant(_)) => {
+                elements(ty, program).into_iter().nth(*at)
+            }
+            (Op::Index { .. }, Ty::Bytes | Ty::List(_)) => ty.items(),
+            _ => None,
+        }
     }
 }
 
@@ -1890,11 +1950,11 @@ fn predicate(op: Operator, unsigned: bool) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Declined, function, lower};
+    use super::{Declined, Op, function, lower, origins};
     use crate::native::counts::insert;
-    use crate::native::flow::{Instruction, Terminator, Value};
+    use crate::native::flow::{Gives, Instruction, Operation, Signature, Terminator, Value};
     use crate::native::ir::Code;
-    use crate::native::ownership::verify;
+    use crate::native::ownership::{FaultKind, verify};
     use crate::syntax::Program;
 
     fn program(source: &str) -> Program {
@@ -1925,6 +1985,123 @@ mod tests {
         match function(&p, Code::Function(index(&p, name))) {
             Ok(flow) => panic!("lowered:\n{flow}"),
             Err(why) => why,
+        }
+    }
+
+    const READS: &str = "record Tag { size: i64, name: Text }
+fn word(xs: List<Text>, k: i64) -> Text requires k >= 0 and k < length(xs) { xs[k] }
+fn number(xs: List<i64>, k: i64) -> i64 requires k >= 0 and k < length(xs) { xs[k] }
+fn byte(xs: Bytes, k: i64) -> u8 requires k >= 0 and k < length(xs) { xs[k] }
+fn name(tag: Tag) -> Text { tag.name }
+fn size(tag: Tag) -> i64 { tag.size }
+fn joined(a: Text, b: Text) -> Text { a + b }
+";
+
+    /// What [`origins`] finds in `name` of [`READS`] when `op` is declared
+    /// to give `gives`.
+    fn declared(name: &str, op: &str, gives: Gives) -> Option<FaultKind> {
+        let p = program(READS);
+        let flow = function(&p, Code::Function(index(&p, name))).expect("lowered");
+        let mut met = false;
+        for block in &flow.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Define { op: found, .. } = instruction {
+                    met |= found.to_string() == op;
+                }
+            }
+        }
+        assert!(met, "no {op}:\n{flow}");
+        let tampered = |found: &Op| {
+            let signature = found.signature();
+            if found.to_string() == op {
+                Signature {
+                    result: gives,
+                    ..signature
+                }
+            } else {
+                signature
+            }
+        };
+        origins(&flow, &p, tampered).err().map(|fault| fault.kind)
+    }
+
+    #[test]
+    fn a_read_borrows_from_the_operand_that_holds_what_it_reads() {
+        for (name, op) in [
+            ("word", "index"),
+            ("number", "index"),
+            ("byte", "index"),
+            ("name", "field.1"),
+            ("size", "field.0"),
+        ] {
+            assert_eq!(declared(name, op, Gives::BorrowedFrom(0)), None, "{name}");
+            // The result as a new reference: its owner would let go of what
+            // the operand still holds.
+            assert_eq!(
+                declared(name, op, Gives::Owned),
+                Some(FaultKind::OwnsRead),
+                "{name}"
+            );
+        }
+        // The index for the list, whether the element is counted or not.
+        for name in ["word", "number", "byte"] {
+            assert_eq!(
+                declared(name, "index", Gives::BorrowedFrom(1)),
+                Some(FaultKind::BorrowsUnrelated(1)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            declared("name", "field.1", Gives::BorrowedFrom(1)),
+            Some(FaultKind::UnknownSource(1))
+        );
+    }
+
+    #[test]
+    fn a_new_value_borrows_from_no_operand() {
+        assert_eq!(declared("joined", "concat", Gives::Owned), None);
+        assert_eq!(
+            declared("joined", "concat", Gives::BorrowedFrom(0)),
+            Some(FaultKind::BorrowsUnrelated(0))
+        );
+    }
+
+    #[test]
+    fn a_read_of_another_place_or_operand_is_rejected() {
+        let p = program(READS);
+        let flow = |name: &str| function(&p, Code::Function(index(&p, name))).expect("lowered");
+        let read = |instruction: &mut Instruction<Op>| {
+            matches!(
+                instruction,
+                Instruction::Define {
+                    op: Op::Field(_) | Op::Index { .. },
+                    ..
+                }
+            )
+        };
+        // The integer's place, read as the text.
+        let mut moved = flow("name");
+        for instruction in moved.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+            if let Instruction::Define { op, .. } = instruction
+                && *op == Op::Field(1)
+            {
+                *op = Op::Field(0);
+            }
+        }
+        let found = origins(&moved, &p, Op::signature).map_err(|fault| fault.kind);
+        assert_eq!(found, Err(FaultKind::BorrowsUnrelated(0)));
+        // The list and its index the other way round.
+        for name in ["word", "number"] {
+            let mut swapped = flow(name);
+            for instruction in swapped.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+                if read(instruction)
+                    && let Instruction::Define { operands, .. } = instruction
+                {
+                    operands.reverse();
+                }
+            }
+            let found = origins(&swapped, &p, Op::signature).map_err(|fault| fault.kind);
+            assert_eq!(found, Err(FaultKind::BorrowsUnrelated(0)), "{name}");
         }
     }
 

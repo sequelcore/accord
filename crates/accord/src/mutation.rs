@@ -89,13 +89,13 @@ fn judge_one(
     // call taking a value its callee's contract admits. A call the
     // mutant makes to itself is judged through the contract under test.
     let breaks = |inputs: &Inputs| -> Result<Replay, String> {
-        let names = interpret::admitted(original, inputs, functions)?;
+        let names = interpret::admitted(original, inputs, &unit.program)?;
         if let Ok(result) = interpret::result(mutant, &names, functions, None)
             && !interpret::meets(original, &names, &result, functions)?
         {
             return Ok(Replay::Runs);
         }
-        let assumed = interpret::assumed(&scripts.calls, functions, inputs)?;
+        let assumed = interpret::assumed(&scripts.calls, &unit.program, inputs)?;
         let result = interpret::result(mutant, &names, functions, Some(&assumed))?;
         match interpret::meets(original, &names, &result, functions)? {
             false => Ok(Replay::Assumed),
@@ -122,7 +122,7 @@ fn judge_one(
     }
     // The witness must be an input on which the two really differ.
     let apart = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(original, inputs, functions)?;
+        let names = interpret::admitted(original, inputs, &unit.program)?;
         let (ours, theirs) = (
             interpret::result(original, &names, functions, None)?,
             interpret::result(mutant, &names, functions, None)?,
@@ -151,7 +151,7 @@ fn judge_one(
                 .filter(|(n, _)| context.params.contains(n))
                 .cloned()
                 .collect();
-            let results = interpret::admitted(original, &inputs, functions).and_then(|names| {
+            let results = interpret::admitted(original, &inputs, &unit.program).and_then(|names| {
                 Ok((
                     interpret::result(original, &names, functions, None)?,
                     interpret::result(mutant, &names, functions, None)?,

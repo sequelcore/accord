@@ -16,7 +16,7 @@ export type Row = {
   readonly minutes: number;
 };
 
-type Row$ = {
+type Row$in = {
   readonly reviewer: string;
   readonly task: string;
   readonly minutes: bigint;
@@ -31,14 +31,14 @@ export function minutes(rows: readonly Row[]): readonly number[] {
   if (!Array.isArray(rows)) {
     throw new TypeError("minutes: rows must be a List<Row>");
   }
-  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+  const checked$rows = Array.from({ length: rows.length }, (_, index0$) => {
     const item0$ = rows[index0$]!;
     return checkRow$(`minutes: rows[${index0$}]`, item0$);
   });
-  return minutes$(rows$).map((item0$, index0$) => safe$(`minutes: the result[${index0$}]`, item0$));
+  return fn$minutes(checked$rows).map((item0$, index0$) => value$safe(`minutes: the result[${index0$}]`, item0$));
 }
 
-function minutes$(rows: readonly Row$[]): readonly bigint[] {
+function fn$minutes(rows: readonly Row$in[]): readonly bigint[] {
   return rows.map((r) => r.minutes);
 }
 
@@ -46,7 +46,7 @@ export function longTasks(rows: readonly Row[], atLeast: number): readonly Row[]
   if (!Array.isArray(rows)) {
     throw new TypeError("longTasks: rows must be a List<Row>");
   }
-  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+  const checked$rows = Array.from({ length: rows.length }, (_, index0$) => {
     const item0$ = rows[index0$]!;
     return checkRow$(`longTasks: rows[${index0$}]`, item0$);
   });
@@ -56,10 +56,10 @@ export function longTasks(rows: readonly Row[], atLeast: number): readonly Row[]
   if (!Number.isSafeInteger(atLeast)) {
     throw new RangeError("longTasks: atLeast must be a safe integer");
   }
-  return longTasks$(rows$, BigInt(atLeast)).map((item0$, index0$) => outerRow$(`longTasks: the result[${index0$}]`, item0$));
+  return fn$longTasks(checked$rows, BigInt(atLeast)).map((item0$, index0$) => outerRow$(`longTasks: the result[${index0$}]`, item0$));
 }
 
-function longTasks$(rows: readonly Row$[], atLeast: bigint): readonly Row$[] {
+function fn$longTasks(rows: readonly Row$in[], atLeast: bigint): readonly Row$in[] {
   return rows.flatMap((r) => (r.minutes >= atLeast) ? [r] : []);
 }
 
@@ -67,20 +67,20 @@ export function positions(rows: readonly Row[], reviewer: string): readonly numb
   if (!Array.isArray(rows)) {
     throw new TypeError("positions: rows must be a List<Row>");
   }
-  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+  const checked$rows = Array.from({ length: rows.length }, (_, index0$) => {
     const item0$ = rows[index0$]!;
     return checkRow$(`positions: rows[${index0$}]`, item0$);
   });
   if (typeof reviewer !== "string") {
     throw new TypeError("positions: reviewer must be a Text");
   }
-  if (!isText$(reviewer)) {
+  if (!text$is(reviewer)) {
     throw new RangeError("positions: reviewer must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return positions$(rows$, reviewer).map((item0$, index0$) => safe$(`positions: the result[${index0$}]`, item0$));
+  return fn$positions(checked$rows, reviewer).map((item0$, index0$) => value$safe(`positions: the result[${index0$}]`, item0$));
 }
 
-function positions$(rows: readonly Row$[], reviewer: string): readonly bigint[] {
+function fn$positions(rows: readonly Row$in[], reviewer: string): readonly bigint[] {
   return rows.flatMap((_, k) => (rows[k]!.reviewer === reviewer) ? [BigInt(k)] : []);
 }
 
@@ -88,22 +88,22 @@ export function ordered(rows: readonly Row[]): readonly Row[] {
   if (!Array.isArray(rows)) {
     throw new TypeError("ordered: rows must be a List<Row>");
   }
-  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+  const checked$rows = Array.from({ length: rows.length }, (_, index0$) => {
     const item0$ = rows[index0$]!;
     return checkRow$(`ordered: rows[${index0$}]`, item0$);
   });
-  return ordered$(rows$).map((item0$, index0$) => outerRow$(`ordered: the result[${index0$}]`, item0$));
+  return fn$ordered(checked$rows).map((item0$, index0$) => outerRow$(`ordered: the result[${index0$}]`, item0$));
 }
 
-function ordered$(rows: readonly Row$[]): readonly Row$[] {
-  return sortBy$(rows, (r) => ({ reviewer: r.reviewer, task: r.task }), (a$, b$) => lessKey$(a$, b$));
+function fn$ordered(rows: readonly Row$in[]): readonly Row$in[] {
+  return list$sort(rows, (r) => ({ reviewer: r.reviewer, task: r.task }), (a$, b$) => less$Key(a$, b$));
 }
 
 export function widths(xs: readonly number[]): readonly number[] {
   if (!Array.isArray(xs)) {
     throw new TypeError("widths: xs must be a List<i32>");
   }
-  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
     const item0$ = xs[index0$]!;
     if (typeof item0$ !== "number") {
       throw new TypeError(`widths: xs[${index0$}] must be an i32`);
@@ -113,14 +113,14 @@ export function widths(xs: readonly number[]): readonly number[] {
     }
     return item0$;
   });
-  return widths$(xs$);
+  return fn$widths(checked$xs);
 }
 
-function widths$(xs: readonly number[]): readonly number[] {
-  return sortBy$(xs.filter((x) => (x < 100)), (x) => x, (a$, b$) => a$ < b$);
+function fn$widths(xs: readonly number[]): readonly number[] {
+  return list$sort(xs.filter((x) => (x < 100)), (x) => x, (a$, b$) => a$ < b$);
 }
 
-function checkRow$(where$: string, value$: unknown): Row$ {
+function checkRow$(where$: string, value$: unknown): Row$in {
   if (typeof value$ !== "object" || value$ === null || Array.isArray(value$)) {
     throw new TypeError(`${where$} must be a Row`);
   }
@@ -131,13 +131,13 @@ function checkRow$(where$: string, value$: unknown): Row$ {
   if (typeof reviewer !== "string") {
     throw new TypeError(`${where$}.reviewer must be a Text`);
   }
-  if (!isText$(reviewer)) {
+  if (!text$is(reviewer)) {
     throw new RangeError(`${where$}.reviewer must hold only characters up to U+2FFFF, with no lone surrogates`);
   }
   if (typeof task !== "string") {
     throw new TypeError(`${where$}.task must be a Text`);
   }
-  if (!isText$(task)) {
+  if (!text$is(task)) {
     throw new RangeError(`${where$}.task must hold only characters up to U+2FFFF, with no lone surrogates`);
   }
   if (typeof minutes !== "number") {
@@ -149,11 +149,11 @@ function checkRow$(where$: string, value$: unknown): Row$ {
   return { reviewer: reviewer, task: task, minutes: BigInt(minutes) };
 }
 
-function outerRow$(where$: string, value$: Row$): Row {
-  return { reviewer: value$.reviewer, task: value$.task, minutes: safe$(`${where$}.minutes`, value$.minutes) };
+function outerRow$(where$: string, value$: Row$in): Row {
+  return { reviewer: value$.reviewer, task: value$.task, minutes: value$safe(`${where$}.minutes`, value$.minutes) };
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -164,15 +164,15 @@ function isText$(value: string): boolean {
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessKey$(a: Key, b: Key): boolean {
+function less$Key(a: Key, b: Key): boolean {
   if (a.reviewer !== b.reviewer) {
-    return textLess$(a.reviewer, b.reviewer);
+    return text$less(a.reviewer, b.reviewer);
   }
-  return textLess$(a.task, b.task);
+  return text$less(a.task, b.task);
 }
 
 // Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {
@@ -193,14 +193,14 @@ function textLess$(a: string, b: string): boolean {
 }
 
 // `items` in the order of their keys; items with equal keys keep their order.
-function sortBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
+function list$sort<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
   const keyed = items.map((item) => ({ item, key: key(item) }));
   keyed.sort((a, b) => (less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0));
   return keyed.map((entry) => entry.item);
 }
 
 // The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }

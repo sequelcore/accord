@@ -80,6 +80,14 @@ pub(crate) enum FaultKind {
     /// An operation's result borrows from the operand at this place, which
     /// the same operation consumes.
     BorrowsConsumed(usize),
+    /// An operation's result holds a reference, but borrows from the
+    /// operand at this place, which holds none to keep it alive.
+    BorrowsUncounted(usize),
+    /// An operation's result borrows from the operand at this place, whose
+    /// type has no such value where the operation reads.
+    BorrowsUnrelated(usize),
+    /// A value read out of an operand is given as a new reference.
+    OwnsRead,
     /// A branch enters a block that takes parameters.
     BranchIntoParameters(Block),
     /// A branch enters a block that is also entered another way: by the
@@ -152,6 +160,17 @@ impl fmt::Display for Finding<'_> {
                 f,
                 "{value} borrows from operand {at}, which its operation consumes"
             ),
+            FaultKind::BorrowsUncounted(at) => write!(
+                f,
+                "{value} borrows from operand {at}, which holds no reference"
+            ),
+            FaultKind::BorrowsUnrelated(at) => write!(
+                f,
+                "{value} borrows from operand {at}, which doesn't hold it"
+            ),
+            FaultKind::OwnsRead => {
+                write!(f, "{value} is read out of an operand but given as owned")
+            }
             FaultKind::BranchIntoParameters(block) => {
                 write!(f, "a branch enters {block}, which takes parameters")
             }
@@ -232,8 +251,9 @@ impl<O: Operation> Checker<'_, O> {
     /// operation and jump has the values it takes, each jump's arguments
     /// and the returned value have the types they are taken as, a branch
     /// enters only blocks without parameters that nothing else enters, and
-    /// a borrowed result's operand exists and isn't one the operation
-    /// consumes. Records what each borrowed value borrows from.
+    /// a borrowed result's operand exists, isn't one the operation consumes
+    /// and holds a reference if the result does. Records what each borrowed
+    /// value borrows from.
     fn shape(&mut self) -> Result<(), Fault> {
         let mut defined = vec![false; self.function.values.len()];
         // How many ways each block is entered, the call counting as one
@@ -283,6 +303,10 @@ impl<O: Operation> Checker<'_, O> {
                             };
                             if signature.operands.get(source) == Some(&Use::Consume) {
                                 let kind = FaultKind::BorrowsConsumed(source);
+                                return Err(self.fault(here, Some(*value), kind));
+                            }
+                            if self.counted(*value) && !self.counted(from) {
+                                let kind = FaultKind::BorrowsUncounted(source);
                                 return Err(self.fault(here, Some(*value), kind));
                             }
                             self.sources[value.0] = Some(from);
@@ -1177,6 +1201,80 @@ mod tests {
             (fault.block, fault.value, fault.kind),
             (ENTRY, Some(kept), FaultKind::BorrowsConsumed(1))
         );
+    }
+
+    #[test]
+    fn a_counted_result_borrowed_from_an_uncounted_value_is_rejected() {
+        // Nothing about the integer keeps the text alive, whatever is done
+        // with the record that holds it.
+        let mut b = Builder::new("adrift", int());
+        let r = b.param(record());
+        let n = b.param(int());
+        let field = b.op(Op::Field(0), &[n], text());
+        b.release(r);
+        let length = b.op(Op::Length, &[field], int());
+        b.end(Terminator::Return(length));
+        let fault = rejected(&b.finish());
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(field), FaultKind::BorrowsUncounted(0))
+        );
+    }
+
+    #[test]
+    fn an_uncounted_result_may_borrow_from_any_value() {
+        // An integer is copied out as it is read: it needs no source.
+        let mut b = Builder::new("copied", int());
+        let r = b.param(record());
+        let n = b.param(int());
+        let field = b.op(Op::Field(1), &[r], int());
+        let same = b.op(Op::Field(0), &[n], int());
+        b.release(r);
+        let _ = same;
+        b.end(Terminator::Return(field));
+        accepted(&b.finish());
+    }
+
+    #[test]
+    fn a_borrow_through_a_borrow_ends_with_the_outermost_value() {
+        // A text in a record in a record: only the outer one is owned.
+        let nested = |early: bool| {
+            let mut b = Builder::new("nested", int());
+            let outer = b.param(record());
+            let within = b.op(Op::Field(0), &[outer], record());
+            let name = b.op(Op::Field(0), &[within], text());
+            if early {
+                b.release(outer);
+            }
+            let length = b.op(Op::Length, &[name], int());
+            if !early {
+                b.release(outer);
+            }
+            b.end(Terminator::Return(length));
+            (b.finish(), outer, name)
+        };
+        accepted(&nested(false).0);
+        let (function, outer, name) = nested(true);
+        let fault = rejected(&function);
+        assert_eq!(
+            (fault.block, fault.value, fault.kind),
+            (ENTRY, Some(name), FaultKind::BorrowOutlivesSource(outer))
+        );
+    }
+
+    #[test]
+    fn a_reference_to_the_borrowed_value_outlives_its_source() {
+        // The middle record is retained, so its text stays valid.
+        let mut b = Builder::new("kept", int());
+        let outer = b.param(record());
+        let within = b.op(Op::Field(0), &[outer], record());
+        let name = b.op(Op::Field(0), &[within], text());
+        b.retain(within);
+        b.release(outer);
+        let length = b.op(Op::Length, &[name], int());
+        b.release(within);
+        b.end(Terminator::Return(length));
+        accepted(&b.finish());
     }
 
     #[test]

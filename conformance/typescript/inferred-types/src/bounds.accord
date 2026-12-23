@@ -1,0 +1,277 @@
+// A value of an enum written where TypeScript has only the value to infer a
+// type from: what a `match` reads, a `let`, an element or a field. Inferred, a
+// variant without fields is a `string` there, and a name bound to one variant
+// has only that one.
+pub enum Bound { Open, Below(limit: i64) }
+pub enum Shape { Dot, Line, Round(size: i32), Boxed(size: i32, tall: Bool) }
+pub enum Signal { Red, Green, Blue }
+enum Side { Left(a: i32), Right(b: i32) }
+enum Tree { Leaf, Node(inner: Bound, tag: Signal) }
+record Window { low: i64, high: Bound }
+record Holder<T> { item: T }
+
+pub fn chosen(c: Bool, n: i64) -> i64
+{
+    match if c { Bound.Open } else { Bound.Below(limit: n) } { | Open => 0 | Below(limit) => limit }
+}
+
+example chosen(c: true, n: 5) == 0
+example chosen(c: false, n: 5) == 5
+
+pub fn swapped(c: Bool, n: i64) -> i64
+{
+    match if c { Bound.Below(limit: n) } else { Bound.Open } { | Open => 0 | Below(limit) => limit }
+}
+
+example swapped(c: true, n: 5) == 5
+
+pub fn several(c: Bool, d: Bool, n: i32) -> i32
+{
+    match if c { Shape.Dot } else if d { Shape.Round(size: n) } else { Shape.Boxed(size: n, tall: d) } {
+        | Dot => 0
+        | Line => 1
+        | Round(size) => size
+        | Boxed(size: size, tall: tall) => if tall { size } else { 2 }
+    }
+}
+
+example several(c: false, d: true, n: 9) == 9
+example several(c: false, d: false, n: 9) == 2
+
+// Not every variant is one the value can be.
+pub fn some_variants(c: Bool, n: i32) -> i32
+{
+    match if c { Shape.Dot } else { Shape.Round(size: n) } {
+        | Dot => 0
+        | Line => 1
+        | Round(size) => size
+        | Boxed(size: size, tall: tall) => if tall { size } else { 2 }
+    }
+}
+
+example some_variants(c: false, n: 9) == 9
+
+pub fn only_plain() -> i64
+{
+    match Bound.Open { | Open => 3 | Below(limit) => limit }
+}
+
+example only_plain() == 3
+
+pub fn only_fields(n: i64) -> i64
+{
+    match Bound.Below(limit: n) { | Open => 0 | Below(limit) => limit }
+}
+
+example only_fields(n: 4) == 4
+
+pub fn no_plain(c: Bool, n: i32) -> i32
+{
+    match if c { Side.Left(a: n) } else { Side.Right(b: n) } { | Left(a) => a | Right(b) => 0 - 1 }
+}
+
+example no_plain(c: false, n: 4) == -1
+
+pub fn nested(c: Bool, d: Bool, n: i64) -> i64
+{
+    match if c { Tree.Leaf } else { Tree.Node(inner: if d { Bound.Open } else { Bound.Below(limit: n) }, tag: if d { Signal.Red } else { Signal.Green }) } {
+        | Leaf => 0
+        | Node(inner: inner, tag: tag) => match inner { | Open => if tag == Signal.Red { 1 } else { 2 } | Below(limit) => limit }
+    }
+}
+
+example nested(c: false, d: true, n: 7) == 1
+example nested(c: false, d: false, n: 7) == 7
+
+pub fn of_match(s: Signal, n: i64) -> i64
+{
+    match match s { | Red => Bound.Open | Green => Bound.Below(limit: n) | Blue => Bound.Open } { | Open => 0 | Below(limit) => limit }
+}
+
+example of_match(s: Green, n: 7) == 7
+
+pub fn bound_let(c: Bool, n: i64) -> i64
+{
+    let bound = if c { Bound.Open } else { Bound.Below(limit: n) }
+    match bound { | Open => 0 | Below(limit) => limit }
+}
+
+example bound_let(c: false, n: 7) == 7
+
+pub fn constant_let(n: i64) -> i64
+{
+    let bound = Bound.Open
+    match bound { | Open => n | Below(limit) => limit }
+}
+
+example constant_let(n: 7) == 7
+
+pub fn code(s: Signal) -> i32
+{
+    match s { | Red => 1 | Green => 2 | Blue => 3 }
+}
+
+example code(s: Blue) == 3
+
+pub fn plain_let(c: Bool) -> i32
+{
+    let signal = if c { Signal.Red } else { Signal.Green }
+    code(s: signal)
+}
+
+example plain_let(c: false) == 2
+
+pub fn of_field(c: Bool, n: i64) -> i64
+{
+    match Window { low: n, high: if c { Bound.Open } else { Bound.Below(limit: n) } }.high { | Open => 0 | Below(limit) => limit }
+}
+
+example of_field(c: false, n: 7) == 7
+
+fn limit_of(bound: Bound) -> i64
+{
+    match bound { | Open => 0 | Below(limit) => limit }
+}
+
+fn held<T>(holder: Holder<T>, other: T) -> T
+{
+    holder.item
+}
+
+pub fn generic(c: Bool, n: i64) -> i64
+{
+    limit_of(bound: held(holder: Holder { item: if c { Bound.Open } else { Bound.Below(limit: n) } }, other: Bound.Open))
+}
+
+example generic(c: false, n: 7) == 7
+
+pub fn counted(c: Bool, n: i64) -> i64
+{
+    count bound in [Bound.Open, Bound.Below(limit: n), if c { Bound.Open } else { Bound.Below(limit: 1) }]:
+        match bound { | Open => true | Below(limit) => limit == 7 }
+}
+
+example counted(c: true, n: 7) == 3
+example counted(c: false, n: 8) == 1
+
+pub fn all_plain() -> Bool
+{
+    all bound in [Bound.Open]: match bound { | Open => true | Below(limit) => limit == 7 }
+}
+
+example all_plain() == true
+
+pub fn built(ns: List<i64>) -> i64
+{
+    count bound in for n in ns: Bound.Open: match bound { | Open => true | Below(limit) => limit == 7 }
+}
+
+example built(ns: [1, 2]) == 2
+
+pub fn sorted(ns: List<i64>) -> List<i64>
+{
+    sort n in ns by (if n == 0 { Bound.Open } else { Bound.Below(limit: n) })
+}
+
+example sorted(ns: [3, 0, 2]) == [0, 2, 3]
+
+pub fn looped(c: Bool, n: i32) -> i32
+    requires n >= 0 and n < 100
+    decreases n
+{
+    if n == 0 { 7 } else {
+        match if c { Shape.Dot } else { Shape.Round(size: n) } {
+            | Dot => looped(c: c, n: n - 1)
+            | Line => 1
+            | Round(size) => size
+            | Boxed(size: size, tall: tall) => if tall { size } else { 2 }
+        }
+    }
+}
+
+example looped(c: true, n: 5) == 7
+example looped(c: false, n: 5) == 5
+
+pub fn looped_let(n: i64) -> i64
+    requires n >= 0 and n < 100
+    decreases n
+{
+    if n == 0 { 7 } else {
+        let bound = Bound.Open
+        match bound { | Open => looped_let(n: n - 1) | Below(limit) => limit }
+    }
+}
+
+example looped_let(n: 5) == 7
+
+// A test repeated where TypeScript already knows its answer.
+pub fn matched_twice(bound: Bound) -> i64
+{
+    match bound {
+        | Open => match bound { | Open => 1 | Below(limit) => limit }
+        | Below(limit) => match bound { | Open => 2 | Below(limit: again) => again }
+    }
+}
+
+example matched_twice(bound: Open) == 1
+example matched_twice(bound: Below(limit: 9)) == 9
+
+pub fn renamed(bound: Bound, c: Bool) -> i64
+{
+    match bound {
+        | Open => if c {
+            let same = bound
+            match same { | Open => 1 | Below(limit) => limit }
+        } else { 0 }
+        | Below(limit) => limit
+    }
+}
+
+example renamed(bound: Open, c: true) == 1
+
+pub fn tested_twice(s: Signal) -> i32
+{
+    if s == Signal.Red {
+        match s { | Red => 1 | Green => 2 | Blue => 3 }
+    } else if s == Signal.Red { 4 } else { 5 }
+}
+
+example tested_twice(s: Red) == 1
+example tested_twice(s: Blue) == 5
+
+pub fn both(s: Signal) -> Bool
+{
+    s == Signal.Red and s == Signal.Blue
+}
+
+example both(s: Red) == false
+
+pub fn same_literals(c: Bool) -> Bool
+{
+    (if c { Signal.Red } else { Signal.Green }) == Signal.Blue
+}
+
+example same_literals(c: true) == false
+
+pub fn required(s: Signal, c: Bool, n: i64) -> i64
+    requires s != Signal.Blue and (s == Signal.Red or s != Signal.Blue)
+    requires match if c { Bound.Open } else { Bound.Below(limit: n) } { | Open => true | Below(limit) => limit > 2 }
+{
+    n
+}
+
+example required(s: Red, c: true, n: 1) == 1
+
+// The same holds of integers, texts and `Bool`s compared with literals.
+pub fn literals(n: i32, wide: i64, text: Text, c: Bool) -> i32
+{
+    if n == 0 and n == 1 { 1 }
+    else if wide == 0 and wide == 1 { 2 }
+    else if text == "a" and text == "b" { 3 }
+    else if c and c == false { 4 }
+    else if not (n != 2 or n == 3) { 5 }
+    else { 6 }
+}
+
+example literals(n: 0, wide: 0, text: "a", c: true) == 6
+example literals(n: 2, wide: 0, text: "a", c: true) == 5

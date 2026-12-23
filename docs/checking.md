@@ -47,7 +47,10 @@ two solvers and an interpreter.
 
 A witness or a counterexample rests on the interpreter, not on the solvers:
 it counts once the interpreter replays it, whichever solver gave it, even
-one that answered unknown but printed the values it was trying.
+one that answered unknown but printed the values it was trying. Those values
+must be ones a program can hold: a model with an integer outside its type,
+however deep in a list, map, set, record or variant, isn't an input and settles
+nothing.
 
 - Where neither solver answered `unsat` and no model settled it, the
   compiler also tries small inputs of each parameter's type in a fixed

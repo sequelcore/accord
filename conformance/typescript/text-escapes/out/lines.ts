@@ -9,16 +9,16 @@ export function line(text: string): string {
   if (typeof text !== "string") {
     throw new TypeError("line: text must be a Text");
   }
-  if (!isText$(text)) {
+  if (!text$is(text)) {
     throw new RangeError("line: text must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!((textLength$(text) <= 1000000n) && (text !== "\u{202E}"))) {
+  if (!((text$length(text) <= 1000000n) && (text !== "\u{202E}"))) {
     throw new RangeError("line: requires length(text) <= 1000000 and text != \"\\u{202E}\"");
   }
-  return line$(text);
+  return fn$line(text);
 }
 
-function line$(text: string): string {
+function fn$line(text: string): string {
   return text + "\n";
 }
 
@@ -26,26 +26,26 @@ export function cell(a: string, b: string): string {
   if (typeof a !== "string") {
     throw new TypeError("cell: a must be a Text");
   }
-  if (!isText$(a)) {
+  if (!text$is(a)) {
     throw new RangeError("cell: a must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof b !== "string") {
     throw new TypeError("cell: b must be a Text");
   }
-  if (!isText$(b)) {
+  if (!text$is(b)) {
     throw new RangeError("cell: b must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!((textLength$(a) <= 1000000n) && (textLength$(b) <= 1000000n))) {
+  if (!((text$length(a) <= 1000000n) && (text$length(b) <= 1000000n))) {
     throw new RangeError("cell: requires length(a) <= 1000000 and length(b) <= 1000000");
   }
-  return cell$(a, b);
+  return fn$cell(a, b);
 }
 
-function cell$(a: string, b: string): string {
+function fn$cell(a: string, b: string): string {
   return ((a + "\t") + b) + "\\\"\r";
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -56,19 +56,19 @@ function isText$(value: string): boolean {
 }
 
 // The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 
 // The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }

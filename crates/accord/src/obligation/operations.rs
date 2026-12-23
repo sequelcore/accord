@@ -143,8 +143,13 @@ fn operations<'a>(
                 .into_iter()
                 .for_each(|child| each(child, out));
         }
-        Expr::Rational(_, items, _) | Expr::List(items, ..) | Expr::Keyed(_, items, ..) => {
+        Expr::Rational(_, items, _) | Expr::List(items, ..) => {
             items.iter().for_each(|item| each(item, out))
+        }
+        Expr::Keyed(keyed, items, ..) => {
+            for item in keyed.evaluated(items) {
+                each(item, out);
+            }
         }
         Expr::Next(fields, _) => fields.iter().for_each(|(_, value)| each(value, out)),
         Expr::If(condition, then, otherwise) => {
@@ -296,7 +301,7 @@ pub(super) fn spec_indexes<'a>(
             false
         }
         Expr::Keyed(keyed, items, ..) => {
-            for item in items {
+            for item in keyed.evaluated(items) {
                 spec_indexes(item, guards, bound, out);
             }
             match keyed {

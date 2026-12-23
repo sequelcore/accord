@@ -5,7 +5,9 @@
 
 use super::boundary::escaped;
 use super::expr::{Context, Scope, camel, string};
-use super::structured::inner;
+use super::inferred::Known;
+use super::names::{body, bound, checked, local};
+use super::structured::{global, inner};
 use crate::syntax::{
     ClauseKind, Expr, Feed, Function, ITEM, ITEMS, Machine, Program, Stepped, Traversal, Type,
     Width,
@@ -115,8 +117,9 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         string(&fed.text(crate::syntax::ENDED)),
         string(&fed.text(crate::syntax::INTERRUPTED)),
     );
-    // The state is `$state`, the items `$items` and each item `$item`; the
-    // step's other arguments keep their parameters' names.
+    // The state is `$state`, the items `$items` and each item `$item`, none
+    // of which `local` gives a name of the program's; the step's other
+    // arguments keep their parameters' names.
     let params: Vec<String> = function
         .params
         .iter()
@@ -124,7 +127,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
             let name = if n == ITEMS {
                 "$items".to_string()
             } else {
-                camel(n)
+                local(n)
             };
             format!("{name}: {}", inner(t, program))
         })
@@ -138,20 +141,20 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         program,
         renamed: &[],
         indices: &[],
+        known: &Known::new(),
     };
     let Expr::Call(_, args, _) = &stepped.call else {
         unreachable!("a step is a call")
     };
-    // Each of the step's parameters as its `requires` reads it, a copy
-    // named with a `$`: an integer is a `bigint` there.
+    // Each of the step's parameters as its `requires` reads it, a copy.
     let mut bound = String::new();
     for ((param, ty), (_, arg)) in step.params.iter().zip(args) {
-        let value = code.bare(arg, None);
-        let value = match ty {
-            Type::Int(width) if *width != Width::I64 => format!("BigInt({value})"),
-            _ => value,
+        let width = match ty {
+            Type::Int(width) => Some(*width),
+            _ => None,
         };
-        bound += &format!("    const {}$ = {value};\n", camel(param));
+        let value = code.constant(arg, Some(ty), width);
+        bound += &format!("    const {} = {value};\n", checked(param));
     }
     let renamed: Vec<String> = step.params.iter().map(|(p, _)| p.clone()).collect();
     let spec = Scope {
@@ -161,6 +164,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         program,
         renamed: &renamed,
         indices: &[],
+        known: &Known::new(),
     };
     let mut checks = String::new();
     for clause in step
@@ -190,7 +194,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         None => String::new(),
     };
     format!(
-        "async function {name}$({params}): Promise<{ret}> {{
+        "async function {name}({params}): {promise}<{ret}> {{
   for (let $count = 1; ; $count += 1) {{
     let $item: string | undefined;
     try {{
@@ -208,7 +212,8 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
 {until}  }}
 }}
 ",
-        name = camel(&function.name),
+        name = body(&function.name),
+        promise = global("Promise", program),
         params = params.join(", "),
         ret = inner(&function.ret, program),
         call = code.bare(&stepped.call, None),
@@ -243,19 +248,19 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
     let (own, chunks) = function.params.split_at(function.params.len() - 1);
     let mut params: Vec<String> = own
         .iter()
-        .map(|(n, t)| format!("{}: {}", camel(n), inner(t, program)))
+        .map(|(n, t)| format!("{}: {}", local(n), inner(t, program)))
         .collect();
     params.push(format!("in$: {}", inner(&chunks[0].1, program)));
-    let args: Vec<String> = own.iter().map(|(n, _)| camel(n)).collect();
+    let args: Vec<String> = own.iter().map(|(n, _)| local(n)).collect();
     let state_count = machine.state.len();
-    let fields: Vec<String> = machine.state.iter().map(|(n, _)| camel(n)).collect();
-    let chunk = camel(&event.params[state_count].0);
+    let fields: Vec<String> = machine.state.iter().map(|(n, _)| bound(n)).collect();
+    let chunk = local(&event.params[state_count].0);
     let mut event_args: Vec<String> = machine
         .state
         .iter()
         .map(|(n, t)| match t {
-            Type::Int(Width::I64) => format!("BigInt({})", camel(n)),
-            _ => camel(n),
+            Type::Int(Width::I64) => format!("BigInt({})", local(n)),
+            _ => local(n),
         })
         .collect();
     event_args.push(chunk.clone());
@@ -266,6 +271,7 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
         program,
         renamed: &[],
         indices: &[],
+        known: &Known::new(),
     };
     let mut checks = String::new();
     for clause in event
@@ -307,10 +313,10 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
         )
     };
     format!(
-        "async function {name}$({params}): Promise<{ret}> {{
-  let state$ = {init}$({args});
+        "async function {name}({params}): {promise}<{ret}> {{
+  let state$ = {init}({args});
   for (let chunk$ = 1; ; chunk$ += 1) {{
-    let next$: Uint8Array | undefined;
+    let next$: {bytes} | undefined;
     try {{
       next$ = await in$.next();
     }} catch (error) {{
@@ -321,17 +327,19 @@ fn fed_traversal(function: &Function, traversal: &Feed, program: &Program) -> St
     }}
     const {{ {fields} }} = state$;
     const {chunk} = next$;
-{checks}    state$ = {event}$({event_args});
+{checks}    state$ = {event}({event_args});
 {safe}  }}
 }}
 ",
-        name = camel(&function.name),
+        name = body(&function.name),
+        promise = global("Promise", program),
         params = params.join(", "),
         ret = inner(&function.ret, program),
-        init = camel(&init.name),
+        init = body(&init.name),
+        bytes = global("Uint8Array", program),
         args = args.join(", "),
         fields = fields.join(", "),
-        event = camel(&event.name),
+        event = body(&event.name),
         event_args = event_args.join(", "),
     )
 }

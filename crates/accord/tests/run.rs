@@ -17,7 +17,9 @@
 //!
 //! Each case is also built as a native executable, which must give the same
 //! exit code, standard output and standard error, stops included. Native
-//! code may refuse only a program `accord run` rejects too.
+//! code may refuse only a program `accord run` rejects too, or one whose
+//! `native-refused` holds the build's standard error, for what native code
+//! doesn't build yet.
 //!
 //! Each case in `conformance/wc` is laid out the same way, without a
 //! program: it runs the `wc` port in `conformance/programs/wc`, under
@@ -341,6 +343,20 @@ fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool 
     true
 }
 
+/// A native build of the case in `dir`, which must be refused with `want`
+/// and write nothing.
+fn check_native_refusal(name: &str, dir: &Path, want: &str) {
+    let built = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(dir)
+        .args(["build", "main.accord", "--target", "native", "--out", "bin"])
+        .output()
+        .expect("accord build runs");
+    let stderr = text(built.stderr, "build errors");
+    assert_eq!(built.status.code(), Some(4), "{name} (native): refused");
+    assert_eq!(stderr, want, "{name} (native): why it is refused");
+    assert!(!dir.join("bin").exists(), "{name} (native): wrote nothing");
+}
+
 #[test]
 fn every_case_runs_as_expected() {
     let ran = parallel::in_parallel(&cases("run"), |case| {
@@ -364,7 +380,13 @@ fn every_case_runs_as_expected() {
         assert_eq!(stderr, want.stderr, "{name}: stderr");
         check_typescript(&name, &dir, &input, &want);
         let in_node = dir.join("ts").join("accord-main.ts").is_file();
-        let native = check_native(&name, &dir, &input, &want);
+        let refused = case.join("native-refused");
+        let native = if refused.is_file() {
+            check_native_refusal(&name, &dir, &read(&refused));
+            false
+        } else {
+            check_native(&name, &dir, &input, &want)
+        };
         let _ = fs::remove_dir_all(&dir);
         (in_node, native)
     });

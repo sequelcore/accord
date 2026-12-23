@@ -99,3 +99,30 @@ pub fn fractions(xs: Set<Rat>, x: Rat) -> Set<Rat>
 pub fn prices(m: Map<Rat, Rat>, k: Rat) -> Rat {
     if k in m { m[k] } else { k }
 }
+
+/// The bytes a set holds, in order: a list of `u8`s is `Bytes`.
+pub fn members(bytes: Set<u8>) -> Bytes {
+    keys(bytes)
+}
+
+/// The bytes a map has a value for.
+pub fn marked(m: Map<u8, Bool>) -> Bytes {
+    keys(m)
+}
+
+/// Each byte above 9 that a set holds, as text.
+pub fn large(bytes: Set<u8>) -> List<Text> {
+    for b in keys(bytes) where b > 9: decimal(b)
+}
+
+/// Each byte as text.
+pub fn digits(bytes: Bytes) -> List<Text> {
+    for b in bytes: decimal(b)
+}
+
+/// Whether a set that holds `b` holds the bytes of `order` and no others.
+pub fn listed(bytes: Set<u8>, b: u8, order: Bytes) -> Bool
+    requires b in keys(bytes)
+{
+    keys(bytes) == order
+}

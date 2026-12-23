@@ -23,6 +23,7 @@ fn runtime_values(unit: &identity::Unit, o: &obligation::Obligation, model: &Inp
                 return None;
             };
             let callee = o
+                .program
                 .functions
                 .iter()
                 .find(|f| f.name == *name && f.is_runtime())?;
@@ -72,7 +73,7 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
                         return None;
                     };
                     let value = inputs.iter().find(|(n, _)| n == constant)?.1.clone();
-                    let callee = o.functions.iter().find(|f| f.name == *name)?;
+                    let callee = o.program.functions.iter().find(|f| f.name == *name)?;
                     Some((
                         site.text.clone(),
                         unit.source_typed_value(&value, &callee.ret),

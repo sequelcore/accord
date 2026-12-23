@@ -407,6 +407,19 @@ pub(crate) enum Keyed {
     Size,
 }
 
+impl Keyed {
+    /// `operands`, held in the order each variant lists, in the order they
+    /// are evaluated: left to right as the source writes them, so the key of
+    /// `key in map` comes before the map.
+    pub(crate) fn evaluated(self, operands: &[Expr]) -> Vec<&Expr> {
+        let mut out: Vec<&Expr> = operands.iter().collect();
+        if self == Keyed::Has {
+            out.reverse();
+        }
+        out
+    }
+}
+
 /// What an [`Expr::Order`] compares. The built-in order puts `false` before
 /// `true`, texts by code point, an enum's variants as declared and then by
 /// their fields, and records by their first field, then by the next where

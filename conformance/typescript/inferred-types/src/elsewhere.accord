@@ -1,0 +1,9 @@
+// No function here takes or returns a `Bound`, so its module needs the type
+// only for what a `match` and a `let` hold.
+
+pub fn chosen_elsewhere(c: Bool, n: i64) -> i64
+{
+    match if c { Bound.Open } else { Bound.Below(limit: n) } { | Open => 0 | Below(limit) => limit }
+}
+
+example chosen_elsewhere(c: false, n: 5) == 5

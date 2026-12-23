@@ -231,10 +231,15 @@ impl Env<'_> {
         ordered: &Ordered,
         site: &Site,
     ) -> Result<Value, String> {
-        let values = operands
-            .iter()
+        let mut values = keyed
+            .evaluated(operands)
+            .into_iter()
             .map(|o| self.eval(o))
             .collect::<Result<Vec<_>, _>>()?;
+        if keyed == Keyed::Has {
+            // Back to the map or set, then the key.
+            values.reverse();
+        }
         let entries = |collection: &Value| -> Vec<Value> {
             match collection {
                 Value::Map(entries) => entries.iter().map(|(k, _)| k.clone()).collect(),

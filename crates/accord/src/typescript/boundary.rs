@@ -8,11 +8,13 @@
 
 use super::enumeration;
 use super::expr::{Context, Scope, camel, string, suspends};
+use super::inferred::Known;
 use super::keyed::comparator;
-use super::structured::{Structured, holds_i64, indent, outer};
+use super::names::{body, bound, checked, declared, label, local, wrapper_name};
+use super::structured::{Structured, global, holds_i64, indent, outer};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
-pub(super) const TEXT_CHECK: &str = "function isText$(value: string): boolean {
+pub(super) const TEXT_CHECK: &str = "function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -28,43 +30,43 @@ pub(super) const TEXT_CHECK: &str = "function isText$(value: string): boolean {
 /// slice UTF-16 units.
 pub(super) const TEXT_HELPERS: [(&str, &str); 4] = [
     (
-        "textSlice$(",
+        "text$slice(",
         "// The code points of `value` from `from` up to `to`, not included; with no
 // `to`, the one at `from`.
-function textSlice$(value: string, from: bigint, to: bigint = from + 1n): string {
-  return codePoints$(value).slice(Number(from), Number(to)).join(\"\");
+function text$slice(value: string, from: bigint, to: bigint = from + 1n): string {
+  return text$points(value).slice(Number(from), Number(to)).join(\"\");
 }
 ",
     ),
     (
-        "textLength$(",
+        "text$length(",
         "// The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 ",
     ),
     // After the two that call it, so either brings it in.
     (
-        "codePoints$(",
+        "text$points(",
         "// The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }
 ",
     ),
     (
-        "textLess$(",
+        "text$less(",
         "// Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {
@@ -114,36 +116,38 @@ fn throw(check: &str, error: &str, message: &str) -> String {
 
 /// How a check words what it found.
 pub(super) struct Words<'a> {
-    /// What the value is called in a message, given its variable.
+    /// What the value is called in a message, given its label.
     pub subject: &'a dyn Fn(&str) -> String,
     /// A message as a TypeScript literal.
     pub render: &'a dyn Fn(&str) -> String,
-    /// A TypeScript string naming the value, given its variable, or one of
+    /// A TypeScript string naming the value, given its label, or one of
     /// its elements, given also the variable that holds the element's index.
     pub place: &'a dyn Fn(&str, Option<&str>) -> String,
 }
 
-/// The checks of the value `field` names, of type `ty`, one `if` each;
-/// whether one is of a text; and the value as the body takes it: an `i64`
-/// as a `bigint`, a record or variant checked and copied.
+/// The checks of the value `variable` holds, of type `ty`, one `if` each,
+/// which call it `label`; whether one is of a text; and the value as the
+/// body takes it: an `i64` as a `bigint`, a record or variant checked and
+/// copied.
 pub(super) fn field_check(
     program: &Program,
-    field: &str,
+    variable: &str,
+    label: &str,
     ty: &Type,
     words: &Words,
 ) -> (String, bool, String) {
-    value_check(program, &camel(field), ty, words, 0)
+    value_check(program, (variable, label), ty, words, 0)
 }
 
 fn value_check(
     program: &Program,
-    field: &str,
+    (variable, label): (&str, &str),
     ty: &Type,
     words: &Words,
     depth: usize,
 ) -> (String, bool, String) {
-    let p = field.to_string();
-    let subject = (words.subject)(&p);
+    let p = variable.to_string();
+    let subject = (words.subject)(label);
     let must = |what: &str| (words.render)(&format!("{subject} must be {what}"));
     let variants = |enum_name: &str| -> String {
         let e = enumeration(program, enum_name).expect("`check` resolves every enum");
@@ -155,7 +159,7 @@ fn value_check(
     let mut value = p.clone();
     if Structured::of(ty, program).is_some() {
         let name = ty.name();
-        value = format!("check{name}$({}, {p})", (words.place)(&p, None));
+        value = format!("check{name}$({}, {p})", (words.place)(label, None));
         return (out, text, value);
     }
     match ty {
@@ -206,7 +210,7 @@ fn value_check(
                 &must("a Text"),
             );
             out += &throw(
-                &format!("!isText$({p})"),
+                &format!("!text$is({p})"),
                 "RangeError",
                 &(words.render)(&format!("{subject} {TEXT_RANGE}")),
             );
@@ -246,7 +250,7 @@ fn value_check(
             );
             let index = format!("index{depth}$");
             let entry = format!("entry{depth}$");
-            let place = (words.place)(&p, Some(&index));
+            let place = (words.place)(label, Some(&index));
             let subject = inside(&place);
             let mut body = format!("  const {entry} = {p}[{index}] as unknown;\n");
             body += &throw(
@@ -263,7 +267,7 @@ fn value_check(
                 let written = if Structured::of(part_ty, program).is_some() {
                     "unknown".to_string()
                 } else {
-                    outer(part_ty)
+                    outer(part_ty, program)
                 };
                 body += &format!("  const {variable} = {entry}[{at}] as {written};\n");
                 let own = format!("{subject}[{at}]");
@@ -275,8 +279,13 @@ fn value_check(
                         Some(i) => format!("`{own}[${{{i}}}]`"),
                     },
                 };
-                let (checks, uses_text, converted) =
-                    value_check(program, &variable, part_ty, &part_words, depth + 1);
+                let (checks, uses_text, converted) = value_check(
+                    program,
+                    (&variable, &variable),
+                    part_ty,
+                    &part_words,
+                    depth + 1,
+                );
                 text |= uses_text;
                 body += &checks;
                 parts.push(converted);
@@ -284,7 +293,7 @@ fn value_check(
             body += &format!("  return [{}] as const;\n", parts.join(", "));
             value = format!(
                 "keyed$checked({}, Array.from({{ length: {p}.length }}, (_, {index}) => {{\n{}  }}), (entry$) => entry$[0], {})",
-                (words.place)(&p, None),
+                (words.place)(label, None),
                 indent(&body),
                 comparator(key, program)
             );
@@ -299,7 +308,7 @@ fn value_check(
             // different value if the body reads the caller's array again.
             let index = format!("index{depth}$");
             let item = format!("item{depth}$");
-            let place = (words.place)(&p, Some(&index));
+            let place = (words.place)(label, Some(&index));
             let subject = inside(&place);
             let item_words = Words {
                 subject: &|_| subject.clone(),
@@ -310,7 +319,7 @@ fn value_check(
                 },
             };
             let (checks, uses_text, converted) =
-                value_check(program, &item, element, &item_words, depth + 1);
+                value_check(program, (&item, &item), element, &item_words, depth + 1);
             text = uses_text;
             let body = format!("  const {item} = {p}[{index}]!;\n{checks}  return {converted};\n");
             value = format!(
@@ -321,7 +330,7 @@ fn value_check(
             if let Type::Set(_) = ty {
                 value = format!(
                     "keyed$checked({}, {value}, (item$) => item$, {})",
-                    (words.place)(&p, None),
+                    (words.place)(label, None),
                     comparator(element, program)
                 );
             }
@@ -365,7 +374,7 @@ pub(super) fn outer_value(
     depth: usize,
 ) -> Option<String> {
     match ty {
-        Type::Int(Width::I64) => Some(format!("safe$({place}, {value})")),
+        Type::Int(Width::I64) => Some(format!("value$safe({place}, {value})")),
         Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => {
             Some(format!("outer{name}$({place}, {value})"))
         }
@@ -401,15 +410,16 @@ pub(super) fn outer_value(
     }
 }
 
-/// The checks of `params`' types and ranges, one `if` each, and whether any
-/// is of a text. Each parameter is a variable of its camel-case name.
-fn param_checks(program: &Program, params: &[(String, Type)], words: &Words) -> (String, bool) {
+/// The checks of a state's `fields`, one `if` each, and whether any is of a
+/// text. Each field is in the variable [`local`] names.
+fn state_checks(program: &Program, fields: &[(String, Type)], words: &Words) -> (String, bool) {
     let mut out = String::new();
     let mut text = false;
-    for (param, ty) in params {
-        let (check, uses_text, value) = field_check(program, param, ty, words);
+    for (field, ty) in fields {
+        let variable = local(field);
+        let (check, uses_text, value) = field_check(program, &variable, &camel(field), ty, words);
         if *ty == Type::Rat {
-            out += &format!("  {} = {value};\n", camel(param));
+            out += &format!("  {variable} = {value};\n");
         }
         out += &check;
         text |= uses_text;
@@ -417,17 +427,17 @@ fn param_checks(program: &Program, params: &[(String, Type)], words: &Words) -> 
     (out, text)
 }
 
-/// The fields as a comma-separated list of camel-case names.
+/// The fields as a comma-separated list, each with its variable.
 fn field_names(machine: &Machine) -> String {
-    let names: Vec<String> = machine.state.iter().map(|(n, _)| camel(n)).collect();
+    let names: Vec<String> = machine.state.iter().map(|(n, _)| bound(n)).collect();
     names.join(", ")
 }
 
 /// The machine's state as a type: its fields, in order.
-pub(super) fn state_type(machine: &Machine) -> String {
+pub(super) fn state_type(machine: &Machine, program: &Program) -> String {
     let mut out = format!("export type {} = {{\n", machine.name);
     for (field, ty) in &machine.state {
-        out += &format!("  readonly {}: {};\n", camel(field), outer(ty));
+        out += &format!("  readonly {}: {};\n", camel(field), outer(ty, program));
     }
     out + "};\n"
 }
@@ -449,7 +459,7 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         "const"
     };
     out += &format!("  {binding} {{ {} }} = state$;\n", field_names(machine));
-    let (checks, text) = param_checks(
+    let (checks, text) = state_checks(
         program,
         &machine.state,
         &Words {
@@ -459,22 +469,25 @@ pub(super) fn state_check(program: &Program, machine: &Machine) -> (String, bool
         },
     );
     out += &checks;
-    let spec = Scope {
-        params: &machine.state,
-        context: Context::Spec,
-        functions: &[],
-        program,
-        renamed: &[],
-        indices: &[],
-    };
+    let mut known = Known::new();
     for helper in [false, true] {
         for invariant in machine.invariants.iter().filter(|c| c.helper == helper) {
+            let spec = Scope {
+                params: &machine.state,
+                context: Context::Spec,
+                functions: &[],
+                program,
+                renamed: &[],
+                indices: &[],
+                known: &known,
+            };
             let check = format!("!({})", spec.bare(&invariant.expr, None));
             out += &throw(
                 &check,
                 "RangeError",
                 &template(&format!("state breaks {}", invariant.text)),
             );
+            known = spec.outcomes(&invariant.expr).0;
         }
     }
     out += &format!("  return {{ {} }};\n", field_names(machine));
@@ -489,14 +502,15 @@ pub(super) fn wrapper(
     function: &Function,
     machine: Option<&Machine>,
 ) -> (String, bool) {
-    let name = super::names::wrapper_name(&function.name);
+    let name = wrapper_name(&function.name);
+    let (export, own_name, exported) = declared(&function.name);
     let role = function.machine.map(|m| m.role);
     let state = function.machine.map_or(0, |m| m.state);
     let reads_state = role.is_some_and(|r| r != Role::Init);
     let own = &function.params[state..];
     let ret = match (role, machine) {
         (Some(Role::Init | Role::Event), Some(machine)) => machine.name.clone(),
-        _ => outer(&function.ret),
+        _ => outer(&function.ret, program),
     };
     let mut params: Vec<String> = Vec::new();
     if let (true, Some(machine)) = (reads_state, machine) {
@@ -504,16 +518,22 @@ pub(super) fn wrapper(
     }
     params.extend(
         own.iter()
-            .map(|(n, t)| format!("{}: {}", camel(n), outer(t))),
+            .map(|(n, t)| format!("{}: {}", local(n), outer(t, program))),
     );
     // A function that waits on the world gives its result as a `Promise`.
     let waits = suspends(function);
     let (keyword, ret) = if waits {
-        ("async function", format!("Promise<{ret}>"))
+        (
+            "async function",
+            format!("{}<{ret}>", global("Promise", program)),
+        )
     } else {
         ("function", ret)
     };
-    let mut out = format!("export {keyword} {name}({}): {ret} {{\n", params.join(", "));
+    let mut out = format!(
+        "{export}{keyword} {own_name}({}): {ret} {{\n",
+        params.join(", ")
+    );
     if let (true, Some(machine)) = (reads_state, machine) {
         out += &format!(
             "  const {{ {} }} = check{}$({}, state$);\n",
@@ -535,39 +555,44 @@ pub(super) fn wrapper(
     let mut values: Vec<String> = Vec::new();
     let mut renamed: Vec<String> = Vec::new();
     for (param, ty) in own {
-        let (check, uses_text, value) = field_check(program, param, ty, &words);
+        let variable = local(param);
+        let (check, uses_text, value) = field_check(program, &variable, &label(param), ty, &words);
         out += &check;
         text |= uses_text;
         if Structured::of(ty, program).is_some()
             || matches!(ty, Type::Rat | Type::List(_) | Type::Map(..) | Type::Set(_))
-                && value != camel(param)
+                && value != variable
         {
-            out += &format!("  const {}$ = {value};\n", camel(param));
-            values.push(format!("{}$", camel(param)));
+            out += &format!("  const {} = {value};\n", checked(param));
+            values.push(checked(param));
             renamed.push(param.clone());
         } else {
             values.push(value);
         }
     }
-    let spec = Scope {
-        params: &function.params,
-        context: Context::Spec,
-        functions: &[],
-        program,
-        renamed: &renamed,
-        indices: &[],
-    };
+    // Each check throws, so what comes after it knows that it held.
+    let mut known = Known::new();
     for clause in function
         .clauses
         .iter()
         .filter(|c| c.kind == ClauseKind::Requires)
     {
+        let spec = Scope {
+            params: &function.params,
+            context: Context::Spec,
+            functions: &[],
+            program,
+            renamed: &renamed,
+            indices: &[],
+            known: &known,
+        };
         let check = format!("!({})", spec.bare(&clause.expr, None));
         out += &throw(
             &check,
             "RangeError",
             &string(&format!("{name}: {}", clause.text)),
         );
+        known = spec.outcomes(&clause.expr).0;
     }
     // An event or observer passes the state's fields first; an init has none.
     let fields = if role == Some(Role::Init) {
@@ -578,12 +603,12 @@ pub(super) fn wrapper(
     let mut args: Vec<String> = fields
         .iter()
         .map(|(n, t)| match t {
-            Type::Int(Width::I64) => format!("BigInt({})", camel(n)),
-            _ => camel(n),
+            Type::Int(Width::I64) => format!("BigInt({})", local(n)),
+            _ => local(n),
         })
         .collect();
     args.extend(values);
-    let call = format!("{}$({})", camel(&function.name), args.join(", "));
+    let call = format!("{}({})", body(&function.name), args.join(", "));
     let call = if waits { format!("await {call}") } else { call };
     let unsafe_fields: Vec<String> = match (role, machine) {
         (Some(Role::Init | Role::Event), Some(machine)) => machine
@@ -628,5 +653,5 @@ pub(super) fn wrapper(
         out += "  return result;\n";
     }
     out += "}\n";
-    (out, text)
+    (out + &exported, text)
 }

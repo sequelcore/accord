@@ -15,13 +15,13 @@ export function next(n: number): number {
   if (!(BigInt(n) < 100n)) {
     throw new RangeError("next: requires n < 100");
   }
-  return next$(n);
+  return fn$next(n);
 }
 
-function next$(n: number): number {
-  return successor$(n);
+function fn$next(n: number): number {
+  return fn$successor(n);
 }
 
-function successor$(n: number): number {
+function fn$successor(n: number): number {
   return n + 1;
 }

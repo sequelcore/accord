@@ -27,18 +27,18 @@ impl Scope<'_> {
         range: &Range,
         condition: &Expr,
     ) -> String {
-        let list = self.wrapped(range.list(), None);
+        let list = self.at_type(range.list());
         let mut params = self.params.to_vec();
         let mut indices = self.indices.to_vec();
         let binding = match range {
             Range::Elements(items) => {
                 params.push((name.to_string(), self.element(items)));
-                format!("({})", super::camel(name))
+                format!("({})", super::names::local(name))
             }
             Range::Indices(_) => {
                 params.push((name.to_string(), Type::Int(Width::I64)));
                 indices.push(name.to_string());
-                format!("(_, {})", super::camel(name))
+                format!("(_, {})", super::names::local(name))
             }
         };
         let inner = Scope {
@@ -56,17 +56,22 @@ impl Scope<'_> {
 
     /// `for` as `map`, or `flatMap` when it has a `where`, so an index keeps
     /// its element's place; `sum` as `reduce`; `sort` as the stable
-    /// `sortBy$`. `group` builds a map, with stable buckets.
+    /// `list$sort`. `group` builds a map, with stable buckets.
     pub(super) fn build(&self, build: &Build) -> String {
         let (Some(element), Some(body_type)) = (&build.element, &build.body_type) else {
             unreachable!("`check` types every value-building form")
         };
-        let mut list = self.wrapped(build.range.list(), None);
+        let mut list = self.at_type(build.range.list());
         let mut params = self.params.to_vec();
         let mut indices = self.indices.to_vec();
-        let name = super::camel(&build.name);
+        let name = super::names::local(&build.name);
         params.push((build.name.clone(), element.clone()));
         let by_index = matches!(build.range, Range::Indices(_));
+        // A `Uint8Array`'s `map` gives another, and it has no `flatMap`, so
+        // what isn't a number is built from an array of its bytes.
+        if build.form != Form::Sum && matches!(self.ty(build.range.list()), Some(Type::Bytes)) {
+            list = format!("Array.from({list})");
+        }
         // `sort` gives its indices back, so they are `bigint`s from the start.
         if by_index && matches!(build.form, Form::Sort | Form::Group) {
             list = format!("{list}.map((_, {name}) => BigInt({name}))");
@@ -92,18 +97,29 @@ impl Scope<'_> {
             Form::For => {
                 let value = inner.bare(&build.body, width);
                 match filter {
-                    None => format!("{list}.map(({binding}) => {})", arrow_body(value)),
-                    Some(kept) => format!("{list}.flatMap(({binding}) => {kept} ? [{value}] : [])"),
+                    None => {
+                        let result = inner.result(&build.body, body_type);
+                        format!("{list}.map(({binding}){result} => {})", arrow_body(value))
+                    }
+                    Some(kept) => {
+                        let built = Expr::List(Vec::new(), None, 0);
+                        let result = if inner.result(&build.body, body_type).is_empty() {
+                            String::new()
+                        } else {
+                            inner.result(&built, &Type::List(Box::new(body_type.clone())))
+                        };
+                        format!("{list}.flatMap(({binding}){result} => {kept} ? [{value}] : [])")
+                    }
                 }
             }
             Form::Sum if build.body_type == Some(Type::Rat) => {
                 let value = inner.bare(&build.body, None);
-                let added = format!("ratAdd$(sum$, {value})");
+                let added = format!("ratAdd$(sum$total, {value})");
                 let body = match filter {
                     None => added,
-                    Some(kept) => format!("{kept} ? {added} : sum$"),
+                    Some(kept) => format!("{kept} ? {added} : sum$total"),
                 };
-                format!("{list}.reduce((sum$, {binding}) => {body}, rat$(0n))")
+                format!("{list}.reduce((sum$total, {binding}) => {body}, rat$(0n))")
             }
             Form::Sum => {
                 let value = inner.wrapped(&build.body, width);
@@ -112,23 +128,24 @@ impl Scope<'_> {
                     _ => "0",
                 };
                 let added = match filter {
-                    None => format!("sum$ + {value}"),
-                    Some(kept) => format!("{kept} ? sum$ + {value} : sum$"),
+                    None => format!("sum$total + {value}"),
+                    Some(kept) => format!("{kept} ? sum$total + {value} : sum$total"),
                 };
-                format!("{list}.reduce((sum$, {binding}) => {added}, {zero})")
+                format!("{list}.reduce((sum$total, {binding}) => {added}, {zero})")
             }
             Form::Sort | Form::Group => {
                 let key = arrow_body(inner.bare(&build.body, width));
+                let result = inner.result(&build.body, body_type);
                 let kept = match filter {
                     None => list,
                     Some(kept) => format!("{list}.filter(({binding}) => {kept})"),
                 };
                 format!(
-                    "{}({kept}, ({binding}) => {key}, (a$, b$) => {})",
+                    "{}({kept}, ({binding}){result} => {key}, (a$, b$) => {})",
                     if build.form == Form::Sort {
-                        "sortBy$"
+                        "list$sort"
                     } else {
-                        "groupBy$"
+                        "list$group"
                     },
                     less(body_type, "a$", "b$")
                 )
@@ -144,10 +161,10 @@ impl Scope<'_> {
     /// so the module typechecks under `noUncheckedIndexedAccess`.
     pub(super) fn index(&self, list: &Expr, index: &Expr) -> String {
         let at = match index {
-            Expr::Name(name, _) if self.indices.contains(name) => super::camel(name),
+            Expr::Name(name, _) if self.indices.contains(name) => super::names::local(name),
             _ => format!("Number({})", self.bare(index, Some(Width::I64))),
         };
-        format!("{}[{at}]!", self.wrapped(list, None))
+        format!("{}[{at}]!", self.at_type(list))
     }
 
     /// Whether `name` is an index a quantifier ranges over.

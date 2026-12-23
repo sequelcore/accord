@@ -1,0 +1,20 @@
+// expect: refuted, proved, proved, refuted, refuted, proved, proved, refuted
+// Every comparison evaluates its operands left to right, so the obligations
+// of the left one come first, whichever way the comparison points.
+record Slot { day: i64 }
+
+fn greater(k: i64) -> Bool {
+    Slot { day: k + 1 } > Slot { day: if k > 0 { k - 1 } else { 0 } }
+}
+
+fn at_most(k: i64) -> Bool {
+    Slot { day: if k > 0 { k - 1 } else { 0 } } <= Slot { day: k + 1 }
+}
+
+fn less(k: i64) -> Bool {
+    Slot { day: k + 1 } < Slot { day: if k > 0 { k - 1 } else { 0 } }
+}
+
+fn at_least(k: i64) -> Bool {
+    Slot { day: if k > 0 { k - 1 } else { 0 } } >= Slot { day: k + 1 }
+}

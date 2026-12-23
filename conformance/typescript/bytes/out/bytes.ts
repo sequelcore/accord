@@ -18,14 +18,14 @@ export function newlines(data: Uint8Array): number {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError("newlines: data must be a Bytes");
   }
-  const result = newlines$(data);
+  const result = fn$newlines(data);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("newlines: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function newlines$(data: Uint8Array): bigint {
+function fn$newlines(data: Uint8Array): bigint {
   return BigInt(data.filter((_, k) => data[k]! === 10).length);
 }
 
@@ -39,10 +39,10 @@ export function first(data: Uint8Array, fallback: number): number {
   if (!Number.isInteger(fallback) || fallback < 0 || fallback > 255) {
     throw new RangeError("first: fallback must be a u8");
   }
-  return first$(data, fallback);
+  return fn$first(data, fallback);
 }
 
-function first$(data: Uint8Array, fallback: number): number {
+function fn$first(data: Uint8Array, fallback: number): number {
   return (BigInt(data.length) > 0n) ? data[Number(0n)]! : fallback;
 }
 
@@ -59,10 +59,10 @@ export function below(data: Uint8Array, limit: number): boolean {
   if (!(BigInt(limit) <= 128n)) {
     throw new RangeError("below: requires limit <= 128");
   }
-  return below$(data, limit);
+  return fn$below(data, limit);
 }
 
-function below$(data: Uint8Array, limit: number): boolean {
+function fn$below(data: Uint8Array, limit: number): boolean {
   return data.every((b) => b < limit);
 }
 
@@ -70,21 +70,21 @@ export function crlf(data: Uint8Array): boolean {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError("crlf: data must be a Bytes");
   }
-  return crlf$(data);
+  return fn$crlf(data);
 }
 
-function crlf$(data: Uint8Array): boolean {
-  return data.length === new Uint8Array([13, 10]).length && data.every((item, index) => item === new Uint8Array([13, 10])[index]);
+function fn$crlf(data: Uint8Array): boolean {
+  return data.length === new Uint8Array([13, 10]).length && data.every((list$item, list$index) => list$item === new Uint8Array([13, 10])[list$index]);
 }
 
 export function hasNewline(data: Uint8Array): boolean {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError("hasNewline: data must be a Bytes");
   }
-  return hasNewline$(data);
+  return fn$hasNewline(data);
 }
 
-function hasNewline$(data: Uint8Array): boolean {
+function fn$hasNewline(data: Uint8Array): boolean {
   return data.includes(10);
 }
 
@@ -98,10 +98,10 @@ export function isSpace(byte: number): boolean {
   if (!((BigInt(byte) < 32n) || new Uint8Array([32, 127]).includes(byte))) {
     throw new RangeError("isSpace: requires byte < 32 or byte in [32, 127]");
   }
-  return isSpace$(byte);
+  return fn$isSpace(byte);
 }
 
-function isSpace$(byte: number): boolean {
+function fn$isSpace(byte: number): boolean {
   return new Uint8Array([9, 10, 11, 12, 13, 32]).includes(byte);
 }
 
@@ -109,17 +109,17 @@ export function endingLength(data: Uint8Array): number {
   if (!(data instanceof Uint8Array)) {
     throw new TypeError("endingLength: data must be a Bytes");
   }
-  if (!(!(data.length === new Uint8Array([10]).length && data.every((item, index) => item === new Uint8Array([10])[index])))) {
+  if (!(!(data.length === new Uint8Array([10]).length && data.every((list$item, list$index) => list$item === new Uint8Array([10])[list$index])))) {
     throw new RangeError("endingLength: requires data != [10]");
   }
-  const result = endingLength$(data);
+  const result = fn$endingLength(data);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("endingLength: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function endingLength$(data: Uint8Array): bigint {
+function fn$endingLength(data: Uint8Array): bigint {
   return BigInt(data.length);
 }
 
@@ -133,31 +133,31 @@ export function step(byte: number): number {
   if (!(BigInt(byte) < 255n)) {
     throw new RangeError("step: requires byte < 255");
   }
-  return step$(byte);
+  return fn$step(byte);
 }
 
-function step$(byte: number): number {
+function fn$step(byte: number): number {
   return byte + 1;
 }
 
 export function size(chunk: Chunk): number {
-  const chunk$ = checkChunk$("size: chunk", chunk);
-  const result = size$(chunk$);
+  const checked$chunk = checkChunk$("size: chunk", chunk);
+  const result = fn$size(checked$chunk);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("size: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function size$(chunk: Chunk): bigint {
+function fn$size(chunk: Chunk): bigint {
   return chunk.last ? (BigInt(chunk.data.length) + 1n) : BigInt(chunk.data.length);
 }
 
 export function newlineChunk(): Chunk {
-  return newlineChunk$();
+  return fn$newlineChunk();
 }
 
-function newlineChunk$(): Chunk {
+function fn$newlineChunk(): Chunk {
   return { data: new Uint8Array([10]), last: false };
 }
 
@@ -200,14 +200,14 @@ function checkCounter$(where$: string, state$: Counter): Counter {
 }
 
 export function start(): Counter {
-  const result = start$();
+  const result = fn$start();
   if (!Number.isSafeInteger(result.lines) || !Number.isSafeInteger(result.bytes)) {
     throw new RangeError("start: the state has a field that is not a safe integer");
   }
   return result;
 }
 
-function start$(): Counter {
+function fn$start(): Counter {
   return { lines: Number(0n), bytes: Number(0n), last: 0 };
 }
 
@@ -219,14 +219,14 @@ export function take(state$: Counter, chunk: Uint8Array): Counter {
   if (!((BigInt(bytes) + BigInt(chunk.length)) <= 1000000n)) {
     throw new RangeError("take: requires bytes + length(chunk) <= 1000000");
   }
-  const result = take$(BigInt(lines), BigInt(bytes), last, chunk);
+  const result = fn$take(BigInt(lines), BigInt(bytes), last, chunk);
   if (!Number.isSafeInteger(result.lines) || !Number.isSafeInteger(result.bytes)) {
     throw new RangeError("take: the state has a field that is not a safe integer");
   }
   return result;
 }
 
-function take$(lines: bigint, bytes: bigint, last: number, chunk: Uint8Array): Counter {
+function fn$take(lines: bigint, bytes: bigint, last: number, chunk: Uint8Array): Counter {
   return { lines: Number(lines + BigInt(chunk.filter((_, k) => chunk[k]! === 10).length)), bytes: Number(bytes + BigInt(chunk.length)), last: (BigInt(chunk.length) > 0n) ? chunk[Number(BigInt(chunk.length) - 1n)]! : last };
 }
 

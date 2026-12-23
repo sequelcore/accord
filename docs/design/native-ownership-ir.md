@@ -86,6 +86,36 @@ The native backend runs three passes before writing LLVM for each function.
    and can leave references live. A verifier failure is a compiler fault
    under decision 5. The build stops, names the function and writes nothing.
 
+### What the verifier establishes
+
+Beside the balance of counts, it checks where each borrowed value comes from:
+
+- A value that holds a reference must borrow from an operand that holds one
+  too, and that the operation doesn't consume. An operand that holds none,
+  such as an index, keeps nothing alive. The rule needs no exception: a
+  literal's count of 0 is still a count, and a record that holds a counted
+  value is counted itself.
+- A borrowed value must live where the operation says. The types of the
+  operands decide this, not the operation's own declaration. A field read
+  needs a record or a variant with that type at that place. An element read
+  needs a list or `Bytes` of that type. Every other result must be new.
+- A borrow through another borrow is valid only while an owned reference on
+  its chain is held.
+
+It doesn't establish these:
+
+- That the LLVM written for an operation consumes and borrows its operands as
+  the operation declares. The sanitizer, the leak check and the native cases
+  test that.
+- That an operand is the right one among several of the same type. Comparing
+  results with the interpreter tests that.
+- That a value is marked as counted when its type is. The mark is made once,
+  from the type, and the verifier trusts it.
+
+Maps and sets aren't in this IR yet. A lookup needs the same rule when they
+are added. In the [experiment](measurements/2026-12-21-native-map-swap/README.md#wrong-owners)
+balanced counts alone accept a wrong owner that then reads freed memory.
+
 Writing LLVM then becomes a translation of the IR, with no decisions about
 memory. The layout of values, the runtime's entry points and the checks for
 overflow, bounds and call depth stay as

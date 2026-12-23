@@ -12,21 +12,21 @@ export function decisions(standings: readonly Standing[]): number {
   if (!Array.isArray(standings)) {
     throw new TypeError("decisions: standings must be a List<Standing>");
   }
-  const standings$ = Array.from({ length: standings.length }, (_, index0$) => {
+  const checked$standings = Array.from({ length: standings.length }, (_, index0$) => {
     const item0$ = standings[index0$]!;
     if (!["decide", "gap", "holds", "opinion"].includes(item0$)) {
       throw new TypeError(`decisions: standings[${index0$}] must be a Standing`);
     }
     return item0$;
   });
-  const result = decisions$(standings$);
+  const result = fn$decisions(checked$standings);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("decisions: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function decisions$(standings: readonly Standing[]): bigint {
+function fn$decisions(standings: readonly Standing[]): bigint {
   return BigInt(standings.filter((s) => s === "decide").length);
 }
 
@@ -34,17 +34,17 @@ export function partlyHolds(standings: readonly Standing[]): boolean {
   if (!Array.isArray(standings)) {
     throw new TypeError("partlyHolds: standings must be a List<Standing>");
   }
-  const standings$ = Array.from({ length: standings.length }, (_, index0$) => {
+  const checked$standings = Array.from({ length: standings.length }, (_, index0$) => {
     const item0$ = standings[index0$]!;
     if (!["decide", "gap", "holds", "opinion"].includes(item0$)) {
       throw new TypeError(`partlyHolds: standings[${index0$}] must be a Standing`);
     }
     return item0$;
   });
-  return partlyHolds$(standings$);
+  return fn$partlyHolds(checked$standings);
 }
 
-function partlyHolds$(standings: readonly Standing[]): boolean {
+function fn$partlyHolds(standings: readonly Standing[]): boolean {
   return standings.some((s) => (s === "decide") || (s === "gap"));
 }
 
@@ -52,7 +52,7 @@ export function allCovered(proved: readonly boolean[], tested: readonly boolean[
   if (!Array.isArray(proved)) {
     throw new TypeError("allCovered: proved must be a List<Bool>");
   }
-  const proved$ = Array.from({ length: proved.length }, (_, index0$) => {
+  const checked$proved = Array.from({ length: proved.length }, (_, index0$) => {
     const item0$ = proved[index0$]!;
     if (typeof item0$ !== "boolean") {
       throw new TypeError(`allCovered: proved[${index0$}] must be a Bool`);
@@ -62,7 +62,7 @@ export function allCovered(proved: readonly boolean[], tested: readonly boolean[
   if (!Array.isArray(tested)) {
     throw new TypeError("allCovered: tested must be a List<Bool>");
   }
-  const tested$ = Array.from({ length: tested.length }, (_, index0$) => {
+  const checked$tested = Array.from({ length: tested.length }, (_, index0$) => {
     const item0$ = tested[index0$]!;
     if (typeof item0$ !== "boolean") {
       throw new TypeError(`allCovered: tested[${index0$}] must be a Bool`);
@@ -72,23 +72,23 @@ export function allCovered(proved: readonly boolean[], tested: readonly boolean[
   if (!Array.isArray(exercised)) {
     throw new TypeError("allCovered: exercised must be a List<Bool>");
   }
-  const exercised$ = Array.from({ length: exercised.length }, (_, index0$) => {
+  const checked$exercised = Array.from({ length: exercised.length }, (_, index0$) => {
     const item0$ = exercised[index0$]!;
     if (typeof item0$ !== "boolean") {
       throw new TypeError(`allCovered: exercised[${index0$}] must be a Bool`);
     }
     return item0$;
   });
-  if (!((BigInt(tested$.length) === BigInt(proved$.length)) && (BigInt(exercised$.length) === BigInt(proved$.length)))) {
+  if (!((BigInt(checked$tested.length) === BigInt(checked$proved.length)) && (BigInt(checked$exercised.length) === BigInt(checked$proved.length)))) {
     throw new RangeError("allCovered: requires length(tested) == length(proved) and length(exercised) == length(proved)");
   }
-  return allCovered$(proved$, tested$, exercised$);
+  return fn$allCovered(checked$proved, checked$tested, checked$exercised);
 }
 
-function allCovered$(proved: readonly boolean[], tested: readonly boolean[], exercised: readonly boolean[]): boolean {
-  return proved.every((_, k) => pathCovered$(proved[k]!, tested[k]!, exercised[k]!));
+function fn$allCovered(proved: readonly boolean[], tested: readonly boolean[], exercised: readonly boolean[]): boolean {
+  return proved.every((_, k) => fn$pathCovered(proved[k]!, tested[k]!, exercised[k]!));
 }
 
-function pathCovered$(proved: boolean, tested: boolean, exercised: boolean): boolean {
+function fn$pathCovered(proved: boolean, tested: boolean, exercised: boolean): boolean {
   return proved || (tested && exercised);
 }

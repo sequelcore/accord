@@ -25,14 +25,14 @@ export function total(a: number, b: number): number {
   if (!((BigInt(b) >= 0n) && (BigInt(b) <= 1000000n))) {
     throw new RangeError("total: requires b >= 0 and b <= 1000000");
   }
-  const result = total$(BigInt(a), BigInt(b));
+  const result = fn$total(BigInt(a), BigInt(b));
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("total: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function total$(a: bigint, b: bigint): bigint {
+function fn$total(a: bigint, b: bigint): bigint {
   return a + b;
 }
 
@@ -58,9 +58,9 @@ export function clamp(n: number, low: number, high: number): number {
   if (!(BigInt(low) <= BigInt(high))) {
     throw new RangeError("clamp: requires low <= high");
   }
-  return clamp$(n, low, high);
+  return fn$clamp(n, low, high);
 }
 
-function clamp$(n: number, low: number, high: number): number {
+function fn$clamp(n: number, low: number, high: number): number {
   return (n < low) ? low : ((n > high) ? high : (n - (0 * 2)));
 }

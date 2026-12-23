@@ -56,7 +56,7 @@
 //! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
 //! the code that runs.
 
-use super::flow::Function as Flow;
+use super::flow::{Function as Flow, Operation};
 use crate::syntax::{Function, Program, Type, Width};
 
 /// A value native code holds, as LLVM holds it.
@@ -323,9 +323,11 @@ impl Code {
 /// accepted them. A function it rejects is a fault of the compiler: the
 /// build panics, naming the function and what the verifier found, which
 /// ends `accord build` with exit code 101 before it writes anything.
-fn settled(function: Flow<super::lower::Op>) -> Flow<super::lower::Op> {
+fn settled(function: Flow<super::lower::Op>, program: &Program) -> Flow<super::lower::Op> {
     let function = super::counts::insert(function);
-    if let Err(fault) = super::ownership::verify(&function) {
+    let checked = super::ownership::verify(&function)
+        .and_then(|()| super::lower::origins(&function, program, super::lower::Op::signature));
+    if let Err(fault) = checked {
         panic!("{}", fault_message(&fault));
     }
     function
@@ -417,7 +419,7 @@ impl<'a> Module<'a> {
                     });
                 }
             };
-            let definition = super::emit::define(self, next, &settled(lowered))?;
+            let definition = super::emit::define(self, next, &settled(lowered, self.program))?;
             self.definitions.push(definition);
         }
         Ok(code.symbol())
@@ -820,6 +822,14 @@ mod tests {
     use crate::native::lower::{Declined, function};
     use crate::syntax::Body;
 
+    fn sized() -> Program {
+        let sources = crate::Sources::files(vec![(
+            "main.accord".into(),
+            "fn size(t: Text) -> i64 { length(t) }".into(),
+        )]);
+        crate::package::program_of(&sources).expect("checks").0
+    }
+
     #[test]
     #[should_panic(
         expected = "compiler fault: held: b0: %0 is a `Text` taken as a `Bool`; this is a bug in Accord, please report it"
@@ -840,7 +850,7 @@ mod tests {
                 end: Terminator::Return(Value(0)),
             }],
         };
-        settled(function);
+        settled(function, &sized());
     }
 
     #[test]
@@ -850,11 +860,7 @@ mod tests {
     fn a_checked_program_lowering_finds_ill_typed_stops_the_build() {
         // The checker never gives lowering a body of another type than
         // its function's: one that does is a fault, not a refusal.
-        let sources = crate::Sources::files(vec![(
-            "main.accord".into(),
-            "fn size(t: Text) -> i64 { length(t) }".into(),
-        )]);
-        let (mut program, _) = crate::package::program_of(&sources).expect("checks");
+        let mut program = sized();
         program.functions[0].ret = crate::syntax::Type::Bool;
         let _ = function(&program, Code::Function(0));
     }
@@ -961,7 +967,7 @@ mod tests {
                         let text = lowered.to_string();
                         let reaches = [" runtime ", " fold ", " = mark", " = chunk", " = item"];
                         runtime += usize::from(reaches.iter().any(|op| text.contains(op)));
-                        settled(lowered);
+                        settled(lowered, &program);
                     }
                     Err(Declined { line, what, .. }) => {
                         refusals += 1;

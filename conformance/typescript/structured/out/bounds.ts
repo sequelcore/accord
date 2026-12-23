@@ -7,7 +7,7 @@
 
 export type Bound = "open" | { readonly $kind: "below"; readonly limit: number };
 
-type Bound$ = "open" | { readonly $kind: "below"; readonly limit: bigint };
+type Bound$in = "open" | { readonly $kind: "below"; readonly limit: bigint };
 
 export type Id = { readonly $kind: "numeric"; readonly digits: string } | { readonly $kind: "alpha"; readonly text: string };
 
@@ -16,71 +16,71 @@ export type Window = {
   readonly high: Bound;
 };
 
-type Window$ = {
+type Window$in = {
   readonly low: bigint;
-  readonly high: Bound$;
+  readonly high: Bound$in;
 };
 
 export function contains(window: Window, n: number): boolean {
-  const window$ = checkWindow$("contains: window", window);
+  const checked$window = checkWindow$("contains: window", window);
   if (typeof n !== "number") {
     throw new TypeError("contains: n must be an i64");
   }
   if (!Number.isSafeInteger(n)) {
     throw new RangeError("contains: n must be a safe integer");
   }
-  if (!(window$.low >= 0n)) {
+  if (!(checked$window.low >= 0n)) {
     throw new RangeError("contains: requires window.low >= 0");
   }
-  return contains$(window$, BigInt(n));
+  return fn$contains(checked$window, BigInt(n));
 }
 
-function contains$(window: Window$, n: bigint): boolean {
-  return (n >= window.low) && (((match2$) => (match2$ === "open") ? true : (n < match2$.limit))(window.high));
+function fn$contains(window: Window$in, n: bigint): boolean {
+  return (n >= window.low) && (((match$2$) => (match$2$ === "open") ? true : (n < match$2$.limit))(window.high));
 }
 
 export function widen(window: Window): Window {
-  const window$ = checkWindow$("widen: window", window);
-  if (!(window$.low > 0n)) {
+  const checked$window = checkWindow$("widen: window", window);
+  if (!(checked$window.low > 0n)) {
     throw new RangeError("widen: requires window.low > 0");
   }
-  return outerWindow$("widen: the result", widen$(window$));
+  return outerWindow$("widen: the result", fn$widen(checked$window));
 }
 
-function widen$(window: Window$): Window$ {
+function fn$widen(window: Window$in): Window$in {
   return { low: window.low - 1n, high: window.high };
 }
 
 export function same(a: Bound, b: Bound): boolean {
-  const a$ = checkBound$("same: a", a);
-  const b$ = checkBound$("same: b", b);
-  return same$(a$, b$);
+  const checked$a = checkBound$("same: a", a);
+  const checked$b = checkBound$("same: b", b);
+  return fn$same(checked$a, checked$b);
 }
 
-function same$(a: Bound$, b: Bound$): boolean {
-  return equal$(a, b);
+function fn$same(a: Bound$in, b: Bound$in): boolean {
+  return value$equal(a, b);
 }
 
 export function numeric(ids: readonly Id[]): number {
   if (!Array.isArray(ids)) {
     throw new TypeError("numeric: ids must be a List<Id>");
   }
-  const ids$ = Array.from({ length: ids.length }, (_, index0$) => {
+  const checked$ids = Array.from({ length: ids.length }, (_, index0$) => {
     const item0$ = ids[index0$]!;
     return checkId$(`numeric: ids[${index0$}]`, item0$);
   });
-  const result = numeric$(ids$);
+  const result = fn$numeric(checked$ids);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("numeric: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function numeric$(ids: readonly Id[]): bigint {
+function fn$numeric(ids: readonly Id[]): bigint {
   return BigInt(ids.filter((id) => (id.$kind === "numeric") ? true : false).length);
 }
 
-function checkBound$(where$: string, value$: unknown): Bound$ {
+function checkBound$(where$: string, value$: unknown): Bound$in {
   if (value$ === "open") {
     return value$;
   }
@@ -104,11 +104,11 @@ function checkBound$(where$: string, value$: unknown): Bound$ {
   throw new TypeError(`${where$} must be a Bound`);
 }
 
-function outerBound$(where$: string, value$: Bound$): Bound {
+function outerBound$(where$: string, value$: Bound$in): Bound {
   if (typeof value$ === "string") {
     return value$;
   }
-  return { $kind: "below", limit: safe$(`${where$}.limit`, value$.limit) };
+  return { $kind: "below", limit: value$safe(`${where$}.limit`, value$.limit) };
 }
 
 function checkId$(where$: string, value$: unknown): Id {
@@ -124,7 +124,7 @@ function checkId$(where$: string, value$: unknown): Id {
     if (typeof digits !== "string") {
       throw new TypeError(`${where$}.digits must be a Text`);
     }
-    if (!isText$(digits)) {
+    if (!text$is(digits)) {
       throw new RangeError(`${where$}.digits must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return { $kind: "numeric", digits: digits };
@@ -137,7 +137,7 @@ function checkId$(where$: string, value$: unknown): Id {
     if (typeof text !== "string") {
       throw new TypeError(`${where$}.text must be a Text`);
     }
-    if (!isText$(text)) {
+    if (!text$is(text)) {
       throw new RangeError(`${where$}.text must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return { $kind: "alpha", text: text };
@@ -145,7 +145,7 @@ function checkId$(where$: string, value$: unknown): Id {
   throw new TypeError(`${where$} must be a Id`);
 }
 
-function checkWindow$(where$: string, value$: unknown): Window$ {
+function checkWindow$(where$: string, value$: unknown): Window$in {
   if (typeof value$ !== "object" || value$ === null || Array.isArray(value$)) {
     throw new TypeError(`${where$} must be a Window`);
   }
@@ -162,11 +162,11 @@ function checkWindow$(where$: string, value$: unknown): Window$ {
   return { low: BigInt(low), high: checkBound$(`${where$}.high`, high) };
 }
 
-function outerWindow$(where$: string, value$: Window$): Window {
-  return { low: safe$(`${where$}.low`, value$.low), high: outerBound$(`${where$}.high`, value$.high) };
+function outerWindow$(where$: string, value$: Window$in): Window {
+  return { low: value$safe(`${where$}.low`, value$.low), high: outerBound$(`${where$}.high`, value$.high) };
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -177,7 +177,7 @@ function isText$(value: string): boolean {
 }
 
 // The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }
@@ -185,7 +185,7 @@ function safe$(where$: string, value$: bigint): number {
 }
 
 // Whether two values are equal, comparing records and variants field by field.
-function equal$(a: unknown, b: unknown): boolean {
+function value$equal(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
   }
@@ -194,5 +194,5 @@ function equal$(a: unknown, b: unknown): boolean {
   }
   const left = Object.entries(a);
   const right = new Map(Object.entries(b));
-  return left.length === right.size && left.every(([key, value]) => right.has(key) && equal$(value, right.get(key)));
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && value$equal(value, right.get(key)));
 }

@@ -71,11 +71,12 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
             .ok_or(format!("no value for `{name}`"))?;
-        interpret::read(raw, &function.ret).ok_or(format!("`{raw}` isn't a result"))
+        interpret::given(raw, &function.ret, function, &unit.program)
+            .ok_or(format!("`{raw}` isn't a result"))
     };
     // Both results must meet the contract and differ.
     let replay = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(function, inputs, functions)?;
+        let names = interpret::admitted(function, inputs, &unit.program)?;
         if interpret::covered(function, &names, functions)? {
             return Err("an `open when` covers that input".to_string());
         }
@@ -104,7 +105,7 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
                 .cloned()
                 .collect();
             let found = (|| {
-                let names = interpret::admitted(function, &inputs, functions)?;
+                let names = interpret::admitted(function, &inputs, &unit.program)?;
                 let code = interpret::result(function, &names, &unit.program.functions, None)?;
                 Ok::<_, String>((read(&witness, "r0")?, read(&witness, "r1")?, code))
             })();

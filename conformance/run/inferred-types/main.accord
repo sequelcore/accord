@@ -1,0 +1,52 @@
+// What a `match` or a `let` holds is evaluated once, before the arm it
+// chooses, where TypeScript needs its type written: each step writes its own
+// letter.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+enum Bound { Open, Below(limit: i64) }
+
+fn flag(letter: Text, value: Bool) -> Bool / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn number(letter: Text, value: i64) -> i64 / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn matched(plain: Bool) -> i64 / { stdout }
+    ensures plain implies result == 1
+    ensures not plain implies result == 7
+{
+    match if flag(letter: "a", value: plain) { Bound.Open } else { Bound.Below(limit: number(letter: "b", value: 7)) } {
+        | Open => number(letter: "c", value: 1)
+        | Below(limit) => number(letter: "d", value: limit)
+    }
+}
+
+fn bound(plain: Bool) -> i64 / { stdout }
+    ensures plain implies result == 1
+    ensures not plain implies result == 7
+{
+    let held = if flag(letter: "e", value: plain) { Bound.Open } else { Bound.Below(limit: number(letter: "f", value: 7)) }
+    let after = write_stdout(text: "g")
+    match held {
+        | Open => number(letter: "h", value: 1)
+        | Below(limit) => number(letter: "i", value: limit)
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let a = matched(plain: true)
+    let b = matched(plain: false)
+    let c = bound(plain: true)
+    let d = bound(plain: false)
+    let line = write_stdout(text: "\n")
+    if a == 1 and b == 7 and c == 1 and d == 7 { 0 } else { 1 }
+}

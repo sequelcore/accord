@@ -107,6 +107,9 @@ map-lookup-fault.accord get: map-lookup-fault.accord:3: maps and sets
 map-widths-fault.accord nonnegative: map-widths-fault.accord:3: maps and sets
 map-widths.accord key_width: map-widths.accord:3: maps and sets
 map-widths.accord value_width: map-widths.accord:7: maps and sets
+membership-order.accord in_map: membership-order.accord:4: maps and sets
+membership-order.accord in_set: membership-order.accord:10: maps and sets
+membership-order.accord specified: membership-order.accord:21: maps and sets
 native/refused-callee encoded: main.accord:10: the runtime's `utf8`
 native/refused-callee plain: main.accord:15: Rat
 native/refused-maps seen: main.accord:3: maps and sets
@@ -364,6 +367,12 @@ typescript/builds long_tasks: builds.accord:16: `for` over a list
 typescript/builds positions: builds.accord:23: `for` over a list
 typescript/builds ordered: builds.accord:30: `sort` over a list
 typescript/builds widths: builds.accord:37: `sort` over a list
+typescript/helper-names sort_by: helpers.accord:41: `sort` over a list
+typescript/helper-names group_by: helpers.accord:44: maps and sets
+typescript/helper-names total: helpers.accord:66: `sum` over a list
+typescript/inferred-types held: bounds.accord:136: an unspecialized type
+typescript/inferred-types built: bounds.accord:166: `for` over a list
+typescript/inferred-types sorted: bounds.accord:173: `sort` over a list
 typescript/maps tally: maps.accord:14: maps and sets
 typescript/maps overwrite: maps.accord:23: maps and sets
 typescript/maps arms: maps.accord:31: maps and sets
@@ -378,3 +387,14 @@ typescript/maps total: maps.accord:79: maps and sets
 typescript/maps buckets: maps.accord:89: maps and sets
 typescript/maps fractions: maps.accord:93: maps and sets
 typescript/maps prices: maps.accord:99: Rat
+typescript/maps members: maps.accord:104: maps and sets
+typescript/maps marked: maps.accord:109: maps and sets
+typescript/maps large: maps.accord:114: maps and sets
+typescript/maps digits: maps.accord:120: `for` over a list
+typescript/maps listed: maps.accord:124: maps and sets
+typescript/name-collisions rat_less: names.accord:6: Rat
+typescript/name-collisions half: names.accord:13: Rat
+typescript/name-collisions over: names.accord:19: Rat
+typescript/requires-literals mapped: literals.accord:142: maps and sets
+typescript/requires-literals keyed: literals.accord:150: maps and sets
+typescript/requires-literals no_such_key: literals.accord:172: maps and sets

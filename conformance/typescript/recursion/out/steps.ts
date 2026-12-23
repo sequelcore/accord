@@ -15,9 +15,9 @@ export function steps(n: number): number {
   if (!((BigInt(n) >= 0n) && (BigInt(n) < 1000n))) {
     throw new RangeError("steps: requires n >= 0 and n < 1000");
   }
-  return steps$(n);
+  return fn$steps(n);
 }
 
-function steps$(n: number): number {
-  return (n === 0) ? 0 : (steps$(n - 1) + 1);
+function fn$steps(n: number): number {
+  return (n === 0) ? 0 : (fn$steps(n - 1) + 1);
 }

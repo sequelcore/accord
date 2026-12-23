@@ -9,7 +9,7 @@ export type Arm = "code" | "specification" | "review";
 
 export type Bound = "open" | { readonly $kind: "below"; readonly limit: number } | { readonly $kind: "flag"; readonly on: boolean };
 
-type Bound$ = "open" | { readonly $kind: "below"; readonly limit: bigint } | { readonly $kind: "flag"; readonly on: boolean };
+type Bound$in = "open" | { readonly $kind: "below"; readonly limit: bigint } | { readonly $kind: "flag"; readonly on: boolean };
 
 export type Pair = {
   readonly reviewer: string;
@@ -25,31 +25,31 @@ export function earlier(a: Arm, b: Arm): Arm {
   if (!["code", "specification", "review"].includes(b)) {
     throw new TypeError("earlier: b must be a Arm");
   }
-  return earlier$(a, b);
+  return fn$earlier(a, b);
 }
 
-function earlier$(a: Arm, b: Arm): Arm {
-  return (!lessArm$(b, a)) ? a : b;
+function fn$earlier(a: Arm, b: Arm): Arm {
+  return (!less$Arm(b, a)) ? a : b;
 }
 
 export function lowest(a: Bound, b: Bound): Bound {
-  const a$ = checkBound$("lowest: a", a);
-  const b$ = checkBound$("lowest: b", b);
-  return outerBound$("lowest: the result", lowest$(a$, b$));
+  const checked$a = checkBound$("lowest: a", a);
+  const checked$b = checkBound$("lowest: b", b);
+  return outerBound$("lowest: the result", fn$lowest(checked$a, checked$b));
 }
 
-function lowest$(a: Bound$, b: Bound$): Bound$ {
-  return (lessBound$(b, a)) ? b : a;
+function fn$lowest(a: Bound$in, b: Bound$in): Bound$in {
+  return (less$Bound(b, a)) ? b : a;
 }
 
 export function after(a: Pair, b: Pair): boolean {
-  const a$ = checkPair$("after: a", a);
-  const b$ = checkPair$("after: b", b);
-  return after$(a$, b$);
+  const checked$a = checkPair$("after: a", a);
+  const checked$b = checkPair$("after: b", b);
+  return fn$after(checked$a, checked$b);
 }
 
-function after$(a: Pair, b: Pair): boolean {
-  return lessPair$(b, a);
+function fn$after(a: Pair, b: Pair): boolean {
+  return less$Pair(b, a);
 }
 
 export function notBefore(a: boolean, b: boolean): boolean {
@@ -59,14 +59,14 @@ export function notBefore(a: boolean, b: boolean): boolean {
   if (typeof b !== "boolean") {
     throw new TypeError("notBefore: b must be a Bool");
   }
-  return notBefore$(a, b);
+  return fn$notBefore(a, b);
 }
 
-function notBefore$(a: boolean, b: boolean): boolean {
+function fn$notBefore(a: boolean, b: boolean): boolean {
   return a || !b;
 }
 
-function checkBound$(where$: string, value$: unknown): Bound$ {
+function checkBound$(where$: string, value$: unknown): Bound$in {
   if (value$ === "open") {
     return value$;
   }
@@ -100,12 +100,12 @@ function checkBound$(where$: string, value$: unknown): Bound$ {
   throw new TypeError(`${where$} must be a Bound`);
 }
 
-function outerBound$(where$: string, value$: Bound$): Bound {
+function outerBound$(where$: string, value$: Bound$in): Bound {
   if (typeof value$ === "string") {
     return value$;
   }
   if (value$.$kind === "below") {
-    return { $kind: "below", limit: safe$(`${where$}.limit`, value$.limit) };
+    return { $kind: "below", limit: value$safe(`${where$}.limit`, value$.limit) };
   }
   return { $kind: "flag", on: value$.on };
 }
@@ -121,13 +121,13 @@ function checkPair$(where$: string, value$: unknown): Pair {
   if (typeof reviewer !== "string") {
     throw new TypeError(`${where$}.reviewer must be a Text`);
   }
-  if (!isText$(reviewer)) {
+  if (!text$is(reviewer)) {
     throw new RangeError(`${where$}.reviewer must hold only characters up to U+2FFFF, with no lone surrogates`);
   }
   if (typeof task !== "string") {
     throw new TypeError(`${where$}.task must be a Text`);
   }
-  if (!isText$(task)) {
+  if (!text$is(task)) {
     throw new RangeError(`${where$}.task must hold only characters up to U+2FFFF, with no lone surrogates`);
   }
   if (!["code", "specification", "review"].includes(arm)) {
@@ -139,7 +139,7 @@ function checkPair$(where$: string, value$: unknown): Pair {
   return { reviewer: reviewer, task: task, arm: arm, done: done };
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -150,16 +150,16 @@ function isText$(value: string): boolean {
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessArm$(a: Arm, b: Arm): boolean {
+function less$Arm(a: Arm, b: Arm): boolean {
   const order$ = ["code", "specification", "review"];
   const rank$ = (value$: Arm): number => order$.indexOf(value$);
   return rank$(a) < rank$(b);
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessBound$(a: Bound$, b: Bound$): boolean {
+function less$Bound(a: Bound$in, b: Bound$in): boolean {
   const order$ = ["open", "below", "flag"];
-  const rank$ = (value$: Bound$): number => order$.indexOf(typeof value$ === "string" ? value$ : value$.$kind);
+  const rank$ = (value$: Bound$in): number => order$.indexOf(typeof value$ === "string" ? value$ : value$.$kind);
   if (rank$(a) !== rank$(b)) {
     return rank$(a) < rank$(b);
   }
@@ -173,21 +173,21 @@ function lessBound$(a: Bound$, b: Bound$): boolean {
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessPair$(a: Pair, b: Pair): boolean {
+function less$Pair(a: Pair, b: Pair): boolean {
   if (a.reviewer !== b.reviewer) {
-    return textLess$(a.reviewer, b.reviewer);
+    return text$less(a.reviewer, b.reviewer);
   }
   if (a.task !== b.task) {
-    return textLess$(a.task, b.task);
+    return text$less(a.task, b.task);
   }
   if (a.arm !== b.arm) {
-    return lessArm$(a.arm, b.arm);
+    return less$Arm(a.arm, b.arm);
   }
   return !a.done && b.done;
 }
 
 // Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {
@@ -208,7 +208,7 @@ function textLess$(a: string, b: string): boolean {
 }
 
 // The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }

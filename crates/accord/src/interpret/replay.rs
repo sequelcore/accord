@@ -3,10 +3,10 @@
 //! up after `MAX_STEPS` calls.
 
 use super::eval::{Env, Mode, body, first_row};
-use super::{Budget, MAX_STEPS, Names, Value, admitted, broken_invariant, broken_requires, read};
+use super::{Budget, MAX_STEPS, Names, Value, admitted, broken_invariant, broken_requires, given};
 use crate::Inputs;
 use crate::obligation::{Claim, Guard, Obligation, term};
-use crate::syntax::{Expr, Function, Keyed, MAX_DEPTH, Range};
+use crate::syntax::{Expr, Function, Keyed, MAX_DEPTH, Program, Range};
 
 /// How a solver's model of an obligation reproduces when the interpreter
 /// replays it.
@@ -35,7 +35,7 @@ fn reproduces(
         names,
         result: None,
         mode: Mode::Math,
-        functions: obligation.functions,
+        functions: &obligation.program.functions,
         assumed,
         runtime,
         host: None,
@@ -103,7 +103,7 @@ fn reproduces(
             let Some((callee, names)) = arguments(obligation, &env, call)? else {
                 return Ok(false);
             };
-            runs && broken_requires(callee, &names, obligation.functions)?.is_some()
+            runs && broken_requires(callee, &names, &obligation.program.functions)?.is_some()
         }
         Claim::Decreases {
             call,
@@ -196,7 +196,12 @@ fn arguments<'a>(
     let Expr::Call(name, args, _) = call else {
         return Ok(None);
     };
-    let Some(callee) = obligation.functions.iter().find(|f| f.name == *name) else {
+    let Some(callee) = obligation
+        .program
+        .functions
+        .iter()
+        .find(|f| f.name == *name)
+    else {
         return Ok(None);
     };
     let names = callee
@@ -235,7 +240,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
             names: &names,
             result: None,
             mode: Mode::Math,
-            functions: obligation.functions,
+            functions: &obligation.program.functions,
             assumed: None,
             runtime: None,
             host: None,
@@ -259,7 +264,7 @@ fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Na
 /// The value a solver's model gives each of `calls`, by the call's term.
 pub(crate) fn assumed(
     calls: &[(String, &Expr)],
-    functions: &[Function],
+    program: &Program,
     inputs: &Inputs,
 ) -> Result<Vec<(String, Value)>, String> {
     let mut assumed = Vec::new();
@@ -267,7 +272,7 @@ pub(crate) fn assumed(
         let Expr::Call(name, ..) = call else {
             continue;
         };
-        let Some(callee) = functions.iter().find(|f| f.name == *name) else {
+        let Some(callee) = program.functions.iter().find(|f| f.name == *name) else {
             continue;
         };
         let raw = inputs
@@ -275,7 +280,8 @@ pub(crate) fn assumed(
             .find(|(n, _)| n == constant)
             .map(|(_, v)| v.as_str())
             .ok_or(format!("no value for `{constant}`"))?;
-        let value = read(raw, &callee.ret).ok_or(format!("`{raw}` isn't a result of `{name}`"))?;
+        let value = given(raw, &callee.ret, callee, program)
+            .ok_or(format!("`{raw}` isn't a result of `{name}`"))?;
         assumed.push((term(call), value));
     }
     Ok(assumed)
@@ -288,18 +294,18 @@ pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay,
     let names = bind(
         obligation,
         inputs,
-        admitted(obligation.function, inputs, obligation.functions)?,
+        admitted(obligation.function, inputs, obligation.program)?,
     )?;
     // The runtime may give any value of its type, so a model's values for
     // runtime calls are values the program can meet: with them, the code runs.
-    let runtime = assumed(&obligation.calls, obligation.functions, inputs).map(|values| {
+    let runtime = assumed(&obligation.calls, obligation.program, inputs).map(|values| {
         values
             .into_iter()
             .filter(|(key, _)| {
                 obligation.calls.iter().any(|(_, call)| {
                     term(call) == *key
                         && matches!(call, Expr::Call(name, ..)
-                            if obligation.functions.iter().any(|f| f.name == *name && f.is_runtime()))
+                            if obligation.program.functions.iter().any(|f| f.name == *name && f.is_runtime()))
                 })
             })
             .collect::<Vec<_>>()
@@ -316,7 +322,7 @@ pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay,
     if obligation.calls.is_empty() {
         return Err("the interpreter disagrees".to_string());
     }
-    let assumed = assumed(&obligation.calls, obligation.functions, inputs)?;
+    let assumed = assumed(&obligation.calls, obligation.program, inputs)?;
     if reproduces(
         obligation,
         &names,
@@ -352,6 +358,60 @@ mod tests {
             .find(|o| o.clause.contains(clause))
             .expect("the obligation exists");
         replay(obligation, &inputs(model)).map(|_| ())
+    }
+
+    /// A solver's model may be a guess that breaks the script's own
+    /// assertions, so replay asks again that a program can hold it.
+    #[test]
+    fn a_value_no_program_can_hold_is_no_input() {
+        let source = "record Slot { day: i32, on: Bytes }
+enum Job { Idle, Busy(slot: Slot) }
+fn f(n: i32, xs: List<List<i32>>, m: Map<i32, i32>, s: Set<u8>, j: Job) -> Bool
+    ensures not result
+{ true }";
+        let good = [
+            ("n", "2147483647"),
+            ("xs", "[[1], [-2147483648]]"),
+            ("m", "insert(Map.empty, 1, 2)"),
+            ("s", "insert(Set.empty, 255)"),
+            ("j", "Job.Busy(slot: Slot { day: 1, on: [255] })"),
+        ];
+        assert_eq!(replays(source, "not result", &good), Ok(()));
+        for (name, value) in [
+            ("n", "2147483648"),
+            ("xs", "[[1], [3000000000]]"),
+            ("m", "insert(Map.empty, 3000000000, 2)"),
+            ("m", "insert(Map.empty, 1, 3000000000)"),
+            ("s", "insert(Set.empty, 256)"),
+            ("j", "Job.Busy(slot: Slot { day: 3000000000, on: [] })"),
+        ] {
+            let mut model = good;
+            for entry in &mut model {
+                if entry.0 == name {
+                    entry.1 = value;
+                }
+            }
+            let refused = replays(source, "not result", &model).expect_err(value);
+            assert!(refused.contains("isn't a value of"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_callee_gives_only_what_its_type_holds() {
+        let source = "fn g(n: i32) -> i32 { n }
+fn f(n: i32) -> Bool
+    ensures not result
+{ g(n: n) > 2147483647 }";
+        let model = |value| [("n", "1"), ("c!0", value)];
+        let refused = replays(source, "not result", &model("2147483648")).unwrap_err();
+        assert!(refused.contains("isn't a result of `g`"), "{refused}");
+    }
+
+    #[test]
+    fn a_spec_functions_integers_are_mathematical() {
+        let source = "spec fn f(m: Map<i32, i32>, k: i32) -> i32 { m[k] }";
+        let model = [("m", "Map.empty"), ("k", "2147483648")];
+        assert_eq!(replays(source, "m", &model), Ok(()));
     }
 
     const TABLE: &str = "enum Light { Red, Amber, Green }
