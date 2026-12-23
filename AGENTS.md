@@ -77,8 +77,8 @@ Build with `cargo build --locked --release --bin accord` for the 10,000
 bootstrap draws. Run `node scripts/check-e2.mjs target/release/accord`
 from the repository root with the pinned solvers configured. On Windows,
 pass `target/release/accord.exe`. It requires both programs to pass
-`accord check --cross-check`. CI uses this check for both the interpreter and
-generated TypeScript. It scores the [synthetic controls](docs/design/e2-human-review/golden/README.md)
+`accord check --cross-check`. CI uses this check for the interpreter,
+generated TypeScript and native executables. It scores the [synthetic controls](docs/design/e2-human-review/golden/README.md)
 and checks E2's draft materials against that binary. The frozen
 protocol README records the original Python commands.
 

@@ -112,7 +112,7 @@ jobs:
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
-      - name: Check E2 scoring and materials in the interpreter and Node
+      - name: Check E2 scoring and materials in the interpreter, Node and native
         if: matrix.shard == 'e2'
         run: |
           cargo build --locked --release --bin accord
