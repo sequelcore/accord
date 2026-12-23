@@ -133,11 +133,12 @@ fn judge_one(
             Ok(())
         }
     };
-    let (separated, _) = solvers.decide(
+    let (separated, _) = solvers.decide_mutant(
         &scripts.differs_script(),
+        &unit.callee_bodies,
         &context.named,
         Polarity::Existential,
-        apart,
+        |inputs| apart(inputs).map(|()| Replay::Runs),
     );
     match separated {
         Outcome::Refuted {

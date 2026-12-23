@@ -14,12 +14,18 @@
 //! them and they read back in the new names.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::hash_map::RandomState;
+#[cfg(not(target_arch = "wasm32"))]
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::identity::{hash, hash_bytes};
 use crate::obligation::Polarity;
@@ -30,6 +36,9 @@ pub(crate) struct Ledger {
     dir: PathBuf,
     /// The tools that decide obligations, as part of every key.
     tools: String,
+    /// Per-user local secret stored outside repositories, used to authenticate
+    /// each entry so hand-edited, swapped, or untrusted entries are rejected.
+    secret: [u8; 32],
     /// The first line of `z3 --version` read when the ledger opened.
     #[cfg(not(target_arch = "wasm32"))]
     z3_version: String,
@@ -50,22 +59,189 @@ fn first_line(program: &Path) -> Option<String> {
     (output.status.success() && !line.is_empty()).then_some(line)
 }
 
+type BinaryStamp = (PathBuf, u64, SystemTime);
+
+/// Hashes a binary on disk, caching by `(path, len, modified)` within this
+/// process so repeated ledger opens in the same run don't re-read large solver
+/// binaries while any replacement on disk still invalidates the hash.
+fn binary_hash(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let stamp = (path.to_path_buf(), meta.len(), meta.modified().ok()?);
+    static CACHE: OnceLock<Mutex<HashMap<BinaryStamp, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(cached) = cache.lock().ok()?.get(&stamp) {
+        return Some(cached.clone());
+    }
+    let digest = hash_bytes(&std::fs::read(path).ok()?);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(stamp, digest.clone());
+    }
+    Some(digest)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn local_secret() -> Option<[u8; 32]> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn secret_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".cache")));
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")));
+    Some(base?.join("accord").join("ledger.key"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn generate_secret() -> [u8; 32] {
+    #[cfg(unix)]
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        let mut buf = [0u8; 32];
+        if file.read_exact(&mut buf).is_ok() {
+            return buf;
+        }
+    }
+    let mut hasher = Sha256::new();
+    for i in 0u64..8 {
+        hasher.update(RandomState::new().hash_one(i).to_le_bytes());
+    }
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.finalize().into()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_secret() -> Option<[u8; 32]> {
+    let path = secret_path()?;
+    if let Ok(bytes) = std::fs::read(&path) {
+        return bytes.try_into().ok();
+    }
+    let parent = path.parent()?;
+    std::fs::create_dir_all(parent).ok()?;
+    let candidate = generate_secret();
+    static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+    let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!("ledger.{}.{attempt}.tmp", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let written = opts.open(&tmp).and_then(|mut file| {
+        use std::io::Write;
+        file.write_all(&candidate)?;
+        file.sync_all()
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    // `hard_link` publishes the complete 32-byte file atomically without
+    // overwriting an existing key if another process raced us.
+    let published = std::fs::hard_link(&tmp, &path);
+    let _ = std::fs::remove_file(&tmp);
+    match published {
+        Ok(()) => Some(candidate),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::read(&path).ok()?.try_into().ok()
+        }
+        Err(_) => None,
+    }
+}
+
+fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..32 {
+        ipad[i] ^= key[i];
+        opad[i] ^= key[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    outer.finalize().into()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode_32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
+}
+
+fn sign_entry(secret: &[u8; 32], key: &str, payload: &Value) -> Value {
+    let body = format!("{key}\n{payload}");
+    let mac = hex_encode(&hmac_sha256(secret, body.as_bytes()));
+    json!({ "mac": mac, "outcome": payload })
+}
+
+fn verify_entry(
+    secret: &[u8; 32],
+    key: &str,
+    polarity: Polarity,
+    value: &Value,
+) -> Option<Outcome> {
+    let mac = hex_decode_32(value.get("mac")?.as_str()?)?;
+    let payload = value.get("outcome")?;
+    let body = format!("{key}\n{payload}");
+    let expected = hmac_sha256(secret, body.as_bytes());
+    if !ct_eq(&mac, &expected) {
+        return None;
+    }
+    from_json(payload, polarity)
+}
+
 impl Ledger {
-    /// A ledger in `dir`, or `None` when the tools can't be identified: then
-    /// nothing is reused.
+    /// A ledger in `dir`, or `None` when the tools or local key can't be
+    /// identified: then nothing is reused.
     pub fn open(dir: &Path, z3: &Path, cvc5: &Path) -> Option<Ledger> {
-        let program = std::fs::read(std::env::current_exe().ok()?).ok()?;
+        let secret = local_secret()?;
+        let program_hash = binary_hash(&std::env::current_exe().ok()?)?;
+        let z3_hash = binary_hash(z3)?;
+        let cvc5_hash = binary_hash(cvc5)?;
         let z3_version = first_line(z3)?;
         let tools = format!(
-            "accord {} {}\n{}\n{}\n",
+            "accord {} {}\nz3 {} {}\ncvc5 {} {}\n",
             env!("CARGO_PKG_VERSION"),
-            hash_bytes(&program),
+            program_hash,
             z3_version,
-            first_line(cvc5)?
+            z3_hash,
+            first_line(cvc5)?,
+            cvc5_hash,
         );
         Some(Ledger {
             dir: dir.join("evidence"),
             tools,
+            secret,
             #[cfg(not(target_arch = "wasm32"))]
             z3_version,
             state: Arc::default(),
@@ -81,6 +257,7 @@ impl Ledger {
         Self {
             dir: self.dir.clone(),
             tools: self.tools.clone(),
+            secret: self.secret,
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: self.z3_version.clone(),
             state: Arc::default(),
@@ -125,7 +302,7 @@ impl Ledger {
         let outcome = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .and_then(|value| from_json(&value));
+            .and_then(|value| verify_entry(&self.secret, &key, polarity, &value));
         let mut entries = entries.write().ok()?;
         // A concurrent put may already have replaced a corrupt file.
         let slot = entries.get_mut(&key)?;
@@ -159,6 +336,7 @@ impl Ledger {
             }
         }
         let key = self.key(polarity, script);
+        let signed = sign_entry(&self.secret, &key, &value);
         let path = self.dir.join(format!("{key}.json"));
         // Unique to this write: obligations are decided on several threads,
         // and two may store the same script at once.
@@ -166,11 +344,11 @@ impl Ledger {
         let write = WRITES.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_extension(format!("{}.{write}.tmp", std::process::id()));
         // Publish in rename order even when two writers target the same key.
-        if std::fs::write(&temporary, value.to_string()).is_ok()
+        if std::fs::write(&temporary, signed.to_string()).is_ok()
             && let Ok(mut entries) = state.entries.write()
             && std::fs::rename(&temporary, &path).is_ok()
         {
-            entries.insert(key, from_json(&value));
+            entries.insert(key, from_json(&value, polarity));
         } else {
             let _ = std::fs::remove_file(&temporary);
         }
@@ -216,42 +394,61 @@ fn to_json(outcome: &Outcome) -> Option<Value> {
     })
 }
 
-fn from_json(value: &Value) -> Option<Outcome> {
-    if let Some(witness) = value.get("proved") {
-        return Some(Outcome::Proved {
+fn from_json(value: &Value, polarity: Polarity) -> Option<Outcome> {
+    let outcome = if let Some(witness) = value.get("proved") {
+        Outcome::Proved {
             witness: if witness.is_null() {
                 None
             } else {
                 Some(inputs_from_json(witness)?)
             },
-        });
-    }
-    if let Some(inputs) = value.get("weak_callee") {
-        return Some(Outcome::WeakCallee {
+        }
+    } else if let Some(inputs) = value.get("weak_callee") {
+        Outcome::WeakCallee {
             inputs: inputs_from_json(inputs)?,
             calls: Vec::new(),
-        });
-    }
-    let refuted = value.get("refuted")?;
-    Some(Outcome::Refuted {
-        evidence: if refuted.is_null() {
-            Refutation::NoSuchInput
-        } else {
-            Refutation::Counterexample(inputs_from_json(refuted)?)
-        },
-    })
+        }
+    } else {
+        let refuted = value.get("refuted")?;
+        Outcome::Refuted {
+            evidence: if refuted.is_null() {
+                Refutation::NoSuchInput
+            } else {
+                Refutation::Counterexample(inputs_from_json(refuted)?)
+            },
+        }
+    };
+    let valid = matches!(
+        (polarity, &outcome),
+        (
+            Polarity::Universal,
+            Outcome::Proved { witness: None }
+                | Outcome::Refuted {
+                    evidence: Refutation::Counterexample(_),
+                }
+                | Outcome::WeakCallee { .. },
+        ) | (
+            Polarity::Existential,
+            Outcome::Proved { witness: Some(_) }
+                | Outcome::Refuted {
+                    evidence: Refutation::NoSuchInput,
+                },
+        )
+    );
+    valid.then_some(outcome)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Ledger, from_json, to_json};
-    use crate::obligation::Polarity::Universal;
+    use crate::obligation::Polarity::{Existential, Universal};
     use crate::{Outcome, Refutation};
 
     fn ledger(name: &str) -> Ledger {
         Ledger {
             dir: std::env::temp_dir().join(format!("accord-{name}-{}", std::process::id())),
             tools: "test".to_owned(),
+            secret: [0x5au8; 32],
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: String::new(),
             state: Default::default(),
@@ -320,30 +517,89 @@ mod tests {
     #[test]
     fn evidence_round_trips_and_nothing_else_is_stored() {
         let inputs = vec![("p0".to_string(), "-3".to_string())];
-        for outcome in [
-            Outcome::Proved { witness: None },
-            Outcome::Proved {
-                witness: Some(inputs.clone()),
-            },
-            Outcome::Refuted {
-                evidence: Refutation::Counterexample(inputs.clone()),
-            },
-            Outcome::Refuted {
-                evidence: Refutation::NoSuchInput,
-            },
-            Outcome::WeakCallee {
-                inputs,
-                calls: Vec::new(),
-            },
+        for (polarity, outcome) in [
+            (Universal, Outcome::Proved { witness: None }),
+            (
+                Existential,
+                Outcome::Proved {
+                    witness: Some(inputs.clone()),
+                },
+            ),
+            (
+                Universal,
+                Outcome::Refuted {
+                    evidence: Refutation::Counterexample(inputs.clone()),
+                },
+            ),
+            (
+                Existential,
+                Outcome::Refuted {
+                    evidence: Refutation::NoSuchInput,
+                },
+            ),
+            (
+                Universal,
+                Outcome::WeakCallee {
+                    inputs,
+                    calls: Vec::new(),
+                },
+            ),
         ] {
             let stored = to_json(&outcome).expect("evidence is stored");
-            assert_eq!(from_json(&stored), Some(outcome));
+            assert_eq!(from_json(&stored, polarity), Some(outcome));
+            let other = match polarity {
+                Universal => Existential,
+                Existential => Universal,
+            };
+            assert_eq!(
+                from_json(&stored, other),
+                None,
+                "outcome must not decode under the opposite polarity"
+            );
         }
         let undecided = Outcome::Undecided {
             reason: "timeout".to_string(),
         };
         assert_eq!(to_json(&undecided), None);
-        assert_eq!(from_json(&serde_json::json!({ "other": 1 })), None);
-        assert_eq!(from_json(&serde_json::json!({ "refuted": [["p0"]] })), None);
+        assert_eq!(
+            from_json(&serde_json::json!({ "other": 1 }), Universal),
+            None
+        );
+        assert_eq!(
+            from_json(&serde_json::json!({ "refuted": [["p0"]] }), Universal),
+            None
+        );
+    }
+
+    #[test]
+    fn different_compiler_tools_or_secret_never_reuse_entries() {
+        let first = ledger("tools-and-secret");
+        let _ = std::fs::remove_dir_all(&first.dir);
+        let proved = Outcome::Proved { witness: None };
+        first.put(Universal, "query", &proved);
+        assert_eq!(first.for_check().get(Universal, "query"), Some(proved));
+
+        // Different compiler version / binary hash in `tools`.
+        let other_compiler = Ledger {
+            dir: first.dir.clone(),
+            tools: "accord 9.9.9 other-hash".to_owned(),
+            secret: first.secret,
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version: String::new(),
+            state: Default::default(),
+        };
+        assert_eq!(other_compiler.get(Universal, "query"), None);
+
+        // Different local secret (e.g. a ledger shipped in an untrusted repo).
+        let other_machine = Ledger {
+            dir: first.dir.clone(),
+            tools: first.tools.clone(),
+            secret: [0xa5u8; 32],
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version: String::new(),
+            state: Default::default(),
+        };
+        assert_eq!(other_machine.get(Universal, "query"), None);
+        let _ = std::fs::remove_dir_all(&first.dir);
     }
 }
