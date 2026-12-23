@@ -52,7 +52,7 @@ pub(super) fn at_least_as_strong(
         obligation::ending(&params)
     );
     let rejects = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(w, inputs, w_functions)?;
+        let names = interpret::admitted(w, inputs, &weak_unit.program)?;
         match interpret::broken_requires(s, &names, s_functions)? {
             Some(_) => Ok(()),
             None => Err("the stronger contract accepts it too".to_string()),
@@ -90,13 +90,14 @@ pub(super) fn at_least_as_strong(
         obligation::ending(&named)
     );
     let allows = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(w, inputs, w_functions)?;
+        let names = interpret::admitted(w, inputs, &weak_unit.program)?;
         let raw = inputs
             .iter()
             .find(|(n, _)| n == "result")
             .map(|(_, v)| v.as_str())
             .ok_or("no value for `result`")?;
-        let value = interpret::read(raw, &s.ret).ok_or("an unreadable result")?;
+        let value =
+            interpret::given(raw, &s.ret, s, &unit.program).ok_or("an unreadable result")?;
         match (
             interpret::meets(s, &names, &value, s_functions)?,
             interpret::meets(w, &names, &value, w_functions)?,

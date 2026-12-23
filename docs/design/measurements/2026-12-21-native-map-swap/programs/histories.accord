@@ -1,0 +1,231 @@
+// Runs a history of operations given as arguments, over three kinds of map,
+// and keeps every version in a map of its own. The first argument picks the
+// kind. Each other one is four characters, an operation and three digits in
+// `digits`: how many versions back it reads, a key and a value.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+enum Side { Left, Right }
+record Place { side: Side, name: Text }
+
+fn put<K: Ord, V>(m: Map<K, V>, k: K, v: V) -> Map<K, V> {
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+fn version<K: Ord, V>(h: Map<i64, Map<K, V>>, n: i64, none: Map<K, V>) -> Map<K, V> {
+    if n in h { h[n] } else { none }
+}
+
+// See `ownership.accord`. The history, then the version just made, then the
+// arguments.
+fn probe_history<K: Ord, V>(step: i64, later: i64, h: Map<i64, Map<K, V>>, latest: Map<K, V>, args: List<Text>) -> Bool {
+    true
+}
+
+fn digit(among: Text, c: Text, i: i64) -> i64
+    requires 0 <= i and i <= length(among) and length(among) <= 64
+    ensures 0 <= result and result <= 64
+    open when true
+    decreases length(among) - i
+{
+    if i >= length(among) { 64 } else if among[i] == c { i } else { digit(among: among, c: c, i: i + 1) }
+}
+
+record Step { put: Bool, equal: Bool, back: i64, key: i64, value: i64 }
+
+fn parsed(t: Text) -> Step
+    ensures 0 <= result.back and result.back <= 64
+    ensures 0 <= result.key and result.key <= 64
+    ensures 0 <= result.value and result.value <= 64
+    open when true
+{
+    if length(t) == 4 {
+        Step {
+            put: t[0] == "p", equal: t[0] == "e",
+            back: digit(among: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-+", c: t[1], i: 0),
+            key: digit(among: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-+", c: t[2], i: 0),
+            value: digit(among: "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-+", c: t[3], i: 0)
+        }
+    } else { Step { put: false, equal: false, back: 0, key: 0, value: 0 } }
+}
+
+fn yes(b: Bool) -> Bool / { stdout } { write_stdout(text: if b { "T\n" } else { "F\n" }) }
+
+fn part(t: Text) -> Bool / { stdout } { write_stdout(text: t) and write_stdout(text: ",") }
+
+fn size(n: i64) -> Bool / { stdout } { write_stdout(text: "#") and write_stdout(text: decimal(n)) and write_stdout(text: " ") }
+
+// Integers to integers.
+
+fn ints(m: Map<i64, i64>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: "\n") } else {
+        let k = ks[i]
+        let wrote = write_stdout(text: decimal(k)) and write_stdout(text: "=") and write_stdout(text: decimal(if k in m { m[k] } else { -1 })) and write_stdout(text: ",")
+        ints(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn show_ints(m: Map<i64, i64>) -> Bool / { stdout } {
+    size(n: length(m)) and ints(m: m, ks: keys(m), i: 0)
+}
+
+fn all_ints(h: Map<i64, Map<i64, i64>>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true } else {
+        let wrote = show_ints(m: version(h: h, n: ks[i], none: Map.empty))
+        all_ints(h: h, ks: ks, i: i + 1)
+    }
+}
+
+fn run_ints(args: List<Text>, i: i64, n: i64, h: Map<i64, Map<i64, i64>>) -> Bool / { stdout }
+    requires 0 <= n and n <= i
+    decreases length(args) - i
+{
+    if i < 1 or i >= length(args) { all_ints(h: h, ks: keys(h), i: 0) } else {
+        let s = parsed(t: args[i])
+        let base = version(h: h, n: n - s.back, none: Map.empty)
+        if s.put {
+            let next = put(m: base, k: s.key, v: s.value)
+            let wrote = show_ints(m: next) and show_ints(m: base)
+            let grown = put(m: h, k: n + 1, v: next)
+            let seen = probe_history(step: i, later: 101, h: grown, latest: next, args: args)
+            run_ints(args: args, i: i + 1, n: n + 1, h: grown)
+        } else {
+            let wrote = if s.equal { yes(b: base == version(h: h, n: n - s.value, none: Map.empty)) }
+                else { yes(b: s.key in base) and size(n: if s.key in base { base[s.key] } else { -1 }) }
+            run_ints(args: args, i: i + 1, n: n, h: h)
+        }
+    }
+}
+
+// Texts to lists that may hold one text twice.
+
+fn row(xs: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { write_stdout(text: ";") } else {
+        let wrote = part(t: xs[i])
+        row(xs: xs, i: i + 1)
+    }
+}
+
+fn rows(m: Map<Text, List<Text>>, ks: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: "\n") } else {
+        let k = ks[i]
+        let wrote = part(t: k) and row(xs: if k in m { m[k] } else { ["?"] }, i: 0)
+        rows(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn show_rows(m: Map<Text, List<Text>>) -> Bool / { stdout } {
+    size(n: length(m)) and rows(m: m, ks: keys(m), i: 0)
+}
+
+fn all_rows(h: Map<i64, Map<Text, List<Text>>>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true } else {
+        let wrote = show_rows(m: version(h: h, n: ks[i], none: Map.empty))
+        all_rows(h: h, ks: ks, i: i + 1)
+    }
+}
+
+fn some(v: i64) -> List<Text> {
+    let t = decimal(v)
+    if v < 20 { [t, t] } else if v < 40 { [] } else { [t, "x", t] }
+}
+
+fn run_rows(args: List<Text>, i: i64, n: i64, h: Map<i64, Map<Text, List<Text>>>) -> Bool / { stdout }
+    requires 0 <= n and n <= i
+    decreases length(args) - i
+{
+    if i < 1 or i >= length(args) { all_rows(h: h, ks: keys(h), i: 0) } else {
+        let s = parsed(t: args[i])
+        let base = version(h: h, n: n - s.back, none: Map.empty)
+        let k = decimal(s.key)
+        if s.put {
+            let next = put(m: base, k: k, v: some(v: s.value))
+            let wrote = show_rows(m: next) and show_rows(m: base)
+            let grown = put(m: h, k: n + 1, v: next)
+            let seen = probe_history(step: i, later: 101, h: grown, latest: next, args: args)
+            run_rows(args: args, i: i + 1, n: n + 1, h: grown)
+        } else {
+            let wrote = if s.equal { yes(b: base == version(h: h, n: n - s.value, none: Map.empty)) }
+                else { yes(b: k in base) and row(xs: if k in base { base[k] } else { [] }, i: 0) }
+            run_rows(args: args, i: i + 1, n: n, h: h)
+        }
+    }
+}
+
+// Records to maps, each grown from the one it replaces.
+
+fn inner(m: Map<i64, Text>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: ";") } else {
+        let k = ks[i]
+        let wrote = write_stdout(text: decimal(k)) and write_stdout(text: "=") and part(t: if k in m { m[k] } else { "?" })
+        inner(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn places(m: Map<Place, Map<i64, Text>>, ks: List<Place>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { write_stdout(text: "\n") } else {
+        let k = ks[i]
+        let few = if k in m { m[k] } else { Map.empty }
+        let wrote = write_stdout(text: if k.side == Side.Left { "L" } else { "R" }) and part(t: k.name)
+            and inner(m: few, ks: keys(few), i: 0)
+        places(m: m, ks: ks, i: i + 1)
+    }
+}
+
+fn show_places(m: Map<Place, Map<i64, Text>>) -> Bool / { stdout } {
+    size(n: length(m)) and places(m: m, ks: keys(m), i: 0)
+}
+
+fn all_places(h: Map<i64, Map<Place, Map<i64, Text>>>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true } else {
+        let wrote = show_places(m: version(h: h, n: ks[i], none: Map.empty))
+        all_places(h: h, ks: ks, i: i + 1)
+    }
+}
+
+fn run_places(args: List<Text>, i: i64, n: i64, h: Map<i64, Map<Place, Map<i64, Text>>>) -> Bool / { stdout }
+    requires 0 <= n and n <= i
+    decreases length(args) - i
+{
+    if i < 1 or i >= length(args) { all_places(h: h, ks: keys(h), i: 0) } else {
+        let s = parsed(t: args[i])
+        let base = version(h: h, n: n - s.back, none: Map.empty)
+        let k = if s.key < 32 { Place { side: Side.Right, name: decimal(s.key) } }
+            else { Place { side: Side.Left, name: decimal(s.key - 32) } }
+        let few = if k in base { base[k] } else { Map.empty }
+        if s.put {
+            let next = put(m: base, k: k, v: put(m: few, k: s.value, v: decimal(s.value)))
+            let wrote = show_places(m: next) and show_places(m: base)
+            let grown = put(m: h, k: n + 1, v: next)
+            let seen = probe_history(step: i, later: 101, h: grown, latest: next, args: args)
+            run_places(args: args, i: i + 1, n: n + 1, h: grown)
+        } else {
+            let wrote = if s.equal { yes(b: base == version(h: h, n: n - s.value, none: Map.empty)) }
+                else { yes(b: k in base) and inner(m: few, ks: keys(few), i: 0) }
+            run_places(args: args, i: i + 1, n: n, h: h)
+        }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let kind = if length(args) > 0 { args[0] } else { "" }
+    let done = if kind == "ints" { run_ints(args: args, i: 1, n: 0, h: Map.empty) }
+        else if kind == "rows" { run_rows(args: args, i: 1, n: 0, h: Map.empty) }
+        else { run_places(args: args, i: 1, n: 0, h: Map.empty) }
+    if done { 0 } else { 1 }
+}

@@ -1,0 +1,58 @@
+// expect: proved, proved, refuted, proved, refuted, undecided, undecided, proved, undecided, passed, passed, passed
+// An integer literal in a specification is mathematical, so it may lie
+// outside the type of what it is compared with, and no value equals it there.
+fn valid(xs: List<List<i32>>) -> Bool
+    requires [2, 3] in xs
+    ensures result
+{
+    [2, 3] in xs
+}
+
+fn absent(xs: List<List<i32>>) -> Bool
+    requires not ([3000000000] in xs)
+    ensures result
+{
+    true
+}
+
+fn wrong(xs: List<List<i32>>) -> Bool
+    requires [2, 3] in xs
+    ensures not result
+{
+    true
+}
+
+fn good_caller() -> Bool {
+    valid(xs: [[1], [2, 3]])
+}
+
+fn bad_caller(n: i32) -> Bool {
+    valid(xs: [[1], [n, 2]])
+}
+
+// No list of `i32`s holds the literal, so nothing is admitted. The solvers
+// don't both show it, and a model that holds the literal is not an input: it
+// refutes no `ensures`, and it shows no row reached.
+fn out_of_range(xs: List<i32>) -> Bool
+    requires 3000000000 in xs
+    ensures not result
+{
+    true
+}
+
+fn out_of_range_nested(xs: List<List<i32>>) -> Bool
+    requires [3000000000] in xs
+    ensures not result
+{
+    true
+}
+
+fn out_of_range_row(xs: List<i32>) -> i64
+    requires 3000000000 in xs
+decide {
+    | otherwise => 1
+}
+
+example valid(xs: [[1], [2, 3]]) == true
+example absent(xs: [[-1294967296]]) == true
+example good_caller() == true

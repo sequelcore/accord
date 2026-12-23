@@ -1,0 +1,88 @@
+/// Functions, parameters and local names spelled as what the writer
+/// imports, declares or reserves. Each keeps its own meaning.
+pub record Items { class: i64, x_1: i32 }
+
+/// Named as the runtime's comparison of rationals, which it calls.
+pub fn rat_less(a: Rat, b: Rat) -> Bool
+    ensures result == (a < b)
+{
+    a < b
+}
+
+/// The parameter is named as its function.
+pub fn half(half: Rat) -> Rat {
+    half * ratio(1, 2)
+}
+
+/// The parameter is named as the runtime's constructor, which `requires`
+/// calls.
+pub fn over(rat: Rat) -> Bool
+    requires rat > rat(1)
+    ensures result == (rat > rat(1))
+{
+    rat_less(a: rat(1), b: rat)
+}
+
+/// A private function named as one of the runtime's.
+fn write_stdout(text: Text) -> Text {
+    text
+}
+
+pub fn echo(text: Text) -> Text {
+    write_stdout(text: text)
+}
+
+/// Words TypeScript reserves, as a function, its parameters and a `let`.
+pub fn delete(new: i32, class: i32) -> i32
+    requires 0 <= new and new < 100 and 0 <= class and class < 100
+{
+    let var = new
+    var - class
+}
+
+pub fn unpacked(default: Items) -> i64 {
+    default.class
+}
+
+/// Two names that `camelCase` alone writes as one.
+pub fn grows(x_1: i32) -> Bool
+    requires x_1 < 100
+    ensures result
+{
+    let x1 = x_1 + 1
+    x_1 < x1
+}
+
+pub fn before(x_1: i32, x1: i32, _: i32) -> Bool {
+    x_1 < x1 and x1 < _
+}
+
+/// Names beyond ASCII, and one of JavaScript's own globals.
+pub fn wide(é: i32, ñ: i32, BigInt: List<i32>) -> Bool {
+    é < ñ and length(BigInt) == 2
+}
+
+/// Exported as the global the module counts with.
+pub fn BigInt(xs: List<i32>) -> i64 {
+    length(xs)
+}
+
+/// Named as the record's check, and as its copy for the caller.
+pub fn check_items(items: Items) -> Items {
+    items
+}
+
+pub fn outer_items(items: Items) -> Items {
+    check_items(items: items)
+}
+
+/// Its own name again as its parameter.
+pub fn undefined(undefined: List<i32>) -> i64 {
+    count _ in indices(undefined): undefined[_] > 0
+}
+
+example over(rat: ratio(3, 2)) == true
+example delete(new: 5, class: 2) == 3
+example before(x_1: 1, x1: 2, _: 3) == true
+example wide(é: 1, ñ: 2, BigInt: [1, 2]) == true
+example undefined(undefined: [1, 0, 2]) == 2

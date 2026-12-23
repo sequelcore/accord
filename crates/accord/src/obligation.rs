@@ -65,8 +65,8 @@ pub(crate) enum Polarity {
 /// what it claims in source terms so a solver's model can be replayed.
 pub(crate) struct Obligation<'a> {
     pub function: &'a Function,
-    /// Every function the program declares, for running calls.
-    pub functions: &'a [Function],
+    /// The program: the functions a call runs and the types a value has.
+    pub program: &'a Program,
     pub clause: String,
     pub line: usize,
     /// The names a solver's model gives values to: the parameters, a
@@ -161,7 +161,7 @@ fn collect_obligations<'a>(
             .collect();
         Obligation {
             function,
-            functions: &program.functions,
+            program,
             clause: clause.to_string(),
             line,
             params: named.clone(),
@@ -420,7 +420,7 @@ pub(crate) fn admission(program: &Program) -> Option<Obligation<'_>> {
     );
     Some(Obligation {
         function,
-        functions: &program.functions,
+        program,
         clause: format!("`{}` is allowed for some input", function.name),
         line: function.line,
         params,

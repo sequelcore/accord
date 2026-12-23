@@ -1,0 +1,63 @@
+// Functions, members, records and parameters named as what the generated
+// module declares around a `fold`, a file it owns and a `Promise`.
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+runtime fn open_file(path: Text) -> Opened / { files_read }
+
+record Files { class: i64 }
+
+record Promise { files: Files }
+
+machine Reader {
+    state {
+        x_1: i64,
+        var: i64,
+    }
+
+    invariant small: 0 <= x_1 and x_1 <= 1000 and var == 7
+
+    init chunk(new: i64)
+        requires new == 7
+    {
+        next { x_1: 0, var: new }
+    }
+
+    event state(class: Bytes)
+        requires x_1 + length(class) <= 1000
+    {
+        next { x_1: x_1 + length(class), var: var }
+    }
+}
+
+fn read_all(class: i64) -> i64 / { stdin }
+    requires class == 7
+{
+    match fold part in stdin_chunks() from Reader.chunk(new: class): state(class: part) {
+        | Ended(at)                          => at.x_1
+        | Interrupted(state: at, message: _) => at.var
+    }
+}
+
+// Named as the files the running call owns.
+fn files(files: Files) -> Files {
+    files
+}
+
+fn opened(path: Text, files: Files) -> Promise / { files_read }
+{
+    match open_file(path: path) {
+        | File(chunks) => Promise { files: files }
+        | Missing(why) => Promise { files: files(files: files) }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout, files_read }
+{
+    let size = read_all(class: 7)
+    let promise = opened(path: "absent.txt", files: Files { class: size })
+    let shown = write_stdout(text: decimal(promise.files.class))
+    if shown { 0 } else { 1 }
+}

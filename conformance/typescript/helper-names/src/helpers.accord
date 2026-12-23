@@ -1,0 +1,115 @@
+/// A day and what it holds, so its order and its boundary need helpers.
+pub record Slot { day: i32, points: i64 }
+
+/// Whether a slot is taken, and by whom.
+pub enum Job { Idle, Busy(slot: Slot) }
+
+/// The first character. The text helpers keep the texts they read last.
+pub fn read(text: Text) -> Text
+    requires length(text) > 0
+{
+    text[0]
+}
+
+pub fn code_points(text: Text) -> i64 {
+    length(text)
+}
+
+pub fn text_length(text: Text) -> i64 {
+    code_points(text: text)
+}
+
+pub fn text_slice(text: Text) -> Text
+    requires length(text) > 1
+{
+    slice(text, 0, 1)
+}
+
+pub fn is_text(text: Text) -> Bool {
+    text == ""
+}
+
+pub fn text_less(a: Text, b: Text) -> Bool {
+    a < b
+}
+
+pub fn less_slot(a: Slot, b: Slot) -> Bool {
+    a < b
+}
+
+pub fn sort_by(slots: List<Slot>) -> List<Slot> {
+    sort slot in slots by slot
+}
+
+pub fn group_by(names: List<Text>) -> Map<Text, List<Text>> {
+    group name in names by name
+}
+
+pub fn equal(a: Slot, b: Slot) -> Bool {
+    a == b
+}
+
+pub fn safe(points: i64) -> i64 {
+    points
+}
+
+pub fn sum(points: i64) -> i64
+    ensures result == 1
+{
+    1
+}
+
+/// Calls a function named as the running total could be.
+pub fn total(counts: List<i64>) -> i64
+    requires length(counts) < 10
+{
+    sum points in counts: sum(points: points)
+}
+
+pub fn match0(points: i64) -> i64 {
+    points
+}
+
+pub fn match1(points: i64) -> i64 {
+    points
+}
+
+pub fn pick(slot: Slot) -> Job {
+    if slot.day == 0 { Job.Idle } else { Job.Busy(slot) }
+}
+
+/// Calls a function named as the matched value could be.
+pub fn held(slot: Slot) -> i64 {
+    match pick(slot: slot) {
+        | Idle => 0
+        | Busy(taken) => match1(points: match0(points: taken.points))
+    }
+}
+
+/// Reads a parameter named as the generated callback's could be.
+pub fn booked(slots: List<Slot>, item: Slot) -> Bool {
+    item in slots
+}
+
+pub fn same_items(names: List<Text>, item: List<Text>) -> Bool {
+    names == item
+}
+
+pub fn same_indexed(names: List<Text>, index: List<Text>) -> Bool {
+    names == index
+}
+
+pub fn item(names: List<Text>) -> List<Text> {
+    names
+}
+
+/// Calls a function named as the generated callback's parameter could be.
+pub fn same_called(names: List<Text>, others: List<Text>) -> Bool {
+    names == item(names: others)
+}
+
+example read(text: "ab") == "a"
+example booked(slots: [Slot { day: 1, points: 1 }], item: Slot { day: 2, points: 1 }) == false
+example same_indexed(names: ["a"], index: ["a"]) == true
+example total(counts: [5, 6]) == 2
+example held(slot: Slot { day: 1, points: 7 }) == 7

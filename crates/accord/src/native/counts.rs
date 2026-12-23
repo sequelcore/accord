@@ -231,7 +231,9 @@ pub(crate) fn insert<O: Operation>(mut function: Function<O>) -> Function<O> {
         let consumed_at_end: Vec<Value> = match &block.end {
             Terminator::Jump { args, .. } => args.clone(),
             Terminator::Return(value) => vec![*value],
-            Terminator::Branch { .. } | Terminator::Stop(_) => Vec::new(),
+            Terminator::Branch { .. } | Terminator::Stop(_) | Terminator::Refused { .. } => {
+                Vec::new()
+            }
         };
         if !consumed_at_end.is_empty() {
             let consumed = facts.consumed(consumed_at_end.iter().copied());
@@ -256,7 +258,10 @@ fn after_end<O: Operation>(function: &Function<O>, live_in: &[Live], block: Bloc
                 .copied()
                 .collect()
         }
-        Terminator::Branch { .. } | Terminator::Return(_) | Terminator::Stop(_) => Live::new(),
+        Terminator::Branch { .. }
+        | Terminator::Return(_)
+        | Terminator::Stop(_)
+        | Terminator::Refused { .. } => Live::new(),
     }
 }
 
@@ -284,6 +289,7 @@ fn before_end<O: Operation>(
             live
         }
         Terminator::Return(value) => facts.anchors(&[*value]),
+        Terminator::Refused { read, .. } => facts.anchors(&[*read]),
         Terminator::Stop(_) => Live::new(),
     }
 }
@@ -763,7 +769,9 @@ mod tests {
                 live.extend(live_in[otherwise.0].iter().copied());
                 needs(*condition, &mut live);
             }
-            Terminator::Return(value) => needs(*value, &mut live),
+            Terminator::Return(value) | Terminator::Refused { read: value, .. } => {
+                needs(*value, &mut live);
+            }
             Terminator::Stop(_) => {}
         }
         let mut out = vec![live.clone()];
@@ -871,7 +879,7 @@ mod tests {
                 }
             }
             let last = block.instructions.len();
-            if !matches!(block.end, Terminator::Stop(_))
+            if !matches!(block.end, Terminator::Stop(_) | Terminator::Refused { .. })
                 && let Some(point) = dead(&owned, &live[last], last)
             {
                 return Some(point);
@@ -900,7 +908,7 @@ mod tests {
                     enter(*then, owned.clone());
                     enter(*otherwise, owned);
                 }
-                Terminator::Return(_) | Terminator::Stop(_) => {}
+                Terminator::Return(_) | Terminator::Stop(_) | Terminator::Refused { .. } => {}
             }
         }
         None

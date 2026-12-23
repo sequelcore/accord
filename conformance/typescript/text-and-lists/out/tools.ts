@@ -11,18 +11,18 @@ export function reader(tool: string, readers: readonly string[], verdicts: reado
   if (typeof tool !== "string") {
     throw new TypeError("reader: tool must be a Text");
   }
-  if (!isText$(tool)) {
+  if (!text$is(tool)) {
     throw new RangeError("reader: tool must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (!Array.isArray(readers)) {
     throw new TypeError("reader: readers must be a List<Text>");
   }
-  const readers$ = Array.from({ length: readers.length }, (_, index0$) => {
+  const checked$readers = Array.from({ length: readers.length }, (_, index0$) => {
     const item0$ = readers[index0$]!;
     if (typeof item0$ !== "string") {
       throw new TypeError(`reader: readers[${index0$}] must be a Text`);
     }
-    if (!isText$(item0$)) {
+    if (!text$is(item0$)) {
       throw new RangeError(`reader: readers[${index0$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return item0$;
@@ -30,17 +30,17 @@ export function reader(tool: string, readers: readonly string[], verdicts: reado
   if (!Array.isArray(verdicts)) {
     throw new TypeError("reader: verdicts must be a List<Verdict>");
   }
-  const verdicts$ = Array.from({ length: verdicts.length }, (_, index0$) => {
+  const checked$verdicts = Array.from({ length: verdicts.length }, (_, index0$) => {
     const item0$ = verdicts[index0$]!;
     if (!["proved", "send_back"].includes(item0$)) {
       throw new TypeError(`reader: verdicts[${index0$}] must be a Verdict`);
     }
     return item0$;
   });
-  return reader$(tool, readers$, verdicts$);
+  return fn$reader(tool, checked$readers, checked$verdicts);
 }
 
-function reader$(tool: string, readers: readonly string[], verdicts: readonly Verdict[]): boolean {
+function fn$reader(tool: string, readers: readonly string[], verdicts: readonly Verdict[]): boolean {
   return readers.includes(tool) || verdicts.includes("send_back");
 }
 
@@ -48,27 +48,27 @@ export function trusted(tool: string, flags: readonly boolean[]): boolean {
   if (typeof tool !== "string") {
     throw new TypeError("trusted: tool must be a Text");
   }
-  if (!isText$(tool)) {
+  if (!text$is(tool)) {
     throw new RangeError("trusted: tool must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (!Array.isArray(flags)) {
     throw new TypeError("trusted: flags must be a List<Bool>");
   }
-  const flags$ = Array.from({ length: flags.length }, (_, index0$) => {
+  const checked$flags = Array.from({ length: flags.length }, (_, index0$) => {
     const item0$ = flags[index0$]!;
     if (typeof item0$ !== "boolean") {
       throw new TypeError(`trusted: flags[${index0$}] must be a Bool`);
     }
     return item0$;
   });
-  return trusted$(tool, flags$);
+  return fn$trusted(tool, checked$flags);
 }
 
-function trusted$(tool: string, flags: readonly boolean[]): boolean {
-  return ["read", "dé\\jà"].includes(tool) && (flags.length === [true].length && flags.every((item, index) => item === [true][index]));
+function fn$trusted(tool: string, flags: readonly boolean[]): boolean {
+  return ["read", "dé\\jà"].includes(tool) && (flags.length === [true].length && flags.every((list$item, list$index) => list$item === [true][list$index]));
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {

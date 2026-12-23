@@ -14,9 +14,9 @@ export function statement(stopped: boolean, standing: Statement): Statement {
   if (!["CANCELLED", "COMPLETED", "FAILED", "none"].includes(standing)) {
     throw new TypeError("statement: standing must be a Statement");
   }
-  return statement$(stopped, standing);
+  return fn$statement(stopped, standing);
 }
 
-function statement$(stopped: boolean, standing: Statement): Statement {
+function fn$statement(stopped: boolean, standing: Statement): Statement {
   return stopped ? "CANCELLED" : standing;
 }

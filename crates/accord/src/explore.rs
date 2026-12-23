@@ -540,7 +540,7 @@ pub(crate) fn explore(members: &[Member], questions: &Questions) -> Exploration 
 pub(crate) fn start(members: &[Member], m: usize, model: &[(String, String)]) -> Option<Step> {
     let member = &members[m];
     let function = member.function();
-    let names = interpret::admitted(function, &model.to_vec(), &[]).ok()?;
+    let names = interpret::admitted(function, &model.to_vec(), &member.unit.program).ok()?;
     let args: Vec<Value> = names[function.machine?.state..]
         .iter()
         .map(|(_, value)| value.clone())

@@ -8,13 +8,17 @@
 //! against the interpreter, not proved equivalent to it.
 //!
 //! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
-//! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, and the
-//! runtime's `write_stdout`, `write_stderr` and `environment` ([`ir`]).
-//! Functions whose values are all scalars go through the IR with explicit
-//! ownership (`flow`): lowered (`lower`), their reference counts
-//! inserted (`counts`) and checked (`ownership`) on every build, then
-//! written as LLVM (`emit`). A check that fails is a fault of the
-//! compiler: the build stops and writes nothing.
+//! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, the
+//! runtime's `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`,
+//! `items`, `open_file` and `file_size`, and both kinds of `fold` ([`ir`]).
+//! Every function goes through the IR with explicit ownership (`flow`):
+//! lowered (`lower`), its reference counts inserted (`counts`) and checked
+//! (`ownership`) on every build, then written as LLVM (`emit`); no other
+//! code writes LLVM. A program is refused for the first construct lowering
+//! declines that evaluation reaches from `main`, a call reaching its callee
+//! first, with the line it names. A check that fails, or a checked program
+//! that lowering finds ill-typed, is a fault of the compiler: the build
+//! stops with exit code 101 and writes nothing.
 
 mod counts;
 #[cfg(test)]
@@ -331,9 +335,20 @@ mod tests {
         let (_, lines) = native.functions.split_once("; lines\n").expect("lines");
         let (body, _) = lines.split_once("\n}").expect("end of lines");
         // The range keeps the chunk for the whole traversal. Indexing it
-        // inside the predicate must not count it again for every byte.
-        let (_, loop_body) = body.split_once("\nbody.").expect("the count loop");
-        let (iteration, _) = loop_body.split_once("\ndone.").expect("loop exit");
+        // inside the predicate must not count it again for every byte. An
+        // iteration runs from the loop's head, the block whose phis take
+        // the index and the tally, to the jump back to it.
+        let lines: Vec<&str> = body.lines().collect();
+        let phi = lines
+            .iter()
+            .position(|line| line.contains(" = phi i64 "))
+            .expect("the count loop");
+        let head = lines[phi - 1].strip_suffix(':').expect("the loop's head");
+        let back = format!("  br label %{head}");
+        let end = (phi..lines.len())
+            .find(|&at| lines[at] == back)
+            .expect("the jump back");
+        let iteration = lines[phi - 1..=end].join("\n");
         assert!(iteration.contains("icmp uge i64"), "{iteration}");
         assert!(iteration.contains("call void @accord_stop("), "{iteration}");
         assert!(iteration.contains("load i8,"), "{iteration}");
@@ -352,6 +367,81 @@ mod tests {
         };
         assert_eq!(d.code, crate::DiagnosticCode::TargetUnsupported);
         assert!(d.message.contains("Rat"), "{d:?}");
+    }
+
+    /// What `accord build` refuses a program of `files` for, as
+    /// `file:line: what`.
+    fn refusal(files: &[(&str, &str)]) -> String {
+        let sources = crate::Sources::files(
+            files
+                .iter()
+                .map(|(name, text)| (name.to_string(), text.to_string()))
+                .collect(),
+        );
+        let Err(d) = super::program(&sources) else {
+            panic!("native built {files:?}")
+        };
+        assert_eq!(d.code, crate::DiagnosticCode::TargetUnsupported, "{d:?}");
+        format!("{}:{}: {}", d.file.unwrap_or_default(), d.line, d.message)
+    }
+
+    /// A build is refused for the first construct native code doesn't
+    /// build that evaluation reaches from `main`: a call builds its callee
+    /// first, in whichever file it is, and a construct before the call
+    /// comes first. A function reached again, by recursion or by another
+    /// call, is built once.
+    #[test]
+    fn a_build_is_refused_for_the_first_construct_evaluation_reaches() {
+        const SUFFIX: &str = " yet; `--target typescript` builds this program";
+        let far = (
+            "far.accord",
+            "runtime fn utf8(text: Text) -> Bytes\n\
+             fn far(n: i64) -> i64\n\
+             {\n    length(utf8(text: \"x\")) + n\n}\n",
+        );
+        let main = |body: &str| format!("fn main(args: List<Text>) -> i32\n{{\n    {body}\n}}\n");
+        let first = main("if far(n: 1) == 2 and rat(1) == rat(1) { 0 } else { 1 }");
+        assert_eq!(
+            refusal(&[("main.accord", &first), far]),
+            format!("far.accord:4: native code doesn't build the runtime's `utf8`{SUFFIX}")
+        );
+        let after = main("if rat(1) == rat(1) and far(n: 1) == 2 { 0 } else { 1 }");
+        assert_eq!(
+            refusal(&[("main.accord", &after), far]),
+            format!("main.accord:3: native code doesn't build Rat{SUFFIX}")
+        );
+        // `down` calls itself before its own `Rat`; `main` calls `far`
+        // after it.
+        let recursive = "fn down(n: i64) -> i64\n    requires n >= 0 and n < 100\n    decreases n\n\
+                         {\n    if n == 0 { 0 } else if down(n: n - 1) == 0 and rat(1) == rat(1) { 1 } else { 2 }\n}\n";
+        let body = main("if down(n: 3) == 1 and far(n: 1) == 2 { 0 } else { 1 }");
+        assert_eq!(
+            refusal(&[("main.accord", &format!("{body}{recursive}")), far]),
+            format!("main.accord:9: native code doesn't build Rat{SUFFIX}")
+        );
+        let machine = "runtime type Chunks\n\
+                       runtime fn stdin_chunks() -> Chunks / { stdin }\n\
+                       machine Seen {\n\
+                       \x20   state { bytes: i64 }\n\
+                       \x20   init start() { next { bytes: 0 } }\n\
+                       \x20   event take(chunk: Bytes)\n\
+                       \x20       requires bytes < 1000\n\
+                       \x20   {\n\
+                       \x20       next { bytes: if bytes < 999 and far(n: 1) == 2 { bytes + 1 } else { bytes } }\n\
+                       \x20   }\n\
+                       \x20   invariant small: 0 <= bytes and bytes <= 1000\n\
+                       }\n\
+                       fn main(args: List<Text>) -> i32 / { stdin }\n\
+                       {\n\
+                       \x20   match fold chunk in stdin_chunks() from Seen.start(): take(chunk: chunk) {\n\
+                       \x20       | Ended(s) => if rat(1) == rat(1) { 0 } else { 1 }\n\
+                       \x20       | Interrupted(state: s, message: m) => 2\n\
+                       \x20   }\n\
+                       }\n";
+        assert_eq!(
+            refusal(&[("main.accord", machine), far]),
+            format!("far.accord:4: native code doesn't build the runtime's `utf8`{SUFFIX}")
+        );
     }
 
     #[test]

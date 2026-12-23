@@ -1,0 +1,33 @@
+// Unproved: the index obligation is refuted, so `accord build` refuses it.
+// Built without the proof, native code stops inside a `match` arm after a
+// thousand calls the function made to itself in tail position, each a jump
+// that made new values on the heap. At the stop, values are held by `main`,
+// by the variant the arm matched, by the fields the arm bound, by the list
+// passed along every jump and by a name the arm binds. The stop ends the
+// run as the interpreter does, with its message and exit code 4, and no
+// check of what is still held.
+pub record Tag { label: Text, parts: List<Text> }
+
+pub enum Held { Empty, Kept(tag: Tag, more: List<Tag>) }
+
+fn walk(n: i64, held: Held, trail: List<Text>) -> Text
+    requires n >= 0 and n <= 1000
+    decreases n
+{
+    match held {
+        | Empty => if n == 0 { "empty" } else { walk(n: n - 1, held: Held.Kept(tag: Tag { label: decimal(n), parts: trail }, more: []), trail: trail) }
+        | Kept(tag: t, more: m) => if n == 0 {
+            let joined = [t.label, "!"]
+            if t.parts[length(t.parts)] == joined[1] { joined[0] } else { "" }
+        } else {
+            walk(n: n - 1, held: Held.Kept(tag: Tag { label: decimal(n), parts: t.parts }, more: [t]), trail: [t.label])
+        }
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let trail = ["x", "y"]
+    let tags = [Tag { label: "a", parts: trail }]
+    if walk(n: 1000, held: Held.Empty, trail: trail) == "" and length(tags) == 1 { 0 } else { 1 }
+}

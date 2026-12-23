@@ -9,7 +9,7 @@ export function firstOr(xs: readonly number[], fallback: number): number {
   if (!Array.isArray(xs)) {
     throw new TypeError("firstOr: xs must be a List<i64>");
   }
-  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
     const item0$ = xs[index0$]!;
     if (typeof item0$ !== "number") {
       throw new TypeError(`firstOr: xs[${index0$}] must be an i64`);
@@ -25,14 +25,14 @@ export function firstOr(xs: readonly number[], fallback: number): number {
   if (!Number.isSafeInteger(fallback)) {
     throw new RangeError("firstOr: fallback must be a safe integer");
   }
-  const result = firstOr$(xs$, BigInt(fallback));
+  const result = fn$firstOr(checked$xs, BigInt(fallback));
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("firstOr: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function firstOr$(xs: readonly bigint[], fallback: bigint): bigint {
+function fn$firstOr(xs: readonly bigint[], fallback: bigint): bigint {
   return (BigInt(xs.length) === 0n) ? fallback : xs[Number(0n)]!;
 }
 
@@ -40,7 +40,7 @@ export function row(rows: readonly (readonly number[])[], r: number): readonly n
   if (!Array.isArray(rows)) {
     throw new TypeError("row: rows must be a List<List<i32>>");
   }
-  const rows$ = Array.from({ length: rows.length }, (_, index0$) => {
+  const checked$rows = Array.from({ length: rows.length }, (_, index0$) => {
     const item0$ = rows[index0$]!;
     if (!Array.isArray(item0$)) {
       throw new TypeError(`row: rows[${index0$}] must be a List<i32>`);
@@ -62,13 +62,13 @@ export function row(rows: readonly (readonly number[])[], r: number): readonly n
   if (!Number.isSafeInteger(r)) {
     throw new RangeError("row: r must be a safe integer");
   }
-  if (!((0n <= BigInt(r)) && (BigInt(r) < BigInt(rows$.length)))) {
+  if (!((0n <= BigInt(r)) && (BigInt(r) < BigInt(checked$rows.length)))) {
     throw new RangeError("row: requires 0 <= r and r < length(rows)");
   }
-  return row$(rows$, BigInt(r));
+  return fn$row(checked$rows, BigInt(r));
 }
 
-function row$(rows: readonly (readonly number[])[], r: bigint): readonly number[] {
+function fn$row(rows: readonly (readonly number[])[], r: bigint): readonly number[] {
   return rows[Number(r)]!;
 }
 
@@ -85,15 +85,15 @@ export function pair(a: number, b: number): readonly number[] {
   if (!Number.isSafeInteger(b)) {
     throw new RangeError("pair: b must be a safe integer");
   }
-  return pair$(BigInt(a), BigInt(b)).map((item0$, index0$) => safe$(`pair: the result[${index0$}]`, item0$));
+  return fn$pair(BigInt(a), BigInt(b)).map((item0$, index0$) => value$safe(`pair: the result[${index0$}]`, item0$));
 }
 
-function pair$(a: bigint, b: bigint): readonly bigint[] {
+function fn$pair(a: bigint, b: bigint): readonly bigint[] {
   return [a, b];
 }
 
 // The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }

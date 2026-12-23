@@ -274,7 +274,7 @@ pub(crate) fn enumerate(obligation: &Obligation, program: &Program) -> Enumerati
             .map(|(name, _)| name.clone())
             .zip(combination.iter().map(Value::source))
             .collect();
-        if super::admitted(function, &inputs, obligation.functions).is_err() {
+        if super::admitted(function, &inputs, program).is_err() {
             continue;
         }
         enumeration.admitted += 1;

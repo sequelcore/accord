@@ -1,0 +1,27 @@
+/// Members named as the checked state and as words TypeScript reserves.
+pub machine Gate {
+    state {
+        open_1: i64,
+        new: Bool,
+    }
+
+    invariant counted: open_1 >= 0 and open_1 <= 9
+
+    init start() {
+        next { open_1: 0, new: true }
+    }
+
+    event state(class: i64)
+        requires class >= 0 and class <= 9
+    {
+        next { open_1: class, new: new }
+    }
+
+    event delete() {
+        next { open_1: 0, new: false }
+    }
+
+    fn void() -> i64 {
+        open_1
+    }
+}

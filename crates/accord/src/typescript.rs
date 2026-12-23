@@ -2,7 +2,7 @@
 //! same base name. Each `pub` function becomes an exported function that
 //! checks what the proofs assume of its caller, its parameters' types and
 //! ranges and its `requires`, and then calls the function's body, written as
-//! an unexported function whose name ends in `$`. Every enum becomes an
+//! an unexported function of its own ([`names`]). Every enum becomes an
 //! exported union of its values, and every record an exported object type
 //! ([`structured`]).
 
@@ -10,6 +10,7 @@ mod boundary;
 #[cfg(test)]
 mod differential;
 pub(crate) mod expr;
+mod inferred;
 mod keyed;
 mod lists;
 mod names;
@@ -26,7 +27,11 @@ use crate::syntax::{
 use crate::{Diagnostic, Report, Solvers, Sources};
 use boundary::{TEXT_CHECK, TEXT_HELPERS, state_check, state_type, wrapper};
 use expr::{Context, Scope, camel, string};
-use structured::{Structured, checker, declarations, holds_i64, inner, outer_copy, reached};
+use inferred::Known;
+use names::{body, local};
+use structured::{
+    Structured, checker, declarations, global, holds_i64, inner, outer_copy, reached,
+};
 
 const HEADER: &str = "// Every obligation of these functions is proved. This TypeScript is not
 // proved equivalent to them: Accord tests its code generator against its
@@ -71,6 +76,7 @@ pub struct Build {
 pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     check_writable(&program, &names)?;
+    check_public_names(&program, &names)?;
     check_exports(&program, &names)?;
     let report = crate::report(&program, None, &names, solvers);
     let modules = report.permits_execution().then(|| {
@@ -117,6 +123,7 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
             program,
             renamed: &[],
             indices: &[],
+            known: &Known::new(),
         };
         let mut pending: Vec<&Expr> = match &function.body {
             Body::Expr(body) => vec![body],
@@ -174,6 +181,63 @@ fn machines(program: &Program, file: usize) -> Vec<&Machine> {
         .collect()
 }
 
+/// Rejects a name a caller sees that TypeScript can't spell: a function or a
+/// field with no letter or digit left, two fields of one value that become
+/// one, or a reserved type. A name only the module sees is always spelled.
+fn check_public_names(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
+    let refuse = |line: usize, file: usize, message: String| {
+        Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
+    };
+    let machines: Vec<&Machine> = program.machines.iter().filter(|m| m.public).collect();
+    let functions = program.functions.iter().filter(|f| exported(f));
+    for function in functions.chain(machines.iter().flat_map(|m| m.members())) {
+        if names::wrapper_name(&function.name).is_empty() {
+            let message = format!("the function `{}` has no name in TypeScript", function.name);
+            return refuse(function.line, function.file, message);
+        }
+    }
+    // Each type, where it is declared and the fields of each value it has.
+    type Values<'a> = Vec<(String, &'a [(String, Type)])>;
+    let mut types: Vec<(&str, usize, usize, Values)> = Vec::new();
+    for r in &program.records {
+        types.push((&r.name, r.line, r.file, vec![(r.name.clone(), &r.fields)]));
+    }
+    for e in &program.enums {
+        let variants = e.variants.iter().zip(&e.fields);
+        let values = variants.map(|(v, fields)| (format!("{}.{v}", e.name), &fields[..]));
+        types.push((&e.name, e.line, e.file, values.collect()));
+    }
+    for m in machines {
+        types.push((&m.name, m.line, m.file, vec![(m.name.clone(), &m.state)]));
+    }
+    for (name, line, file, values) in types {
+        if names::reserved_type(name) {
+            return refuse(
+                line,
+                file,
+                format!("TypeScript reserves the type name `{name}`"),
+            );
+        }
+        for (owner, fields) in values {
+            let written: Vec<String> = fields.iter().map(|(f, _)| camel(f)).collect();
+            for (index, field) in written.iter().enumerate() {
+                if field.is_empty() {
+                    let field = &fields[index].0;
+                    let message =
+                        format!("the field `{field}` of `{owner}` has no name in TypeScript");
+                    return refuse(line, file, message);
+                }
+                if written[..index].contains(field) {
+                    let message =
+                        format!("two fields of `{owner}` would both be `{field}` in TypeScript");
+                    return refuse(line, file, message);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Rejects a file whose module would declare one name twice: an exported
 /// function, a function's body or a machine's check, whichever it comes from.
 fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
@@ -187,7 +251,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         let mut members: Vec<&Function> = Vec::new();
         for function in &functions {
             let exported = names::wrapper_name(&function.name);
-            declared.push((format!("{}$", camel(&function.name)), function.line));
+            declared.push((body(&function.name), function.line));
             declared.push((exported, function.line));
         }
         for e in program.enums.iter().filter(|e| e.file == file) {
@@ -209,7 +273,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
             declared.push((format!("check{}$", machine.name), machine.line));
             for member in machine.members() {
                 let exported = camel(&member.name);
-                declared.push((format!("{exported}$"), member.line));
+                declared.push((body(&member.name), member.line));
                 declared.push((exported, member.line));
                 members.push(member);
             }
@@ -222,7 +286,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
                 // A traversal brings its machine's init and event, unless
                 // the module writes them already.
                 Body::Fold(traversal) => {
-                    declared.push((format!("{}$", camel(&callee.name)), callee.line));
+                    declared.push((body(&callee.name), callee.line));
                     let Traversal::Machine(traversal) = &**traversal else {
                         continue;
                     };
@@ -231,12 +295,12 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
                     for name in [&traversal.init, &traversal.event] {
                         let key = (machine.name.clone(), name.clone());
                         if !exported && !fed.contains(&key) {
-                            declared.push((format!("{}$", camel(name)), machine.line));
+                            declared.push((body(name), machine.line));
                             fed.push(key);
                         }
                     }
                 }
-                _ => declared.push((format!("{}$", camel(&callee.name)), callee.line)),
+                _ => declared.push((body(&callee.name), callee.line)),
             }
         }
         // The checks and copies a module writes for its records and variants.
@@ -269,8 +333,8 @@ pub(crate) fn exported(function: &Function) -> bool {
         && ((function.public && !function.spec) || crate::run::is_main(function))
 }
 
-/// A complete helper name, so a user function such as toolMayChangeFiles$
-/// does not cause an import of Files$.
+/// Whether `source` calls the helper or import `name`: the whole name, so
+/// the body `fn$text$less` isn't a call of `text$less`.
 fn calls_helper(source: &str, name: &str) -> bool {
     source.match_indices(&format!("{name}(")).any(|(at, _)| {
         !source[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$'))
@@ -359,46 +423,6 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     let everything: Vec<&Function> = functions.iter().chain(&members).copied().collect();
     let mut written = everything.clone();
     written.extend(called(program, &everything));
-    let mut types = signature_types(&written);
-    for record in program.records.iter().filter(|r| r.file == file) {
-        types.extend(record.fields.iter().map(|(_, t)| t));
-    }
-    for e in program.enums.iter().filter(|e| e.file == file) {
-        types.extend(e.fields.iter().flatten().map(|(_, t)| t));
-    }
-    for machine in &machines {
-        types.extend(machine.state.iter().map(|(_, t)| t));
-    }
-    let structures = reached(&types, program);
-    for s in &structures {
-        types.extend(s.field_types());
-    }
-    let imports = imports(program, names, file, &types);
-    if !imports.is_empty() {
-        items.push(imports);
-    }
-    for e in program.enums.iter().filter(|e| e.file == file) {
-        if e.has_fields() {
-            items.extend(declarations(&Structured::Enum(e), program, true));
-            continue;
-        }
-        let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
-        items.push(format!(
-            "export type {} = {};\n",
-            e.name,
-            values.join(" | ")
-        ));
-    }
-    for r in program.records.iter().filter(|r| r.file == file) {
-        items.extend(declarations(&Structured::Record(r), program, true));
-    }
-    // Another file's type that holds an `i64` gets its body's declaration
-    // here too, unexported.
-    for s in structures {
-        if s.declared_at().2 != file {
-            items.extend(declarations(&s, program, false));
-        }
-    }
     let mut text = false;
     for function in &functions {
         let (wrapper, uses_text) = wrapper(program, function, None);
@@ -414,7 +438,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
             .iter()
             .any(|r| r.file == file && r.name == machine.name)
         {
-            items.push(state_type(machine));
+            items.push(state_type(machine, program));
         }
         let (check, uses_text) = state_check(program, machine);
         text |= uses_text;
@@ -476,10 +500,10 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         .collect();
     let results: Vec<&Type> = functions.iter().map(|f| &f.ret).collect();
     let (checked, copied) = (reached(&params, program), reached(&results, program));
-    let names = |set: &[Structured]| -> Vec<String> {
+    let named = |set: &[Structured]| -> Vec<String> {
         set.iter().map(|s| s.declared_at().0.to_string()).collect()
     };
-    let (checked, copied) = (names(&checked), names(&copied));
+    let (checked, copied) = (named(&checked), named(&copied));
     let mut all: Vec<&Type> = params.clone();
     all.extend(&results);
     for s in reached(&all, program) {
@@ -511,22 +535,26 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         !written_orders.contains(ty)
             && items
                 .iter()
-                .any(|item| item.contains(&format!("less{name}$(")))
+                .any(|item| calls_helper(item, &format!("less${name}")))
     }) {
         written_orders.push(ty);
         items.extend(structured::order(ty, program));
     }
-    // A name ending in `$` is never an Accord name, so only a call the
-    // writer made spells a helper's.
     for (call, helper) in TEXT_HELPERS
         .iter()
         .chain(&structured::HELPERS)
         .chain(&keyed::HELPERS)
     {
-        if items.iter().any(|item| item.contains(call)) {
+        if items
+            .iter()
+            .any(|item| calls_helper(item, call.trim_end_matches('(')))
+        {
             items.push(helper.to_string());
         }
     }
+    let mut types = type_items(program, names, file, &written, &items);
+    types.append(&mut items);
+    items = types;
     // What the module takes from the runtime, first.
     let mut used: Vec<&str> = runtime::EXPORTS
         .iter()
@@ -571,6 +599,86 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
         out += &item;
     }
     out
+}
+
+/// The types a module declares and imports: its file's own, and those its
+/// functions, the ones it copies (`written`) and their bodies, in `items`,
+/// name.
+fn type_items(
+    program: &Program,
+    names: &[String],
+    file: usize,
+    written: &[&Function],
+    items: &[String],
+) -> Vec<String> {
+    let mut types = signature_types(written);
+    for record in program.records.iter().filter(|r| r.file == file) {
+        types.extend(record.fields.iter().map(|(_, t)| t));
+    }
+    for e in program.enums.iter().filter(|e| e.file == file) {
+        types.extend(e.fields.iter().flatten().map(|(_, t)| t));
+    }
+    for machine in machines(program, file) {
+        types.extend(machine.state.iter().map(|(_, t)| t));
+    }
+    // A body can say a type no signature here has.
+    let enums = program.enums.iter().map(|e| Type::Enum(e.name.clone()));
+    let records = program.records.iter().map(|r| Type::Record(r.name.clone()));
+    let said: Vec<Type> = enums
+        .chain(records)
+        .filter(|ty| {
+            let (Type::Enum(name) | Type::Record(name)) = ty else {
+                return false;
+            };
+            let within = names::inside(name);
+            items
+                .iter()
+                .any(|item| names_type(item, name) || names_type(item, &within))
+        })
+        .collect();
+    types.extend(&said);
+    let structures = reached(&types, program);
+    for s in &structures {
+        types.extend(s.field_types());
+    }
+    let mut out = Vec::new();
+    let imports = imports(program, names, file, &types);
+    if !imports.is_empty() {
+        out.push(imports);
+    }
+    for e in program.enums.iter().filter(|e| e.file == file) {
+        if e.has_fields() {
+            out.extend(declarations(&Structured::Enum(e), program, true));
+            continue;
+        }
+        let values: Vec<String> = e.variants.iter().map(|v| string(&e.text(v))).collect();
+        out.push(format!(
+            "export type {} = {};\n",
+            e.name,
+            values.join(" | ")
+        ));
+    }
+    for r in program.records.iter().filter(|r| r.file == file) {
+        out.extend(declarations(&Structured::Record(r), program, true));
+    }
+    // Another file's type that holds an `i64` gets its body's declaration
+    // here too, unexported.
+    for s in structures {
+        if s.declared_at().2 != file {
+            out.extend(declarations(&s, program, false));
+        }
+    }
+    out
+}
+
+/// Whether `source` names the type `name`: the whole name, and not the enum
+/// of a variant, as in the text of a `requires`.
+fn names_type(source: &str, name: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    source.match_indices(name).any(|(at, _)| {
+        !source[..at].ends_with(part)
+            && !source[at + name.len()..].starts_with(|c| part(c) || c == '.')
+    })
 }
 
 /// The types `functions` take and return.
@@ -679,17 +787,17 @@ fn enumeration<'a>(program: &'a Program, name: &str) -> Option<&'a Enum> {
     program.enums.iter().find(|e| e.name == name)
 }
 
-/// A function's name, parameters and result, each type written by `ty`; the
-/// result in a `Promise` when the function `waits`.
-fn signature(function: &Function, name: &str, ty: &dyn Fn(&Type) -> String, waits: bool) -> String {
+/// A body's name, parameters and result; the result in a `Promise` when the
+/// function `waits`.
+fn signature(function: &Function, name: &str, program: &Program, waits: bool) -> String {
     let params: Vec<String> = function
         .params
         .iter()
-        .map(|(n, t)| format!("{}: {}", camel(n), ty(t)))
+        .map(|(n, t)| format!("{}: {}", local(n), inner(t, program)))
         .collect();
-    let ret = ty(&function.ret);
+    let ret = inner(&function.ret, program);
     let ret = if waits {
-        format!("Promise<{ret}>")
+        format!("{}<{ret}>", global("Promise", program))
     } else {
         ret
     };
@@ -710,7 +818,7 @@ fn transition_core(
     };
     let params: Vec<String> = function.params[skip..]
         .iter()
-        .map(|(n, t)| format!("{}: {}", camel(n), inner(t, program)))
+        .map(|(n, t)| format!("{}: {}", local(n), inner(t, program)))
         .collect();
     let code = Scope {
         params: &function.params,
@@ -719,10 +827,11 @@ fn transition_core(
         program,
         renamed: &[],
         indices: &[],
+        known: &Known::new(),
     };
     let mut out = format!(
-        "function {}$({}): {} {{\n",
-        camel(&function.name),
+        "function {}({}): {} {{\n",
+        body(&function.name),
         params.join(", "),
         machine.name
     );
@@ -732,14 +841,18 @@ fn transition_core(
         }
         Body::Expr(body) => out += &transition(&code, machine, body, "  "),
         Body::Decide(rows, _) => {
+            let mut known = Known::new();
             for row in rows {
-                out += &match &row.condition {
-                    Some(condition) => {
-                        let condition = code.bare(condition, None);
-                        branch(&code, machine, &condition, &row.result, "  ")
-                    }
-                    None => transition(&code, machine, &row.result, "  "),
+                let code = Scope {
+                    known: &known,
+                    ..code
                 };
+                let Some(condition) = &row.condition else {
+                    out += &transition(&code, machine, &row.result, "  ");
+                    continue;
+                };
+                out += &branch(&code, machine, condition, &row.result, "  ");
+                known = code.outcomes(condition).1;
             }
             if rows.last().is_some_and(|row| row.condition.is_some()) {
                 out += &format!(
@@ -760,14 +873,15 @@ fn transition(code: &Scope, machine: &Machine, expr: &Expr, indent: &str) -> Str
             let (inner, value_want) = code.binding(name, ty.as_ref());
             format!(
                 "{indent}const {} = {};\n",
-                camel(name),
-                code.bare(value, value_want)
+                local(name),
+                code.constant(value, ty.as_ref(), value_want)
             ) + &inner.with(|scope| transition(scope, machine, rest, indent))
         }
         Expr::If(condition, then, otherwise) => {
-            let condition = code.bare(condition, None);
-            branch(code, machine, &condition, then, indent)
-                + &transition(code, machine, otherwise, indent)
+            branch(code, machine, condition, then, indent)
+                + &code.assuming(condition, false, |scope| {
+                    transition(scope, machine, otherwise, indent)
+                })
         }
         Expr::Next(fields, _) => {
             format!("{indent}return {};\n", state_object(code, machine, fields))
@@ -777,17 +891,18 @@ fn transition(code: &Scope, machine: &Machine, expr: &Expr, indent: &str) -> Str
 }
 
 /// `if (condition)` and what returns the state `then` ends in.
-fn branch(code: &Scope, machine: &Machine, condition: &str, then: &Expr, indent: &str) -> String {
-    match then {
+fn branch(code: &Scope, machine: &Machine, condition: &Expr, then: &Expr, indent: &str) -> String {
+    let test = code.bare(condition, None);
+    code.assuming(condition, true, |scope| match then {
         Expr::Next(fields, _) => format!(
-            "{indent}if ({condition}) return {};\n",
-            state_object(code, machine, fields)
+            "{indent}if ({test}) return {};\n",
+            state_object(scope, machine, fields)
         ),
         _ => format!(
-            "{indent}if ({condition}) {{\n{}{indent}}}\n",
-            transition(code, machine, then, &format!("{indent}  "))
+            "{indent}if ({test}) {{\n{}{indent}}}\n",
+            transition(scope, machine, then, &format!("{indent}  "))
         ),
-    }
+    })
 }
 
 /// The state as an object literal, every field in the state's order.
@@ -814,7 +929,7 @@ fn state_object(code: &Scope, machine: &Machine, fields: &[(String, Expr)]) -> S
 
 /// The function's body, unexported; it may call `functions`.
 fn core(function: &Function, program: &Program, functions: &[Function]) -> String {
-    let name = format!("{}$", camel(&function.name));
+    let name = body(&function.name);
     let code = Scope {
         params: &function.params,
         context: Context::Code,
@@ -822,6 +937,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         program,
         renamed: &[],
         indices: &[],
+        known: &Known::new(),
     };
     let want = match function.ret {
         Type::Int(width) => Some(width),
@@ -831,7 +947,7 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
     let out = format!(
         "{}function {} {{\n",
         if waits { "async " } else { "" },
-        signature(function, &name, &|t| inner(t, program), waits)
+        signature(function, &name, program, waits)
     );
     let no_row = match &function.body {
         Body::Decide(rows, _) if rows.last().is_some_and(|row| row.condition.is_some()) => {
@@ -853,14 +969,19 @@ fn core(function: &Function, program: &Program, functions: &[Function]) -> Strin
         }
         Body::Expr(expr) => body += &format!("  return {};\n", code.bare(expr, want)),
         Body::Decide(rows, _) => {
+            let mut known = Known::new();
             for row in rows {
-                let result = code.bare(&row.result, want);
-                body += &match &row.condition {
-                    Some(condition) => {
-                        format!("  if ({}) return {result};\n", code.bare(condition, None))
-                    }
-                    None => format!("  return {result};\n"),
+                let code = Scope {
+                    known: &known,
+                    ..code
                 };
+                let Some(condition) = &row.condition else {
+                    body += &format!("  return {};\n", code.bare(&row.result, want));
+                    continue;
+                };
+                let result = code.assuming(condition, true, |scope| scope.bare(&row.result, want));
+                body += &format!("  if ({}) return {result};\n", code.bare(condition, None));
+                known = code.outcomes(condition).1;
             }
             if let Some(no_row) = no_row {
                 body += &format!("  {no_row}\n");

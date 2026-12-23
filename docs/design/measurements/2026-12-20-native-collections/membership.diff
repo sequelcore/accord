@@ -1,0 +1,62 @@
+--- a/crates/accord/src/check/expr.rs
++++ b/crates/accord/src/check/expr.rs
+@@ -330,9 +330,17 @@
+                         call: None,
+                     };
+-                    let operands = vec![
+-                        *std::mem::replace(right, blank()),
+-                        *std::mem::replace(left, blank()),
+-                    ];
+-                    *expr = Expr::Keyed(Keyed::Has, operands, Box::new(ordered.clone()), site);
++                    let line = site.line;
++                    let name = "probe!0".to_string();
++                    let key = std::mem::replace(left, blank());
++                    let rhs = std::mem::replace(right, blank());
++                    let read = Expr::Name(name.clone(), line);
++                    let (ty, rest) = match &ordered.ty {
++                        Type::Map(k, _) | Type::Set(k) =>
++                            ((**k).clone(), Expr::Keyed(Keyed::Has, vec![*rhs, read], Box::new(ordered.clone()), site)),
++                        Type::List(t) => ((**t).clone(), Expr::Binary(Op::In, Box::new(read), rhs)),
++                        Type::Bytes => (Type::Int(Width::U8), Expr::Binary(Op::In, Box::new(read), rhs)),
++                        _ => unreachable!(),
++                    };
++                    *expr = Expr::Let(name, Some(ty), key, Box::new(rest), line);
+                 } else if let Some(ordered) = ordered {
+                     *expr = Expr::Order(
+--- a/crates/accord/src/check/operators.rs
++++ b/crates/accord/src/check/operators.rs
+@@ -53,5 +53,5 @@
+                 }
+                 if list == holding(&element) {
+-                    Ok((Type::Bool, None))
++                    Ok((Type::Bool, Some(self.ordered(list))))
+                 } else {
+                     Err(Diagnostic::new(
+--- a/crates/accord/src/typescript/expr.rs
++++ b/crates/accord/src/typescript/expr.rs
+@@ -594,5 +594,5 @@
+     fn binary(&self, op: Op, left: &Expr, right: &Expr) -> String {
+         let structured = |e: &Expr| self.ty(e).is_some_and(|t| self.structured(&t));
+-        if op == Op::In && structured(left) {
++        if op == Op::In && (structured(left) || matches!(self.ty(left), Some(Type::List(_) | Type::Bytes))) {
+             return format!(
+                 "{}.some((item) => equal$(item, {}))",
+--- a/crates/accord/src/typescript/keyed.rs
++++ b/crates/accord/src/typescript/keyed.rs
+@@ -56,4 +56,10 @@
+                 }
+             }
++            Keyed::Keys if *key == Type::Int(Width::U8) => {
++                let keys = if value.is_some() {
++                    format!("{}.map((entry$) => entry$[0])", self.wrapped(&operands[0], None))
++                } else { collection() };
++                format!("Uint8Array.from({keys})")
++            }
+             Keyed::Keys if value.is_some() => {
+                 format!(
+@@ -85,4 +91,5 @@
+             Keyed::Get => value.cloned(),
+             Keyed::Has => Some(Type::Bool),
++            Keyed::Keys if *key == Type::Int(Width::U8) => Some(Type::Bytes),
+             Keyed::Keys => Some(Type::List(Box::new(key.clone()))),
+             Keyed::Size => Some(Type::Int(Width::I64)),

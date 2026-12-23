@@ -1,0 +1,14 @@
+// Each side of `==` is evaluated once, the left first.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn left() -> List<Text> / { stdout } {
+    if write_stdout(text: "L") { ["a", "b"] } else { [] }
+}
+
+fn right() -> List<Text> / { stdout } {
+    if write_stdout(text: "R") { ["a", "b"] } else { [] }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    if left() == right() and write_stdout(text: "=") { 0 } else { 1 }
+}

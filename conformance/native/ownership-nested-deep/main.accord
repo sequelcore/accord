@@ -1,0 +1,79 @@
+// Values on the heap two levels down: a record inside a record, records
+// inside a variant inside a record, and a list of such records. A part read
+// through two fields outlives both values it was read from, a value let go
+// whole lets go of every part it holds unread, and a value rebuilt from
+// another's parts shares them until both are let go.
+pub record Inner { name: Text, words: List<Text> }
+
+pub enum Kind { Plain, Named(inner: Inner), Both(first: Inner, rest: List<Inner>) }
+
+pub record Outer { inner: Inner, note: Text, kind: Kind }
+
+// A part two fields down, returned once the record holding it is let go.
+pub fn first_word(outer: Outer) -> Text
+{
+    if length(outer.inner.words) > 0 { outer.inner.words[0] } else { outer.note }
+}
+
+// A part inside a variant inside a record, or a field beside it.
+pub fn kind_name(outer: Outer) -> Text
+{
+    match outer.kind {
+        | Plain => outer.note
+        | Named(inner) => inner.name
+        | Both(first: f, rest: r) => if length(r) > 0 { r[length(r) - 1].name } else { f.name }
+    }
+}
+
+// Every part let go unread: only lengths survive.
+pub fn total(outer: Outer) -> i64
+{
+    let nested = match outer.kind {
+        | Plain => length(outer.note)
+        | Named(inner) => length(inner.words)
+        | Both(first: f, rest: r) => length(f.words) + length(r)
+    }
+    length(outer.inner.words) + nested
+}
+
+// A record rebuilt from another's parts, one level down: an inner record
+// moves into the variant, and the variant's moves out.
+pub fn rotated(outer: Outer) -> Outer
+{
+    match outer.kind {
+        | Plain => Outer { inner: outer.inner, note: outer.note, kind: Kind.Named(inner: outer.inner) }
+        | Named(inner) => Outer { inner: inner, note: outer.note, kind: Kind.Both(first: outer.inner, rest: [inner, outer.inner]) }
+        | Both(first: f, rest: r) => Outer { inner: f, note: outer.inner.name, kind: Kind.Plain }
+    }
+}
+
+fn inner(name: Text) -> Inner
+    requires length(name) < 100
+{
+    Inner { name: name + "#", words: [name, name + name] }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let a = inner("a")
+    let b = inner("b")
+    let start = Outer { inner: a, note: "n", kind: Kind.Plain }
+    let one = rotated(outer: start)
+    let two = rotated(outer: Outer { inner: b, note: "m", kind: one.kind })
+    let three = rotated(outer: two)
+    let outers = [start, one, two, three, Outer { inner: inner("z"), note: "", kind: Kind.Both(first: inner("y"), rest: []) }]
+    if first_word(outer: start) == "a"
+        and first_word(outer: Outer { inner: Inner { name: "e", words: [] }, note: "fallback", kind: Kind.Plain }) == "fallback"
+        and kind_name(outer: one) == "a#" and kind_name(outer: two) == "b#"
+        and kind_name(outer: three) == "a#" and kind_name(outer: outers[4]) == "y#"
+        and total(outer: two) == 6 and total(outer: outers[4]) == 4 and total(outer: start) == 3
+        and one.kind == Kind.Named(inner: a)
+        and two == Outer { inner: a, note: "m", kind: Kind.Both(first: b, rest: [a, b]) }
+        and three == Outer { inner: b, note: "a#", kind: Kind.Plain }
+        and first_word(outer: outers[1]) == "a" and outers[3] == three and outers[0] != outers[1]
+        and length(outers) == 5 and a.words == ["a", "aa"] and b.name == "b#" {
+        0
+    } else {
+        1
+    }
+}

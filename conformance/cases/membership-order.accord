@@ -1,0 +1,25 @@
+// expect: refuted, proved, refuted, proved, refuted, proved, proved, refuted, proved
+// `in` evaluates its operands left to right, so the obligations of the key
+// come before those of the map, set or list.
+fn in_map(m: Map<i64, Bool>, k: i64) -> Bool
+    requires length(m) < 10
+{
+    k + 1 in insert(m, 0, true)
+}
+
+fn in_set(s: Set<i64>, k: i64) -> Bool
+    requires length(s) < 10
+{
+    k + 1 in insert(s, 0)
+}
+
+fn in_list(k: i64) -> Bool {
+    k + 1 in [if k > 0 { k - 1 } else { 0 }]
+}
+
+// The same in a specification.
+fn specified(m: Map<i64, i64>, k: i64) -> Bool
+    ensures m[k] in insert(Set.empty, if 1 in m { m[1] } else { 0 }) or result
+{
+    true
+}

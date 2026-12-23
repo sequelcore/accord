@@ -7,7 +7,7 @@
 
 export type Bound = "open" | { readonly $kind: "below"; readonly limit: number };
 
-type Bound$ = "open" | { readonly $kind: "below"; readonly limit: bigint };
+type Bound$in = "open" | { readonly $kind: "below"; readonly limit: bigint };
 
 export function cap(n: number): number {
   if (typeof n !== "number") {
@@ -19,17 +19,17 @@ export function cap(n: number): number {
   if (!((BigInt(n) >= 0n) && (BigInt(n) < 1000n))) {
     throw new RangeError("cap: requires n >= 0 and n < 1000");
   }
-  const result = cap$(BigInt(n));
+  const result = fn$cap(BigInt(n));
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("cap: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function cap$(n: bigint): bigint {
-  return ((match1$) => (match1$ === "open") ? 0n : match1$.limit)(boundOf$(n));
+function fn$cap(n: bigint): bigint {
+  return ((match$1$) => (match$1$ === "open") ? 0n : match$1$.limit)(fn$boundOf(n));
 }
 
-function boundOf$(n: bigint): Bound$ {
+function fn$boundOf(n: bigint): Bound$in {
   return (n < 0n) ? "open" : { $kind: "below" as const, limit: n };
 }

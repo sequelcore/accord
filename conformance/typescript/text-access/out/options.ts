@@ -13,55 +13,55 @@ export function shortOptions(arg: string): boolean {
   if (typeof arg !== "string") {
     throw new TypeError("shortOptions: arg must be a Text");
   }
-  if (!isText$(arg)) {
+  if (!text$is(arg)) {
     throw new RangeError("shortOptions: arg must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return shortOptions$(arg);
+  return fn$shortOptions(arg);
 }
 
-function shortOptions$(arg: string): boolean {
-  return (textLength$(arg) >= 2n) ? ((textSlice$(arg, 0n) === "-") && (textSlice$(arg, 1n) !== "-")) : false;
+function fn$shortOptions(arg: string): boolean {
+  return (text$length(arg) >= 2n) ? ((text$slice(arg, 0n) === "-") && (text$slice(arg, 1n) !== "-")) : false;
 }
 
 export function totalValue(arg: string): string {
   if (typeof arg !== "string") {
     throw new TypeError("totalValue: arg must be a Text");
   }
-  if (!isText$(arg)) {
+  if (!text$is(arg)) {
     throw new RangeError("totalValue: arg must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return totalValue$(arg);
+  return fn$totalValue(arg);
 }
 
-function totalValue$(arg: string): string {
-  return arg.startsWith("--total=") ? textSlice$(arg, 8n, textLength$(arg)) : "";
+function fn$totalValue(arg: string): string {
+  return arg.startsWith("--total=") ? text$slice(arg, 8n, text$length(arg)) : "";
 }
 
 export function abbreviates(value: string, word: string): boolean {
   if (typeof value !== "string") {
     throw new TypeError("abbreviates: value must be a Text");
   }
-  if (!isText$(value)) {
+  if (!text$is(value)) {
     throw new RangeError("abbreviates: value must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof word !== "string") {
     throw new TypeError("abbreviates: word must be a Text");
   }
-  if (!isText$(word)) {
+  if (!text$is(word)) {
     throw new RangeError("abbreviates: word must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return abbreviates$(value, word);
+  return fn$abbreviates(value, word);
 }
 
-function abbreviates$(value: string, word: string): boolean {
-  return (textLength$(value) >= 1n) && word.startsWith(value);
+function fn$abbreviates(value: string, word: string): boolean {
+  return (text$length(value) >= 1n) && word.startsWith(value);
 }
 
 export function hasControl(name: string, k: number): boolean {
   if (typeof name !== "string") {
     throw new TypeError("hasControl: name must be a Text");
   }
-  if (!isText$(name)) {
+  if (!text$is(name)) {
     throw new RangeError("hasControl: name must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof k !== "number") {
@@ -70,16 +70,16 @@ export function hasControl(name: string, k: number): boolean {
   if (!Number.isSafeInteger(k)) {
     throw new RangeError("hasControl: k must be a safe integer");
   }
-  if (!((0n <= BigInt(k)) && (BigInt(k) <= textLength$(name)))) {
+  if (!((0n <= BigInt(k)) && (BigInt(k) <= text$length(name)))) {
     throw new RangeError("hasControl: requires 0 <= k and k <= length(name)");
   }
-  return hasControl$(name, BigInt(k));
+  return fn$hasControl(name, BigInt(k));
 }
 
-function hasControl$(name: string, k: bigint): boolean {
+function fn$hasControl(name: string, k: bigint): boolean {
   for (;;) {
-    if (k === textLength$(name)) return false;
-    if ((textLess$(textSlice$(name, k), " ")) || (textSlice$(name, k) === "\u{7F}")) return true;
+    if (k === text$length(name)) return false;
+    if ((text$less(text$slice(name, k), " ")) || (text$slice(name, k) === "\u{7F}")) return true;
     k = k + 1n;
     continue;
   }
@@ -89,7 +89,7 @@ export function at(text: string, k: number): string {
   if (typeof text !== "string") {
     throw new TypeError("at: text must be a Text");
   }
-  if (!isText$(text)) {
+  if (!text$is(text)) {
     throw new RangeError("at: text must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof k !== "number") {
@@ -98,17 +98,17 @@ export function at(text: string, k: number): string {
   if (!Number.isSafeInteger(k)) {
     throw new RangeError("at: k must be a safe integer");
   }
-  if (!((0n <= BigInt(k)) && (BigInt(k) < textLength$(text)))) {
+  if (!((0n <= BigInt(k)) && (BigInt(k) < text$length(text)))) {
     throw new RangeError("at: requires 0 <= k and k < length(text)");
   }
-  return at$(text, BigInt(k));
+  return fn$at(text, BigInt(k));
 }
 
-function at$(text: string, k: bigint): string {
-  return textSlice$(text, k);
+function fn$at(text: string, k: bigint): string {
+  return text$slice(text, k);
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -120,30 +120,30 @@ function isText$(value: string): boolean {
 
 // The code points of `value` from `from` up to `to`, not included; with no
 // `to`, the one at `from`.
-function textSlice$(value: string, from: bigint, to: bigint = from + 1n): string {
-  return codePoints$(value).slice(Number(from), Number(to)).join("");
+function text$slice(value: string, from: bigint, to: bigint = from + 1n): string {
+  return text$points(value).slice(Number(from), Number(to)).join("");
 }
 
 // The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 
 // The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }
 
 // Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {

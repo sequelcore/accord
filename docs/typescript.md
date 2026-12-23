@@ -58,18 +58,23 @@ Inside, a decision table is an `if` chain in row order. Where no row is
 `otherwise`, the chain ends in a `throw` that proved coverage makes
 unreachable. `and` and `or` are `&&` and `||`; both evaluation orders are
 safe, since each operand is proved not to overflow whatever the other's value.
-`in` is `.includes()`. Lists and `Bytes` compare element by element. `all`, `any` and
+Where an operand has effects, the operands of a connective or a comparison are
+all evaluated, once each and from left to right, before they are combined.
+`in` is `.includes()`, or a search by order in a map or a set. Its value is
+evaluated before its collection where the two have effects. Lists and `Bytes`
+compare element by element, and lists of lists by all they hold. `keys` of a
+map or a set of `u8`s is a new `Uint8Array`. `all`, `any` and
 `count` are `every`, `some` and `filter(…).length`. `for` is `.map()`, or
 `.flatMap()` with `where`; `sum` is `.reduce()` from `0n` or `0`; `sort` is
-the module's `sortBy$`, a stable sort by key in the built-in order. `length(list)` is
+the module's `list$sort`, a stable sort by key in the built-in order. `length(list)` is
 `list.length`, and both are `bigint`s, since they are `i64`s. A text's
 `length` and its order count and compare code points, as the proofs do, not
 UTF-16 units as JavaScript's `.length` and `<` do: the module calls its own
-`textLength$` and `textLess$`, so `length("😀")` is `1n` and `"ｚ"` (U+FF5A)
+`text$length` and `text$less`, so `length("😀")` is `1n` and `"ｚ"` (U+FF5A)
 comes before `"😀"` (U+1F600). An enum or a record is ordered by its own
-`less<Type>$`, which ranks variants as declared and then compares fields in
+`less$<Type>`, which ranks variants as declared and then compares fields in
 order. `text[k]` and `slice` take code points too,
-through `textSlice$`; `starts_with` is `.startsWith()`, which agrees, as a
+through `text$slice`; `starts_with` is `.startsWith()`, which agrees, as a
 text holds no lone surrogate. The module keeps the code points of the two
 texts it read last, so a scan of a text by `k` up to its `length` reads it
 once rather than at every step. A text literal is written with Accord's
@@ -96,10 +101,27 @@ changes their new values, all at once, and continues, so it takes no stack.
 A call it makes anywhere else is a TypeScript call, and its depth is proved
 below 1000 (the `stack_depth` obligation), which Node's stack holds.
 
+An export keeps the name a caller expects, `half_open` as `halfOpen`, and its
+body is `fn$halfOpen`. A parameter or a `let` is in `camelCase` too, except
+that `x_1` keeps its `_`, which tells it from `x1`, and a name that TypeScript
+reserves or that isn't ASCII goes after a `$`, as `$class` does. A function
+named with a reserved word is still exported under it. The helpers the module
+writes for operations and what it imports from the runtime hold a `$` as well,
+as `text$length` and `ratLess$` do. No Accord name holds a `$`, and each kind of
+name has its own form, so none meets another.
+
 A `let` is an arrow function called once with its value,
 `((width) => width + width)(high - low)`, so the value runs once; in a
 function written as a loop, a `let` on the way to a tail position is a
 `const`.
+
+TypeScript infers the type of a value it is given no type for, and would read
+`"open"` as any `string`. So where a `let`, a `match`, a list or a field holds an
+enum written in place, the module says its type, as in `(bound: Bound$in) => …`, or
+`(value satisfies T as T)` where nothing is declared: `satisfies` checks the
+value and `as` then only widens it. The same form reads a value again
+where a test has already told TypeScript which variant or literal it is, as in
+`s == Red and s == Blue`, which TypeScript would otherwise reject.
 
 `u8` and `i32` arithmetic in `number` is exact: every operation's result is proved to
 fit its width, so it is well inside the integers a `number` holds exactly. `i64`
@@ -127,14 +149,17 @@ No Accord name holds a `$`, so `$kind` never collides with a field, and an
 enum that gains its first variant with fields leaves its other values as
 they were. Inside the module an `i64` field is a `bigint`, as an `i64` is,
 so a type that holds one has a second, unexported declaration for the body,
-named with a `$`. Values aren't frozen: `readonly` in their types is the
+named as `Switch$in` is. Values aren't frozen: `readonly` in their types is the
 contract, as for lists.
 
 ## Unsupported programs
 
 The compiler refuses a module if the names of exported functions or their
-bodies would collide, or if exported types share a name. It also refuses
-a `requires` that calls a spec function.
+bodies would collide, or if exported types share a name. It refuses two fields
+of one value that would share a name, as `x_1` and `x1` do, an exported function
+or a field with no ASCII letter or digit, and a type named as one TypeScript
+reserves, such as `string`. It also refuses a `requires` that calls a spec
+function.
 
 Spec functions are never written to the module.
 
@@ -227,6 +252,10 @@ each exported function checks, in order, before it runs:
 | A `u8` or an `i32` is an integer in range; an `i64` is a safe integer (`Number.isSafeInteger`) | `RangeError` |
 | A text holds only characters up to U+2FFFF, the solvers' alphabet, with no lone surrogates | `RangeError` |
 | Each `requires` holds, evaluated with mathematical integers (`bigint`) | `RangeError`, naming the clause |
+
+An integer in a `requires` may lie outside its type, as `3000000000` does in
+`[3000000000] in xs` for a `List<List<i32>>`. It then equals nothing the caller
+can pass, and it never wraps to a value that would.
 
 An event or observer first checks the state it is given, before its own
 parameters. It reads the state once: the check copies the fields into a fresh

@@ -1,0 +1,184 @@
+// Integer literals in a `requires`, held where the values they are compared
+// with are: in lists, records, variants, maps and sets.
+pub record Slot { day: i32, points: i64 }
+pub enum Job { Idle, Busy(day: i32) }
+
+pub fn nested(xs: List<List<i32>>) -> Bool
+    requires [2, 3] in xs
+{
+    true
+}
+
+example nested(xs: [[1], [2, 3]]) == true
+
+pub fn nested_unequal(xs: List<List<i32>>) -> Bool
+    requires xs != [[1]]
+{
+    true
+}
+
+example nested_unequal(xs: [[2]]) == true
+
+pub fn nested_bytes(xs: List<Bytes>) -> Bool
+    requires [2, 3] in xs
+{
+    true
+}
+
+example nested_bytes(xs: [[1], [2, 3]]) == true
+
+pub fn negative(xs: List<List<i32>>) -> Bool
+    requires [-2] in xs
+{
+    true
+}
+
+example negative(xs: [[-2]]) == true
+
+pub fn computed(xs: List<List<i32>>, n: i32) -> Bool
+    requires [n, n + 1] in xs
+{
+    true
+}
+
+example computed(xs: [[2, 3]], n: 2) == true
+
+pub fn deep(xs: List<List<List<i32>>>) -> Bool
+    requires [[2], [3]] in xs
+{
+    true
+}
+
+example deep(xs: [[[2], [3]]]) == true
+
+pub fn every(xs: List<List<i32>>) -> Bool
+    requires all x in xs: x in [[2], [3]]
+{
+    true
+}
+
+example every(xs: [[3], [2]]) == true
+
+pub fn chosen(xs: List<List<i32>>, first: Bool) -> Bool
+    requires (if first { [2] } else { [3] }) in xs
+{
+    true
+}
+
+example chosen(xs: [[2]], first: true) == true
+
+pub fn flat(xs: List<i32>) -> Bool
+    requires xs == [2, 3]
+{
+    true
+}
+
+example flat(xs: [2, 3]) == true
+
+pub fn one_of(n: i32) -> Bool
+    requires n in [2, 3]
+{
+    true
+}
+
+example one_of(n: 3) == true
+
+pub fn past_the_type(n: i32) -> Bool
+    requires n + 1 in [n + 1]
+{
+    true
+}
+
+example past_the_type(n: 2147483647) == true
+
+pub fn past_a_number(n: i32) -> Bool
+    requires not (n * n * n in [n * n * n + 1])
+{
+    true
+}
+
+example past_a_number(n: 2097151) == true
+
+pub fn bound(xs: List<i32>, n: i32) -> Bool
+    requires { let m = n + 1 m in xs }
+{
+    true
+}
+
+example bound(xs: [3], n: 2) == true
+
+pub fn slot(s: Slot) -> Bool
+    requires s == Slot { day: 1, points: 2 }
+{
+    true
+}
+
+example slot(s: Slot { day: 1, points: 2 }) == true
+
+pub fn day(s: Slot) -> Bool
+    requires s.day in [1, 2]
+{
+    true
+}
+
+example day(s: Slot { day: 1, points: 2 }) == true
+
+pub fn earlier(s: Slot) -> Bool
+    requires s < Slot { day: 2, points: 0 }
+{
+    true
+}
+
+example earlier(s: Slot { day: 1, points: 2 }) == true
+
+pub fn busy(j: Job) -> Bool
+    requires j == Job.Busy(day: 1)
+{
+    true
+}
+
+example busy(j: Job.Busy(day: 1)) == true
+
+pub fn mapped(m: Map<i32, List<i32>>) -> Bool
+    requires m == insert(Map.empty, 1, [2])
+{
+    true
+}
+
+example mapped(m: insert(Map.empty, 1, [2])) == true
+
+pub fn keyed(s: Set<i32>) -> Bool
+    requires keys(s) == [1]
+{
+    true
+}
+
+example keyed(s: insert(Set.empty, 1)) == true
+
+pub fn no_such_bytes(xs: List<Bytes>) -> Bool
+    requires not ([257] in xs)
+{
+    true
+}
+
+example no_such_bytes(xs: [[1]]) == true
+
+pub fn a_byte_too_wide(b: Bytes) -> Bool
+    requires b == [257]
+{
+    true
+}
+
+pub fn no_such_key(s: Set<u8>) -> Bool
+    requires not (keys(insert(s, 257)) == [1])
+{
+    true
+}
+
+example no_such_key(s: Set.empty) == true
+
+pub fn no_such_list(xs: List<List<i32>>) -> Bool
+    requires [3000000000] in xs
+{
+    true
+}

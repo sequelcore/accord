@@ -1,20 +1,51 @@
-//! A checked function lowered to the IR of [`super::flow`], for the
-//! functions whose values are all scalars: `Bool`, integers and enums
-//! without fields, built with `if`, `let`, `match`, decision tables, calls
-//! to other Accord functions and calls a function makes to itself in tail
-//! position. [`function`] declines any other function, with the first
-//! reason it met, and the existing emitter writes it.
+//! A checked function lowered to the IR of [`super::flow`]: `Bool`,
+//! integers, enums, records, `Text`, `Bytes` and lists, built with `if`,
+//! `let`, `match`, decision tables, quantifiers, `in`, calls to other
+//! Accord functions and calls a function makes to itself in tail position,
+//! calls of the runtime's `write_stdout`, `write_stderr`, `environment`,
+//! `stdin_chunks`, `items`, `open_file` and `file_size`, the files a
+//! function opens, and both kinds of `fold` with their traversals.
+//! [`function`] declines any other function with the first reason it met,
+//! a construct native code doesn't build, and the line it is on.
 //!
 //! The IR evaluates as the interpreter does: left to right, both operands
 //! of `and` and `or` included. Arithmetic is checked and stops on overflow
-//! with the interpreter's words; a call counts toward the calls running
-//! inside one another and stops beyond [`MAX_DEPTH`]. Both checks are part
-//! of their operation, which stops the run as `accord_stop` does. A call a
-//! function makes to itself in tail position is a jump back to its start,
-//! and counts nothing. `main`'s `requires` is checked first, in the entry
-//! block, which the jump doesn't come back to; a decision table with no
-//! row that holds, and a `match` with no arm that holds, stop with the
-//! words the emitter uses.
+//! with the interpreter's words; an index is checked against its list's
+//! length, a slice against its text's, and a join against the longest
+//! `Text`; a call counts toward the calls running inside one another and
+//! stops beyond [`MAX_DEPTH`]. Each check is part of its operation, which
+//! stops the run as `accord_stop` does. A call a function makes to itself
+//! in tail position is a jump back to its start, and counts nothing.
+//! `main`'s `requires` is checked first, in the entry block, which the jump
+//! doesn't come back to; a decision table with no row that holds, and a
+//! `match` with no arm that holds, stop with "no row matches" and "no arm
+//! matches".
+//!
+//! A function that may open files takes where they start on entry and
+//! closes those still open before it returns. A call it makes to itself
+//! in tail position carries that mark on when a parameter can carry an
+//! open input on, and otherwise closes them and marks afresh. A call of
+//! the runtime borrows its arguments and counts no call. A `fold` is a
+//! call of its traversal, which counts no call either and is given the
+//! `fold` as written. A traversal is a loop: for a machine, the init on
+//! its arguments, then each chunk the runtime reads checked against the
+//! event's `requires` and given to the event, with the calls inside one
+//! another counted from 0 and stops naming the `fold`; for a step, each
+//! item checked against the step's `requires` and given to the step, a
+//! call that counts, until `until` holds of the state it gave. Either ends
+//! `Ended` at the input's end and `Interrupted` with the runtime's reason
+//! when a read fails; an input its event or step doesn't admit ends the
+//! run, naming what was read.
+//!
+//! What an operation does to references is its signature: a call consumes
+//! its arguments, and a list, a record or a variant consumes the values it
+//! is built from; every other operation borrows its operands. A field read
+//! and an element read borrow from the value they read, which stays alive
+//! while they are used; every other result is owned. `all`, `any` and
+//! `count` are a loop over the list's indices that evaluates the condition
+//! for every element, as the interpreter does; `in` compares every element
+//! within one operation. A `match` arm reads its variant's fields from the
+//! value matched, as the checker writes them.
 
 use std::fmt;
 
@@ -22,10 +53,13 @@ use super::flow::{
     Block, BlockData, ENTRY, Function as Flow, Gives, Instruction, Operation, Signature,
     Terminator, Use, Value, ValueInfo, type_name,
 };
-use super::ir::{Code, Ty, counted, lower as lower_type, state_type};
+use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
+use super::ownership::{Fault, FaultKind};
+use crate::check::holds_handle;
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, Expr, Function, MAX_DEPTH, Op as Operator, Program, Role, Site,
-    Type, Width,
+    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH,
+    Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type,
+    Width,
 };
 
 /// An operation of a lowered function.
@@ -56,6 +90,162 @@ pub(crate) enum Op {
         arity: usize,
         message: String,
     },
+    /// A `Text` literal: a constant on the heap whose count is 0, which
+    /// counting leaves as it is.
+    Text(String),
+    /// The second `Text` after the first; stops with `message` when the
+    /// result is longer than a `Text` holds.
+    Concat {
+        message: String,
+    },
+    /// An integer's decimal `Text`.
+    Decimal,
+    /// The code points of a `Text` from the second operand up to the
+    /// third, or, without a third (`to` false), the one at the second;
+    /// stops with `message` when a bound is out of range.
+    Slice {
+        message: String,
+        to: bool,
+    },
+    /// Whether the first `Text` begins with the second.
+    StartsWith,
+    /// How many elements a `Text`, `Bytes` or list holds.
+    Length,
+    /// The element of a list or `Bytes` at the index, borrowed from it.
+    /// With a `message`, the index is checked against the length first and
+    /// the run stops when it is out of range; without one, the index is
+    /// below the length by construction.
+    Index {
+        message: Option<String>,
+    },
+    /// A new list or `Bytes` of its `arity` operands.
+    List {
+        arity: usize,
+    },
+    /// A record of its `arity` operands, its fields in order.
+    Record {
+        arity: usize,
+    },
+    /// A value of an enum with fields: the variant at `place`, each operand
+    /// a field at its place in the enum's struct.
+    Variant {
+        place: usize,
+        offsets: Vec<usize>,
+    },
+    /// The element at this place of a record's or an enum with fields'
+    /// struct, borrowed from it: an enum's place 0 is its variant's place.
+    Field(usize),
+    /// Two values of a record, an enum with fields, a `Text`, `Bytes` or a
+    /// list compared in the built-in order: `==`, `!=`, `<`, `<=`, `>` or
+    /// `>=`.
+    Order(Operator),
+    /// Whether the list or `Bytes` (the second operand) holds the first.
+    Member,
+    /// An index plus one, below a length so it can't overflow.
+    Next,
+    /// A tally plus one if the condition, the second operand, holds.
+    Tally,
+    /// A call of one of the runtime's functions, which borrows its
+    /// operands and runs no Accord code, so it doesn't count toward the
+    /// calls inside one another.
+    Runtime(Runtime),
+    /// A call of a `fold`'s traversal, which takes `arity` arguments and
+    /// consumes them, and the `fold` as written, which a stop inside it
+    /// names. It runs the runtime's loop, which doesn't count toward the
+    /// calls inside one another, as in the interpreter.
+    Fold {
+        code: Code,
+        arity: usize,
+        text: String,
+    },
+    /// A call of a machine's init or event from a traversal, which takes
+    /// `arity` arguments and consumes them, and counts nothing: the
+    /// traversal started its machine's count of calls at 0.
+    Run {
+        code: Code,
+        arity: usize,
+    },
+    /// The start of a traversal's machine: stops from here on name the
+    /// `fold`, and the calls inside one another count from 0. Gives the
+    /// count it replaced.
+    Enter,
+    /// The end of a traversal's machine, given the count [`Op::Enter`]
+    /// gave, which it puts back: stops no longer name the `fold`.
+    Leave,
+    /// The next chunk of the `Chunks`, new `Bytes`; null at the input's
+    /// end, or when it can't be read, which [`Op::Failure`] then gives.
+    Chunk,
+    /// The next item of the `Items`, item number the second operand of the
+    /// traversal's `fold`, a new `Text`; null at the input's end, or when
+    /// it can't be read, which [`Op::Failure`] then gives. An item that
+    /// isn't a `Text` stops the run, naming the `fold`.
+    Item,
+    /// Why the traversal's last read failed, a new `Text`, or null when it
+    /// didn't.
+    Failure,
+    /// Whether a `Text` or `Bytes` a read gave is null.
+    Null,
+    /// Where the files opened from now on start.
+    Mark,
+    /// Closes the files opened since the mark that are still open.
+    Close,
+}
+
+/// A function of the runtime's that native code calls, with where its
+/// result's variants and fields sit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Runtime {
+    /// `write_stdout` or `write_stderr`, its symbol's name: whether the
+    /// text was written.
+    Write(&'static str),
+    /// `Set(value)` at `set`, the value at `value`, or `Unset`.
+    Environment {
+        set: usize,
+        unset: usize,
+        value: usize,
+    },
+    /// `File(chunks)` at `file`, or `Missing(message)` with the reason.
+    OpenFile {
+        file: usize,
+        missing: usize,
+        chunks: usize,
+        message: usize,
+    },
+    /// `Regular(bytes)` for a size, `Other` for -1 and `Unknown` for -2.
+    FileSize {
+        regular: usize,
+        other: usize,
+        unknown: usize,
+        bytes: usize,
+    },
+    StdinChunks,
+    /// The items of a `Chunks`, split at a byte.
+    Items,
+}
+
+impl Runtime {
+    fn name(&self) -> &'static str {
+        match self {
+            Runtime::Write(name) => name,
+            Runtime::Environment { .. } => "environment",
+            Runtime::OpenFile { .. } => "open_file",
+            Runtime::FileSize { .. } => "file_size",
+            Runtime::StdinChunks => "stdin_chunks",
+            Runtime::Items => "items",
+        }
+    }
+}
+
+fn relation(op: Operator) -> &'static str {
+    match op {
+        Operator::Eq => "eq",
+        Operator::Ne => "ne",
+        Operator::Lt => "lt",
+        Operator::Le => "le",
+        Operator::Gt => "gt",
+        Operator::Ge => "ge",
+        Operator::And | Operator::Or | Operator::Implies | Operator::In => "?",
+    }
 }
 
 impl fmt::Display for Op {
@@ -77,47 +267,195 @@ impl fmt::Display for Op {
                 write!(f, "{op}.{}", width.name())
             }
             Op::Call { code, .. } => write!(f, "call {}", code.symbol()),
+            Op::Text(text) => write!(f, "text {text:?}"),
+            Op::Concat { .. } => write!(f, "concat"),
+            Op::Decimal => write!(f, "decimal"),
+            Op::Slice { .. } => write!(f, "slice"),
+            Op::StartsWith => write!(f, "starts_with"),
+            Op::Length => write!(f, "length"),
+            Op::Index { message: Some(_) } => write!(f, "index"),
+            Op::Index { message: None } => write!(f, "element"),
+            Op::List { .. } => write!(f, "list"),
+            Op::Record { .. } => write!(f, "record"),
+            Op::Variant { place, .. } => write!(f, "variant.{place}"),
+            Op::Field(at) => write!(f, "field.{at}"),
+            Op::Order(op) => write!(f, "order.{}", relation(*op)),
+            Op::Member => write!(f, "in"),
+            Op::Next => write!(f, "next"),
+            Op::Tally => write!(f, "tally"),
+            Op::Runtime(runtime) => write!(f, "runtime {}", runtime.name()),
+            Op::Fold { code, .. } => write!(f, "fold {}", code.symbol()),
+            Op::Run { code, .. } => write!(f, "run {}", code.symbol()),
+            Op::Enter => write!(f, "enter"),
+            Op::Leave => write!(f, "leave"),
+            Op::Chunk => write!(f, "chunk"),
+            Op::Item => write!(f, "item"),
+            Op::Failure => write!(f, "failure"),
+            Op::Null => write!(f, "null"),
+            Op::Mark => write!(f, "mark"),
+            Op::Close => write!(f, "close"),
         }
     }
 }
 
-/// Primitive operations borrow their operands; a call of an Accord
-/// function consumes its arguments. Every result is owned.
+/// A call of an Accord function, a traversal, an init or an event consumes
+/// its arguments, and a list, a record or a variant the values it is built
+/// from; every other operation, the runtime's functions included, borrows
+/// its operands. A field or an element read borrows from what it reads;
+/// every other result is owned.
 impl Operation for Op {
     fn signature(&self) -> Signature {
-        let operands = match self {
-            Op::Constant(_) => Vec::new(),
-            Op::Not => vec![Use::Borrow],
-            Op::And | Op::Or | Op::Implies | Op::Compare(_) | Op::Checked { .. } => {
-                vec![Use::Borrow, Use::Borrow]
+        let (operands, result) = match self {
+            Op::Constant(_)
+            | Op::Text(_)
+            | Op::Enter
+            | Op::Failure
+            | Op::Mark
+            | Op::Runtime(Runtime::StdinChunks) => (Vec::new(), Gives::Owned),
+            Op::Not
+            | Op::Decimal
+            | Op::Length
+            | Op::Next
+            | Op::Leave
+            | Op::Chunk
+            | Op::Null
+            | Op::Close => (vec![Use::Borrow], Gives::Owned),
+            Op::Runtime(Runtime::Items) | Op::Item => {
+                (vec![Use::Borrow, Use::Borrow], Gives::Owned)
             }
-            Op::Call { arity, .. } => vec![Use::Consume; *arity],
+            Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
+            Op::Fold { arity, .. } | Op::Run { arity, .. } => {
+                (vec![Use::Consume; *arity], Gives::Owned)
+            }
+            Op::And
+            | Op::Or
+            | Op::Implies
+            | Op::Compare(_)
+            | Op::Checked { .. }
+            | Op::Concat { .. }
+            | Op::StartsWith
+            | Op::Order(_)
+            | Op::Member
+            | Op::Tally => (vec![Use::Borrow, Use::Borrow], Gives::Owned),
+            Op::Slice { to, .. } => {
+                let operands = if *to { 3 } else { 2 };
+                (vec![Use::Borrow; operands], Gives::Owned)
+            }
+            Op::Index { .. } => (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0)),
+            Op::Field(_) => (vec![Use::Borrow], Gives::BorrowedFrom(0)),
+            Op::Call { arity, .. } | Op::List { arity } | Op::Record { arity } => {
+                (vec![Use::Consume; *arity], Gives::Owned)
+            }
+            Op::Variant { offsets, .. } => (vec![Use::Consume; offsets.len()], Gives::Owned),
         };
-        Signature {
-            operands,
-            result: Gives::Owned,
+        Signature { operands, result }
+    }
+}
+
+/// Checks that each operation's result comes from where `signature` says,
+/// against the types of its operands: a value read out of a record, a
+/// variant, a list or `Bytes` borrows from an operand that holds a value of
+/// its type at the place read, and every other result is a new one.
+pub(crate) fn origins(
+    function: &Flow<Op>,
+    program: &Program,
+    signature: impl Fn(&Op) -> Signature,
+) -> Result<(), Fault> {
+    for (at, block) in function.blocks.iter().enumerate() {
+        for instruction in &block.instructions {
+            let Instruction::Define {
+                value,
+                op,
+                operands,
+            } = instruction
+            else {
+                continue;
+            };
+            let read = matches!(op, Op::Field(_) | Op::Index { .. });
+            let kind = match signature(op).result {
+                Gives::Owned if read => FaultKind::OwnsRead,
+                Gives::Owned => continue,
+                Gives::BorrowedFrom(source) => match operands.get(source) {
+                    None => FaultKind::UnknownSource(source),
+                    Some(from) => {
+                        let held = op.reads(&function.values[from.0].ty, program);
+                        if held.as_ref() == Some(&function.values[value.0].ty) {
+                            continue;
+                        }
+                        FaultKind::BorrowsUnrelated(source)
+                    }
+                },
+            };
+            return Err(Fault {
+                function: function.name.clone(),
+                block: Block(at),
+                value: Some(*value),
+                kind,
+            });
+        }
+    }
+    Ok(())
+}
+
+impl Op {
+    /// The type of what the operation reads out of a value of type `ty`, if
+    /// it reads anything out of one.
+    fn reads(&self, ty: &Ty, program: &Program) -> Option<Ty> {
+        match (self, ty) {
+            (Op::Field(at), Ty::Record(_) | Ty::Variant(_)) => {
+                elements(ty, program).into_iter().nth(*at)
+            }
+            (Op::Index { .. }, Ty::Bytes | Ty::List(_)) => ty.items(),
+            _ => None,
         }
     }
 }
 
-/// Why a function isn't lowered: it completes "the function holds …".
+/// Why a function isn't lowered: a construct native code doesn't build,
+/// and the line of the function's file it is on. `what` completes "native
+/// code doesn't build … yet".
+///
+/// That is the function's own reason. `calls` are the functions it calls
+/// before that construct, in evaluation order. A build reaches each of
+/// them first and builds it, as a call does, so one of them that native
+/// code doesn't build is what the build is refused for.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Declined(pub(crate) String);
-
-fn declined<T>(what: impl Into<String>) -> Result<T, Declined> {
-    Err(Declined(what.into()))
+pub(crate) struct Declined {
+    pub(crate) line: usize,
+    pub(crate) what: String,
+    pub(crate) calls: Vec<Code>,
 }
 
-/// `ty` if it is a scalar: a `Bool`, an integer or an enum without fields.
-fn scalar(ty: Ty) -> Result<Ty, Declined> {
-    match ty {
-        Ty::Bool | Ty::Int(_) | Ty::Enum => Ok(ty),
-        other => declined(format!("a value of type `{}`", type_name(&other))),
+fn declined<T>(line: usize, what: impl Into<String>) -> Result<T, Declined> {
+    Err(unlowered(line)(what.into()))
+}
+
+/// A decline on `line` for what [`lower_type`] or [`state_type`] says.
+fn unlowered(line: usize) -> impl Fn(String) -> Declined {
+    move |what| Declined {
+        line,
+        what,
+        calls: Vec::new(),
     }
 }
 
-/// `code` lowered, if every value it holds is a scalar and it uses only
-/// the constructs this module lowers; otherwise why not.
+/// `ty` lowered, unless native code doesn't hold it, which is declined on
+/// `line`.
+fn typed(ty: &Type, program: &Program, line: usize) -> Result<Ty, Declined> {
+    lower_type(ty, program).map_err(unlowered(line))
+}
+
+/// `code` lowered, if it uses only the constructs this module lowers;
+/// otherwise the first construct it meets that native code doesn't build,
+/// and where. Where an expression gives no line, the function's own line
+/// is given.
+///
+/// Lowering checks what the checker has already settled: that operands
+/// agree in type, that a call has its callee's arguments, that a record or
+/// a variant has its fields. A checked program that breaks one is a fault
+/// of the compiler, not a construct native code doesn't build: it panics,
+/// naming the function, and the build stops with exit code 101 before it
+/// writes anything.
 pub(crate) fn function(program: &Program, code: Code) -> Result<Flow<Op>, Declined> {
     let (function, _) = code.of(program);
     let boundary = crate::run::is_main(function)
@@ -125,42 +463,59 @@ pub(crate) fn function(program: &Program, code: Code) -> Result<Flow<Op>, Declin
             .clauses
             .iter()
             .any(|c| c.kind == ClauseKind::Requires);
-    lower(program, code, boundary)
+    lower(program, code, boundary).map_err(|declined| Declined {
+        line: if declined.line == 0 {
+            function.line
+        } else {
+            declined.line
+        },
+        ..declined
+    })
 }
 
 /// [`function`], checking the function's `requires` on entry when
 /// `boundary` holds.
 fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Declined> {
     let (function, machine) = code.of(program);
-    match &function.body {
-        Body::Expr(_) | Body::Decide(..) => {}
-        Body::Runtime => return declined("the runtime's body"),
-        Body::Fold(_) => return declined("a `fold`'s traversal"),
-    }
-    if crate::check::owns_files(function) {
-        return declined("files it opens");
+    if matches!(function.body, Body::Runtime) {
+        return declined(function.line, "the runtime's functions");
     }
     // An init's or an event's value is its machine's state.
     let ret = match (machine, function.machine) {
         (Some(machine), Some(member)) if member.role != Role::Observer => {
-            state_type(program, machine).map_err(Declined)?
+            state_type(program, machine).map_err(unlowered(function.line))?
         }
-        _ => lower_type(&function.ret, program).map_err(Declined)?,
+        _ => typed(&function.ret, program, function.line)?,
     };
     let mut lowering = Lowering {
         program,
         function,
         machine,
-        ret: scalar(ret)?,
+        ret,
         values: Vec::new(),
         blocks: vec![Draft::default()],
         at: ENTRY,
         names: Vec::new(),
         head: ENTRY,
+        files: None,
+        calls: Vec::new(),
     };
+    match build(&mut lowering, boundary) {
+        Ok(()) => Ok(lowering.finish()),
+        Err(declined) => Err(Declined {
+            calls: lowering.calls,
+            ..declined
+        }),
+    }
+}
+
+/// The function's parameters, its `requires` when `boundary` holds, the
+/// files it owns and its body, lowered into `lowering`'s blocks.
+fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
+    let (program, function) = (lowering.program, lowering.function);
     let mut params = Vec::new();
     for (name, ty) in &function.params {
-        let ty = scalar(lower_type(ty, program).map_err(Declined)?)?;
+        let ty = typed(ty, program, function.line)?;
         let value = lowering.fresh(ty);
         lowering.blocks[ENTRY.0].params.push(value);
         lowering.names.push((name.clone(), value));
@@ -173,6 +528,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
             .filter(|c| c.kind == ClauseKind::Requires)
         {
             let holds = lowering.value(&clause.expr, Some(Ty::Bool))?;
+            lowering.boolean(holds);
             let (go, stop) = (lowering.block(&[]), lowering.block(&[]));
             lowering.end(Terminator::Branch {
                 condition: holds,
@@ -186,10 +542,22 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
             )));
             lowering.at = go;
         }
-        let types: Vec<Ty> = params
+    }
+    // A function that may open files owns them: it takes where they start
+    // on entry, and closes those still open when it returns. A call it
+    // makes to itself in tail position carries the mark on, after closing
+    // them and marking afresh when no parameter can carry one of them on.
+    let owns = crate::check::owns_files(function);
+    if boundary || owns {
+        let mut types: Vec<Ty> = params
             .iter()
             .map(|p| lowering.values[p.0].ty.clone())
             .collect();
+        if owns {
+            let mark = lowering.define(Op::Mark, Vec::new(), Ty::Int(Width::I64));
+            types.push(Ty::Int(Width::I64));
+            params.push(mark);
+        }
         let head = lowering.block(&types);
         lowering.end(Terminator::Jump {
             target: head,
@@ -198,8 +566,18 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
         lowering.head = head;
         lowering.at = head;
         let fresh = lowering.blocks[head.0].params.clone();
-        for ((_, value), param) in lowering.names.iter_mut().zip(fresh) {
-            *value = param;
+        for ((_, value), param) in lowering.names.iter_mut().zip(&fresh) {
+            *value = *param;
+        }
+        if owns {
+            let carries = function
+                .params
+                .iter()
+                .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
+            lowering.files = Some(Files {
+                mark: *fresh.last().expect("the mark"),
+                closes: !carries,
+            });
         }
     }
     match &function.body {
@@ -215,6 +593,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
                     }
                     Some(condition) => {
                         let holds = lowering.value(condition, Some(Ty::Bool))?;
+                        lowering.boolean(holds);
                         let (this, rest) = (lowering.block(&[]), lowering.block(&[]));
                         lowering.end(Terminator::Branch {
                             condition: holds,
@@ -231,9 +610,13 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
                 lowering.end(Terminator::Stop("no row matches".to_string()));
             }
         }
-        Body::Runtime | Body::Fold(_) => unreachable!("declined above"),
+        Body::Fold(traversal) => match &**traversal {
+            Traversal::Machine(feed) => lowering.traverse(feed)?,
+            Traversal::State(stepped) => lowering.thread(stepped)?,
+        },
+        Body::Runtime => unreachable!("declined above"),
     }
-    Ok(lowering.finish())
+    Ok(())
 }
 
 /// A block being written.
@@ -257,6 +640,30 @@ struct Lowering<'a> {
     names: Vec<(String, Value)>,
     /// Where a call the function makes to itself in tail position jumps.
     head: Block,
+    /// For a function that may open files, where they start.
+    files: Option<Files>,
+    /// The functions it calls, each once, in the order evaluation reaches
+    /// them: [`Declined::calls`].
+    calls: Vec<Code>,
+}
+
+/// Where the files a function may open start, the value of its `mark`,
+/// and whether a call it makes to itself in tail position closes them,
+/// since no parameter can carry one of them on.
+#[derive(Clone, Copy)]
+struct Files {
+    mark: Value,
+    closes: bool,
+}
+
+/// Where the variants a traversal gives, and their fields, sit: `Ended`
+/// with its state, or `Interrupted` with its state and message.
+struct Outcomes {
+    ended: usize,
+    ended_state: usize,
+    interrupted: usize,
+    interrupted_state: usize,
+    message: usize,
 }
 
 impl<'a> Lowering<'a> {
@@ -309,6 +716,13 @@ impl<'a> Lowering<'a> {
         value
     }
 
+    /// Notes that evaluation reaches a call of `code` here.
+    fn reach(&mut self, code: Code) {
+        if !self.calls.contains(&code) {
+            self.calls.push(code);
+        }
+    }
+
     fn constant(&mut self, text: String, ty: Ty) -> Value {
         self.define(Op::Constant(text), Vec::new(), ty)
     }
@@ -319,7 +733,7 @@ impl<'a> Lowering<'a> {
 
     /// Jumps to `target`, whose parameters take `args`, when their types
     /// agree.
-    fn jump(&mut self, target: Block, args: Vec<Value>) -> Result<(), Declined> {
+    fn jump(&mut self, target: Block, args: Vec<Value>) {
         let params = &self.blocks[target.0].params;
         let agree = params.len() == args.len()
             && params
@@ -327,10 +741,9 @@ impl<'a> Lowering<'a> {
                 .zip(&args)
                 .all(|(p, a)| self.values[p.0].ty == self.values[a.0].ty);
         if !agree {
-            return declined("values of different types joined");
+            self.fault("values of different types joined");
         }
         self.end(Terminator::Jump { target, args });
-        Ok(())
     }
 
     /// The value bound to `name`.
@@ -357,15 +770,65 @@ impl<'a> Lowering<'a> {
             .map(|(member, f)| (Code::Member { machine, member }, f))
     }
 
-    /// The type of `expr` where it has one of its own, as the emitter
-    /// reads it, for the expressions this module lowers; an integer literal
+    /// The type of a list of `element`, `Bytes` for `u8`, written on
+    /// `line`.
+    fn list_type(&self, element: &Type, line: usize) -> Result<Ty, Declined> {
+        match typed(element, self.program, line)? {
+            Ty::Int(Width::U8) => Ok(Ty::Bytes),
+            element => Ok(Ty::List(Box::new(element))),
+        }
+    }
+
+    /// Where the field a [`Expr::Field`] reads sits in its struct, and its
+    /// type.
+    fn field(&self, owner: Option<&Owner>, field: &str) -> Option<(usize, Ty)> {
+        let program = self.program;
+        match owner? {
+            Owner::Record(name) => {
+                let record = program.records.iter().find(|r| r.name == *name)?;
+                let at = record.fields.iter().position(|(f, _)| f == field)?;
+                Some((at, lower_type(&record.fields[at].1, program).ok()?))
+            }
+            Owner::Variant(owner, variant) => {
+                let e = program.enums.iter().position(|e| e.name == *owner)?;
+                let at = offset(program, e, variant, field)?;
+                let ty = program.enums[e]
+                    .fields_of(variant)
+                    .iter()
+                    .find(|(f, _)| f == field)?;
+                Some((at, lower_type(&ty.1, program).ok()?))
+            }
+        }
+    }
+
+    /// The type of `expr` where it has one of its own; an integer literal
     /// takes the type of what it meets.
     fn hint(&self, expr: &Expr, names: &[(String, Option<Ty>)]) -> Option<Ty> {
+        let program = self.program;
         match expr {
-            Expr::Bool(_) | Expr::Not(_) | Expr::Binary(..) | Expr::Order(..) | Expr::Is(..) => {
-                Some(Ty::Bool)
+            Expr::Bool(_)
+            | Expr::Not(_)
+            | Expr::Binary(..)
+            | Expr::Order(..)
+            | Expr::Is(..)
+            | Expr::StartsWith(..)
+            | Expr::Quantified(Quantifier::All | Quantifier::Any, ..) => Some(Ty::Bool),
+            Expr::Quantified(Quantifier::Count, ..) | Expr::Length(..) | Expr::TextLength(..) => {
+                Some(Ty::Int(Width::I64))
             }
-            Expr::Variant(owner, ..) => lower_type(&Type::Enum(owner.clone()), self.program).ok(),
+            Expr::Text(..) | Expr::Concat(..) | Expr::Decimal(..) | Expr::Slice(..) => {
+                Some(Ty::Text)
+            }
+            Expr::List(_, Some(element), line) => self.list_type(element, *line).ok(),
+            Expr::Index(list, ..) => self.hint(list, names).and_then(|list| list.items()),
+            Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
+                lower_type(&Type::Enum(owner.clone()), program).ok()
+            }
+            Expr::Record(name, ..) => lower_type(&Type::Record(name.clone()), program).ok(),
+            Expr::Next(..) => self
+                .machine
+                .and_then(|machine| state_type(program, machine).ok()),
+            Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
             Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
             Expr::Name(name, _) => names
@@ -376,7 +839,7 @@ impl<'a> Lowering<'a> {
                 .or_else(|| self.named(name).map(|v| self.ty(v).clone())),
             Expr::Call(name, ..) => self
                 .callee(name)
-                .and_then(|(_, f)| lower_type(&f.ret, self.program).ok()),
+                .and_then(|(_, f)| lower_type(&f.ret, program).ok()),
             Expr::If(_, then, otherwise) => self
                 .hint(then, names)
                 .or_else(|| self.hint(otherwise, names)),
@@ -384,7 +847,7 @@ impl<'a> Lowering<'a> {
                 let mut inner = names.to_vec();
                 inner.push((
                     name.clone(),
-                    ty.as_ref().and_then(|ty| lower_type(ty, self.program).ok()),
+                    ty.as_ref().and_then(|ty| lower_type(ty, program).ok()),
                 ));
                 self.hint(rest, &inner)
             }
@@ -398,6 +861,7 @@ impl<'a> Lowering<'a> {
         match expr {
             Expr::If(condition, then, otherwise) => {
                 let holds = self.value(condition, Some(Ty::Bool))?;
+                self.boolean(holds);
                 let (a, b) = (self.block(&[]), self.block(&[]));
                 self.end(Terminator::Branch {
                     condition: holds,
@@ -409,8 +873,8 @@ impl<'a> Lowering<'a> {
                 self.at = b;
                 self.tail(otherwise)
             }
-            Expr::Let(name, ty, value, rest, _) => {
-                self.bind(name, ty.as_ref(), value)?;
+            Expr::Let(name, ty, value, rest, line) => {
+                self.bind(name, ty.as_ref(), value, *line)?;
                 let done = self.tail(rest);
                 self.names.pop();
                 done
@@ -425,24 +889,41 @@ impl<'a> Lowering<'a> {
                 Ok(())
             }
             Expr::Call(_, args, _) if self.function.is_tail_call(expr) => {
-                let types: Vec<Ty> = self.blocks[self.head.0]
+                let mut types: Vec<Ty> = self.blocks[self.head.0]
                     .params
                     .iter()
                     .map(|p| self.ty(*p).clone())
                     .collect();
+                // The mark a function that may open files carries on.
+                if self.files.is_some() {
+                    types.pop();
+                }
                 if types.len() != args.len() {
-                    return declined("a call with a different number of arguments");
+                    self.fault("a call with a different number of arguments");
                 }
                 let mut values = Vec::new();
                 for ((_, arg), want) in args.iter().zip(types) {
                     values.push(self.value(arg, Some(want))?);
                 }
-                self.jump(self.head, values)
+                if let Some(files) = self.files {
+                    let mark = if files.closes {
+                        self.define(Op::Close, vec![files.mark], Ty::Bool);
+                        self.define(Op::Mark, Vec::new(), Ty::Int(Width::I64))
+                    } else {
+                        files.mark
+                    };
+                    values.push(mark);
+                }
+                self.jump(self.head, values);
+                Ok(())
             }
             _ => {
                 let value = self.value(expr, Some(self.ret.clone()))?;
                 if *self.ty(value) != self.ret {
-                    return declined("a result of another type");
+                    self.fault("a result of another type");
+                }
+                if let Some(files) = self.files {
+                    self.define(Op::Close, vec![files.mark], Ty::Bool);
                 }
                 self.end(Terminator::Return(value));
                 Ok(())
@@ -451,30 +932,35 @@ impl<'a> Lowering<'a> {
     }
 
     /// Branches to a new block for `arm` when it holds, and gives the block
-    /// that tries the next arm.
+    /// that tries the next arm. The checker gives every arm its test and
+    /// writes the names an arm binds as reads of the value matched.
     fn arm(&mut self, arm: &Arm) -> Result<Block, Declined> {
-        if !arm.bindings.is_empty() {
-            return declined("a variant's fields");
-        }
         let (this, next) = (self.block(&[]), self.block(&[]));
         match &arm.test {
             Some(test) => {
                 let holds = self.value(test, Some(Ty::Bool))?;
+                self.boolean(holds);
                 self.end(Terminator::Branch {
                     condition: holds,
                     then: this,
                     otherwise: next,
                 });
             }
-            None => self.jump(this, Vec::new())?,
+            None => self.jump(this, Vec::new()),
         }
         self.at = this;
         Ok(next)
     }
 
-    fn bind(&mut self, name: &str, ty: Option<&Type>, value: &Expr) -> Result<(), Declined> {
+    fn bind(
+        &mut self,
+        name: &str,
+        ty: Option<&Type>,
+        value: &Expr,
+        line: usize,
+    ) -> Result<(), Declined> {
         let want = match ty {
-            Some(ty) => Some(scalar(lower_type(ty, self.program).map_err(Declined)?)?),
+            Some(ty) => Some(typed(ty, self.program, line)?),
             None => None,
         };
         let bound = self.value(value, want)?;
@@ -487,58 +973,89 @@ impl<'a> Lowering<'a> {
     fn value(&mut self, expr: &Expr, want: Option<Ty>) -> Result<Value, Declined> {
         match expr {
             Expr::Bool(b) => Ok(self.constant(b.to_string(), Ty::Bool)),
-            Expr::Int(n, _) => {
+            Expr::Int(n, line) => {
                 let width = match want {
                     Some(Ty::Int(width)) => width,
                     _ => Width::I64,
                 };
                 if !(width.min()..=width.max()).contains(n) {
-                    return declined(format!("`{n}` as a `{}`", width.name()));
+                    return declined(*line, format!("`{n}` as a `{}`", width.name()));
                 }
                 Ok(self.constant(n.to_string(), Ty::Int(width)))
             }
-            Expr::Name(name, _) => match self.named(name) {
+            Expr::Name(name, line) => match self.named(name) {
                 Some(value) => Ok(value),
-                None => declined(format!("`{name}` here")),
+                None => declined(*line, format!("`{name}` here")),
             },
-            Expr::Variant(owner, variant, _) => {
-                let ty = scalar(
-                    lower_type(&Type::Enum(owner.clone()), self.program).map_err(Declined)?,
-                )?;
-                let place = self.place(owner, variant)?;
-                Ok(self.constant(place.to_string(), ty))
+            Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
+            Expr::Construct(owner, variant, args, line) => {
+                self.construct(owner, variant, args, *line)
+            }
+            Expr::Record(name, fields, line) => {
+                let ty = typed(&Type::Record(name.clone()), self.program, *line)?;
+                self.record(ty, fields)
+            }
+            // A machine's next state, its fields in their declared order.
+            Expr::Next(fields, line) => {
+                let Some(machine) = self.machine else {
+                    return declined(*line, "`next` here");
+                };
+                let ty = state_type(self.program, machine).map_err(unlowered(*line))?;
+                self.record(ty, fields)
+            }
+            Expr::Field(value, owner, field, line) => {
+                let Some((at, ty)) = self.field(owner.as_ref(), field) else {
+                    return declined(*line, format!("the field `{field}` here"));
+                };
+                let whole = self.value(value, None)?;
+                if !matches!(self.ty(whole), Ty::Record(_) | Ty::Variant(_)) {
+                    self.fault(&format!("the field `{field}` of a value with no fields"));
+                }
+                Ok(self.define(Op::Field(at), vec![whole], ty))
             }
             Expr::Is(value, owner, variant) => {
                 let whole = self.value(value, None)?;
-                if *self.ty(whole) != Ty::Enum {
-                    return declined("a variant's fields");
-                }
-                let place = self.place(owner, variant)?;
-                let place = self.constant(place.to_string(), Ty::Enum);
-                Ok(self.define(Op::Compare("eq"), vec![whole, place], Ty::Bool))
+                let place = self.place(owner, variant, value.line())?;
+                let tag = match self.ty(whole) {
+                    Ty::Enum => whole,
+                    Ty::Variant(_) => self.define(Op::Field(0), vec![whole], Ty::Int(Width::I32)),
+                    _ => self.fault(&format!(
+                        "`{owner}.{variant}` tested of a value no enum holds"
+                    )),
+                };
+                let ty = self.ty(tag).clone();
+                let place = self.constant(place.to_string(), ty);
+                Ok(self.define(Op::Compare("eq"), vec![tag, place], Ty::Bool))
             }
             Expr::Not(inner) => {
                 let value = self.value(inner, Some(Ty::Bool))?;
-                self.boolean(value)?;
+                self.boolean(value);
                 Ok(self.define(Op::Not, vec![value], Ty::Bool))
             }
+            Expr::Binary(Operator::In, left, right) => self.member(left, right),
             Expr::Binary(op, left, right)
             | Expr::Order(op @ (Operator::Eq | Operator::Ne), left, right, _) => {
                 self.binary(*op, left, right)
             }
             Expr::Order(op, left, right, ordered) => {
-                let ty = scalar(lower_type(&ordered.ty, self.program).map_err(Declined)?)?;
+                let ty = typed(&ordered.ty, self.program, left.line())?;
                 let (l, r) = self.operands(left, right, &ty)?;
+                if ty.compound() {
+                    return Ok(self.define(Op::Order(*op), vec![l, r], Ty::Bool));
+                }
                 let unsigned = matches!(ty, Ty::Bool | Ty::Enum | Ty::Int(Width::U8));
-                let predicate = predicate(*op, unsigned)?;
+                let predicate = predicate(*op, unsigned)
+                    .unwrap_or_else(|| self.fault("an ordering by another operator"));
                 Ok(self.define(Op::Compare(predicate), vec![l, r], Ty::Bool))
             }
             Expr::Arith(arith, left, right, site) => {
                 let width = width(site)?;
-                if *arith == Arith::Div {
-                    return declined("Rat");
-                }
+                // Both operands come first, so a construct either holds is
+                // the one named.
                 let (l, r) = self.operands(left, right, &Ty::Int(width))?;
+                if *arith == Arith::Div {
+                    return declined(site.line, "Rat");
+                }
                 Ok(self.checked(*arith, width, l, r, site))
             }
             // A literal's negation is a literal: `-9223372036854775808`
@@ -564,7 +1081,7 @@ impl<'a> Lowering<'a> {
                 let width = width(site)?;
                 let value = self.value(inner, Some(Ty::Int(width)))?;
                 if *self.ty(value) != Ty::Int(width) {
-                    return declined("operands of different types");
+                    self.fault("operands of different types");
                 }
                 let zero = self.constant("0".to_string(), Ty::Int(width));
                 Ok(self.checked(Arith::Sub, width, zero, value, site))
@@ -572,6 +1089,7 @@ impl<'a> Lowering<'a> {
             Expr::If(condition, then, otherwise) => {
                 let ty = self.hint(expr, &[]).or(want);
                 let holds = self.value(condition, Some(Ty::Bool))?;
+                self.boolean(holds);
                 let (a, b) = (self.block(&[]), self.block(&[]));
                 self.end(Terminator::Branch {
                     condition: holds,
@@ -582,15 +1100,15 @@ impl<'a> Lowering<'a> {
                 let x = self.value(then, ty)?;
                 let tx = self.ty(x).clone();
                 let end = self.block(std::slice::from_ref(&tx));
-                self.jump(end, vec![x])?;
+                self.jump(end, vec![x]);
                 self.at = b;
                 let y = self.value(otherwise, Some(tx))?;
-                self.jump(end, vec![y])?;
+                self.jump(end, vec![y]);
                 self.at = end;
                 Ok(self.blocks[end.0].params[0])
             }
-            Expr::Let(name, ty, value, rest, _) => {
-                self.bind(name, ty.as_ref(), value)?;
+            Expr::Let(name, ty, value, rest, line) => {
+                self.bind(name, ty.as_ref(), value, *line)?;
                 let out = self.value(rest, want);
                 self.names.pop();
                 out
@@ -607,28 +1125,142 @@ impl<'a> Lowering<'a> {
                         None => *end.insert(self.block(std::slice::from_ref(&got))),
                     };
                     result = Some(got);
-                    self.jump(target, vec![value])?;
+                    self.jump(target, vec![value]);
                     self.at = next;
                 }
                 let Some(end) = end else {
-                    return declined("a `match` without arms");
+                    return declined(expr.line(), "a `match` without arms");
                 };
                 self.end(Terminator::Stop("no arm matches".to_string()));
                 self.at = end;
                 Ok(self.blocks[end.0].params[0])
             }
             Expr::Call(name, args, site) => self.call(name, args, site),
-            other => declined(format!("{} here", what(other))),
+            Expr::Text(text, _) => Ok(self.define(Op::Text(text.clone()), Vec::new(), Ty::Text)),
+            Expr::List(items, element, line) => {
+                let Some(element) = element else {
+                    return declined(*line, "a list whose type isn't known");
+                };
+                let ty = self.list_type(element, *line)?;
+                let of = ty.items().expect("a list holds items");
+                let mut values = Vec::new();
+                for item in items {
+                    let value = self.value(item, Some(of.clone()))?;
+                    if *self.ty(value) != of {
+                        self.fault("an element of another type");
+                    }
+                    values.push(value);
+                }
+                let op = Op::List {
+                    arity: values.len(),
+                };
+                Ok(self.define(op, values, ty))
+            }
+            Expr::Length(list, _) | Expr::TextLength(list, _) => {
+                let value = self.value(list, None)?;
+                if self.ty(value).items().is_none() {
+                    self.fault("the length of a value with no elements");
+                }
+                Ok(self.define(Op::Length, vec![value], Ty::Int(Width::I64)))
+            }
+            Expr::Index(list, index, site) => {
+                let value = self.value(list, None)?;
+                let of = self.collection(value, site.line)?;
+                if *self.ty(value) == Ty::Text {
+                    self.fault("a `Text` indexed as a list");
+                }
+                let k = self.integer(index)?;
+                let op = Op::Index {
+                    message: Some(format!("`{}` is out of range", site.text)),
+                };
+                Ok(self.define(op, vec![value, k], of))
+            }
+            Expr::Quantified(quantifier, name, range, condition, _) => {
+                self.quantified(*quantifier, name, range, condition)
+            }
+            Expr::Concat(left, right, site) => {
+                let (l, r) = self.operands(left, right, &Ty::Text)?;
+                self.text(l);
+                let op = Op::Concat {
+                    message: format!("`{}` is longer than a `Text` holds", site.text),
+                };
+                Ok(self.define(op, vec![l, r], Ty::Text))
+            }
+            Expr::Decimal(value, site) => {
+                let width = width(site)?;
+                let n = self.value(value, Some(Ty::Int(width)))?;
+                if !matches!(self.ty(n), Ty::Int(_)) {
+                    self.fault("operands of different types");
+                }
+                Ok(self.define(Op::Decimal, vec![n], Ty::Text))
+            }
+            Expr::Slice(text, from, to, site) => {
+                let t = self.value(text, Some(Ty::Text))?;
+                self.text(t);
+                let mut operands = vec![t, self.integer(from)?];
+                if let Some(to) = to {
+                    operands.push(self.integer(to)?);
+                }
+                let op = Op::Slice {
+                    message: format!("`{}` is out of range", site.text),
+                    to: to.is_some(),
+                };
+                Ok(self.define(op, operands, Ty::Text))
+            }
+            Expr::StartsWith(text, prefix, _) => {
+                let (t, p) = self.operands(text, prefix, &Ty::Text)?;
+                self.text(t);
+                Ok(self.define(Op::StartsWith, vec![t, p], Ty::Bool))
+            }
+            Expr::Rational(.., site) => declined(site.line, "Rat"),
+            Expr::Keyed(.., site) => declined(site.line, "maps and sets"),
+            Expr::Build(build) => declined(
+                build.site.line,
+                format!("`{}` over a list", build.form.name()),
+            ),
+            Expr::Fold(fold) => declined(fold.site.line, "`fold`"),
         }
     }
 
-    /// Fails unless `value` is a `Bool`.
-    fn boolean(&self, value: Value) -> Result<(), Declined> {
-        if *self.ty(value) == Ty::Bool {
-            Ok(())
-        } else {
-            declined("operands of different types")
+    /// A fault of the compiler: lowering met `what`, which a checked
+    /// program never holds ([`function`]).
+    fn fault(&self, what: &str) -> ! {
+        panic!(
+            "compiler fault: {}: lowering met {what}; this is a bug in Accord, please report it",
+            self.function.name
+        )
+    }
+
+    /// A fault unless `value` is a `Bool`.
+    fn boolean(&self, value: Value) {
+        if *self.ty(value) != Ty::Bool {
+            self.fault("operands of different types");
         }
+    }
+
+    /// A fault unless `value` is a `Text`.
+    fn text(&self, value: Value) {
+        if *self.ty(value) != Ty::Text {
+            self.fault("operands of different types");
+        }
+    }
+
+    /// What `value`, a `Text`, `Bytes` or a list, holds after its header;
+    /// anything else is declined on `line`.
+    fn collection(&self, value: Value, line: usize) -> Result<Ty, Declined> {
+        match self.ty(value).items() {
+            Some(of) => Ok(of),
+            None => declined(line, "maps and sets"),
+        }
+    }
+
+    /// An integer operand: an index or a bound, `i64` where it is a literal.
+    fn integer(&mut self, expr: &Expr) -> Result<Value, Declined> {
+        let value = self.value(expr, Some(Ty::Int(Width::I64)))?;
+        if !matches!(self.ty(value), Ty::Int(_)) {
+            self.fault("operands of different types");
+        }
+        Ok(value)
     }
 
     /// Both operands, each lowered with `want`, when their types agree.
@@ -641,19 +1273,20 @@ impl<'a> Lowering<'a> {
         let l = self.value(left, Some(want.clone()))?;
         let r = self.value(right, Some(want.clone()))?;
         if self.ty(l) != self.ty(r) {
-            return declined("operands of different types");
+            self.fault("operands of different types");
         }
         Ok((l, r))
     }
 
-    /// The place of `variant` among `owner`'s variants.
-    fn place(&self, owner: &str, variant: &str) -> Result<usize, Declined> {
+    /// The place of `variant` among `owner`'s variants; a variant `owner`
+    /// doesn't declare is declined on `line`.
+    fn place(&self, owner: &str, variant: &str, line: usize) -> Result<usize, Declined> {
         self.program
             .enums
             .iter()
             .find(|e| e.name == owner)
             .and_then(|e| e.variants.iter().position(|v| v == variant))
-            .ok_or_else(|| Declined(format!("`{owner}.{variant}`")))
+            .ok_or_else(|| unlowered(line)(format!("`{owner}.{variant}`")))
     }
 
     fn checked(&mut self, arith: Arith, width: Width, l: Value, r: Value, site: &Site) -> Value {
@@ -667,36 +1300,191 @@ impl<'a> Lowering<'a> {
     }
 
     fn binary(&mut self, op: Operator, left: &Expr, right: &Expr) -> Result<Value, Declined> {
-        if op == Operator::In {
-            return declined("`in` over a list");
-        }
         let ty = self
             .hint(left, &[])
             .or_else(|| self.hint(right, &[]))
             .unwrap_or(Ty::Int(Width::I64));
         let (l, r) = self.operands(left, right, &ty)?;
+        let ty = self.ty(l).clone();
         let operation = match op {
             Operator::And | Operator::Or | Operator::Implies => {
-                self.boolean(l)?;
+                self.boolean(l);
                 match op {
                     Operator::And => Op::And,
                     Operator::Or => Op::Or,
                     _ => Op::Implies,
                 }
             }
+            Operator::Eq | Operator::Ne if ty.compound() => Op::Order(op),
             Operator::Eq => Op::Compare("eq"),
             Operator::Ne => Op::Compare("ne"),
             _ => {
-                scalar(self.ty(l).clone())?;
-                Op::Compare(predicate(op, *self.ty(l) == Ty::Int(Width::U8))?)
+                if !matches!(ty, Ty::Int(_)) {
+                    self.fault(&format!("an ordering of `{}`", type_name(&ty)));
+                }
+                Op::Compare(
+                    predicate(op, ty == Ty::Int(Width::U8))
+                        .unwrap_or_else(|| self.fault("an ordering by another operator")),
+                )
             }
         };
-        scalar(self.ty(l).clone())?;
         Ok(self.define(operation, vec![l, r], Ty::Bool))
     }
 
-    /// A call that isn't a jump: it consumes its arguments and counts
-    /// toward the calls running inside one another.
+    /// Whether `right`, a list or `Bytes`, holds `left`, each evaluated in
+    /// turn; every element is compared, as the interpreter compares them.
+    fn member(&mut self, left: &Expr, right: &Expr) -> Result<Value, Declined> {
+        let of = match self.hint(right, &[]) {
+            Some(Ty::List(element)) => *element,
+            Some(Ty::Bytes) => Ty::Int(Width::U8),
+            _ => return declined(right.line(), "`in` here"),
+        };
+        let item = self.value(left, Some(of.clone()))?;
+        let list = self.value(right, None)?;
+        if *self.ty(item) != of || self.ty(list).items() != Some(of) {
+            self.fault("operands of different types");
+        }
+        Ok(self.define(Op::Member, vec![item, list], Ty::Bool))
+    }
+
+    /// `all`, `any` or `count` over a list's elements or its indices: a
+    /// loop over the indices that evaluates the condition for every
+    /// element, as the interpreter does, and counts the times it holds.
+    fn quantified(
+        &mut self,
+        quantifier: Quantifier,
+        name: &str,
+        range: &Range,
+        condition: &Expr,
+    ) -> Result<Value, Declined> {
+        let list = self.value(range.list(), None)?;
+        let of = self.collection(list, range.list().line())?;
+        if *self.ty(list) == Ty::Text {
+            self.fault("a quantifier over a `Text`");
+        }
+        let i64 = Ty::Int(Width::I64);
+        let length = self.define(Op::Length, vec![list], i64.clone());
+        let zero = self.constant("0".to_string(), i64.clone());
+        let head = self.block(&[i64.clone(), i64.clone()]);
+        self.jump(head, vec![zero, zero]);
+        self.at = head;
+        let (k, holds) = (self.blocks[head.0].params[0], self.blocks[head.0].params[1]);
+        let more = self.define(Op::Compare("slt"), vec![k, length], Ty::Bool);
+        let (body, done) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: more,
+            then: body,
+            otherwise: done,
+        });
+        self.at = body;
+        let bound = match range {
+            Range::Elements(_) => self.define(Op::Index { message: None }, vec![list, k], of),
+            Range::Indices(_) => k,
+        };
+        self.names.push((name.to_string(), bound));
+        let holds_here = self.value(condition, Some(Ty::Bool));
+        self.names.pop();
+        let holds_here = holds_here?;
+        self.boolean(holds_here);
+        let tally = self.define(Op::Tally, vec![holds, holds_here], i64.clone());
+        let next = self.define(Op::Next, vec![k], i64);
+        self.jump(head, vec![next, tally]);
+        self.at = done;
+        Ok(match quantifier {
+            Quantifier::All => self.define(Op::Compare("eq"), vec![holds, length], Ty::Bool),
+            Quantifier::Any => self.define(Op::Compare("ne"), vec![holds, zero], Ty::Bool),
+            Quantifier::Count => holds,
+        })
+    }
+
+    /// A record of type `ty`, its fields in the order its struct holds them.
+    fn record(&mut self, ty: Ty, fields: &[(String, Expr)]) -> Result<Value, Declined> {
+        let types = elements(&ty, self.program);
+        if types.len() != fields.len() {
+            self.fault("a record with other fields");
+        }
+        let mut values = Vec::new();
+        for ((_, field), want) in fields.iter().zip(types) {
+            let value = self.value(field, Some(want.clone()))?;
+            if *self.ty(value) != want {
+                self.fault("a field of another type");
+            }
+            values.push(value);
+        }
+        let op = Op::Record {
+            arity: values.len(),
+        };
+        Ok(self.define(op, values, ty))
+    }
+
+    /// A variant, with its fields where it has any: an enum without fields
+    /// is its place; one with fields, a struct of its place and its fields,
+    /// every other variant's fields zero.
+    fn construct(
+        &mut self,
+        owner: &str,
+        variant: &str,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<Value, Declined> {
+        let ty = typed(&Type::Enum(owner.to_string()), self.program, line)?;
+        let place = self.place(owner, variant, line)?;
+        if ty == Ty::Enum {
+            if !args.is_empty() {
+                self.fault(&format!("fields of `{owner}.{variant}`"));
+            }
+            return Ok(self.constant(place.to_string(), ty));
+        }
+        let e = self
+            .program
+            .enums
+            .iter()
+            .position(|e| e.name == owner)
+            .expect("placed above");
+        let fields = &self.program.enums[e].fields[place];
+        if fields.len() != args.len() {
+            self.fault(&format!("fields of `{owner}.{variant}`"));
+        }
+        let (mut values, mut offsets) = (Vec::new(), Vec::new());
+        for ((_, arg), (field, field_ty)) in args.iter().zip(fields) {
+            let want = typed(field_ty, self.program, line)?;
+            let value = self.value(arg, Some(want.clone()))?;
+            if *self.ty(value) != want {
+                self.fault("a field of another type");
+            }
+            values.push(value);
+            offsets.push(offset(self.program, e, variant, field).expect("a declared field"));
+        }
+        Ok(self.define(Op::Variant { place, offsets }, values, ty))
+    }
+
+    /// The arguments of a call of `callee` on `line`, each lowered with
+    /// its parameter's type, in order.
+    fn arguments(
+        &mut self,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<Vec<Value>, Declined> {
+        if args.len() != callee.params.len() {
+            self.fault("a call with a different number of arguments");
+        }
+        let mut values = Vec::new();
+        for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
+            let want = typed(ty, self.program, line)?;
+            let value = self.value(arg, Some(want.clone()))?;
+            if *self.ty(value) != want {
+                self.fault("an argument of another type");
+            }
+            values.push(value);
+        }
+        Ok(values)
+    }
+
+    /// A call that isn't a jump. A call of an Accord function consumes its
+    /// arguments and counts toward the calls running inside one another; a
+    /// call of the runtime's function or of a `fold`'s traversal counts
+    /// nothing, as in the interpreter.
     fn call(
         &mut self,
         name: &str,
@@ -704,26 +1492,26 @@ impl<'a> Lowering<'a> {
         site: &Site,
     ) -> Result<Value, Declined> {
         let Some((code, callee)) = self.callee(name) else {
-            return declined(format!("`{name}` here"));
+            return declined(site.line, format!("`{name}` here"));
         };
         match callee.body {
-            Body::Runtime => return declined(format!("a call of the runtime's `{name}`")),
-            Body::Fold(_) => return declined("a `fold`"),
+            Body::Runtime => return self.runtime(name, callee, args, site.line),
+            Body::Fold(_) => {
+                let values = self.arguments(callee, args, site.line)?;
+                let ret = typed(&callee.ret, self.program, site.line)?;
+                self.reach(code);
+                let op = Op::Fold {
+                    code,
+                    arity: values.len(),
+                    text: site.text.clone(),
+                };
+                return Ok(self.define(op, values, ret));
+            }
             Body::Expr(_) | Body::Decide(..) => {}
         }
-        if args.len() != callee.params.len() {
-            return declined("a call with a different number of arguments");
-        }
-        let mut values = Vec::new();
-        for ((_, arg), (_, ty)) in args.iter().zip(&callee.params) {
-            let want = scalar(lower_type(ty, self.program).map_err(Declined)?)?;
-            let value = self.value(arg, Some(want.clone()))?;
-            if *self.ty(value) != want {
-                return declined("an argument of another type");
-            }
-            values.push(value);
-        }
-        let ret = scalar(lower_type(&callee.ret, self.program).map_err(Declined)?)?;
+        let values = self.arguments(callee, args, site.line)?;
+        let ret = typed(&callee.ret, self.program, site.line)?;
+        self.reach(code);
         let message = format!(
             "`{}` runs more than {MAX_DEPTH} calls inside one another",
             site.text
@@ -735,15 +1523,417 @@ impl<'a> Lowering<'a> {
         };
         Ok(self.define(op, values, ret))
     }
+
+    /// A call of the runtime's function `name` on `line`: `items`,
+    /// `stdin_chunks`, or one of a `Text`. Each borrows its arguments.
+    fn runtime(
+        &mut self,
+        name: &str,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<Value, Declined> {
+        let here = || declined(line, format!("`{name}` here"));
+        match name {
+            "items" => {
+                let [(_, chunks), (_, separator)] = args else {
+                    return here();
+                };
+                let chunks = self.value(chunks, Some(Ty::Chunks))?;
+                let separator = self.value(separator, Some(Ty::Int(Width::U8)))?;
+                if *self.ty(chunks) != Ty::Chunks || *self.ty(separator) != Ty::Int(Width::U8) {
+                    self.fault("an argument of another type");
+                }
+                let op = Op::Runtime(Runtime::Items);
+                return Ok(self.define(op, vec![chunks, separator], Ty::Items));
+            }
+            "stdin_chunks" => {
+                let op = Op::Runtime(Runtime::StdinChunks);
+                return Ok(self.define(op, Vec::new(), Ty::Chunks));
+            }
+            "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size" => {}
+            _ => return declined(line, format!("the runtime's `{name}`")),
+        }
+        let [(_, arg)] = args else {
+            return here();
+        };
+        let text = self.value(arg, Some(Ty::Text))?;
+        self.text(text);
+        let (runtime, ty) = match name {
+            "write_stdout" => (Runtime::Write("write_stdout"), Ty::Bool),
+            "write_stderr" => (Runtime::Write("write_stderr"), Ty::Bool),
+            _ => {
+                let ty = typed(&callee.ret, self.program, line)?;
+                let Ty::Variant(e) = ty else {
+                    return here();
+                };
+                let program = self.program;
+                let at = |variant: &str, field: &str| offset(program, e, variant, field);
+                let place =
+                    |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+                let runtime = match name {
+                    "environment" => {
+                        let (Some(set), Some(unset), Some(value)) =
+                            (place("Set"), place("Unset"), at("Set", "value"))
+                        else {
+                            return here();
+                        };
+                        Runtime::Environment { set, unset, value }
+                    }
+                    "open_file" => {
+                        let (Some(file), Some(missing), Some(chunks), Some(message)) = (
+                            place("File"),
+                            place("Missing"),
+                            at("File", "chunks"),
+                            at("Missing", "message"),
+                        ) else {
+                            return here();
+                        };
+                        Runtime::OpenFile {
+                            file,
+                            missing,
+                            chunks,
+                            message,
+                        }
+                    }
+                    _ => {
+                        let (Some(regular), Some(other), Some(unknown), Some(bytes)) = (
+                            place("Regular"),
+                            place("Other"),
+                            place("Unknown"),
+                            at("Regular", "bytes"),
+                        ) else {
+                            return here();
+                        };
+                        Runtime::FileSize {
+                            regular,
+                            other,
+                            unknown,
+                            bytes,
+                        }
+                    }
+                };
+                (runtime, ty)
+            }
+        };
+        Ok(self.define(Op::Runtime(runtime), vec![text], ty))
+    }
+
+    /// Where the variants this traversal gives sit, or a decline naming
+    /// `what` when its result isn't such an enum.
+    fn outcomes(&self, what: &str) -> Result<Outcomes, Declined> {
+        let refuse = || unlowered(self.function.line)(format!("`{what}` here"));
+        let Ty::Variant(e) = self.ret else {
+            return Err(refuse());
+        };
+        let program = self.program;
+        let place = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (
+            Some(ended),
+            Some(interrupted),
+            Some(ended_state),
+            Some(interrupted_state),
+            Some(message),
+        ) = (
+            place(ENDED),
+            place(INTERRUPTED),
+            offset(program, e, ENDED, "state"),
+            offset(program, e, INTERRUPTED, "state"),
+            offset(program, e, INTERRUPTED, "message"),
+        )
+        else {
+            return Err(refuse());
+        };
+        Ok(Outcomes {
+            ended,
+            ended_state,
+            interrupted,
+            interrupted_state,
+            message,
+        })
+    }
+
+    /// Ends a traversal with the state `last` it reached: `Interrupted`
+    /// with why its last read failed, or `Ended` when none did.
+    fn outcome(&mut self, last: Value, outcomes: &Outcomes) {
+        let message = self.define(Op::Failure, Vec::new(), Ty::Text);
+        let none = self.define(Op::Null, vec![message], Ty::Bool);
+        let (ended, interrupted) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: none,
+            then: ended,
+            otherwise: interrupted,
+        });
+        let ret = self.ret.clone();
+        self.at = ended;
+        let op = Op::Variant {
+            place: outcomes.ended,
+            offsets: vec![outcomes.ended_state],
+        };
+        let value = self.define(op, vec![last], ret.clone());
+        self.end(Terminator::Return(value));
+        self.at = interrupted;
+        let op = Op::Variant {
+            place: outcomes.interrupted,
+            offsets: vec![outcomes.interrupted_state, outcomes.message],
+        };
+        let value = self.define(op, vec![last, message], ret);
+        self.end(Terminator::Return(value));
+    }
+
+    /// Checks each `requires` of `taker` of the names in scope, and ends
+    /// the run when one breaks, as the interpreter does: what the `fold`
+    /// read, its `noun` number `read`, breaks it.
+    fn admitted(&mut self, taker: &Function, noun: &str, read: Value) -> Result<(), Declined> {
+        for clause in taker
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Requires)
+        {
+            let holds = self.value(&clause.expr, Some(Ty::Bool))?;
+            self.boolean(holds);
+            let (go, refused) = (self.block(&[]), self.block(&[]));
+            self.end(Terminator::Branch {
+                condition: holds,
+                then: go,
+                otherwise: refused,
+            });
+            self.at = refused;
+            self.end(Terminator::Refused {
+                read,
+                noun: noun.to_string(),
+                rest: format!(" breaks `{}` of `{}`", clause.text, taker.name),
+            });
+            self.at = go;
+        }
+        Ok(())
+    }
+
+    /// A traversal's body: the init on its arguments, then, for each chunk
+    /// the runtime reads, the event's `requires` checked of the state's
+    /// fields and the chunk and the event applied to them, until the input
+    /// ends, giving `Ended`, or a read fails, giving `Interrupted` with the
+    /// reason. The init and the events run as the interpreter runs them:
+    /// none of the calls around the `fold` counts toward the calls inside
+    /// one another, and a stop inside them names the `fold`.
+    fn traverse(&mut self, feed: &Feed) -> Result<(), Declined> {
+        let program = self.program;
+        let line = self.function.line;
+        let refuse = || declined(line, format!("`{}` here", feed.machine.name));
+        let Some(machine) = program
+            .machines
+            .iter()
+            .position(|m| m.name == feed.machine.name)
+        else {
+            return refuse();
+        };
+        let declared = &program.machines[machine];
+        let place = |name: &str| declared.members().position(|f| f.name == name);
+        let (Some(init), Some(event)) = (place(&feed.init), place(&feed.event)) else {
+            return refuse();
+        };
+        let event_fn = declared.members().nth(event).expect("placed above");
+        let state = state_type(program, machine).map_err(unlowered(line))?;
+        let outcomes = self.outcomes(&feed.machine.name)?;
+        // The traversal's parameters: the init's own, then the chunks.
+        let params = self.blocks[ENTRY.0].params.clone();
+        let Some((&chunks, given)) = params.split_last() else {
+            return refuse();
+        };
+        let Some((chunk_name, _)) = event_fn.params.get(declared.state.len()) else {
+            return refuse();
+        };
+        if event_fn.params.len() != declared.state.len() + 1 {
+            return refuse();
+        }
+        // The init and the event are reached before the loop that calls
+        // them, the event's `requires` included.
+        let (init, event) = (
+            Code::Member {
+                machine,
+                member: init,
+            },
+            Code::Member {
+                machine,
+                member: event,
+            },
+        );
+        self.reach(init);
+        self.reach(event);
+        let i64 = Ty::Int(Width::I64);
+        let saved = self.define(Op::Enter, Vec::new(), i64.clone());
+        // An init doesn't read the fields it is given.
+        let fields = elements(&state, program);
+        let mut args: Vec<Value> = fields
+            .iter()
+            .map(|ty| self.constant(ty.zero().to_string(), ty.clone()))
+            .collect();
+        args.extend(given);
+        let op = Op::Run {
+            code: init,
+            arity: args.len(),
+        };
+        let first = self.define(op, args, state.clone());
+        let zero = self.constant("0".to_string(), i64.clone());
+        let read = self.block(&[state.clone(), i64.clone()]);
+        self.jump(read, vec![first, zero]);
+        self.at = read;
+        let (now, before) = (self.blocks[read.0].params[0], self.blocks[read.0].params[1]);
+        let chunk = self.define(Op::Chunk, vec![chunks], Ty::Bytes);
+        let end = self.define(Op::Null, vec![chunk], Ty::Bool);
+        let (take, ended) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: end,
+            then: ended,
+            otherwise: take,
+        });
+        let over = self.block(std::slice::from_ref(&state));
+        self.at = ended;
+        self.jump(over, vec![now]);
+        self.at = take;
+        let count = self.define(Op::Next, vec![before], i64);
+        let outside = std::mem::take(&mut self.names);
+        let mut args = Vec::new();
+        for (at, ((name, _), ty)) in declared.state.iter().zip(&fields).enumerate() {
+            let field = self.define(Op::Field(at), vec![now], ty.clone());
+            self.names.push((name.clone(), field));
+            args.push(field);
+        }
+        self.names.push((chunk_name.clone(), chunk));
+        args.push(chunk);
+        let admitted = self.admitted(event_fn, "chunk", count);
+        self.names = outside;
+        admitted?;
+        let op = Op::Run {
+            code: event,
+            arity: args.len(),
+        };
+        let next = self.define(op, args, state);
+        self.jump(read, vec![next, count]);
+        self.at = over;
+        let last = self.blocks[over.0].params[0];
+        self.define(Op::Leave, vec![saved], Ty::Bool);
+        self.outcome(last, &outcomes);
+        Ok(())
+    }
+
+    /// A traversal that threads a state through a step: for each item the
+    /// runtime gives, the step's `requires` checked of its arguments and
+    /// the step called on them, until the input ends, a read fails, or
+    /// `until` holds of the state the step gave. The step is called from
+    /// here as from the function holding the `fold`, as in the
+    /// interpreter.
+    fn thread(&mut self, stepped: &Stepped) -> Result<(), Declined> {
+        let line = self.function.line;
+        let refuse = || declined(line, format!("`{}` here", stepped.step));
+        let (Some((_, step)), Expr::Call(_, step_args, _)) =
+            (self.callee(&stepped.step), &stepped.call)
+        else {
+            return refuse();
+        };
+        let outcomes = self.outcomes(&stepped.step)?;
+        // The traversal's parameters: the first state, the items, then the
+        // step's other arguments, each named as the step's parameter.
+        let params = self.blocks[ENTRY.0].params.clone();
+        let [first, items, ..] = params[..] else {
+            return refuse();
+        };
+        let outside = self.names.clone();
+        let others = outside[2..].to_vec();
+        let state = self.ty(first).clone();
+        let i64 = Ty::Int(Width::I64);
+        let zero = self.constant("0".to_string(), i64.clone());
+        let read = self.block(&[state.clone(), i64.clone()]);
+        self.jump(read, vec![first, zero]);
+        self.at = read;
+        let (now, before) = (self.blocks[read.0].params[0], self.blocks[read.0].params[1]);
+        let count = self.define(Op::Next, vec![before], i64);
+        let item = self.define(Op::Item, vec![items, count], Ty::Text);
+        let end = self.define(Op::Null, vec![item], Ty::Bool);
+        let (take, ended) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: end,
+            then: ended,
+            otherwise: take,
+        });
+        let over = self.block(std::slice::from_ref(&state));
+        self.at = ended;
+        self.jump(over, vec![now]);
+        self.at = take;
+        let mut bound = vec![(STATE.to_string(), now), (ITEM.to_string(), item)];
+        bound.extend(others);
+        // The step's `requires`, of its parameters bound to its arguments.
+        self.names = step
+            .params
+            .iter()
+            .zip(step_args)
+            .filter_map(|((param, _), (_, arg))| match arg {
+                Expr::Name(name, _) => bound
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, value)| (param.clone(), *value)),
+                _ => None,
+            })
+            .collect();
+        let done = self.threaded(stepped, step, bound, &state, (read, over, count));
+        self.names = outside;
+        done?;
+        self.at = over;
+        let last = self.blocks[over.0].params[0];
+        self.outcome(last, &outcomes);
+        Ok(())
+    }
+
+    /// One step of [`Lowering::thread`], from the step's `requires` with
+    /// its parameters in scope: the step called with `bound` in scope, and
+    /// `until`, with only the state it gave, deciding whether the next
+    /// item is read, at `read`, or the traversal ends, at `over`.
+    fn threaded(
+        &mut self,
+        stepped: &Stepped,
+        step: &Function,
+        bound: Vec<(String, Value)>,
+        state: &Ty,
+        (read, over, count): (Block, Block, Value),
+    ) -> Result<(), Declined> {
+        self.admitted(step, "item", count)?;
+        self.names = bound;
+        let next = self.value(&stepped.call, Some(state.clone()))?;
+        if self.ty(next) != state {
+            self.fault("a result of another type");
+        }
+        match &stepped.until {
+            Some(until) => {
+                self.names = vec![(STATE.to_string(), next)];
+                let stops = self.value(until, Some(Ty::Bool))?;
+                self.boolean(stops);
+                let (done, again) = (self.block(&[]), self.block(&[]));
+                self.end(Terminator::Branch {
+                    condition: stops,
+                    then: done,
+                    otherwise: again,
+                });
+                self.at = again;
+                self.jump(read, vec![next, count]);
+                self.at = done;
+                self.jump(over, vec![next]);
+            }
+            None => self.jump(read, vec![next, count]),
+        }
+        Ok(())
+    }
 }
 
+/// The width of an integer operation; a rational one is declined on its
+/// line.
 fn width(site: &Site) -> Result<Width, Declined> {
-    site.width.ok_or_else(|| Declined("Rat".to_string()))
+    site.width
+        .ok_or_else(|| unlowered(site.line)("Rat".to_string()))
 }
 
-/// The `icmp` predicate of an ordering.
-fn predicate(op: Operator, unsigned: bool) -> Result<&'static str, Declined> {
-    Ok(match (op, unsigned) {
+/// The `icmp` predicate of an ordering or an equality, if `op` is one.
+fn predicate(op: Operator, unsigned: bool) -> Option<&'static str> {
+    Some(match (op, unsigned) {
         (Operator::Lt, false) => "slt",
         (Operator::Lt, true) => "ult",
         (Operator::Le, false) => "sle",
@@ -754,34 +1944,17 @@ fn predicate(op: Operator, unsigned: bool) -> Result<&'static str, Declined> {
         (Operator::Ge, true) => "uge",
         (Operator::Eq, _) => "eq",
         (Operator::Ne, _) => "ne",
-        _ => return declined("an operator here"),
+        _ => return None,
     })
-}
-
-/// What an expression this module doesn't lower is.
-fn what(expr: &Expr) -> &'static str {
-    match expr {
-        Expr::Text(..) | Expr::Concat(..) | Expr::Decimal(..) | Expr::Slice(..) => "`Text`",
-        Expr::StartsWith(..) | Expr::TextLength(..) => "`Text`",
-        Expr::List(..) | Expr::Length(..) | Expr::Index(..) | Expr::Quantified(..) => "a list",
-        Expr::Record(..) | Expr::Next(..) => "a record",
-        Expr::Field(..) => "a field",
-        Expr::Construct(..) => "a variant's fields",
-        Expr::Rational(..) => "Rat",
-        Expr::Keyed(..) => "maps and sets",
-        Expr::Build(..) => "a value built from a list",
-        Expr::Fold(..) => "a `fold`",
-        _ => "an expression",
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Declined, function, lower};
+    use super::{Declined, Op, function, lower, origins};
     use crate::native::counts::insert;
-    use crate::native::flow::Terminator;
-    use crate::native::ir::{Code, Route, route};
-    use crate::native::ownership::verify;
+    use crate::native::flow::{Gives, Instruction, Operation, Signature, Terminator, Value};
+    use crate::native::ir::Code;
+    use crate::native::ownership::{FaultKind, verify};
     use crate::syntax::Program;
 
     fn program(source: &str) -> Program {
@@ -795,6 +1968,141 @@ mod tests {
             .iter()
             .position(|f| f.name == name)
             .expect("declared")
+    }
+
+    /// `name` of `source` lowered, its counts inserted and verified, as
+    /// text.
+    fn counted(source: &str, name: &str) -> String {
+        let p = program(source);
+        let flow = function(&p, Code::Function(index(&p, name))).expect("lowered");
+        let flow = insert(flow);
+        verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+        flow.to_string()
+    }
+
+    fn declined(source: &str, name: &str) -> Declined {
+        let p = program(source);
+        match function(&p, Code::Function(index(&p, name))) {
+            Ok(flow) => panic!("lowered:\n{flow}"),
+            Err(why) => why,
+        }
+    }
+
+    const READS: &str = "record Tag { size: i64, name: Text }
+fn word(xs: List<Text>, k: i64) -> Text requires k >= 0 and k < length(xs) { xs[k] }
+fn number(xs: List<i64>, k: i64) -> i64 requires k >= 0 and k < length(xs) { xs[k] }
+fn byte(xs: Bytes, k: i64) -> u8 requires k >= 0 and k < length(xs) { xs[k] }
+fn name(tag: Tag) -> Text { tag.name }
+fn size(tag: Tag) -> i64 { tag.size }
+fn joined(a: Text, b: Text) -> Text { a + b }
+";
+
+    /// What [`origins`] finds in `name` of [`READS`] when `op` is declared
+    /// to give `gives`.
+    fn declared(name: &str, op: &str, gives: Gives) -> Option<FaultKind> {
+        let p = program(READS);
+        let flow = function(&p, Code::Function(index(&p, name))).expect("lowered");
+        let mut met = false;
+        for block in &flow.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Define { op: found, .. } = instruction {
+                    met |= found.to_string() == op;
+                }
+            }
+        }
+        assert!(met, "no {op}:\n{flow}");
+        let tampered = |found: &Op| {
+            let signature = found.signature();
+            if found.to_string() == op {
+                Signature {
+                    result: gives,
+                    ..signature
+                }
+            } else {
+                signature
+            }
+        };
+        origins(&flow, &p, tampered).err().map(|fault| fault.kind)
+    }
+
+    #[test]
+    fn a_read_borrows_from_the_operand_that_holds_what_it_reads() {
+        for (name, op) in [
+            ("word", "index"),
+            ("number", "index"),
+            ("byte", "index"),
+            ("name", "field.1"),
+            ("size", "field.0"),
+        ] {
+            assert_eq!(declared(name, op, Gives::BorrowedFrom(0)), None, "{name}");
+            // The result as a new reference: its owner would let go of what
+            // the operand still holds.
+            assert_eq!(
+                declared(name, op, Gives::Owned),
+                Some(FaultKind::OwnsRead),
+                "{name}"
+            );
+        }
+        // The index for the list, whether the element is counted or not.
+        for name in ["word", "number", "byte"] {
+            assert_eq!(
+                declared(name, "index", Gives::BorrowedFrom(1)),
+                Some(FaultKind::BorrowsUnrelated(1)),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            declared("name", "field.1", Gives::BorrowedFrom(1)),
+            Some(FaultKind::UnknownSource(1))
+        );
+    }
+
+    #[test]
+    fn a_new_value_borrows_from_no_operand() {
+        assert_eq!(declared("joined", "concat", Gives::Owned), None);
+        assert_eq!(
+            declared("joined", "concat", Gives::BorrowedFrom(0)),
+            Some(FaultKind::BorrowsUnrelated(0))
+        );
+    }
+
+    #[test]
+    fn a_read_of_another_place_or_operand_is_rejected() {
+        let p = program(READS);
+        let flow = |name: &str| function(&p, Code::Function(index(&p, name))).expect("lowered");
+        let read = |instruction: &mut Instruction<Op>| {
+            matches!(
+                instruction,
+                Instruction::Define {
+                    op: Op::Field(_) | Op::Index { .. },
+                    ..
+                }
+            )
+        };
+        // The integer's place, read as the text.
+        let mut moved = flow("name");
+        for instruction in moved.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+            if let Instruction::Define { op, .. } = instruction
+                && *op == Op::Field(1)
+            {
+                *op = Op::Field(0);
+            }
+        }
+        let found = origins(&moved, &p, Op::signature).map_err(|fault| fault.kind);
+        assert_eq!(found, Err(FaultKind::BorrowsUnrelated(0)));
+        // The list and its index the other way round.
+        for name in ["word", "number"] {
+            let mut swapped = flow(name);
+            for instruction in swapped.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
+                if read(instruction)
+                    && let Instruction::Define { operands, .. } = instruction
+                {
+                    operands.reverse();
+                }
+            }
+            let found = origins(&swapped, &p, Op::signature).map_err(|fault| fault.kind);
+            assert_eq!(found, Err(FaultKind::BorrowsUnrelated(0)), "{name}");
+        }
     }
 
     #[test]
@@ -848,8 +2156,8 @@ mod tests {
         verify(&insert(flow)).expect("balanced");
     }
 
-    /// Each function of `conformance/native/<case>`, with the path that
-    /// writes it and, for the emitter, why lowering declined it.
+    /// Each function of `conformance/native/<case>`: lowered, or why and
+    /// where lowering declined it.
     fn paths(case: &str) -> Vec<String> {
         let path = format!(
             "{}/../../conformance/native/{case}/main.accord",
@@ -857,71 +2165,429 @@ mod tests {
         );
         let p = program(&std::fs::read_to_string(path).expect("the case"));
         (0..p.functions.len())
-            .filter(|&at| !p.functions[at].spec)
+            .filter(|&at| {
+                let f = &p.functions[at];
+                !f.spec && !matches!(f.body, crate::syntax::Body::Runtime)
+            })
             .map(|at| {
                 let name = &p.functions[at].name;
-                match (
-                    route(&p, Code::Function(at)),
-                    function(&p, Code::Function(at)),
-                ) {
-                    (Route::Flow(_), _) => format!("{name}: flow"),
-                    (Route::Emitter, Err(Declined(why))) => format!("{name}: emitter, {why}"),
-                    (Route::Emitter, Ok(_)) => panic!("{name}: lowered but not routed"),
+                match function(&p, Code::Function(at)) {
+                    Ok(_) => format!("{name}: flow"),
+                    Err(Declined { line, what, .. }) => {
+                        format!("{name}: refused on line {line}, {what}")
+                    }
                 }
             })
             .collect()
     }
 
     #[test]
-    fn functions_whose_values_are_all_scalars_take_the_new_path() {
-        let main = "main: emitter, a value of type `List<Text>`";
-        let cases: [(&str, &[&str]); 4] = [
-            (
-                "scalars",
-                &[
-                    "next: flow",
-                    "wait: flow",
-                    "cycle: flow",
-                    "spread: flow",
-                    main,
-                ],
-            ),
-            (
-                "operators",
-                &[
-                    "compare_u8: flow",
-                    "compare_i32: flow",
-                    "compare_i64: flow",
-                    "compare_light: flow",
-                    "connect: flow",
-                    "arithmetic_u8: flow",
-                    "arithmetic_i32: flow",
-                    "arithmetic_i64: flow",
-                    main,
-                ],
-            ),
+    fn functions_that_need_no_runtime_are_lowered() {
+        let all = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| format!("{name}: flow")).collect()
+        };
+        let cases: [(&str, Vec<String>); 15] = [
+            ("scalars", all(&["next", "wait", "cycle", "spread", "main"])),
             (
                 "variants",
-                &[
-                    "area: emitter, a value of type `variant.0`",
-                    "same: emitter, a value of type `variant.0`",
-                    "before: emitter, a value of type `variant.0`",
-                    "widest: emitter, a value of type `variant.0`",
-                    "run: emitter, a value of type `variant.1`",
-                    main,
-                ],
+                all(&["area", "same", "before", "widest", "run", "main"]),
             ),
-            ("tail-million", &["tally: flow", main]),
+            ("tail-million", all(&["tally", "main"])),
+            (
+                "text",
+                all(&[
+                    "joined",
+                    "measured",
+                    "first",
+                    "inner",
+                    "same",
+                    "before",
+                    "prefixed",
+                    "shown",
+                    "shown_byte",
+                    "main",
+                ]),
+            ),
+            (
+                "bytes",
+                all(&[
+                    "lines", "ascii", "has_nul", "last", "same", "empty", "sample", "short", "main",
+                ]),
+            ),
+            (
+                "lists",
+                all(&[
+                    "total",
+                    "longest",
+                    "sized",
+                    "named",
+                    "missing",
+                    "same",
+                    "same_entry",
+                    "same_named",
+                    "earlier",
+                    "fresh",
+                    "selected",
+                    "main",
+                ]),
+            ),
+            (
+                "records",
+                all(&["shifted", "area", "same", "earlier", "main"]),
+            ),
+            ("text-loop", all(&["spin", "main"])),
+            (
+                "ownership-nested",
+                all(&["parts_of", "taken", "label_of", "swapped", "fresh", "main"]),
+            ),
+            ("ownership-match", all(&["chosen", "both", "main"])),
+            ("ownership-tail", all(&["walk", "main"])),
+            ("ownership-tail-drop", all(&["spin", "main"])),
+            ("ownership-stop", all(&["at", "main"])),
+            ("ownership-stop-tail", all(&["walk", "main"])),
+            ("helpers", all(&["twice", "main"])),
         ];
         for (case, expected) in cases {
             assert_eq!(paths(case), expected, "{case}");
         }
+        for case in ["ownership-nested-deep", "ownership-match-arms"] {
+            let found = paths(case);
+            assert!(
+                found.len() > 1 && found.iter().all(|p| p.ends_with(": flow")),
+                "{case}: {found:?}"
+            );
+        }
     }
 
     #[test]
-    fn a_function_holding_a_value_on_the_heap_is_declined() {
-        let p = program("fn size(t: Text) -> i64 { 3 }");
-        let refused = function(&p, Code::Function(index(&p, "size")));
-        assert_eq!(refused, Err(Declined("a value of type `Text`".to_string())));
+    fn functions_that_call_the_runtime_are_lowered_and_others_are_refused() {
+        // A `fold`'s traversal, a call of the runtime, files and the values
+        // only the runtime makes are lowered; a runtime function native
+        // code doesn't call, and maps, are refused, as before.
+        let fold = paths("ownership-fold");
+        assert!(
+            fold.len() == 3 && fold.iter().all(|p| p.ends_with(": flow")),
+            "{fold:?}"
+        );
+        for case in [
+            "ownership-fold-until",
+            "ownership-fold-machine",
+            "ownership-fold-refused",
+            "fold-event-too-deep",
+        ] {
+            let found = paths(case);
+            assert!(
+                found.len() > 2 && found.iter().all(|p| p.ends_with(": flow")),
+                "{case}: {found:?}"
+            );
+        }
+        assert_eq!(
+            paths("refused-runtime"),
+            [
+                "encoded: refused on line 9, the runtime's `utf8`",
+                "main: flow"
+            ]
+        );
+        assert_eq!(
+            paths("refused-maps"),
+            [
+                "seen: refused on line 3, maps and sets",
+                "main: refused on line 10, maps and sets"
+            ]
+        );
+        let write = "runtime fn write_stdout(text: Text) -> Bool / { stdout }\n\
+                     fn say(t: Text) -> Bool / { stdout } { write_stdout(text: t) }";
+        let said = counted(write, "say");
+        assert!(
+            said.contains("= runtime write_stdout &%0\n  release %0\n"),
+            "{said}"
+        );
+        let rational = "fn half() -> Bool { rat(1) == rat(1) }";
+        assert_eq!(
+            declined(rational, "half"),
+            Declined {
+                line: 1,
+                what: "Rat".to_string(),
+                calls: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_decline_names_the_calls_evaluation_reaches_before_it() {
+        let source = "fn one() -> i64 { 1 }\n\
+                      fn two() -> i64 { 2 }\n\
+                      fn wide(n: i64) -> i64 { n }\n\
+                      fn mixed() -> Bool {\n\
+                        one() + wide(n: two()) + one() == 4 and rat(1) == rat(1) and two() == 2\n\
+                      }\n\
+                      fn first() -> Bool { rat(1) == rat(1) and one() == 1 }";
+        let p = program(source);
+        let code = |name: &str| Code::Function(index(&p, name));
+        // Each call is named once, a call's arguments before it, and none
+        // past the construct declined.
+        let mixed = function(&p, code("mixed")).expect_err("declined");
+        assert_eq!((mixed.line, mixed.what.as_str()), (5, "Rat"));
+        assert_eq!(mixed.calls, vec![code("one"), code("two"), code("wide")]);
+        let first = function(&p, code("first")).expect_err("declined");
+        assert_eq!(first.calls, Vec::new());
+    }
+
+    #[test]
+    fn a_value_only_read_is_let_go_after_its_last_read() {
+        assert_eq!(
+            counted("fn size(t: Text) -> i64 { length(t) }", "size"),
+            "fn size -> i64 {\nb0(%0: Text):\n  %1: i64 = length &%0\n  release %0\n  return %1\n}"
+        );
+    }
+
+    #[test]
+    fn a_field_read_borrows_and_is_retained_only_when_it_escapes() {
+        let source = "record Tag { label: Text, size: i64 }\n\
+                      fn label(t: Tag) -> Text { t.label }\n\
+                      fn size(t: Tag) -> i64 { t.size }";
+        assert_eq!(
+            counted(source, "label"),
+            "fn label -> Text {\nb0(%0: record.0):\n  %1: Text = field.0 &%0 (borrows %0)\n  \
+             retain %1\n  release %0\n  return %1\n}"
+        );
+        assert_eq!(
+            counted(source, "size"),
+            "fn size -> i64 {\nb0(%0: record.0):\n  %1: i64 = field.1 &%0 (borrows %0)\n  \
+             release %0\n  return %1\n}"
+        );
+    }
+
+    #[test]
+    fn an_element_compared_is_not_counted_and_its_index_is_checked() {
+        let text = counted(
+            "fn first(xs: List<Text>) -> Bool requires length(xs) > 0 { xs[0] == \"a\" }",
+            "first",
+        );
+        assert!(
+            text.contains("= index &%0, &%") && text.contains("(borrows %0)"),
+            "{text}"
+        );
+        assert!(!text.contains("retain"), "{text}");
+        assert!(text.contains("order.eq &%"), "{text}");
+    }
+
+    #[test]
+    fn values_built_into_a_list_a_record_or_a_variant_are_consumed() {
+        let source = "record Tag { label: Text }\n\
+                      enum Held { Empty, Kept(tag: Tag) }\n\
+                      fn build(t: Text) -> Held { Held.Kept(tag: Tag { label: t }) }\n\
+                      fn twice(t: Text) -> List<Text> { [t, t] }";
+        let build = counted(source, "build");
+        assert!(build.contains("= record %0\n"), "{build}");
+        assert!(build.contains("= variant.1 %1\n"), "{build}");
+        assert!(
+            !build.contains("retain") && !build.contains("release"),
+            "{build}"
+        );
+        let twice = counted(source, "twice");
+        assert!(
+            twice.contains("retain %0\n  %1: List<Text> = list %0, %0\n"),
+            "{twice}"
+        );
+    }
+
+    #[test]
+    fn a_quantifier_is_a_loop_that_keeps_its_list_until_it_ends() {
+        let p = program("fn some(xs: List<Text>) -> i64 { count x in xs: x == \"a\" }");
+        let flow = insert(function(&p, Code::Function(index(&p, "some"))).expect("lowered"));
+        verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+        let text = flow.to_string();
+        // The loop's head takes the index and the tally; the jump before
+        // the loop and the body's enter it.
+        let head = flow
+            .blocks
+            .iter()
+            .position(|b| b.params.len() == 2)
+            .expect("a head");
+        let entered = flow
+            .blocks
+            .iter()
+            .filter(|b| matches!(&b.end, Terminator::Jump { target, .. } if target.0 == head))
+            .count();
+        assert_eq!(entered, 2, "{text}");
+        assert!(text.contains("= element &%0, &%"), "{text}");
+        assert!(
+            text.contains("= tally &%") && text.contains("= next &%"),
+            "{text}"
+        );
+        // The list is let go once, where the loop ends, and never inside it.
+        let releases: Vec<usize> = flow
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.instructions.contains(&Instruction::Release(Value(0))))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(releases.len(), 1, "{text}");
+        assert!(
+            matches!(flow.blocks[releases[0]].end, Terminator::Return(_)),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_match_reads_its_arm_s_fields_from_the_value_matched() {
+        let source = "enum Pick { Same, Joined(suffix: Text) }\n\
+                      fn chosen(pick: Pick, base: Text) -> Text requires length(base) < 10 { match pick { | Same => base | Joined(suffix) => if length(suffix) < 10 { base + suffix } else { base } } }";
+        let text = counted(source, "chosen");
+        assert!(text.contains("= field.0 &%0 (borrows %0)"), "{text}");
+        assert!(text.contains("= field.1 &%0 (borrows %0)"), "{text}");
+        assert!(text.contains("= concat &%1, &%"), "{text}");
+        assert!(text.contains("stop \"no arm matches\""), "{text}");
+    }
+
+    /// The program of `conformance/native/<case>`.
+    fn case(case: &str) -> Program {
+        let path = format!(
+            "{}/../../conformance/native/{case}/main.accord",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        program(&std::fs::read_to_string(path).expect("the case"))
+    }
+
+    /// The first function of `p` with a body of the kind `fold` makes,
+    /// lowered with its counts inserted and verified.
+    fn traversal(p: &Program) -> crate::native::flow::Function<super::Op> {
+        let at = (0..p.functions.len())
+            .find(|&at| matches!(p.functions[at].body, crate::syntax::Body::Fold(_)))
+            .expect("a traversal");
+        let flow = insert(function(p, Code::Function(at)).expect("lowered"));
+        verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+        flow
+    }
+
+    /// The blocks of `flow` that end by jumping to `target`.
+    fn entering(flow: &crate::native::flow::Function<super::Op>, target: usize) -> Vec<usize> {
+        flow.blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| matches!(&b.end, Terminator::Jump { target: t, .. } if t.0 == target))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    fn defines(block: &crate::native::flow::BlockData<super::Op>, op: &super::Op) -> bool {
+        block
+            .instructions
+            .iter()
+            .any(|i| matches!(i, Instruction::Define { op: o, .. } if o == op))
+    }
+
+    const OPENED: &str = "runtime type Chunks\n\
+        enum Opened { File(chunks: Chunks), Missing(message: Text) }\n\
+        runtime fn open_file(path: Text) -> Opened / { files_read }\n";
+
+    #[test]
+    fn a_function_that_opens_files_closes_them_wherever_it_returns() {
+        let source = format!(
+            "{OPENED}fn opened(path: Text) -> Bool / {{ files_read }} {{ match open_file(path: path) {{ | File(chunks) => true | Missing(message) => length(message) < 0 }} }}"
+        );
+        let p = program(&source);
+        let flow = insert(function(&p, Code::Function(index(&p, "opened"))).expect("lowered"));
+        verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+        let text = flow.to_string();
+        assert_eq!(text.matches("= mark\n").count(), 1, "{text}");
+        assert!(text.contains("= runtime open_file &%"), "{text}");
+        let returns: Vec<_> = flow
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.end, Terminator::Return(_)))
+            .collect();
+        assert_eq!(returns.len(), 2, "{text}");
+        for block in returns {
+            assert!(defines(block, &super::Op::Close), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_tail_call_carries_the_mark_on_or_closes_and_marks_afresh() {
+        let source = format!(
+            "{OPENED}fn walk(chunks: Chunks, n: i64, path: Text) -> i64 / {{ files_read }} requires n >= 0 decreases n {{ if n == 0 {{ 0 }} else {{ match open_file(path: path) {{ | File(next) => walk(chunks: next, n: n - 1, path: path) | Missing(message: _) => 1 }} }} }}\n\
+             fn again(n: i64, path: Text) -> i64 / {{ files_read }} requires n >= 0 decreases n {{ if n == 0 {{ 0 }} else {{ match open_file(path: path) {{ | File(next) => again(n: n - 1, path: path) | Missing(message: _) => 1 }} }} }}"
+        );
+        let p = program(&source);
+        for (name, closes) in [("walk", false), ("again", true)] {
+            let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));
+            verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+            let text = flow.to_string();
+            // The head takes the parameters and the mark; the entry and
+            // the tail call jump to it.
+            let head = flow
+                .blocks
+                .iter()
+                .position(|b| b.params.len() == p.functions[index(&p, name)].params.len() + 1)
+                .expect("a head");
+            let jumps = entering(&flow, head);
+            assert_eq!(jumps.len(), 2, "{name}: {text}");
+            let tail = flow.blocks[jumps[1]].clone();
+            assert_eq!(defines(&tail, &super::Op::Close), closes, "{name}: {text}");
+            assert_eq!(defines(&tail, &super::Op::Mark), closes, "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_traversal_threads_its_state_and_holds_the_step_s_arguments_across_steps() {
+        let p = case("ownership-fold-until");
+        let flow = traversal(&p);
+        let text = flow.to_string();
+        assert!(text.contains("= item &%"), "{text}");
+        assert!(text.contains("refused item %"), "{text}");
+        assert!(text.contains("= failure\n"), "{text}");
+        // The loop's head takes the state and the count of items read;
+        // the entry, a step `until` doesn't stop and nothing else jump to
+        // it.
+        let read = flow
+            .blocks
+            .iter()
+            .position(|b| b.params.len() == 2)
+            .expect("the loop's head");
+        let back = entering(&flow, read);
+        assert_eq!(back.len(), 2, "{text}");
+        // `wanted`, the step's third argument, is a parameter of the
+        // traversal: retained for each step, and let go only where the
+        // traversal ends, never on the way back to read the next item.
+        let wanted = flow.blocks[0].params[2];
+        assert!(
+            !flow.blocks[back[1]]
+                .instructions
+                .contains(&Instruction::Release(wanted)),
+            "{text}"
+        );
+        let releases = flow
+            .blocks
+            .iter()
+            .filter(|b| !matches!(b.end, Terminator::Refused { .. }))
+            .filter(|b| b.instructions.contains(&Instruction::Release(wanted)))
+            .count();
+        assert_eq!(releases, 2, "the end of the input and `until`: {text}");
+        assert!(text.contains(&format!("retain {wanted}")), "{text}");
+    }
+
+    #[test]
+    fn a_machine_s_traversal_counts_its_calls_from_zero_and_names_its_fold() {
+        let p = case("ownership-fold-machine");
+        let flow = traversal(&p);
+        let text = flow.to_string();
+        for op in [
+            "= enter\n",
+            "= leave &%",
+            "= run @accord.machine.",
+            "= chunk &%",
+        ] {
+            assert!(text.contains(op), "{op}: {text}");
+        }
+        assert!(text.contains("refused chunk %"), "{text}");
+        assert!(!text.contains(" call "), "{text}");
+        // The caller calls the traversal without counting it.
+        let folded = function(&p, Code::Function(index(&p, "folded"))).expect("lowered");
+        let caller = folded.to_string();
+        assert!(caller.contains("= fold @accord.fn."), "{caller}");
+        assert!(!caller.contains(" call "), "{caller}");
     }
 }

@@ -1,0 +1,85 @@
+// A machine fed chunk by chunk, around values on the heap: each event takes
+// a chunk, which its `requires` reads first, and lets it go, and the
+// `fold`'s caller holds a text and a list across the whole traversal. An input that can't
+// be read gives its message on the heap: reading a folder does on Linux
+// and macOS, where it opens; elsewhere it doesn't open, and the message
+// it gives instead is let go unread.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn open_file(path: Text) -> Opened / { files_read }
+
+machine Seen {
+    state {
+        chunks: i64,
+        bytes: i64,
+        first: u8,
+        named: i64,
+    }
+
+    init start(size: i64)
+        requires 0 <= size and size <= 100
+    {
+        next { chunks: 0, bytes: 0, first: 0, named: size }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000000000
+    {
+        next {
+            chunks: if chunks < 1000000 { chunks + 1 } else { chunks },
+            bytes: bytes + length(chunk),
+            first: if fresh() and length(chunk) > 0 { chunk[0] } else { first },
+        }
+    }
+
+    /// Whether no chunk has been taken yet.
+    fn fresh() -> Bool
+    {
+        chunks == 0
+    }
+
+    invariant bounded: 0 <= chunks and chunks <= 1000000 and 0 <= bytes and bytes <= 1000000000
+}
+
+/// The length of `note`, then how many chunks and bytes standard input
+/// holds and whether its first byte isn't 0, or -1 when it can't be read. `held` is held
+/// across the traversal and compared after it.
+fn kept(note: Text, held: List<Text>) -> List<i64> / { stdin }
+    requires length(note) < 50
+{
+    let named = note + note
+    match fold chunk in stdin_chunks() from Seen.start(size: length(named)): take(chunk: chunk) {
+        | Ended(s) => if held == [note] or length(held) != 1 { [s.named, s.chunks, s.bytes, if s.first == 0 { 0 } else { 1 }] } else { [0 - 2] }
+        | Interrupted(state: s, message: m) => [0 - 1, length(m)]
+    }
+}
+
+/// Folds what `path` holds: the chunks and bytes it ends at and 47 if it
+/// starts with `/`; none when it can't be read, after no chunk, with a message; and
+/// a message's length when it can't be opened.
+fn folded(path: Text) -> List<i64> / { files_read }
+    requires length(path) < 100
+{
+    match open_file(path: path) {
+        | File(chunks) => match fold chunk in chunks from Seen.start(size: length(path)): take(chunk: chunk) {
+            | Ended(s) => [s.named, s.chunks, s.bytes, if s.first == 47 { 47 } else { 0 }]
+            | Interrupted(state: s, message: m) => if s.chunks == 0 and length(m) > 0 { [] } else { [0 - 1] }
+        }
+        | Missing(message) => if length(message) > 0 { [] } else { [0 - 2] }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read }
+{
+    let own = folded(path: "main.accord")
+    let folder = folded(path: ".")
+    let missing = folded(path: "no-such-file.accord")
+    if length(own) == 4 and folder == [] and missing == [] {
+        if own[0] == 11 and own[1] == 1 and own[2] > 1000 and own[3] == 47 { 0 } else { 3 }
+    } else {
+        1
+    }
+}

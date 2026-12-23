@@ -1,0 +1,148 @@
+// Every comparison evaluates its left operand, then its right one, each
+// once, whatever the comparison and whatever the left one's value: each
+// operand writes its own letter. A line ends after each type.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Slot { day: i64, name: Text }
+
+enum Light { Red, Green }
+
+enum Job { Idle, Busy(slot: Slot) }
+
+fn text(letter: Text, value: Text) -> Text / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn slot(letter: Text, day: i64) -> Slot / { stdout }
+    ensures result.day == day and result.name == "s"
+{
+    let wrote = write_stdout(text: letter)
+    Slot { day: day, name: "s" }
+}
+
+fn light(letter: Text, value: Light) -> Light / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn job(letter: Text, value: Job) -> Job / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn flag(letter: Text, value: Bool) -> Bool / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn number(letter: Text, value: i64) -> i64 / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn small(letter: Text, value: i32) -> i32 / { stdout }
+    ensures result == value
+{
+    let wrote = write_stdout(text: letter)
+    value
+}
+
+fn texts() -> Bool / { stdout }
+{
+    let less = text(letter: "a", value: "x") < text(letter: "b", value: "y")
+    let most = text(letter: "c", value: "x") <= text(letter: "d", value: "x")
+    let more = text(letter: "e", value: "y") > text(letter: "f", value: "x")
+    let least = text(letter: "g", value: "x") >= text(letter: "h", value: "y")
+    let same = text(letter: "i", value: "x") == text(letter: "j", value: "x")
+    let other = text(letter: "k", value: "x") != text(letter: "l", value: "x")
+    let line = write_stdout(text: "\n")
+    less and most and more and not least and same and not other
+}
+
+fn slots() -> Bool / { stdout }
+{
+    let less = slot(letter: "a", day: 1) < slot(letter: "b", day: 2)
+    let most = slot(letter: "c", day: 1) <= slot(letter: "d", day: 1)
+    let more = slot(letter: "e", day: 2) > slot(letter: "f", day: 1)
+    let least = slot(letter: "g", day: 1) >= slot(letter: "h", day: 2)
+    let same = slot(letter: "i", day: 1) == slot(letter: "j", day: 1)
+    let other = slot(letter: "k", day: 1) != slot(letter: "l", day: 1)
+    let line = write_stdout(text: "\n")
+    less and most and more and not least and same and not other
+}
+
+// One operand is a variant written out, which has no effect of its own.
+fn lights() -> Bool / { stdout }
+{
+    let less = light(letter: "a", value: Light.Red) < light(letter: "b", value: Light.Green)
+    let most = Light.Green <= light(letter: "c", value: Light.Red)
+    let more = light(letter: "d", value: Light.Green) > Light.Red
+    let least = light(letter: "e", value: Light.Red) >= light(letter: "f", value: Light.Red)
+    let line = write_stdout(text: "\n")
+    less and not most and more and least
+}
+
+fn jobs() -> Bool / { stdout }
+{
+    let early = Job.Busy(slot: Slot { day: 1, name: "s" })
+    let late = Job.Busy(slot: Slot { day: 2, name: "s" })
+    let less = job(letter: "a", value: Job.Idle) < job(letter: "b", value: early)
+    let most = job(letter: "c", value: early) <= job(letter: "d", value: late)
+    let more = job(letter: "e", value: early) > job(letter: "f", value: late)
+    let least = job(letter: "g", value: late) >= job(letter: "h", value: early)
+    let line = write_stdout(text: "\n")
+    less and most and not more and least
+}
+
+// Each left operand alone would decide the comparison.
+fn flags() -> Bool / { stdout }
+{
+    let less = flag(letter: "a", value: true) < flag(letter: "b", value: true)
+    let most = flag(letter: "c", value: false) <= flag(letter: "d", value: false)
+    let more = flag(letter: "e", value: false) > flag(letter: "f", value: false)
+    let least = flag(letter: "g", value: true) >= flag(letter: "h", value: true)
+    let line = write_stdout(text: "\n")
+    not less and most and not more and least
+}
+
+fn numbers() -> Bool / { stdout }
+{
+    let less = number(letter: "a", value: 1) < number(letter: "b", value: 2)
+    let most = number(letter: "c", value: 1) <= number(letter: "d", value: 1)
+    let more = small(letter: "e", value: 1) > small(letter: "f", value: 2)
+    let least = small(letter: "g", value: 1) >= small(letter: "h", value: 2)
+    let line = write_stdout(text: "\n")
+    less and most and not more and not least
+}
+
+// A comparison inside each operand of another, and inside a call.
+fn nested() -> Bool / { stdout }
+{
+    let both = (text(letter: "a", value: "y") > text(letter: "b", value: "x")) <= (slot(letter: "c", day: 1) > slot(letter: "d", day: 2))
+    let called = text(letter: if text(letter: "e", value: "y") > text(letter: "f", value: "x") { "g" } else { "!" }, value: "y") > text(letter: "h", value: "x")
+    let line = write_stdout(text: "\n")
+    not both and called
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let a = texts()
+    let b = slots()
+    let c = lights()
+    let d = jobs()
+    let e = flags()
+    let f = numbers()
+    let g = nested()
+    if a and b and c and d and e and f and g { 0 } else { 1 }
+}

@@ -6,7 +6,7 @@
 //! `$kind` never collides with a field.
 //!
 //! Inside the module an `i64` is a `bigint`, so a type that holds one has a
-//! second declaration for the body, named with a `$`. At the boundary a
+//! second declaration for the body, `<Type>$in`. At the boundary a
 //! value is checked and copied into that form, `check<Type>$`, and a result
 //! is copied back, `outer<Type>$`, each `bigint` checked to be a safe
 //! integer. The check reads each field once and rejects an object with a key
@@ -14,6 +14,7 @@
 
 use super::boundary::{Words, field_check};
 use super::expr::camel;
+use super::names::{bound, inside, local};
 use crate::syntax::{Enum, Program, Record, Type, Width};
 
 /// A record or an enum with fields, by name.
@@ -87,8 +88,21 @@ pub(super) fn holds_i64(ty: &Type, program: &Program) -> bool {
     }
 }
 
+/// The global type `name`, for a module that may see a type of the
+/// program's by that name.
+pub(super) fn global(name: &str, program: &Program) -> String {
+    let mut types = program.enums.iter().map(|e| &e.name);
+    let mut records = program.records.iter().map(|r| &r.name);
+    let mut machines = program.machines.iter().map(|m| &m.name);
+    if types.any(|n| n == name) || records.any(|n| n == name) || machines.any(|n| n == name) {
+        format!("globalThis.{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// A type as the exported function's caller sees it.
-pub(super) fn outer(ty: &Type) -> String {
+pub(super) fn outer(ty: &Type, program: &Program) -> String {
     match ty {
         Type::Apply(..) | Type::Parameter(_) => {
             unreachable!("only concrete types reach TypeScript")
@@ -97,10 +111,10 @@ pub(super) fn outer(ty: &Type) -> String {
         Type::Int(_) => "number".to_string(),
         Type::Rat => "Rat$".into(),
         Type::Text => "string".to_string(),
-        Type::List(element) => array(&outer(element), element),
-        Type::Bytes => "Uint8Array".to_string(),
-        Type::Map(key, value) => map(&outer(key), &outer(value)),
-        Type::Set(element) => array(&outer(element), element),
+        Type::List(element) => array(&outer(element, program), element),
+        Type::Bytes => global("Uint8Array", program),
+        Type::Map(key, value) => map(&outer(key, program), &outer(value, program)),
+        Type::Set(element) => array(&outer(element, program), element),
         Type::Runtime(name) | Type::Enum(name) | Type::Record(name) => name.clone(),
     }
 }
@@ -125,14 +139,14 @@ fn array(written: &str, element: &Type) -> String {
 }
 
 /// A type as the body sees it: `i64` is a `bigint`, and a type that holds
-/// one is its own declaration with a `$`.
+/// one has a declaration of its own.
 pub(super) fn inner(ty: &Type, program: &Program) -> String {
     match ty {
         Type::Int(Width::I64) => "bigint".to_string(),
         Type::List(element) | Type::Set(element) => array(&inner(element, program), element),
         Type::Map(key, value) => map(&inner(key, program), &inner(value, program)),
-        Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => format!("{name}$"),
-        other => outer(other),
+        Type::Enum(name) | Type::Record(name) if holds_i64(ty, program) => inside(name),
+        other => outer(other, program),
     }
 }
 
@@ -173,7 +187,8 @@ pub(super) fn declarations(s: &Structured, program: &Program, exported: bool) ->
         Structured::Record(_) => Type::Record(name.to_string()),
         Structured::Enum(_) => Type::Enum(name.to_string()),
     };
-    let inside = |t: &Type| inner(t, program);
+    let within = |t: &Type| inner(t, program);
+    let without = |t: &Type| outer(t, program);
     let mut out = Vec::new();
     let write = |prefix: &str, own: &str, write: &dyn Fn(&Type) -> String| match s {
         Structured::Record(r) => {
@@ -182,10 +197,10 @@ pub(super) fn declarations(s: &Structured, program: &Program, exported: bool) ->
         Structured::Enum(e) => format!("{prefix}type {own} = {};\n", members(e, write)),
     };
     if exported {
-        out.push(write("export ", name, &outer));
+        out.push(write("export ", name, &without));
     }
     if holds_i64(&ty, program) {
-        out.push(write("", &format!("{name}$"), &inside));
+        out.push(write("", &inside(name), &within));
     }
     out
 }
@@ -256,14 +271,14 @@ fn read_fields(
     fields: &[(String, Type)],
     prefix: &str,
 ) -> (String, String, bool) {
-    let names: Vec<String> = fields.iter().map(|(f, _)| camel(f)).collect();
+    let names: Vec<String> = fields.iter().map(|(f, _)| bound(f)).collect();
     let cast: Vec<String> = fields
         .iter()
         .map(|(field, ty)| {
             let written = if is_structured(ty, program) {
                 "unknown".to_string()
             } else {
-                outer(ty)
+                outer(ty, program)
             };
             format!("readonly {}: {written}", camel(field))
         })
@@ -278,7 +293,8 @@ fn read_fields(
     let mut text = false;
     let mut values = Vec::new();
     for (field, ty) in fields {
-        let (check, uses_text, value) = field_check(program, field, ty, &words);
+        let (check, uses_text, value) =
+            field_check(program, &local(field), &camel(field), ty, &words);
         checks += &check;
         text |= uses_text;
         values.push(format!("{}: {value}", camel(field)));
@@ -374,7 +390,10 @@ fn outer_field(program: &Program, field: &str, ty: &Type) -> String {
 /// for the caller.
 pub(super) fn outer_copy(s: &Structured, program: &Program) -> String {
     let name = s.name();
-    let mut out = format!("function outer{name}$(where$: string, value$: {name}$): {name} {{\n");
+    let mut out = format!(
+        "function outer{name}$(where$: string, value$: {}): {name} {{\n",
+        inside(name)
+    );
     let object = |prefix: &str, fields: &[(String, Type)]| {
         let parts: Vec<String> = fields
             .iter()
@@ -419,8 +438,8 @@ pub(super) fn less(ty: &Type, a: &str, b: &str) -> String {
         Type::Bool => format!("!{a} && {b}"),
         Type::Int(_) => format!("{a} < {b}"),
         Type::Rat => format!("ratLess$({a}, {b})"),
-        Type::Text => format!("textLess$({a}, {b})"),
-        Type::Enum(name) | Type::Record(name) => format!("less{name}$({a}, {b})"),
+        Type::Text => format!("text$less({a}, {b})"),
+        Type::Enum(name) | Type::Record(name) => format!("less${name}({a}, {b})"),
         Type::List(_) | Type::Bytes | Type::Map(..) | Type::Set(_) | Type::Runtime(_) => {
             unreachable!("`check` orders no list, map, set or runtime value")
         }
@@ -438,7 +457,7 @@ fn fields_less(fields: &[(String, Type)], program: &Program) -> String {
             return out + &format!("return {here};\n");
         }
         let differ = if *ty == Type::Rat || is_structured(ty, program) {
-            format!("!equal$({x}, {y})")
+            format!("!value$equal({x}, {y})")
         } else {
             format!("{x} !== {y}")
         };
@@ -447,7 +466,7 @@ fn fields_less(fields: &[(String, Type)], program: &Program) -> String {
     out + "return false;\n"
 }
 
-/// `less<Type>$`, the built-in order on an enum or a record: an enum's
+/// `less$<Type>`, the built-in order on an enum or a record: an enum's
 /// variants as declared, then by their fields; a record's fields in order.
 pub(super) fn order(ty: &Type, program: &Program) -> Option<String> {
     let own = inner(ty, program);
@@ -505,21 +524,41 @@ pub(super) fn order(ty: &Type, program: &Program) -> Option<String> {
     Some(less_function(name, &own, &body))
 }
 
-/// `less<name>$`, of values written `own`, returning as `body` does.
+/// `less$<name>`, of values written `own`, returning as `body` does.
 fn less_function(name: &str, own: &str, body: &str) -> String {
     format!(
-        "// Whether `a` comes before `b` in Accord's order.\nfunction less{name}$(a: {own}, b: {own}): boolean {{\n{}}}\n",
+        "// Whether `a` comes before `b` in Accord's order.\nfunction less${name}(a: {own}, b: {own}): boolean {{\n{}}}\n",
         indent(body)
     )
 }
 
 /// The helpers structured values need, each with the call that shows a
 /// module uses it.
-pub(super) const HELPERS: [(&str, &str); 3] = [
+pub(super) const HELPERS: [(&str, &str); 5] = [
     (
-        "sortBy$(",
+        "bytes$held(",
+        "// `items`, a specification's `Bytes`: a `Uint8Array` where each is a byte.
+// One that isn't would wrap there, so `items` stays as it is, equal to none.
+function bytes$held(items: readonly number[]): Uint8Array {
+  return items.every((item) => item >= 0 && item <= 255) ? new Uint8Array(items) : items as unknown as Uint8Array;
+}
+",
+    ),
+    (
+        "value$held(",
+        "// A specification's integer as a value holds one of a narrow type: a
+// `number`, or the `bigint` itself past what a `number` holds exactly, which
+// equals no such value and still compares in order with one.
+function value$held(value: bigint): number {
+  const held = Number(value);
+  return Number.isSafeInteger(held) ? held : value as unknown as number;
+}
+",
+    ),
+    (
+        "list$sort(",
         "// `items` in the order of their keys; items with equal keys keep their order.
-function sortBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
+function list$sort<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): T[] {
   const keyed = items.map((item) => ({ item, key: key(item) }));
   keyed.sort((a, b) => (less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0));
   return keyed.map((entry) => entry.item);
@@ -527,9 +566,9 @@ function sortBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b:
 ",
     ),
     (
-        "safe$(",
+        "value$safe(",
         "// The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }
@@ -538,9 +577,9 @@ function safe$(where$: string, value$: bigint): number {
 ",
     ),
     (
-        "equal$(",
+        "value$equal(",
         "// Whether two values are equal, comparing records and variants field by field.
-function equal$(a: unknown, b: unknown): boolean {
+function value$equal(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
   }
@@ -549,7 +588,7 @@ function equal$(a: unknown, b: unknown): boolean {
   }
   const left = Object.entries(a);
   const right = new Map(Object.entries(b));
-  return left.length === right.size && left.every(([key, value]) => right.has(key) && equal$(value, right.get(key)));
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && value$equal(value, right.get(key)));
 }
 ",
     ),

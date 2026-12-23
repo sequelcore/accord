@@ -9,22 +9,22 @@ export function join(a: string, b: string): string {
   if (typeof a !== "string") {
     throw new TypeError("join: a must be a Text");
   }
-  if (!isText$(a)) {
+  if (!text$is(a)) {
     throw new RangeError("join: a must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof b !== "string") {
     throw new TypeError("join: b must be a Text");
   }
-  if (!isText$(b)) {
+  if (!text$is(b)) {
     throw new RangeError("join: b must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!((textLength$(a) <= 1000000n) && (textLength$(b) <= 1000000n))) {
+  if (!((text$length(a) <= 1000000n) && (text$length(b) <= 1000000n))) {
     throw new RangeError("join: requires length(a) <= 1000000 and length(b) <= 1000000");
   }
-  return join$(a, b);
+  return fn$join(a, b);
 }
 
-function join$(a: string, b: string): string {
+function fn$join(a: string, b: string): string {
   return a + b;
 }
 
@@ -38,16 +38,16 @@ export function line(total: number, name: string): string {
   if (typeof name !== "string") {
     throw new TypeError("line: name must be a Text");
   }
-  if (!isText$(name)) {
+  if (!text$is(name)) {
     throw new RangeError("line: name must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!(textLength$(name) <= 1000000n)) {
+  if (!(text$length(name) <= 1000000n)) {
     throw new RangeError("line: requires length(name) <= 1000000");
   }
-  return line$(BigInt(total), name);
+  return fn$line(BigInt(total), name);
 }
 
-function line$(total: bigint, name: string): string {
+function fn$line(total: bigint, name: string): string {
   return (String(total) + " ") + name;
 }
 
@@ -58,17 +58,17 @@ export function tag(n: number): string {
   if (!Number.isInteger(n) || n < -2147483648 || n > 2147483647) {
     throw new RangeError("tag: n must be an i32");
   }
-  if (!(textLength$(String(BigInt(n))) <= 3n)) {
+  if (!(text$length(String(BigInt(n))) <= 3n)) {
     throw new RangeError("tag: requires length(decimal(n)) <= 3");
   }
-  return tag$(n);
+  return fn$tag(n);
 }
 
-function tag$(n: number): string {
+function fn$tag(n: number): string {
   return "#" + String(n);
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -79,19 +79,19 @@ function isText$(value: string): boolean {
 }
 
 // The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 
 // The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }

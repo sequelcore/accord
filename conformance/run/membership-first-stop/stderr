@@ -1,0 +1,1 @@
+main.accord: `fold chunk in stdin_chunks() from Small.start(): take(chunk: chunk)`: chunk 1 breaks `requires bytes + length(chunk) <= 4` of `take`

@@ -4,7 +4,7 @@
 //! twice ([`super::structured::outer`]). The order is Accord's, written as
 //! the comparison [`comparator`] gives, so a map keyed by records or variants
 //! needs no JavaScript `Map`, whose keys compare by reference. Two equal maps
-//! or sets are equal arrays, which `equal$` compares by contents.
+//! or sets are equal arrays, which `value$equal` compares by contents.
 //!
 //! An `insert` makes a new array and leaves its argument as it was. A
 //! lookup searches by halves. `m[k]` needs no check of its own: that `k` is
@@ -28,8 +28,7 @@ impl Scope<'_> {
         // integer read from a map is a `bigint` again.
         let narrow = |ty: &Type| matches!(ty, Type::Int(Width::U8 | Width::I32));
         let stored = |at: usize, ty: &Type| match ty {
-            Type::Int(width) if narrow(ty) => self.code().bare(&operands[at], Some(*width)),
-            Type::Int(width) => self.bare(&operands[at], Some(*width)),
+            Type::Int(width) => self.held(&operands[at], *width),
             _ => self.bare(&operands[at], None),
         };
         let collection = || self.bare(&operands[0], None);
@@ -45,7 +44,8 @@ impl Scope<'_> {
                 ),
                 None => format!("set$insert({}, {}, {less})", collection(), stored(1, key)),
             },
-            Keyed::Has => format!("{kind}$has({}, {}, {less})", collection(), stored(1, key)),
+            // The key is evaluated first, as it is written first.
+            Keyed::Has => format!("{kind}$has({}, {}, {less})", stored(1, key), collection()),
             Keyed::Get => {
                 let get = format!("map$get({}, {}, {less})", collection(), stored(1, key));
                 match value {
@@ -55,15 +55,26 @@ impl Scope<'_> {
                     _ => get,
                 }
             }
-            Keyed::Keys if value.is_some() => {
-                format!(
-                    "{}.map((entry$) => entry$[0])",
-                    self.wrapped(&operands[0], None)
-                )
+            Keyed::Keys => {
+                let keys = match value {
+                    Some(_) => format!(
+                        "{}.map((entry$) => entry$[0])",
+                        self.wrapped(&operands[0], None)
+                    ),
+                    // A set's array is already its values in order, and no
+                    // one changes it.
+                    None => collection(),
+                };
+                // A list of `u8`s is `Bytes`; in a specification a key may
+                // be past a byte.
+                match key {
+                    Type::Int(Width::U8) if self.context == Context::Spec => {
+                        format!("bytes$held({keys})")
+                    }
+                    Type::Int(Width::U8) => format!("new Uint8Array({keys})"),
+                    _ => keys,
+                }
             }
-            // A set's array is already its values in order, and no one
-            // changes it.
-            Keyed::Keys => collection(),
             Keyed::Size => self.length(&operands[0]),
         }
     }
@@ -84,6 +95,7 @@ impl Scope<'_> {
             Keyed::Empty | Keyed::Insert => Some(ordered.ty.clone()),
             Keyed::Get => value.cloned(),
             Keyed::Has => Some(Type::Bool),
+            Keyed::Keys if *key == Type::Int(Width::U8) => Some(Type::Bytes),
             Keyed::Keys => Some(Type::List(Box::new(key.clone()))),
             Keyed::Size => Some(Type::Int(Width::I64)),
         }
@@ -102,12 +114,10 @@ pub(super) fn comparator(key: &Type, program: &Program) -> String {
 
 /// The helpers maps and sets need, each with the call that shows a module
 /// uses it. A helper comes before the helpers it calls, so a module that
-/// brings in one brings in those too. No Accord name holds a `$`, and the
-/// writer ends each function's name in one, so none of these names can be a
-/// function's.
+/// brings in one brings in those too.
 pub(super) const HELPERS: [(&str, &str); 8] = [
-    ("groupBy$(", "// Evaluate each key once and preserve input order within equal keys.
-function groupBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): readonly (readonly [K, readonly T[]])[] {
+    ("list$group(", "// Evaluate each key once and preserve input order within equal keys.
+function list$group<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): readonly (readonly [K, readonly T[]])[] {
   const keyed = items.map((item) => ({ item, key: key(item) }));
   keyed.sort((a, b) => less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0);
   const groups: [K, T[]][] = [];
@@ -143,7 +153,7 @@ function map$get<K, V>(map: readonly (readonly [K, V])[], key: K, less$: (a: K, 
     (
         "map$has(",
         "// Whether `key` is in `map`.
-function map$has<K, V>(map: readonly (readonly [K, V])[], key: K, less$: (a: K, b: K) => boolean): boolean {
+function map$has<K, V>(key: K, map: readonly (readonly [K, V])[], less$: (a: K, b: K) => boolean): boolean {
   const at = keyed$place(map, (entry) => entry[0], key, less$);
   return at < map.length && !less$(key, map[at]![0]);
 }
@@ -164,7 +174,7 @@ function set$insert<T>(set: readonly T[], value: T, less$: (a: T, b: T) => boole
     (
         "set$has(",
         "// Whether `value` is in `set`.
-function set$has<T>(set: readonly T[], value: T, less$: (a: T, b: T) => boolean): boolean {
+function set$has<T>(value: T, set: readonly T[], less$: (a: T, b: T) => boolean): boolean {
   const at = keyed$place(set, (item) => item, value, less$);
   return at < set.length && !less$(value, set[at]!);
 }

@@ -3,7 +3,8 @@
 //! the same frame, so such calls take no stack however many there are, as
 //! in the interpreter.
 
-use super::expr::{FILES, Scope, camel, reference, replace};
+use super::expr::{FILES, Scope, replace};
+use super::names::local;
 use crate::check::{holds_handle, owns_files};
 use crate::syntax::{Body, Expr, Function, Type, Width};
 
@@ -31,14 +32,18 @@ pub(super) fn looped(
         }
         Body::Expr(body) => out += &statement(code, function, body, want, indent),
         Body::Decide(rows, _) => {
+            let mut known = code.known.to_vec();
             for row in rows {
-                out += &match &row.condition {
-                    Some(condition) => {
-                        let condition = code.bare(condition, None);
-                        guarded(code, function, &condition, &row.result, want, indent)
-                    }
-                    None => statement(code, function, &row.result, want, indent),
+                let code = &Scope {
+                    known: &known,
+                    ..*code
                 };
+                let Some(condition) = &row.condition else {
+                    out += &statement(code, function, &row.result, want, indent);
+                    continue;
+                };
+                out += &guarded(code, function, condition, &row.result, want, indent);
+                known = code.outcomes(condition).1;
             }
             if let Some(no_row) = no_row {
                 out += &format!("{indent}{no_row}\n");
@@ -60,14 +65,15 @@ fn statement(
 ) -> String {
     match expr {
         Expr::If(condition, then, otherwise) => {
-            let condition = code.bare(condition, None);
-            guarded(code, function, &condition, then, want, indent)
-                + &statement(code, function, otherwise, want, indent)
+            guarded(code, function, condition, then, want, indent)
+                + &code.assuming(condition, false, |scope| {
+                    statement(scope, function, otherwise, want, indent)
+                })
         }
         // A value that isn't a name is bound once, as the
         // expression form binds it.
-        Expr::Match(value, arms, line) if !reference(value) => {
-            let name = format!("match{}$", code.params.len());
+        Expr::Match(value, arms, line) if code.rebinds(value, arms) => {
+            let name = format!("match${}$", code.params.len());
             let bound = Expr::Name(name.clone(), *line);
             let mut arms = arms.clone();
             for arm in &mut arms {
@@ -75,13 +81,15 @@ fn statement(
                 replace(&mut arm.result, value, &bound);
             }
             let mut params = code.params.to_vec();
-            params.extend(code.ty(value).map(|ty| (name.clone(), ty)));
+            let ty = code.ty(value);
+            let given = code.constant(value, ty.as_ref(), None);
+            params.extend(ty.map(|ty| (name.clone(), ty)));
             let inner = Scope {
                 params: &params,
                 ..*code
             };
             let matched = Expr::Match(Box::new(bound), arms, *line);
-            format!("{indent}const {name} = {};\n", code.bare(value, None))
+            format!("{indent}const {name} = {given};\n")
                 + &statement(&inner, function, &matched, want, indent)
         }
         // The arms' tests cover every variant, so the last arm needs none.
@@ -90,22 +98,29 @@ fn statement(
                 return String::new();
             };
             let mut out = String::new();
+            let mut known = code.known.to_vec();
             for arm in earlier {
-                let test = arm
-                    .test
-                    .as_ref()
-                    .map_or("true".to_string(), |t| code.bare(t, None));
-                out += &guarded(code, function, &test, &arm.result, want, indent);
+                let code = &Scope {
+                    known: &known,
+                    ..*code
+                };
+                let test = arm.test.as_ref().unwrap_or(&Expr::Bool(true));
+                out += &guarded(code, function, test, &arm.result, want, indent);
+                known = code.outcomes(test).1;
             }
-            out + &statement(code, function, &last.result, want, indent)
+            let rest = Scope {
+                known: &known,
+                ..*code
+            };
+            out + &statement(&rest, function, &last.result, want, indent)
         }
         Expr::Call(name, args, _) if *name == function.name => again(code, function, args, indent),
         Expr::Let(name, ty, value, rest, _) => {
             let (inner, value_want) = code.binding(name, ty.as_ref());
             format!(
                 "{indent}const {} = {};\n",
-                camel(name),
-                code.bare(value, value_want)
+                local(name),
+                code.constant(value, ty.as_ref(), value_want)
             ) + &inner.with(|scope| statement(scope, function, rest, want, indent))
         }
         _ => format!("{indent}return {};\n", code.bare(expr, want)),
@@ -116,23 +131,22 @@ fn statement(
 fn guarded(
     code: &Scope,
     function: &Function,
-    condition: &str,
+    condition: &Expr,
     then: &Expr,
     want: Option<Width>,
     indent: &str,
 ) -> String {
+    let test = code.bare(condition, None);
     let returns = !matches!(then, Expr::If(..) | Expr::Match(..) | Expr::Let(..))
         && !matches!(then, Expr::Call(name, ..) if *name == function.name);
     if returns {
-        return format!(
-            "{indent}if ({condition}) return {};\n",
-            code.bare(then, want)
-        );
+        let value = code.assuming(condition, true, |scope| scope.bare(then, want));
+        return format!("{indent}if ({test}) return {value};\n");
     }
-    format!(
-        "{indent}if ({condition}) {{\n{}{indent}}}\n",
-        statement(code, function, then, want, &format!("{indent}  "))
-    )
+    let inside = code.assuming(condition, true, |scope| {
+        statement(scope, function, then, want, &format!("{indent}  "))
+    });
+    format!("{indent}if ({test}) {{\n{inside}{indent}}}\n")
 }
 
 /// The parameters a call to the function itself changes, given their new
@@ -153,7 +167,7 @@ fn again(
                 Type::Int(width) => Some(*width),
                 _ => None,
             };
-            (camel(param), code.bare(arg, want))
+            (local(param), code.bare(arg, want))
         })
         .collect();
     let assign = match changed.as_slice() {

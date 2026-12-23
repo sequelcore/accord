@@ -15,13 +15,13 @@ import { reason$, writeStdout$ } from "./accord-runtime.ts";
 
 export type Fed$Tally = { readonly $kind: "ended"; readonly state: Tally } | { readonly $kind: "interrupted"; readonly state: Tally; readonly message: string };
 
-type Fed$Tally$ = { readonly $kind: "ended"; readonly state: Tally$ } | { readonly $kind: "interrupted"; readonly state: Tally$; readonly message: string };
+type Fed$Tally$in = { readonly $kind: "ended"; readonly state: Tally$in } | { readonly $kind: "interrupted"; readonly state: Tally$in; readonly message: string };
 
 export type Tally = {
   readonly bytes: number;
 };
 
-type Tally$ = {
+type Tally$in = {
   readonly bytes: bigint;
 };
 
@@ -29,34 +29,34 @@ export async function size(chunks: Chunks): Promise<number> {
   if (typeof chunks !== "object" || chunks === null || typeof chunks.next !== "function") {
     throw new TypeError("size: chunks must be a Chunks");
   }
-  const result = await size$(chunks);
+  const result = await fn$size(chunks);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("size: the result is not a safe integer");
   }
   return Number(result);
 }
 
-async function size$(chunks: Chunks): Promise<bigint> {
-  return ((match$0) => (match$0.$kind === "ended") ? match$0.state.bytes : -1n)((await fold$Chunks$Tally$start$take$(chunks)));
+async function fn$size(chunks: Chunks): Promise<bigint> {
+  return (($match$0) => ($match$0.$kind === "ended") ? $match$0.state.bytes : -1n)((await fn$fold$Chunks$Tally$start$take(chunks)));
 }
 
 export async function both(first: string, second: string): Promise<boolean> {
   if (typeof first !== "string") {
     throw new TypeError("both: first must be a Text");
   }
-  if (!isText$(first)) {
+  if (!text$is(first)) {
     throw new RangeError("both: first must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof second !== "string") {
     throw new TypeError("both: second must be a Text");
   }
-  if (!isText$(second)) {
+  if (!text$is(second)) {
     throw new RangeError("both: second must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return await both$(first, second);
+  return await fn$both(first, second);
 }
 
-async function both$(first: string, second: string): Promise<boolean> {
+async function fn$both(first: string, second: string): Promise<boolean> {
   return ((l$: boolean, r$: boolean) => l$ && r$)((await writeStdout$(first)), (await writeStdout$(second)));
 }
 
@@ -78,14 +78,14 @@ function checkTally$(where$: string, state$: Tally): Tally {
 }
 
 export function start(): Tally {
-  const result = start$();
+  const result = fn$start();
   if (!Number.isSafeInteger(result.bytes)) {
     throw new RangeError("start: the state has a field that is not a safe integer");
   }
   return result;
 }
 
-function start$(): Tally {
+function fn$start(): Tally {
   return { bytes: Number(0n) };
 }
 
@@ -97,19 +97,19 @@ export function take(state$: Tally, chunk: Uint8Array): Tally {
   if (!((BigInt(bytes) + BigInt(chunk.length)) <= 1000000n)) {
     throw new RangeError("take: requires bytes + length(chunk) <= 1000000");
   }
-  const result = take$(BigInt(bytes), chunk);
+  const result = fn$take(BigInt(bytes), chunk);
   if (!Number.isSafeInteger(result.bytes)) {
     throw new RangeError("take: the state has a field that is not a safe integer");
   }
   return result;
 }
 
-function take$(bytes: bigint, chunk: Uint8Array): Tally {
+function fn$take(bytes: bigint, chunk: Uint8Array): Tally {
   return { bytes: Number(bytes + BigInt(chunk.length)) };
 }
 
-async function fold$Chunks$Tally$start$take$(in$: Chunks): Promise<Fed$Tally$> {
-  let state$ = start$();
+async function fn$fold$Chunks$Tally$start$take(in$: Chunks): Promise<Fed$Tally$in> {
+  let state$ = fn$start();
   for (let chunk$ = 1; ; chunk$ += 1) {
     let next$: Uint8Array | undefined;
     try {
@@ -125,14 +125,14 @@ async function fold$Chunks$Tally$start$take$(in$: Chunks): Promise<Fed$Tally$> {
     if (!((BigInt(bytes) + BigInt(chunk.length)) <= 1000000n)) {
       throw new RangeError(`\`Tally.start\`'s fold: chunk ${chunk$} breaks \`requires bytes + length(chunk) <= 1000000\` of \`take\``);
     }
-    state$ = take$(BigInt(bytes), chunk);
+    state$ = fn$take(BigInt(bytes), chunk);
     if (!Number.isSafeInteger(state$.bytes)) {
       throw new RangeError("`Tally.start`'s fold: the state has a field that is not a safe integer");
     }
   }
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {

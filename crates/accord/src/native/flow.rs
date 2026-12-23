@@ -19,8 +19,9 @@
 //! borrows from its record or list. A block ends in exactly one
 //! terminator: a jump, which consumes its arguments into the target's
 //! parameters; a branch on a `Bool`; a return, which consumes its value;
-//! or a stop, which ends the run as `accord_stop` does, so no reference
-//! needs letting go after it.
+//! a stop, which ends the run as `accord_stop` does, so no reference
+//! needs letting go after it; or a refusal, which ends the run as a stop
+//! does, naming what a `fold` read that its event or step doesn't admit.
 //!
 //! Whether a value holds a reference to count is decided once, when the
 //! value is made, from its type and the program ([`super::ir::counted`]),
@@ -67,13 +68,6 @@ pub(crate) enum Gives {
     Owned,
     /// No reference of its own: the value lives inside the operand at this
     /// place, and is valid while that operand is.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no operation lowering writes borrows yet; field reads and index loads will"
-        )
-    )]
     BorrowedFrom(usize),
 }
 
@@ -122,6 +116,15 @@ pub(crate) enum Terminator {
     Return(Value),
     /// End the run with the message, as `accord_stop` does.
     Stop(String),
+    /// End the run as `accord_refused` does: what the `fold` running this
+    /// traversal read, its `noun` number `read`, breaks the `requires`
+    /// `rest` names. Only a `fold`'s traversal, which is given the `fold`
+    /// as written, ends a block this way.
+    Refused {
+        read: Value,
+        noun: String,
+        rest: String,
+    },
 }
 
 /// A block: its parameters, its instructions, and how it ends.
@@ -250,6 +253,9 @@ impl<O: Operation> fmt::Display for Function<O> {
                 } => writeln!(f, "  branch {condition}, {then}, {otherwise}")?,
                 Terminator::Return(value) => writeln!(f, "  return {value}")?,
                 Terminator::Stop(message) => writeln!(f, "  stop {message:?}")?,
+                Terminator::Refused { read, noun, rest } => {
+                    writeln!(f, "  refused {noun} {read} {rest:?}")?;
+                }
             }
         }
         write!(f, "}}")

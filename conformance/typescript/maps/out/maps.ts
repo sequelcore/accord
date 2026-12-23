@@ -15,7 +15,7 @@ export type Arm = "code" | "specification" | "review";
 
 export type Mark = "unmarked" | { readonly $kind: "scored"; readonly points: number };
 
-type Mark$ = "unmarked" | { readonly $kind: "scored"; readonly points: bigint };
+type Mark$in = "unmarked" | { readonly $kind: "scored"; readonly points: bigint };
 
 export type Slot = {
   readonly day: number;
@@ -27,7 +27,7 @@ export type Ledger = {
   readonly totals: readonly (readonly [Arm, number])[];
 };
 
-type Ledger$ = {
+type Ledger$in = {
   readonly owner: string;
   readonly totals: readonly (readonly [Arm, bigint])[];
 };
@@ -36,7 +36,7 @@ export function tally(counts: readonly (readonly [string, number])[], key: strin
   if (!Array.isArray(counts)) {
     throw new TypeError("tally: counts must be a Map<Text, i64>");
   }
-  const counts$ = keyed$checked("tally: counts", Array.from({ length: counts.length }, (_, index0$) => {
+  const checked$counts = keyed$checked("tally: counts", Array.from({ length: counts.length }, (_, index0$) => {
     const entry0$ = counts[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`tally: counts[${index0$}] must be a key and its value`);
@@ -45,7 +45,7 @@ export function tally(counts: readonly (readonly [string, number])[], key: strin
     if (typeof key0$ !== "string") {
       throw new TypeError(`tally: counts[${index0$}][0] must be a Text`);
     }
-    if (!isText$(key0$)) {
+    if (!text$is(key0$)) {
       throw new RangeError(`tally: counts[${index0$}][0] must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     const value0$ = entry0$[1] as number;
@@ -56,28 +56,28 @@ export function tally(counts: readonly (readonly [string, number])[], key: strin
       throw new RangeError(`tally: counts[${index0$}][1] must be a safe integer`);
     }
     return [key0$, BigInt(value0$)] as const;
-  }), (entry$) => entry$[0], (x$: string, y$: string): boolean => textLess$(x$, y$));
+  }), (entry$) => entry$[0], (x$: string, y$: string): boolean => text$less(x$, y$));
   if (typeof key !== "string") {
     throw new TypeError("tally: key must be a Text");
   }
-  if (!isText$(key)) {
+  if (!text$is(key)) {
     throw new RangeError("tally: key must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!(BigInt(counts$.length) < 1000n)) {
+  if (!(BigInt(checked$counts.length) < 1000n)) {
     throw new RangeError("tally: requires length(counts) < 1000");
   }
-  return tally$(counts$, key).map((item0$, index0$) => [item0$[0], safe$(`tally: the result[${index0$}][1]`, item0$[1])] as const);
+  return fn$tally(checked$counts, key).map((item0$, index0$) => [item0$[0], value$safe(`tally: the result[${index0$}][1]`, item0$[1])] as const);
 }
 
-function tally$(counts: readonly (readonly [string, bigint])[], key: string): readonly (readonly [string, bigint])[] {
-  return ((before) => (before >= 1000n) ? counts : map$insert(counts, key, before + 1n, (x$: string, y$: string): boolean => textLess$(x$, y$)))(map$has(counts, key, (x$: string, y$: string): boolean => textLess$(x$, y$)) ? map$get(counts, key, (x$: string, y$: string): boolean => textLess$(x$, y$)) : 0n);
+function fn$tally(counts: readonly (readonly [string, bigint])[], key: string): readonly (readonly [string, bigint])[] {
+  return ((before) => (before >= 1000n) ? counts : map$insert(counts, key, before + 1n, (x$: string, y$: string): boolean => text$less(x$, y$)))(map$has(key, counts, (x$: string, y$: string): boolean => text$less(x$, y$)) ? map$get(counts, key, (x$: string, y$: string): boolean => text$less(x$, y$)) : 0n);
 }
 
 export function overwrite(m: readonly (readonly [number, boolean])[], k: number, v: boolean): readonly (readonly [number, boolean])[] {
   if (!Array.isArray(m)) {
     throw new TypeError("overwrite: m must be a Map<i32, Bool>");
   }
-  const m$ = keyed$checked("overwrite: m", Array.from({ length: m.length }, (_, index0$) => {
+  const checked$m = keyed$checked("overwrite: m", Array.from({ length: m.length }, (_, index0$) => {
     const entry0$ = m[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`overwrite: m[${index0$}] must be a key and its value`);
@@ -104,13 +104,13 @@ export function overwrite(m: readonly (readonly [number, boolean])[], k: number,
   if (typeof v !== "boolean") {
     throw new TypeError("overwrite: v must be a Bool");
   }
-  if (!(BigInt(m$.length) < 1000n)) {
+  if (!(BigInt(checked$m.length) < 1000n)) {
     throw new RangeError("overwrite: requires length(m) < 1000");
   }
-  return overwrite$(m$, k, v);
+  return fn$overwrite(checked$m, k, v);
 }
 
-function overwrite$(m: readonly (readonly [number, boolean])[], k: number, v: boolean): readonly (readonly [number, boolean])[] {
+function fn$overwrite(m: readonly (readonly [number, boolean])[], k: number, v: boolean): readonly (readonly [number, boolean])[] {
   return map$insert(m, k, v, (x$: number, y$: number): boolean => x$ < y$);
 }
 
@@ -118,7 +118,7 @@ export function arms(m: readonly (readonly [Arm, number])[]): readonly Arm[] {
   if (!Array.isArray(m)) {
     throw new TypeError("arms: m must be a Map<Arm, i64>");
   }
-  const m$ = keyed$checked("arms: m", Array.from({ length: m.length }, (_, index0$) => {
+  const checked$m = keyed$checked("arms: m", Array.from({ length: m.length }, (_, index0$) => {
     const entry0$ = m[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`arms: m[${index0$}] must be a key and its value`);
@@ -135,11 +135,11 @@ export function arms(m: readonly (readonly [Arm, number])[]): readonly Arm[] {
       throw new RangeError(`arms: m[${index0$}][1] must be a safe integer`);
     }
     return [key0$, BigInt(value0$)] as const;
-  }), (entry$) => entry$[0], (x$: Arm, y$: Arm): boolean => lessArm$(x$, y$));
-  return arms$(m$);
+  }), (entry$) => entry$[0], (x$: Arm, y$: Arm): boolean => less$Arm(x$, y$));
+  return fn$arms(checked$m);
 }
 
-function arms$(m: readonly (readonly [Arm, bigint])[]): readonly Arm[] {
+function fn$arms(m: readonly (readonly [Arm, bigint])[]): readonly Arm[] {
   return m.map((entry$) => entry$[0]);
 }
 
@@ -147,26 +147,26 @@ export function book(booked: readonly Slot[], slot: Slot): readonly Slot[] {
   if (!Array.isArray(booked)) {
     throw new TypeError("book: booked must be a Set<Slot>");
   }
-  const booked$ = keyed$checked("book: booked", Array.from({ length: booked.length }, (_, index0$) => {
+  const checked$booked = keyed$checked("book: booked", Array.from({ length: booked.length }, (_, index0$) => {
     const item0$ = booked[index0$]!;
     return checkSlot$(`book: booked[${index0$}]`, item0$);
-  }), (item$) => item$, (x$: Slot, y$: Slot): boolean => lessSlot$(x$, y$));
-  const slot$ = checkSlot$("book: slot", slot);
-  if (!(BigInt(booked$.length) < 1000n)) {
+  }), (item$) => item$, (x$: Slot, y$: Slot): boolean => less$Slot(x$, y$));
+  const checked$slot = checkSlot$("book: slot", slot);
+  if (!(BigInt(checked$booked.length) < 1000n)) {
     throw new RangeError("book: requires length(booked) < 1000");
   }
-  return book$(booked$, slot$);
+  return fn$book(checked$booked, checked$slot);
 }
 
-function book$(booked: readonly Slot[], slot: Slot): readonly Slot[] {
-  return set$insert(booked, slot, (x$: Slot, y$: Slot): boolean => lessSlot$(x$, y$));
+function fn$book(booked: readonly Slot[], slot: Slot): readonly Slot[] {
+  return set$insert(booked, slot, (x$: Slot, y$: Slot): boolean => less$Slot(x$, y$));
 }
 
 export function noted(notes: readonly (readonly [Mark, string])[], mark: Mark): boolean {
   if (!Array.isArray(notes)) {
     throw new TypeError("noted: notes must be a Map<Mark, Text>");
   }
-  const notes$ = keyed$checked("noted: notes", Array.from({ length: notes.length }, (_, index0$) => {
+  const checked$notes = keyed$checked("noted: notes", Array.from({ length: notes.length }, (_, index0$) => {
     const entry0$ = notes[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`noted: notes[${index0$}] must be a key and its value`);
@@ -176,24 +176,24 @@ export function noted(notes: readonly (readonly [Mark, string])[], mark: Mark): 
     if (typeof value0$ !== "string") {
       throw new TypeError(`noted: notes[${index0$}][1] must be a Text`);
     }
-    if (!isText$(value0$)) {
+    if (!text$is(value0$)) {
       throw new RangeError(`noted: notes[${index0$}][1] must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return [checkMark$(`noted: notes[${index0$}][0]`, key0$), value0$] as const;
-  }), (entry$) => entry$[0], (x$: Mark$, y$: Mark$): boolean => lessMark$(x$, y$));
-  const mark$ = checkMark$("noted: mark", mark);
-  return noted$(notes$, mark$);
+  }), (entry$) => entry$[0], (x$: Mark$in, y$: Mark$in): boolean => less$Mark(x$, y$));
+  const checked$mark = checkMark$("noted: mark", mark);
+  return fn$noted(checked$notes, checked$mark);
 }
 
-function noted$(notes: readonly (readonly [Mark$, string])[], mark: Mark$): boolean {
-  return map$has(notes, mark, (x$: Mark$, y$: Mark$): boolean => lessMark$(x$, y$));
+function fn$noted(notes: readonly (readonly [Mark$in, string])[], mark: Mark$in): boolean {
+  return map$has(mark, notes, (x$: Mark$in, y$: Mark$in): boolean => less$Mark(x$, y$));
 }
 
 export function same(a: readonly (readonly [number, readonly string[]])[], b: readonly (readonly [number, readonly string[]])[]): boolean {
   if (!Array.isArray(a)) {
     throw new TypeError("same: a must be a Map<i64, Set<Text>>");
   }
-  const a$ = keyed$checked("same: a", Array.from({ length: a.length }, (_, index0$) => {
+  const checked$a = keyed$checked("same: a", Array.from({ length: a.length }, (_, index0$) => {
     const entry0$ = a[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`same: a[${index0$}] must be a key and its value`);
@@ -214,16 +214,16 @@ export function same(a: readonly (readonly [number, readonly string[]])[], b: re
       if (typeof item1$ !== "string") {
         throw new TypeError(`same: a[${index0$}][1][${index1$}] must be a Text`);
       }
-      if (!isText$(item1$)) {
+      if (!text$is(item1$)) {
         throw new RangeError(`same: a[${index0$}][1][${index1$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
       }
       return item1$;
-    }), (item$) => item$, (x$: string, y$: string): boolean => textLess$(x$, y$))] as const;
+    }), (item$) => item$, (x$: string, y$: string): boolean => text$less(x$, y$))] as const;
   }), (entry$) => entry$[0], (x$: bigint, y$: bigint): boolean => x$ < y$);
   if (!Array.isArray(b)) {
     throw new TypeError("same: b must be a Map<i64, Set<Text>>");
   }
-  const b$ = keyed$checked("same: b", Array.from({ length: b.length }, (_, index0$) => {
+  const checked$b = keyed$checked("same: b", Array.from({ length: b.length }, (_, index0$) => {
     const entry0$ = b[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`same: b[${index0$}] must be a key and its value`);
@@ -244,48 +244,48 @@ export function same(a: readonly (readonly [number, readonly string[]])[], b: re
       if (typeof item1$ !== "string") {
         throw new TypeError(`same: b[${index0$}][1][${index1$}] must be a Text`);
       }
-      if (!isText$(item1$)) {
+      if (!text$is(item1$)) {
         throw new RangeError(`same: b[${index0$}][1][${index1$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
       }
       return item1$;
-    }), (item$) => item$, (x$: string, y$: string): boolean => textLess$(x$, y$))] as const;
+    }), (item$) => item$, (x$: string, y$: string): boolean => text$less(x$, y$))] as const;
   }), (entry$) => entry$[0], (x$: bigint, y$: bigint): boolean => x$ < y$);
-  return same$(a$, b$);
+  return fn$same(checked$a, checked$b);
 }
 
-function same$(a: readonly (readonly [bigint, readonly string[]])[], b: readonly (readonly [bigint, readonly string[]])[]): boolean {
-  return equal$(a, b);
+function fn$same(a: readonly (readonly [bigint, readonly string[]])[], b: readonly (readonly [bigint, readonly string[]])[]): boolean {
+  return value$equal(a, b);
 }
 
 export function eitherOrder(seed: readonly string[]): boolean {
   if (!Array.isArray(seed)) {
     throw new TypeError("eitherOrder: seed must be a Set<Text>");
   }
-  const seed$ = keyed$checked("eitherOrder: seed", Array.from({ length: seed.length }, (_, index0$) => {
+  const checked$seed = keyed$checked("eitherOrder: seed", Array.from({ length: seed.length }, (_, index0$) => {
     const item0$ = seed[index0$]!;
     if (typeof item0$ !== "string") {
       throw new TypeError(`eitherOrder: seed[${index0$}] must be a Text`);
     }
-    if (!isText$(item0$)) {
+    if (!text$is(item0$)) {
       throw new RangeError(`eitherOrder: seed[${index0$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return item0$;
-  }), (item$) => item$, (x$: string, y$: string): boolean => textLess$(x$, y$));
-  if (!(BigInt(seed$.length) === 0n)) {
+  }), (item$) => item$, (x$: string, y$: string): boolean => text$less(x$, y$));
+  if (!(BigInt(checked$seed.length) === 0n)) {
     throw new RangeError("eitherOrder: requires length(seed) == 0");
   }
-  return eitherOrder$(seed$);
+  return fn$eitherOrder(checked$seed);
 }
 
-function eitherOrder$(seed: readonly string[]): boolean {
-  return equal$(set$insert(set$insert(seed, "b", (x$: string, y$: string): boolean => textLess$(x$, y$)), "a", (x$: string, y$: string): boolean => textLess$(x$, y$)), set$insert(set$insert(seed, "a", (x$: string, y$: string): boolean => textLess$(x$, y$)), "b", (x$: string, y$: string): boolean => textLess$(x$, y$)));
+function fn$eitherOrder(seed: readonly string[]): boolean {
+  return value$equal(set$insert(set$insert(seed, "b", (x$: string, y$: string): boolean => text$less(x$, y$)), "a", (x$: string, y$: string): boolean => text$less(x$, y$)), set$insert(set$insert(seed, "a", (x$: string, y$: string): boolean => text$less(x$, y$)), "b", (x$: string, y$: string): boolean => text$less(x$, y$)));
 }
 
 export function size(bytes: readonly number[]): number {
   if (!Array.isArray(bytes)) {
     throw new TypeError("size: bytes must be a Set<u8>");
   }
-  const bytes$ = keyed$checked("size: bytes", Array.from({ length: bytes.length }, (_, index0$) => {
+  const checked$bytes = keyed$checked("size: bytes", Array.from({ length: bytes.length }, (_, index0$) => {
     const item0$ = bytes[index0$]!;
     if (typeof item0$ !== "number") {
       throw new TypeError(`size: bytes[${index0$}] must be a u8`);
@@ -295,14 +295,14 @@ export function size(bytes: readonly number[]): number {
     }
     return item0$;
   }), (item$) => item$, (x$: number, y$: number): boolean => x$ < y$);
-  const result = size$(bytes$);
+  const result = fn$size(checked$bytes);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("size: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function size$(bytes: readonly number[]): bigint {
+function fn$size(bytes: readonly number[]): bigint {
   return BigInt(bytes.length);
 }
 
@@ -310,7 +310,7 @@ export function lookup(m: readonly (readonly [number, number])[], k: number, fal
   if (!Array.isArray(m)) {
     throw new TypeError("lookup: m must be a Map<i64, i32>");
   }
-  const m$ = keyed$checked("lookup: m", Array.from({ length: m.length }, (_, index0$) => {
+  const checked$m = keyed$checked("lookup: m", Array.from({ length: m.length }, (_, index0$) => {
     const entry0$ = m[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`lookup: m[${index0$}] must be a key and its value`);
@@ -343,18 +343,18 @@ export function lookup(m: readonly (readonly [number, number])[], k: number, fal
   if (!Number.isInteger(fallback) || fallback < -2147483648 || fallback > 2147483647) {
     throw new RangeError("lookup: fallback must be an i32");
   }
-  return lookup$(m$, BigInt(k), fallback);
+  return fn$lookup(checked$m, BigInt(k), fallback);
 }
 
-function lookup$(m: readonly (readonly [bigint, number])[], k: bigint, fallback: number): number {
-  return map$has(m, k, (x$: bigint, y$: bigint): boolean => x$ < y$) ? map$get(m, k, (x$: bigint, y$: bigint): boolean => x$ < y$) : fallback;
+function fn$lookup(m: readonly (readonly [bigint, number])[], k: bigint, fallback: number): number {
+  return map$has(k, m, (x$: bigint, y$: bigint): boolean => x$ < y$) ? map$get(m, k, (x$: bigint, y$: bigint): boolean => x$ < y$) : fallback;
 }
 
 export function known(m: readonly (readonly [number, number])[], k: number): number {
   if (!Array.isArray(m)) {
     throw new TypeError("known: m must be a Map<i32, u8>");
   }
-  const m$ = keyed$checked("known: m", Array.from({ length: m.length }, (_, index0$) => {
+  const checked$m = keyed$checked("known: m", Array.from({ length: m.length }, (_, index0$) => {
     const entry0$ = m[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`known: m[${index0$}] must be a key and its value`);
@@ -381,63 +381,63 @@ export function known(m: readonly (readonly [number, number])[], k: number): num
   if (!Number.isInteger(k) || k < -2147483648 || k > 2147483647) {
     throw new RangeError("known: k must be an i32");
   }
-  if (!(map$has(m$, k, (x$: number, y$: number): boolean => x$ < y$) && (BigInt(m$.length) <= 3n))) {
+  if (!(map$has(k, checked$m, (x$: number, y$: number): boolean => x$ < y$) && (BigInt(checked$m.length) <= 3n))) {
     throw new RangeError("known: requires k in m and length(m) <= 3");
   }
-  return known$(m$, k);
+  return fn$known(checked$m, k);
 }
 
-function known$(m: readonly (readonly [number, number])[], k: number): number {
+function fn$known(m: readonly (readonly [number, number])[], k: number): number {
   return (map$get(m, k, (x$: number, y$: number): boolean => x$ < y$) < 255) ? (map$get(m, k, (x$: number, y$: number): boolean => x$ < y$) + 1) : 0;
 }
 
 export function total(ledger: Ledger, arm: Arm): number {
-  const ledger$ = checkLedger$("total: ledger", ledger);
+  const checked$ledger = checkLedger$("total: ledger", ledger);
   if (!["code", "specification", "review"].includes(arm)) {
     throw new TypeError("total: arm must be a Arm");
   }
-  const result = total$(ledger$, arm);
+  const result = fn$total(checked$ledger, arm);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("total: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function total$(ledger: Ledger$, arm: Arm): bigint {
-  return map$has(ledger.totals, arm, (x$: Arm, y$: Arm): boolean => lessArm$(x$, y$)) ? map$get(ledger.totals, arm, (x$: Arm, y$: Arm): boolean => lessArm$(x$, y$)) : 0n;
+function fn$total(ledger: Ledger$in, arm: Arm): bigint {
+  return map$has(arm, ledger.totals, (x$: Arm, y$: Arm): boolean => less$Arm(x$, y$)) ? map$get(ledger.totals, arm, (x$: Arm, y$: Arm): boolean => less$Arm(x$, y$)) : 0n;
 }
 
 export function buckets(xs: readonly Rat$[]): readonly (readonly [Rat$, readonly number[]])[] {
   if (!Array.isArray(xs)) {
     throw new TypeError("buckets: xs must be a List<Rat>");
   }
-  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
     const item0$ = xs[index0$]!;
     return checkRat$(item0$);
   });
-  return buckets$(xs$).map((item0$, index0$) => [item0$[0], item0$[1].map((item1$, index1$) => safe$(`buckets: the result[${index0$}][1][${index1$}]`, item1$))] as const);
+  return fn$buckets(checked$xs).map((item0$, index0$) => [item0$[0], item0$[1].map((item1$, index1$) => value$safe(`buckets: the result[${index0$}][1][${index1$}]`, item1$))] as const);
 }
 
-function buckets$(xs: readonly Rat$[]): readonly (readonly [Rat$, readonly bigint[]])[] {
-  return groupBy$(xs.map((_, i) => BigInt(i)), (i) => xs[Number(i)]!, (a$, b$) => ratLess$(a$, b$));
+function fn$buckets(xs: readonly Rat$[]): readonly (readonly [Rat$, readonly bigint[]])[] {
+  return list$group(xs.map((_, i) => BigInt(i)), (i) => xs[Number(i)]!, (a$, b$) => ratLess$(a$, b$));
 }
 
 export function fractions(xs: readonly Rat$[], x: Rat$): readonly Rat$[] {
   if (!Array.isArray(xs)) {
     throw new TypeError("fractions: xs must be a Set<Rat>");
   }
-  const xs$ = keyed$checked("fractions: xs", Array.from({ length: xs.length }, (_, index0$) => {
+  const checked$xs = keyed$checked("fractions: xs", Array.from({ length: xs.length }, (_, index0$) => {
     const item0$ = xs[index0$]!;
     return checkRat$(item0$);
   }), (item$) => item$, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$));
-  const x$ = checkRat$(x);
-  if (!(BigInt(xs$.length) < 1000n)) {
+  const checked$x = checkRat$(x);
+  if (!(BigInt(checked$xs.length) < 1000n)) {
     throw new RangeError("fractions: requires length(xs) < 1000");
   }
-  return fractions$(xs$, x$);
+  return fn$fractions(checked$xs, checked$x);
 }
 
-function fractions$(xs: readonly Rat$[], x: Rat$): readonly Rat$[] {
+function fn$fractions(xs: readonly Rat$[], x: Rat$): readonly Rat$[] {
   return set$insert(xs, x, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$));
 }
 
@@ -445,7 +445,7 @@ export function prices(m: readonly (readonly [Rat$, Rat$])[], k: Rat$): Rat$ {
   if (!Array.isArray(m)) {
     throw new TypeError("prices: m must be a Map<Rat, Rat>");
   }
-  const m$ = keyed$checked("prices: m", Array.from({ length: m.length }, (_, index0$) => {
+  const checked$m = keyed$checked("prices: m", Array.from({ length: m.length }, (_, index0$) => {
     const entry0$ = m[index0$] as unknown;
     if (!Array.isArray(entry0$) || entry0$.length !== 2) {
       throw new TypeError(`prices: m[${index0$}] must be a key and its value`);
@@ -454,15 +454,130 @@ export function prices(m: readonly (readonly [Rat$, Rat$])[], k: Rat$): Rat$ {
     const value0$ = entry0$[1] as Rat$;
     return [checkRat$(key0$), checkRat$(value0$)] as const;
   }), (entry$) => entry$[0], (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$));
-  const k$ = checkRat$(k);
-  return prices$(m$, k$);
+  const checked$k = checkRat$(k);
+  return fn$prices(checked$m, checked$k);
 }
 
-function prices$(m: readonly (readonly [Rat$, Rat$])[], k: Rat$): Rat$ {
-  return map$has(m, k, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$)) ? map$get(m, k, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$)) : k;
+function fn$prices(m: readonly (readonly [Rat$, Rat$])[], k: Rat$): Rat$ {
+  return map$has(k, m, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$)) ? map$get(m, k, (x$: Rat$, y$: Rat$): boolean => ratLess$(x$, y$)) : k;
 }
 
-function checkMark$(where$: string, value$: unknown): Mark$ {
+export function members(bytes: readonly number[]): Uint8Array {
+  if (!Array.isArray(bytes)) {
+    throw new TypeError("members: bytes must be a Set<u8>");
+  }
+  const checked$bytes = keyed$checked("members: bytes", Array.from({ length: bytes.length }, (_, index0$) => {
+    const item0$ = bytes[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`members: bytes[${index0$}] must be a u8`);
+    }
+    if (!Number.isInteger(item0$) || item0$ < 0 || item0$ > 255) {
+      throw new RangeError(`members: bytes[${index0$}] must be a u8`);
+    }
+    return item0$;
+  }), (item$) => item$, (x$: number, y$: number): boolean => x$ < y$);
+  return fn$members(checked$bytes);
+}
+
+function fn$members(bytes: readonly number[]): Uint8Array {
+  return new Uint8Array(bytes);
+}
+
+export function marked(m: readonly (readonly [number, boolean])[]): Uint8Array {
+  if (!Array.isArray(m)) {
+    throw new TypeError("marked: m must be a Map<u8, Bool>");
+  }
+  const checked$m = keyed$checked("marked: m", Array.from({ length: m.length }, (_, index0$) => {
+    const entry0$ = m[index0$] as unknown;
+    if (!Array.isArray(entry0$) || entry0$.length !== 2) {
+      throw new TypeError(`marked: m[${index0$}] must be a key and its value`);
+    }
+    const key0$ = entry0$[0] as number;
+    if (typeof key0$ !== "number") {
+      throw new TypeError(`marked: m[${index0$}][0] must be a u8`);
+    }
+    if (!Number.isInteger(key0$) || key0$ < 0 || key0$ > 255) {
+      throw new RangeError(`marked: m[${index0$}][0] must be a u8`);
+    }
+    const value0$ = entry0$[1] as boolean;
+    if (typeof value0$ !== "boolean") {
+      throw new TypeError(`marked: m[${index0$}][1] must be a Bool`);
+    }
+    return [key0$, value0$] as const;
+  }), (entry$) => entry$[0], (x$: number, y$: number): boolean => x$ < y$);
+  return fn$marked(checked$m);
+}
+
+function fn$marked(m: readonly (readonly [number, boolean])[]): Uint8Array {
+  return new Uint8Array(m.map((entry$) => entry$[0]));
+}
+
+export function large(bytes: readonly number[]): readonly string[] {
+  if (!Array.isArray(bytes)) {
+    throw new TypeError("large: bytes must be a Set<u8>");
+  }
+  const checked$bytes = keyed$checked("large: bytes", Array.from({ length: bytes.length }, (_, index0$) => {
+    const item0$ = bytes[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`large: bytes[${index0$}] must be a u8`);
+    }
+    if (!Number.isInteger(item0$) || item0$ < 0 || item0$ > 255) {
+      throw new RangeError(`large: bytes[${index0$}] must be a u8`);
+    }
+    return item0$;
+  }), (item$) => item$, (x$: number, y$: number): boolean => x$ < y$);
+  return fn$large(checked$bytes);
+}
+
+function fn$large(bytes: readonly number[]): readonly string[] {
+  return Array.from(new Uint8Array(bytes)).flatMap((b) => (b > 9) ? [String(b)] : []);
+}
+
+export function digits(bytes: Uint8Array): readonly string[] {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new TypeError("digits: bytes must be a Bytes");
+  }
+  return fn$digits(bytes);
+}
+
+function fn$digits(bytes: Uint8Array): readonly string[] {
+  return Array.from(bytes).map((b) => String(b));
+}
+
+export function listed(bytes: readonly number[], b: number, order: Uint8Array): boolean {
+  if (!Array.isArray(bytes)) {
+    throw new TypeError("listed: bytes must be a Set<u8>");
+  }
+  const checked$bytes = keyed$checked("listed: bytes", Array.from({ length: bytes.length }, (_, index0$) => {
+    const item0$ = bytes[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`listed: bytes[${index0$}] must be a u8`);
+    }
+    if (!Number.isInteger(item0$) || item0$ < 0 || item0$ > 255) {
+      throw new RangeError(`listed: bytes[${index0$}] must be a u8`);
+    }
+    return item0$;
+  }), (item$) => item$, (x$: number, y$: number): boolean => x$ < y$);
+  if (typeof b !== "number") {
+    throw new TypeError("listed: b must be a u8");
+  }
+  if (!Number.isInteger(b) || b < 0 || b > 255) {
+    throw new RangeError("listed: b must be a u8");
+  }
+  if (!(order instanceof Uint8Array)) {
+    throw new TypeError("listed: order must be a Bytes");
+  }
+  if (!(bytes$held(checked$bytes).includes(b))) {
+    throw new RangeError("listed: requires b in keys(bytes)");
+  }
+  return fn$listed(checked$bytes, b, order);
+}
+
+function fn$listed(bytes: readonly number[], b: number, order: Uint8Array): boolean {
+  return new Uint8Array(bytes).length === order.length && new Uint8Array(bytes).every((list$item, list$index) => list$item === order[list$index]);
+}
+
+function checkMark$(where$: string, value$: unknown): Mark$in {
   if (value$ === "unmarked") {
     return value$;
   }
@@ -509,7 +624,7 @@ function checkSlot$(where$: string, value$: unknown): Slot {
   return { day: day, hour: hour };
 }
 
-function checkLedger$(where$: string, value$: unknown): Ledger$ {
+function checkLedger$(where$: string, value$: unknown): Ledger$in {
   if (typeof value$ !== "object" || value$ === null || Array.isArray(value$)) {
     throw new TypeError(`${where$} must be a Ledger`);
   }
@@ -520,7 +635,7 @@ function checkLedger$(where$: string, value$: unknown): Ledger$ {
   if (typeof owner !== "string") {
     throw new TypeError(`${where$}.owner must be a Text`);
   }
-  if (!isText$(owner)) {
+  if (!text$is(owner)) {
     throw new RangeError(`${where$}.owner must hold only characters up to U+2FFFF, with no lone surrogates`);
   }
   if (!Array.isArray(totals)) {
@@ -543,10 +658,10 @@ function checkLedger$(where$: string, value$: unknown): Ledger$ {
       throw new RangeError(`${where$}.totals[${index0$}][1] must be a safe integer`);
     }
     return [key0$, BigInt(value0$)] as const;
-  }), (entry$) => entry$[0], (x$: Arm, y$: Arm): boolean => lessArm$(x$, y$)) };
+  }), (entry$) => entry$[0], (x$: Arm, y$: Arm): boolean => less$Arm(x$, y$)) };
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -557,16 +672,16 @@ function isText$(value: string): boolean {
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessArm$(a: Arm, b: Arm): boolean {
+function less$Arm(a: Arm, b: Arm): boolean {
   const order$ = ["code", "specification", "review"];
   const rank$ = (value$: Arm): number => order$.indexOf(value$);
   return rank$(a) < rank$(b);
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessMark$(a: Mark$, b: Mark$): boolean {
+function less$Mark(a: Mark$in, b: Mark$in): boolean {
   const order$ = ["unmarked", "scored"];
-  const rank$ = (value$: Mark$): number => order$.indexOf(typeof value$ === "string" ? value$ : value$.$kind);
+  const rank$ = (value$: Mark$in): number => order$.indexOf(typeof value$ === "string" ? value$ : value$.$kind);
   if (rank$(a) !== rank$(b)) {
     return rank$(a) < rank$(b);
   }
@@ -577,7 +692,7 @@ function lessMark$(a: Mark$, b: Mark$): boolean {
 }
 
 // Whether `a` comes before `b` in Accord's order.
-function lessSlot$(a: Slot, b: Slot): boolean {
+function less$Slot(a: Slot, b: Slot): boolean {
   if (a.day !== b.day) {
     return a.day < b.day;
   }
@@ -585,7 +700,7 @@ function lessSlot$(a: Slot, b: Slot): boolean {
 }
 
 // Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {
@@ -605,8 +720,14 @@ function textLess$(a: string, b: string): boolean {
   }
 }
 
+// `items`, a specification's `Bytes`: a `Uint8Array` where each is a byte.
+// One that isn't would wrap there, so `items` stays as it is, equal to none.
+function bytes$held(items: readonly number[]): Uint8Array {
+  return items.every((item) => item >= 0 && item <= 255) ? new Uint8Array(items) : items as unknown as Uint8Array;
+}
+
 // The value of `value`, which a safe integer must hold, as a number.
-function safe$(where$: string, value$: bigint): number {
+function value$safe(where$: string, value$: bigint): number {
   if (value$ < -9007199254740991n || value$ > 9007199254740991n) {
     throw new RangeError(`${where$} is not a safe integer`);
   }
@@ -614,7 +735,7 @@ function safe$(where$: string, value$: bigint): number {
 }
 
 // Whether two values are equal, comparing records and variants field by field.
-function equal$(a: unknown, b: unknown): boolean {
+function value$equal(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
   }
@@ -623,11 +744,11 @@ function equal$(a: unknown, b: unknown): boolean {
   }
   const left = Object.entries(a);
   const right = new Map(Object.entries(b));
-  return left.length === right.size && left.every(([key, value]) => right.has(key) && equal$(value, right.get(key)));
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && value$equal(value, right.get(key)));
 }
 
 // Evaluate each key once and preserve input order within equal keys.
-function groupBy$<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): readonly (readonly [K, readonly T[]])[] {
+function list$group<T, K>(items: readonly T[], key: (item: T) => K, less: (a: K, b: K) => boolean): readonly (readonly [K, readonly T[]])[] {
   const keyed = items.map((item) => ({ item, key: key(item) }));
   keyed.sort((a, b) => less(a.key, b.key) ? -1 : less(b.key, a.key) ? 1 : 0);
   const groups: [K, T[]][] = [];
@@ -655,7 +776,7 @@ function map$get<K, V>(map: readonly (readonly [K, V])[], key: K, less$: (a: K, 
 }
 
 // Whether `key` is in `map`.
-function map$has<K, V>(map: readonly (readonly [K, V])[], key: K, less$: (a: K, b: K) => boolean): boolean {
+function map$has<K, V>(key: K, map: readonly (readonly [K, V])[], less$: (a: K, b: K) => boolean): boolean {
   const at = keyed$place(map, (entry) => entry[0], key, less$);
   return at < map.length && !less$(key, map[at]![0]);
 }

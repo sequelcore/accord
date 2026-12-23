@@ -9,7 +9,7 @@ export function find(xs: readonly boolean[], k: number): number {
   if (!Array.isArray(xs)) {
     throw new TypeError("find: xs must be a List<Bool>");
   }
-  const xs$ = Array.from({ length: xs.length }, (_, index0$) => {
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
     const item0$ = xs[index0$]!;
     if (typeof item0$ !== "boolean") {
       throw new TypeError(`find: xs[${index0$}] must be a Bool`);
@@ -22,17 +22,17 @@ export function find(xs: readonly boolean[], k: number): number {
   if (!Number.isSafeInteger(k)) {
     throw new RangeError("find: k must be a safe integer");
   }
-  if (!((0n <= BigInt(k)) && (BigInt(k) <= BigInt(xs$.length)))) {
+  if (!((0n <= BigInt(k)) && (BigInt(k) <= BigInt(checked$xs.length)))) {
     throw new RangeError("find: requires 0 <= k and k <= length(xs)");
   }
-  const result = find$(xs$, BigInt(k));
+  const result = fn$find(checked$xs, BigInt(k));
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("find: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function find$(xs: readonly boolean[], k: bigint): bigint {
+function fn$find(xs: readonly boolean[], k: bigint): bigint {
   for (;;) {
     if (k === BigInt(xs.length)) return k;
     if (xs[Number(k)]!) return k;

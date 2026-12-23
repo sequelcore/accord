@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use crate::syntax::{Ordered, Type, literal, quoted};
+use crate::syntax::{Ordered, Program, Type, literal, quoted};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Value {
@@ -304,6 +304,43 @@ fn shaped(value: &Value, ty: &Type) -> bool {
         | (Value::Record(owner, _), Type::Record(name))
         | (Value::Runtime(owner, _), Type::Runtime(name)) => owner == name,
         _ => false,
+    }
+}
+
+impl Value {
+    /// Whether a running program can hold this value, one [`shaped`] as
+    /// `ty`: each integer in it is within its width, however deep. What
+    /// `obligation::fits` asserts of a term, asked of a value.
+    pub fn fits(&self, ty: &Type, program: &Program) -> bool {
+        let each = |values: &[(String, Value)], types: &[(String, Type)]| {
+            values.len() == types.len()
+                && values
+                    .iter()
+                    .zip(types)
+                    .all(|((name, value), (field, ty))| name == field && value.fits(ty, program))
+        };
+        match (self, ty) {
+            (Value::Int(n), Type::Int(width)) => (width.min()..=width.max()).contains(n),
+            (Value::List(items), Type::List(element)) | (Value::Set(items), Type::Set(element)) => {
+                items.iter().all(|item| item.fits(element, program))
+            }
+            (Value::Map(entries), Type::Map(key, value)) => entries
+                .iter()
+                .all(|(k, v)| k.fits(key, program) && v.fits(value, program)),
+            (Value::Record(owner, fields), Type::Record(_)) => program
+                .records
+                .iter()
+                .find(|r| r.name == *owner)
+                .is_some_and(|r| each(fields, &r.fields)),
+            (Value::Variant(owner, variant, fields), Type::Enum(_)) => program
+                .enums
+                .iter()
+                .find(|e| e.name == *owner)
+                .is_some_and(|e| {
+                    e.variants.contains(variant) && each(fields, e.fields_of(variant))
+                }),
+            _ => shaped(self, ty),
+        }
     }
 }
 

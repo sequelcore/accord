@@ -14,14 +14,14 @@ export type Opened = { readonly $kind: "file"; readonly chunks: Chunks } | { rea
 
 export type Fed$Counter = { readonly $kind: "ended"; readonly state: Counter } | { readonly $kind: "interrupted"; readonly state: Counter; readonly message: string };
 
-type Fed$Counter$ = { readonly $kind: "ended"; readonly state: Counter$ } | { readonly $kind: "interrupted"; readonly state: Counter$; readonly message: string };
+type Fed$Counter$in = { readonly $kind: "ended"; readonly state: Counter$in } | { readonly $kind: "interrupted"; readonly state: Counter$in; readonly message: string };
 
 export type Counter = {
   readonly lines: number;
   readonly bytes: number;
 };
 
-type Counter$ = {
+type Counter$in = {
   readonly lines: bigint;
   readonly bytes: bigint;
 };
@@ -30,54 +30,54 @@ export async function main(args: readonly string[]): Promise<number> {
   if (!Array.isArray(args)) {
     throw new TypeError("main: args must be a List<Text>");
   }
-  const args$ = Array.from({ length: args.length }, (_, index0$) => {
+  const checked$args = Array.from({ length: args.length }, (_, index0$) => {
     const item0$ = args[index0$]!;
     if (typeof item0$ !== "string") {
       throw new TypeError(`main: args[${index0$}] must be a Text`);
     }
-    if (!isText$(item0$)) {
+    if (!text$is(item0$)) {
       throw new RangeError(`main: args[${index0$}] must hold only characters up to U+2FFFF, with no lone surrogates`);
     }
     return item0$;
   });
-  return await main$(args$);
+  return await fn$main(checked$args);
 }
 
-async function main$(args: readonly string[]): Promise<number> {
+async function fn$main(args: readonly string[]): Promise<number> {
   const files$ = new Files$();
   try {
-    return (await (async (options) => (await (async (both) => (await (async (showLines) => (await (async (showBytes) => (options === BigInt(args.length)) ? (await report$((await stdinChunks$()), showLines, showBytes, "")) : ((((options === (BigInt(args.length) - 1n)) && (args[Number(BigInt(args.length) - 1n)]! !== "-l")) && (args[Number(BigInt(args.length) - 1n)]! !== "-c")) ? (await (async (path) => (textLength$(path) <= 1000n) ? (await (async (match$0) => (match$0.$kind === "file") ? (await report$(match$0.chunks, showLines, showBytes, path)) : (await (async (start) => (await (async (named) => (await (async (colon) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$(match$0.message)))))((await writeStderr$(": ")))))((await writeStderr$(path)))))((await writeStderr$("wc: ")))))((await openFile$(path, files$)))) : ((warned) => 1)((await writeStderr$("wc: the file's name is too long\n"))))(args[Number(BigInt(args.length) - 1n)]!)) : ((warned) => 1)((await writeStderr$("wc: the options are -l and -c, then at most one file\n")))))(both || args.includes("-c"))))(both || args.includes("-l"))))(options === 0n)))(BigInt(args.filter((a) => (a === "-l") || (a === "-c")).length)));
+    return (await (async (options) => (await (async (both) => (await (async (showLines) => (await (async (showBytes) => (options === BigInt(args.length)) ? (await fn$report((await stdinChunks$()), showLines, showBytes, "")) : ((((options === (BigInt(args.length) - 1n)) && (args[Number(BigInt(args.length) - 1n)]! !== "-l")) && (args[Number(BigInt(args.length) - 1n)]! !== "-c")) ? (await (async (path) => (text$length(path) <= 1000n) ? (await (async ($match$0) => ($match$0.$kind === "file") ? (await fn$report($match$0.chunks, showLines, showBytes, path)) : (await (async (start) => (await (async (named) => (await (async (colon) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$($match$0.message)))))((await writeStderr$(": ")))))((await writeStderr$(path)))))((await writeStderr$("wc: ")))))((await openFile$(path, files$)))) : ((warned) => 1)((await writeStderr$("wc: the file's name is too long\n"))))(args[Number(BigInt(args.length) - 1n)]!)) : ((warned) => 1)((await writeStderr$("wc: the options are -l and -c, then at most one file\n")))))(both || args.includes("-c"))))(both || args.includes("-l"))))(options === 0n)))(BigInt(args.filter((a) => (a === "-l") || (a === "-c")).length)));
   } finally {
     await files$.close();
   }
 }
 
-function padded$(text: string, width: bigint): string {
+function fn$padded(text: string, width: bigint): string {
   for (;;) {
-    if (textLength$(text) >= width) return text;
+    if (text$length(text) >= width) return text;
     text = " " + text;
     continue;
   }
 }
 
-function countsLine$(lines: bigint, bytes: bigint, showLines: boolean, showBytes: boolean, name: string): string {
-  return ((l) => ((b) => ((counts) => (name === "") ? (counts + "\n") : (((counts + " ") + name) + "\n"))((showLines && showBytes) ? ((l + " ") + b) : (showLines ? l : b)))(padded$(String(bytes), 7n)))(padded$(String(lines), 7n));
+function fn$countsLine(lines: bigint, bytes: bigint, showLines: boolean, showBytes: boolean, name: string): string {
+  return ((l) => ((b) => ((counts) => (name === "") ? (counts + "\n") : (((counts + " ") + name) + "\n"))((showLines && showBytes) ? ((l + " ") + b) : (showLines ? l : b)))(fn$padded(String(bytes), 7n)))(fn$padded(String(lines), 7n));
 }
 
-async function report$(chunks: Chunks, showLines: boolean, showBytes: boolean, name: string): Promise<number> {
-  return (await (async (match$0) => (match$0.$kind === "ended") ? (await (async (line) => (await writeStdout$(line)) ? 0 : 1)(countsLine$(match$0.state.lines, match$0.state.bytes, showLines, showBytes, name))) : (await (async (line) => (await (async (written) => (await (async (start) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$(match$0.message)))))((await writeStderr$("wc: ")))))((await writeStdout$(line)))))(countsLine$(match$0.state.lines, match$0.state.bytes, showLines, showBytes, name))))((await fold$Chunks$Counter$start$take$(chunks))));
+async function fn$report(chunks: Chunks, showLines: boolean, showBytes: boolean, name: string): Promise<number> {
+  return (await (async ($match$0) => ($match$0.$kind === "ended") ? (await (async (line) => (await writeStdout$(line)) ? 0 : 1)(fn$countsLine($match$0.state.lines, $match$0.state.bytes, showLines, showBytes, name))) : (await (async (line) => (await (async (written) => (await (async (start) => (await (async (reason) => ((end) => 1)((await writeStderr$("\n"))))((await writeStderr$($match$0.message)))))((await writeStderr$("wc: ")))))((await writeStdout$(line)))))(fn$countsLine($match$0.state.lines, $match$0.state.bytes, showLines, showBytes, name))))((await fn$fold$Chunks$Counter$start$take(chunks))));
 }
 
-function start$(): Counter {
+function fn$start(): Counter {
   return { lines: Number(0n), bytes: Number(0n) };
 }
 
-function take$(lines: bigint, bytes: bigint, chunk: Uint8Array): Counter {
+function fn$take(lines: bigint, bytes: bigint, chunk: Uint8Array): Counter {
   return { lines: Number(lines + BigInt(chunk.filter((_, k) => chunk[k]! === 10).length)), bytes: Number(bytes + BigInt(chunk.length)) };
 }
 
-async function fold$Chunks$Counter$start$take$(in$: Chunks): Promise<Fed$Counter$> {
-  let state$ = start$();
+async function fn$fold$Chunks$Counter$start$take(in$: Chunks): Promise<Fed$Counter$in> {
+  let state$ = fn$start();
   for (let chunk$ = 1; ; chunk$ += 1) {
     let next$: Uint8Array | undefined;
     try {
@@ -93,14 +93,14 @@ async function fold$Chunks$Counter$start$take$(in$: Chunks): Promise<Fed$Counter
     if (!((BigInt(bytes) + BigInt(chunk.length)) <= 9223372036854775807n)) {
       throw new RangeError(`\`Counter.start\`'s fold: chunk ${chunk$} breaks \`requires bytes + length(chunk) <= 9223372036854775807\` of \`take\``);
     }
-    state$ = take$(BigInt(lines), BigInt(bytes), chunk);
+    state$ = fn$take(BigInt(lines), BigInt(bytes), chunk);
     if (!Number.isSafeInteger(state$.lines) || !Number.isSafeInteger(state$.bytes)) {
       throw new RangeError("`Counter.start`'s fold: the state has a field that is not a safe integer");
     }
   }
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -111,19 +111,19 @@ function isText$(value: string): boolean {
 }
 
 // The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 
 // The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }

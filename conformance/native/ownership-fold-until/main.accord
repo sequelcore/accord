@@ -1,0 +1,54 @@
+// A `fold` whose state holds values on the heap and that `until` stops
+// early: the state holds a text, a list and a variant holding a text and
+// a list, and the step takes a list computed once before the first item
+// and held across every step.
+// This line is the one the step keeps.
+// The traversal stops after the sixth line, with lines left unread, and the
+// state it stopped at outlives the `fold`. A file that can't be opened
+// gives a message on the heap, let go unread.
+runtime type Chunks
+runtime type Items
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+
+enum Mark { Unseen, Seen(line: Text, at: List<i64>) }
+
+record Scan { seen: i64, last: Text, kept: List<Text>, mark: Mark }
+
+fn step(r: Scan, line: Text, wanted: List<Text>) -> Scan
+    requires 0 <= r.seen and r.seen < 1000000
+{
+    Scan {
+        seen: if r.seen < 999999 { r.seen + 1 } else { r.seen },
+        last: line,
+        kept: if line in wanted { [line] } else { r.kept },
+        mark: match r.mark {
+            | Unseen => if r.seen == 1 { Mark.Seen(line: line, at: [r.seen]) } else { Mark.Unseen }
+            | Seen(line: l, at: a) => Mark.Seen(line: l, at: [length(a), r.seen])
+        },
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read }
+{
+    let wanted = ["// This line is the one the step keeps.", "never a line"]
+    let start = Scan { seen: 0, last: "", kept: [], mark: Mark.Unseen }
+    let missing = match open_file(path: "no-such-file.accord") {
+        | File(chunks) => false
+        | Missing(message) => true
+    }
+    match open_file(path: "main.accord") {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) until r.seen >= 6 {
+            | Ended(s) => if missing and s.seen == 6
+                and s.last == "// The traversal stops after the sixth line, with lines left unread, and the"
+                and s.kept == ["// This line is the one the step keeps."]
+                and s.mark == Mark.Seen(line: "// early: the state holds a text, a list and a variant holding a text and", at: [2, 5])
+                and start.kept == [] and wanted[1] == "never a line" { 0 } else { 3 }
+            | Interrupted(state: s, message: _) => 1
+        }
+        | Missing(message) => 2
+    }
+}

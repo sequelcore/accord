@@ -1,0 +1,38 @@
+/// Whether a list is among others, by its contents.
+pub fn has_words(lists: List<List<Text>>, words: List<Text>) -> Bool {
+    words in lists
+}
+
+pub fn has_bytes(lists: List<Bytes>, bytes: Bytes) -> Bool {
+    bytes in lists
+}
+
+/// Whether two lists hold equal lists.
+pub fn same_words(a: List<List<Text>>, b: List<List<Text>>) -> Bool {
+    a == b
+}
+
+/// A literal takes the width of what the list holds.
+pub fn has_two(counts: List<i64>) -> Bool {
+    2 in counts
+}
+
+pub fn has_small_two(counts: List<i32>) -> Bool {
+    2 in counts
+}
+
+pub fn has_pair(lists: List<List<i64>>) -> Bool {
+    [2, 3] in lists
+}
+
+/// The integer is compared as the list holds it, in a `requires` too.
+pub fn held(counts: List<i32>, wide: List<i64>, count_of: i32, wide_of: i64) -> Bool
+    requires count_of in counts and wide_of in wide and 7 in counts and 8 in wide
+{
+    count_of in counts and wide_of in wide
+}
+
+example has_words(lists: [["a"], ["b", "c"]], words: ["b", "c"]) == true
+example has_words(lists: [["a"], ["b", "c"]], words: ["b"]) == false
+example has_two(counts: [1, 2]) == true
+example same_words(a: [["a"]], b: [["a"]]) == true

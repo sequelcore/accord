@@ -9,70 +9,70 @@ export function width(word: string): number {
   if (typeof word !== "string") {
     throw new TypeError("width: word must be a Text");
   }
-  if (!isText$(word)) {
+  if (!text$is(word)) {
     throw new RangeError("width: word must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  const result = width$(word);
+  const result = fn$width(word);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("width: the result is not a safe integer");
   }
   return Number(result);
 }
 
-function width$(word: string): bigint {
-  return textLength$(word);
+function fn$width(word: string): bigint {
+  return text$length(word);
 }
 
 export function earlier(a: string, b: string): string {
   if (typeof a !== "string") {
     throw new TypeError("earlier: a must be a Text");
   }
-  if (!isText$(a)) {
+  if (!text$is(a)) {
     throw new RangeError("earlier: a must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof b !== "string") {
     throw new TypeError("earlier: b must be a Text");
   }
-  if (!isText$(b)) {
+  if (!text$is(b)) {
     throw new RangeError("earlier: b must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  return earlier$(a, b);
+  return fn$earlier(a, b);
 }
 
-function earlier$(a: string, b: string): string {
-  return (textLess$(a, b)) ? a : b;
+function fn$earlier(a: string, b: string): string {
+  return (text$less(a, b)) ? a : b;
 }
 
 export function between(t: string, low: string, high: string): boolean {
   if (typeof t !== "string") {
     throw new TypeError("between: t must be a Text");
   }
-  if (!isText$(t)) {
+  if (!text$is(t)) {
     throw new RangeError("between: t must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof low !== "string") {
     throw new TypeError("between: low must be a Text");
   }
-  if (!isText$(low)) {
+  if (!text$is(low)) {
     throw new RangeError("between: low must hold only characters up to U+2FFFF, with no lone surrogates");
   }
   if (typeof high !== "string") {
     throw new TypeError("between: high must be a Text");
   }
-  if (!isText$(high)) {
+  if (!text$is(high)) {
     throw new RangeError("between: high must hold only characters up to U+2FFFF, with no lone surrogates");
   }
-  if (!(textLength$(low) > 0n)) {
+  if (!(text$length(low) > 0n)) {
     throw new RangeError("between: requires length(low) > 0");
   }
-  return between$(t, low, high);
+  return fn$between(t, low, high);
 }
 
-function between$(t: string, low: string, high: string): boolean {
-  return (!textLess$(t, low)) && (textLess$(t, high));
+function fn$between(t: string, low: string, high: string): boolean {
+  return (!text$less(t, low)) && (text$less(t, high));
 }
 
-function isText$(value: string): boolean {
+function text$is(value: string): boolean {
   for (const character of value) {
     const point = character.codePointAt(0)!;
     if ((point >= 0xd800 && point <= 0xdfff) || point > 0x2ffff) {
@@ -83,25 +83,25 @@ function isText$(value: string): boolean {
 }
 
 // The number of code points in `value`, not of UTF-16 units.
-function textLength$(value: string): bigint {
-  return BigInt(codePoints$(value).length);
+function text$length(value: string): bigint {
+  return BigInt(text$points(value).length);
 }
 
 // The code points of the two texts read last, so a scan of one text, or
 // of two side by side, finds them once, not at every step.
-let read$: [string, string[]][] = [];
+let text$read: [string, string[]][] = [];
 // The code points of `value`.
-function codePoints$(value: string): string[] {
-  const found = read$.findIndex(([text]) => text === value);
-  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : read$[found]!;
+function text$points(value: string): string[] {
+  const found = text$read.findIndex(([text]) => text === value);
+  const entry: [string, string[]] = found === -1 ? [value, Array.from(value)] : text$read[found]!;
   if (found !== 0) {
-    read$ = [entry, ...read$.filter((_, i) => i !== found)].slice(0, 2);
+    text$read = [entry, ...text$read.filter((_, i) => i !== found)].slice(0, 2);
   }
   return entry[1];
 }
 
 // Whether `a` comes before `b`, comparing code points, not UTF-16 units.
-function textLess$(a: string, b: string): boolean {
+function text$less(a: string, b: string): boolean {
   const left = a[Symbol.iterator]();
   const right = b[Symbol.iterator]();
   for (;;) {

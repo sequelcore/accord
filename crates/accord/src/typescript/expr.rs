@@ -3,13 +3,17 @@
 //! In code that runs, `i32` is a `number` and `i64` a `bigint`; the proofs
 //! that no operation overflows make `number` arithmetic exact for `i32`. In a
 //! specification every integer is a `bigint`, since specification arithmetic
-//! is mathematical.
+//! is mathematical, except one that is a value or part of one: a name, a
+//! field or an element holds its integer as code does ([`Scope::held`]), so
+//! what a `requires` builds is compared with what the caller gave.
 
 use crate::syntax::{
-    Arith, Expr, Form, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
+    Arith, Body, Expr, Form, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
 };
 
-use super::structured::less;
+use super::inferred::Known;
+use super::names::{body, checked, local};
+use super::structured::{inner, less};
 
 /// Where an expression is evaluated.
 #[derive(Clone, Copy, PartialEq)]
@@ -29,11 +33,12 @@ pub(super) struct Scope<'a> {
     /// The program: the enums a variant may belong to and the records a
     /// value may be.
     pub program: &'a Program,
-    /// The parameters that a check copied into a variable named with a `$`,
-    /// which is what a `requires` reads.
+    /// The parameters a check copied, each read as its [`checked`] copy.
     pub renamed: &'a [String],
     /// The indices quantifiers range over here, each a `number`.
     pub indices: &'a [String],
+    /// What the tests around an expression tell TypeScript.
+    pub known: &'a Known,
 }
 
 /// The runtime function that opens a file.
@@ -74,16 +79,12 @@ pub(crate) fn suspends(function: &Function) -> bool {
         || (function.is_runtime() && !matches!(function.name.as_str(), "sha256" | "utf8"))
 }
 
-/// `snake_case` as `camelCase`. A name the checker made, such as a `fold`'s
-/// traversal `fold(Chunks, Counter.start, take)` or a matched value's
-/// `match!1`, has each run of other characters written as one `$`, which no
-/// Accord name holds: `fold$Chunks$Counter$start$take`.
+/// `snake_case` as the `camelCase` a caller sees: an exported function, a
+/// field, or what the runtime exports, before its `$`. Two names can become
+/// one, so a module's own variables and bodies are named by
+/// [`super::names`]. Each run of characters beyond ASCII is one `$`.
 pub(super) fn camel(name: &str) -> String {
-    // A `$` is the writer's own: `match1$`.
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-    {
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         let mut out = String::new();
         for c in name.chars() {
             if c.is_ascii_alphanumeric() || c == '_' {
@@ -124,9 +125,52 @@ impl Scope<'_> {
             .map(|(_, ty)| ty)
     }
 
-    /// This scope in code, where a byte is a `number` even in a
-    /// specification, since a `Uint8Array` holds `number`s.
-    pub(super) fn code(&self) -> Scope<'_> {
+    /// The variable that holds the parameter or bound name `name`.
+    fn name(&self, name: &str) -> String {
+        if self.renamed.iter().any(|n| n == name) {
+            checked(name)
+        } else {
+            local(name)
+        }
+    }
+
+    /// The field `field` of `value`, as the value holds it.
+    fn read(&self, value: &Expr, field: &str) -> String {
+        format!("{}.{}", self.at_type(value), camel(field))
+    }
+
+    /// `expr` where a value holds it: an element, a field, a key or what a
+    /// name is bound to. `width` is its width where it is an integer.
+    pub(super) fn part(&self, expr: &Expr, width: Option<Width>) -> String {
+        match width {
+            Some(width) => self.held(expr, width),
+            None => self.bare(expr, None),
+        }
+    }
+
+    /// The integer `expr` as a value holds one of `width`: a `number` when
+    /// it is narrow, even in a specification. An integer there may be past
+    /// its type, and past what a `number` holds exactly, so one that isn't
+    /// written or read as a `number` already goes through `value$held`.
+    pub(super) fn held(&self, expr: &Expr, width: Width) -> String {
+        const EXACT: i128 = 9_007_199_254_740_991;
+        if self.context == Context::Code || width == Width::I64 {
+            return self.bare(expr, Some(width));
+        }
+        let exact = |n: &i128| (1..=EXACT).contains(n);
+        match expr {
+            Expr::Int(n, _) if *n == 0 || exact(n) => n.to_string(),
+            Expr::Neg(inner, _) if matches!(&**inner, Expr::Int(n, _) if exact(n)) => {
+                self.code().bare(expr, Some(width))
+            }
+            Expr::Name(name, _) if !self.is_index(name) => self.name(name),
+            Expr::Field(value, _, field, _) => self.read(value, field),
+            _ => format!("value$held({})", self.bare(expr, Some(width))),
+        }
+    }
+
+    /// This scope in code, where a narrow integer is a `number`.
+    fn code(&self) -> Scope<'_> {
         Scope {
             context: Context::Code,
             ..*self
@@ -206,10 +250,12 @@ impl Scope<'_> {
     }
 
     /// Whether `ty` is a record, a variant with fields, a map or a set, or a
-    /// list of one: what `equal$` compares by contents.
+    /// list of one or of lists: what `value$equal` compares by contents.
     fn structured(&self, ty: &Type) -> bool {
         match ty {
-            Type::List(element) => self.structured(element),
+            Type::List(element) => {
+                matches!(**element, Type::List(_) | Type::Bytes) || self.structured(element)
+            }
             Type::Rat | Type::Record(_) | Type::Map(..) | Type::Set(_) => true,
             Type::Enum(name) => self
                 .program
@@ -221,7 +267,7 @@ impl Scope<'_> {
     }
 
     /// The integer width of `expr`, where it has one of its own.
-    fn width(&self, expr: &Expr) -> Option<Width> {
+    pub(super) fn width(&self, expr: &Expr) -> Option<Width> {
         match expr {
             Expr::Call(name, ..) => match self.callee(name).map(|f| &f.ret) {
                 Some(Type::Int(width)) => Some(*width),
@@ -305,27 +351,34 @@ impl Scope<'_> {
                 (Context::Code, _) => n.to_string(),
             },
             Expr::Text(text, _) => string(text),
-            // A list of `u8`s is `Bytes`, and its bytes are numbers.
+            // A list of `u8`s is `Bytes`, and its bytes are numbers. In a
+            // specification one may be past a byte, which a `Uint8Array`
+            // would wrap.
             Expr::List(items, Some(Type::Int(Width::U8)), _) => {
-                let items: Vec<String> = items
-                    .iter()
-                    .map(|i| self.code().bare(i, Some(Width::U8)))
-                    .collect();
-                format!("new Uint8Array([{}])", items.join(", "))
+                let bytes = self.context == Context::Code
+                    || items
+                        .iter()
+                        .all(|i| matches!(i, Expr::Int(n, _) if (0..=255).contains(n)));
+                let items: Vec<String> = items.iter().map(|i| self.held(i, Width::U8)).collect();
+                let items = format!("[{}]", items.join(", "));
+                if bytes {
+                    format!("new Uint8Array({items})")
+                } else {
+                    format!("bytes$held({items})")
+                }
             }
             Expr::List(items, element, _) => {
                 let width = match element {
                     Some(Type::Int(width)) => Some(*width),
                     _ => None,
                 };
-                let items: Vec<String> = items.iter().map(|i| self.bare(i, width)).collect();
+                let items: Vec<String> = items.iter().map(|i| self.part(i, width)).collect();
                 format!("[{}]", items.join(", "))
             }
-            Expr::Name(name, _) if self.is_index(name) => format!("BigInt({})", camel(name)),
-            Expr::Name(name, _) if self.renamed.contains(name) => format!("{}$", camel(name)),
+            Expr::Name(name, _) if self.is_index(name) => format!("BigInt({})", local(name)),
             Expr::Name(name, _) => match (self.context, self.param(name)) {
-                (Context::Spec, Some(Type::Int(_))) => format!("BigInt({})", camel(name)),
-                _ => camel(name),
+                (Context::Spec, Some(Type::Int(_))) => format!("BigInt({})", self.name(name)),
+                _ => self.name(name),
             },
             Expr::Variant(owner, variant, _) => {
                 let e = self.program.enums.iter().find(|e| e.name == *owner);
@@ -372,14 +425,14 @@ impl Scope<'_> {
             Expr::If(condition, then, otherwise) => format!(
                 "{} ? {} : {}",
                 self.wrapped(condition, None),
-                self.wrapped(then, want),
-                self.wrapped(otherwise, want)
+                self.assuming(condition, true, |scope| scope.wrapped(then, want)),
+                self.assuming(condition, false, |scope| scope.wrapped(otherwise, want))
             ),
             Expr::Let(name, ty, value, rest, _) => {
                 let (inner, value_want) = self.binding(name, ty.as_ref());
                 let body = arrow_body(inner.with(|scope| scope.bare(rest, want)));
-                let value = self.bare(value, value_want);
-                let name = camel(name);
+                let name = self.annotated(&local(name), value, ty.as_ref());
+                let value = self.part(value, value_want);
                 if inner.with(|scope| scope.suspending(rest)) {
                     format!("(await (async ({name}) => {body})({value}))")
                 } else {
@@ -406,7 +459,12 @@ impl Scope<'_> {
                 if name == OPEN_FILE && self.callee(name).is_some_and(Function::is_runtime) {
                     args.push(FILES.to_string());
                 }
-                let call = format!("{}$({})", camel(name), args.join(", "));
+                // What the runtime provides is imported under its own name.
+                let function = match self.callee(name).map(|f| &f.body) {
+                    Some(Body::Runtime) => format!("{}$", camel(name)),
+                    _ => body(name),
+                };
+                let call = format!("{function}({})", args.join(", "));
                 if self.callee(name).is_some_and(suspends) {
                     format!("(await {call})")
                 } else {
@@ -418,17 +476,17 @@ impl Scope<'_> {
             }
             Expr::Build(build) => self.build(build),
             Expr::Length(list, _) => self.length(list),
-            Expr::TextLength(text, _) => format!("textLength$({})", self.bare(text, None)),
+            Expr::TextLength(text, _) => format!("text$length({})", self.bare(text, None)),
             Expr::Slice(text, from, to, _) => {
                 let bound = |b: &Expr| self.bare(b, Some(Width::I64));
                 match to {
                     Some(to) => format!(
-                        "textSlice$({}, {}, {})",
+                        "text$slice({}, {}, {})",
                         self.bare(text, None),
                         bound(from),
                         bound(to)
                     ),
-                    None => format!("textSlice$({}, {})", self.bare(text, None), bound(from)),
+                    None => format!("text$slice({}, {})", self.bare(text, None), bound(from)),
                 }
             }
             // A text holds no lone surrogate, so one begins another in code
@@ -450,7 +508,7 @@ impl Scope<'_> {
             // so their arrays are equal by contents.
             Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
                 let equal = format!(
-                    "equal$({}, {})",
+                    "value$equal({}, {})",
                     self.bare(left, None),
                     self.bare(right, None)
                 );
@@ -460,27 +518,18 @@ impl Scope<'_> {
                     format!("!{equal}")
                 }
             }
-            // `false` comes before `true`.
-            Expr::Order(op, left, right, ordered) if ordered.ty == Type::Bool => {
-                let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));
-                match op {
-                    Op::Lt => format!("!{a} && {b}"),
-                    Op::Le => format!("!{a} || {b}"),
-                    Op::Gt => format!("{a} && !{b}"),
-                    Op::Ge => format!("{a} || !{b}"),
-                    _ => unreachable!("`check` writes only orderings as an `Order`"),
-                }
-            }
             Expr::Order(op, left, right, ordered) => {
-                let (a, b) = (self.bare(left, None), self.bare(right, None));
-                let less = |x: &str, y: &str| less(&ordered.ty, x, y);
-                match op {
-                    Op::Lt => less(&a, &b),
-                    Op::Le => format!("!{}", less(&b, &a)),
-                    Op::Gt => less(&b, &a),
-                    Op::Ge => format!("!{}", less(&a, &b)),
-                    _ => unreachable!("`check` writes only orderings as an `Order`"),
+                let ty = &ordered.ty;
+                if self.suspending(left) || self.suspending(right) {
+                    let written = inner(ty, self.program);
+                    let (l, r) = (self.bare(left, None), self.bare(right, None));
+                    return in_turn(&ordering(*op, ty, "l$", "r$"), Some(&written), &l, &r);
                 }
+                let operand = |e: &Expr| match ty {
+                    Type::Bool => self.wrapped(e, None),
+                    _ => self.bare(e, None),
+                };
+                ordering(*op, ty, &operand(left), &operand(right))
             }
             Expr::Index(list, index, _) => self.index(list, index),
             Expr::Next(..) => {
@@ -499,7 +548,7 @@ impl Scope<'_> {
             }
             Expr::Record(name, fields, _) => self.object("", fields, &Owner::Record(name.clone())),
             Expr::Field(value, owner, field, _) => {
-                let read = format!("{}.{}", self.wrapped(value, None), camel(field));
+                let read = self.read(value, field);
                 match (self.context, self.field_type(owner.as_ref(), field)) {
                     (Context::Spec, Some(Type::Int(Width::U8 | Width::I32))) => {
                         format!("BigInt({read})")
@@ -510,8 +559,8 @@ impl Scope<'_> {
             Expr::Is(value, owner, variant) => self.is(value, owner, variant),
             // Bind the scrutinee once. A field loses its narrowing inside
             // a callback, such as the body of a list comprehension.
-            Expr::Match(value, arms, line) if !reference(value) => {
-                let name = format!("match{}$", self.params.len());
+            Expr::Match(value, arms, line) if self.rebinds(value, arms) => {
+                let name = format!("match${}$", self.params.len());
                 let bound = Expr::Name(name.clone(), *line);
                 let mut arms = arms.clone();
                 for arm in &mut arms {
@@ -519,7 +568,9 @@ impl Scope<'_> {
                     replace(&mut arm.result, value, &bound);
                 }
                 let mut params = self.params.to_vec();
-                params.extend(self.ty(value).map(|ty| (name.clone(), ty)));
+                let ty = self.ty(value);
+                let param = self.annotated(&name, value, ty.as_ref());
+                params.extend(ty.map(|ty| (name, ty)));
                 let inner = Scope {
                     params: &params,
                     ..*self
@@ -528,11 +579,11 @@ impl Scope<'_> {
                 let body = arrow_body(inner.bare(&matched, want));
                 if inner.suspending(&matched) {
                     format!(
-                        "(await (async ({name}) => {body})({}))",
+                        "(await (async ({param}) => {body})({}))",
                         self.bare(value, None)
                     )
                 } else {
-                    format!("(({name}) => {body})({})", self.bare(value, None))
+                    format!("(({param}) => {body})({})", self.bare(value, None))
                 }
             }
             // The arms' tests cover every variant, so the last arm needs none.
@@ -540,14 +591,32 @@ impl Scope<'_> {
                 let Some((last, earlier)) = arms.split_last() else {
                     return String::new();
                 };
-                let mut out = self.wrapped(&last.result, want);
-                for (index, arm) in earlier.iter().rev().enumerate() {
+                let mut known = self.known.to_vec();
+                let mut tested = Vec::new();
+                for arm in earlier {
+                    let scope = Scope {
+                        known: &known,
+                        ..*self
+                    };
+                    let test = arm.test.as_ref();
+                    let written = test.map_or("true".to_string(), |t| scope.wrapped(t, None));
+                    let (yes, no) =
+                        test.map_or_else(|| (known.clone(), known.clone()), |t| scope.outcomes(t));
+                    let inside = Scope {
+                        known: &yes,
+                        ..*self
+                    };
+                    tested.push((written, inside.wrapped(&arm.result, want)));
+                    known = no;
+                }
+                let rest = Scope {
+                    known: &known,
+                    ..*self
+                };
+                let mut out = rest.wrapped(&last.result, want);
+                for (index, (test, result)) in tested.iter().rev().enumerate() {
                     let rest = if index == 0 { out } else { format!("({out})") };
-                    let test = arm
-                        .test
-                        .as_ref()
-                        .map_or("true".to_string(), |t| self.wrapped(t, None));
-                    out = format!("{test} ? {} : {rest}", self.wrapped(&arm.result, want));
+                    out = format!("{test} ? {result} : {rest}");
                 }
                 out
             }
@@ -569,7 +638,7 @@ impl Scope<'_> {
                 } else {
                     ""
                 };
-                format!("{}: {}{literal}", camel(field), self.bare(value, want))
+                format!("{}: {}{literal}", camel(field), self.part(value, want))
             })
             .collect();
         format!("{{ {prefix}{} }}", parts.join(", "))
@@ -591,18 +660,53 @@ impl Scope<'_> {
         }
     }
 
+    /// Whether `left == right` is written as a `===`, which narrows what it
+    /// compares, and not as a comparison of contents.
+    pub(super) fn by_identity(&self, left: &Expr, right: &Expr) -> bool {
+        [left, right]
+            .iter()
+            .all(|e| !self.is_list(e) && !self.ty(e).is_some_and(|t| self.structured(&t)))
+    }
+
     fn binary(&self, op: Op, left: &Expr, right: &Expr) -> String {
         let structured = |e: &Expr| self.ty(e).is_some_and(|t| self.structured(&t));
-        if op == Op::In && structured(left) {
-            return format!(
-                "{}.some((item) => equal$(item, {}))",
-                self.wrapped(right, None),
-                self.bare(left, None)
-            );
+        if op == Op::In {
+            let element = match self.ty(right) {
+                Some(Type::Bytes) => Some(Type::Int(Width::U8)),
+                Some(Type::List(element)) => Some(*element),
+                _ => self.ty(left),
+            };
+            let width = match element {
+                Some(Type::Int(width)) => Some(width),
+                _ => None,
+            };
+            let item = self.part(left, width);
+            let by_contents = element.is_some_and(|ty| {
+                matches!(ty, Type::List(_) | Type::Bytes) || self.structured(&ty)
+            });
+            let within = |list: &str, item: &str| {
+                if by_contents {
+                    format!("{list}.some((list$item) => value$equal(list$item, {item}))")
+                } else {
+                    format!("{list}.includes({item})")
+                }
+            };
+            // The value is evaluated first, as it is written first; the
+            // order shows only where the value waits on the world.
+            return if self.suspending(left) {
+                let list = self.bare(right, None);
+                in_turn(&within("r$", "l$"), None, &item, &list)
+            } else {
+                within(&self.wrapped(right, None), &item)
+            };
         }
-        if matches!(op, Op::Eq | Op::Ne) && (structured(left) || structured(right)) {
+        // Comparing in place reads each list more than once, which one that
+        // waits on the world can't be.
+        let once = (self.is_list(left) || self.is_list(right))
+            && (self.suspending(left) || self.suspending(right));
+        if matches!(op, Op::Eq | Op::Ne) && (structured(left) || structured(right) || once) {
             let equal = format!(
-                "equal$({}, {})",
+                "value$equal({}, {})",
                 self.bare(left, None),
                 self.bare(right, None)
             );
@@ -612,26 +716,10 @@ impl Scope<'_> {
                 format!("!{equal}")
             };
         }
-        // A `Uint8Array` holds `number`s, and in a specification a byte is
-        // a `bigint`.
-        if op == Op::In && matches!(self.ty(right), Some(Type::Bytes)) {
-            return format!(
-                "{}.includes({})",
-                self.wrapped(right, None),
-                self.code().bare(left, Some(Width::U8))
-            );
-        }
-        if op == Op::In {
-            return format!(
-                "{}.includes({})",
-                self.wrapped(right, None),
-                self.bare(left, None)
-            );
-        }
         if matches!(op, Op::Eq | Op::Ne) && (self.is_list(left) || self.is_list(right)) {
             let (a, b) = (self.wrapped(left, None), self.wrapped(right, None));
             let equal = format!(
-                "{a}.length === {b}.length && {a}.every((item, index) => item === {b}[index])"
+                "{a}.length === {b}.length && {a}.every((list$item, list$index) => list$item === {b}[list$index])"
             );
             return if op == Op::Eq {
                 equal
@@ -650,14 +738,21 @@ impl Scope<'_> {
                 Op::Or => "l$ || r$",
                 _ => "!l$ || r$",
             };
-            return format!(
-                "((l$: boolean, r$: boolean) => {combined})({}, {})",
-                self.bare(left, None),
-                self.bare(right, None)
-            );
+            let (l, r) = (self.bare(left, None), self.bare(right, None));
+            return in_turn(combined, Some("boolean"), &l, &r);
         }
         let width = self.width(left).or_else(|| self.width(right));
-        let (l, r) = (self.wrapped(left, width), self.wrapped(right, width));
+        let mut l = self.wrapped(left, width);
+        let r = match op {
+            // The right operand is read only where the left one leaves the
+            // answer open.
+            Op::And | Op::Implies => self.assuming(left, true, |scope| scope.wrapped(right, width)),
+            Op::Or => self.assuming(left, false, |scope| scope.wrapped(right, width)),
+            _ => self.wrapped(right, width),
+        };
+        if matches!(op, Op::Eq | Op::Ne) && self.disjoint(left, right) {
+            l = self.widened(&l, left, right);
+        }
         let symbol = match op {
             Op::And => "&&",
             Op::Or => "||",
@@ -674,6 +769,32 @@ impl Scope<'_> {
     }
 }
 
+/// `combined`, which reads `l$` and `r$`, given `left` and `right`, each
+/// evaluated once and in that order: where one waits on the world, neither
+/// may be skipped, repeated or swapped. `ty` is the operands' type, where
+/// what they are written as doesn't say it.
+fn in_turn(combined: &str, ty: Option<&str>, left: &str, right: &str) -> String {
+    let ty = ty.map_or(String::new(), |ty| format!(": {ty}"));
+    format!("((l${ty}, r${ty}) => {combined})({left}, {right})")
+}
+
+/// `a op b` in the built-in order on `ty`. The order is total, so `a <= b`
+/// is `b < a` not holding. This reads `b` before `a` for `<=` and `>`, and
+/// for a `Bool`, whose `false` comes first, `b` only where `a` doesn't
+/// decide, so operands with effects go through [`in_turn`].
+fn ordering(op: Op, ty: &Type, a: &str, b: &str) -> String {
+    match (op, ty) {
+        (Op::Le, Type::Bool) => format!("!{a} || {b}"),
+        (Op::Gt, Type::Bool) => format!("{a} && !{b}"),
+        (Op::Ge, Type::Bool) => format!("{a} || !{b}"),
+        (Op::Lt, _) => less(ty, a, b),
+        (Op::Le, _) => format!("!{}", less(ty, b, a)),
+        (Op::Gt, _) => less(ty, b, a),
+        (Op::Ge, _) => format!("!{}", less(ty, a, b)),
+        _ => unreachable!("`check` writes only orderings as an `Order`"),
+    }
+}
+
 /// `body` as an arrow function's body: an object literal in parentheses,
 /// since a body that opens with `{` is a block.
 fn arrow_body(body: String) -> String {
@@ -682,11 +803,6 @@ fn arrow_body(body: String) -> String {
     } else {
         body
     }
-}
-
-/// Only names keep their narrowing when captured by a callback.
-pub(super) fn reference(expr: &Expr) -> bool {
-    matches!(expr, Expr::Name(..))
 }
 
 /// `expr` with every occurrence of `target` replaced by `with`.
@@ -725,14 +841,5 @@ mod tests {
         assert_eq!(camel("timed_out"), "timedOut");
         assert_eq!(camel("proof_outcome"), "proofOutcome");
         assert_eq!(camel("n"), "n");
-    }
-
-    #[test]
-    fn a_name_the_checker_made_becomes_an_identifier() {
-        assert_eq!(
-            camel("fold(Chunks, Counter.start, take)"),
-            "fold$Chunks$Counter$start$take"
-        );
-        assert_eq!(camel("match!1"), "match$1");
     }
 }

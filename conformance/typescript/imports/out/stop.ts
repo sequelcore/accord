@@ -14,16 +14,16 @@ export function stop(light: Light, lights: readonly Light[]): boolean {
   if (!Array.isArray(lights)) {
     throw new TypeError("stop: lights must be a List<Light>");
   }
-  const lights$ = Array.from({ length: lights.length }, (_, index0$) => {
+  const checked$lights = Array.from({ length: lights.length }, (_, index0$) => {
     const item0$ = lights[index0$]!;
     if (!["red", "green"].includes(item0$)) {
       throw new TypeError(`stop: lights[${index0$}] must be a Light`);
     }
     return item0$;
   });
-  return stop$(light, lights$);
+  return fn$stop(light, checked$lights);
 }
 
-function stop$(light: Light, lights: readonly Light[]): boolean {
+function fn$stop(light: Light, lights: readonly Light[]): boolean {
   return (light === "red") || lights.includes("red");
 }

@@ -1,0 +1,219 @@
+diff --git a/crates/accord/src/native/ir.rs b/crates/accord/src/native/ir.rs
+index b290dfa..b4cb833 100644
+--- a/crates/accord/src/native/ir.rs
++++ b/crates/accord/src/native/ir.rs
+@@ -56,7 +56,7 @@
+ //! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
+ //! the code that runs.
+ 
+-use super::flow::Function as Flow;
++use super::flow::{Function as Flow, Operation};
+ use crate::syntax::{Function, Program, Type, Width};
+ 
+ /// A value native code holds, as LLVM holds it.
+@@ -338,9 +338,13 @@ impl Code {
+ /// accepted them. A function it rejects is a fault of the compiler: the
+ /// build panics, naming the function and what the verifier found, which
+ /// ends `accord build` with exit code 101 before it writes anything.
+-fn settled(function: Flow<super::lower::Op>) -> Flow<super::lower::Op> {
++fn settled(function: Flow<super::lower::Op>, program: &Program) -> Flow<super::lower::Op> {
+     let function = super::counts::insert(function);
+-    if let Err(fault) = super::ownership::verify(&function) {
++    let origins = || match super::maps::probe().unchecked {
++        true => Ok(()),
++        false => super::lower::origins(&function, program, super::lower::Op::signature),
++    };
++    if let Err(fault) = super::ownership::verify(&function).and_then(|()| origins()) {
+         panic!("{}", fault_message(&fault));
+     }
+     function
+@@ -432,7 +436,7 @@ impl<'a> Module<'a> {
+                     });
+                 }
+             };
+-            let definition = super::emit::define(self, next, &settled(lowered))?;
++            let definition = super::emit::define(self, next, &settled(lowered, self.program))?;
+             self.definitions.push(definition);
+         }
+         Ok(code.symbol())
+@@ -860,7 +864,8 @@ mod tests {
+                 end: Terminator::Return(Value(0)),
+             }],
+         };
+-        settled(function);
++        let sources = crate::Sources::files(vec![("main.accord".into(), String::new())]);
++        settled(function, &crate::package::program_of(&sources).expect("checks").0);
+     }
+ 
+     #[test]
+@@ -981,7 +986,7 @@ mod tests {
+                         let text = lowered.to_string();
+                         let reaches = [" runtime ", " fold ", " = mark", " = chunk", " = item"];
+                         runtime += usize::from(reaches.iter().any(|op| text.contains(op)));
+-                        settled(lowered);
++                        settled(lowered, &program);
+                     }
+                     Err(Declined { line, what, .. }) => {
+                         refusals += 1;
+diff --git a/crates/accord/src/native/lower.rs b/crates/accord/src/native/lower.rs
+index 99ebb28..4d5665a 100644
+--- a/crates/accord/src/native/lower.rs
++++ b/crates/accord/src/native/lower.rs
+@@ -53,6 +53,7 @@ use super::flow::{
+     Block, BlockData, ENTRY, Function as Flow, Gives, Instruction, Operation, Signature,
+     Terminator, Use, Value, ValueInfo, type_name,
+ };
++use super::ownership::{Fault, FaultKind};
+ use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
+ use crate::check::holds_handle;
+ use crate::syntax::{
+@@ -379,6 +380,10 @@ impl Operation for Op {
+                 let operands = if *to { 3 } else { 2 };
+                 (vec![Use::Borrow; operands], Gives::Owned)
+             }
++            // The key in place of the map as what keeps the value alive.
++            Op::Get(_) if super::maps::fault("wrong-owner") => {
++                (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(1))
++            }
+             Op::Index { .. } | Op::Get(_) => {
+                 (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0))
+             }
+@@ -403,6 +408,66 @@ impl Operation for Op {
+     }
+ }
+ 
++/// Checks that each operation's result comes from where `signature` says,
++/// against the types of its operands: a value read out of a record, a
++/// variant, a list or `Bytes` borrows from an operand that holds a value of
++/// its type at the place read, and every other result is a new one.
++pub(crate) fn origins(
++    function: &Flow<Op>,
++    program: &Program,
++    signature: impl Fn(&Op) -> Signature,
++) -> Result<(), Fault> {
++    for (at, block) in function.blocks.iter().enumerate() {
++        for instruction in &block.instructions {
++            let Instruction::Define {
++                value,
++                op,
++                operands,
++            } = instruction
++            else {
++                continue;
++            };
++            let read = matches!(op, Op::Field(_) | Op::Index { .. } | Op::Get(_));
++            let kind = match signature(op).result {
++                Gives::Owned if read => FaultKind::OwnsRead,
++                Gives::Owned => continue,
++                Gives::BorrowedFrom(source) => match operands.get(source) {
++                    None => FaultKind::UnknownSource(source),
++                    Some(from) => {
++                        let held = op.reads(&function.values[from.0].ty, program);
++                        if held.as_ref() == Some(&function.values[value.0].ty) {
++                            continue;
++                        }
++                        FaultKind::BorrowsUnrelated(source)
++                    }
++                },
++            };
++            return Err(Fault {
++                function: function.name.clone(),
++                block: Block(at),
++                value: Some(*value),
++                kind,
++            });
++        }
++    }
++    Ok(())
++}
++
++impl Op {
++    /// The type of what the operation reads out of a value of type `ty`, if
++    /// it reads anything out of one.
++    fn reads(&self, ty: &Ty, program: &Program) -> Option<Ty> {
++        match (self, ty) {
++            (Op::Field(at), Ty::Record(_) | Ty::Variant(_)) => {
++                elements(ty, program).into_iter().nth(*at)
++            }
++            (Op::Index { .. }, Ty::Bytes | Ty::List(_)) => ty.items(),
++            (Op::Get(_), Ty::Map(_, Some(value))) => Some((**value).clone()),
++            _ => None,
++        }
++    }
++}
++
+ /// Why a function isn't lowered: a construct native code doesn't build,
+ /// and the line of the function's file it is on. `what` completes "native
+ /// code doesn't build … yet".
+diff --git a/crates/accord/src/native/maps.rs b/crates/accord/src/native/maps.rs
+index 44c9a22..bca5603 100644
+--- a/crates/accord/src/native/maps.rs
++++ b/crates/accord/src/native/maps.rs
+@@ -37,6 +37,9 @@ pub(crate) struct Probe {
+     pub(crate) observe: bool,
+     pub(crate) sanitize: bool,
+     fault: String,
++    /// Leaves out the checks of where a borrowed value comes from, to show
++    /// what the program does when nothing refuses it.
++    pub(crate) unchecked: bool,
+ }
+ 
+ /// What the environment asks of this build.
+@@ -63,6 +66,7 @@ pub(crate) fn probe() -> &'static Probe {
+             observe: !given("OBSERVE").is_empty(),
+             sanitize: !given("SANITIZE").is_empty(),
+             fault: given("FAULT"),
++            unchecked: !given("UNCHECKED").is_empty(),
+         }
+     })
+ }
+diff --git a/crates/accord/src/native/ownership.rs b/crates/accord/src/native/ownership.rs
+index 03fea3b..8fbee39 100644
+--- a/crates/accord/src/native/ownership.rs
++++ b/crates/accord/src/native/ownership.rs
+@@ -80,6 +80,14 @@ pub(crate) enum FaultKind {
+     /// An operation's result borrows from the operand at this place, which
+     /// the same operation consumes.
+     BorrowsConsumed(usize),
++    /// An operation's result holds a reference, but borrows from the
++    /// operand at this place, which holds none to keep it alive.
++    BorrowsUncounted(usize),
++    /// An operation's result borrows from the operand at this place, whose
++    /// type has no such value where the operation reads.
++    BorrowsUnrelated(usize),
++    /// A value read out of an operand is given as a new reference.
++    OwnsRead,
+     /// A branch enters a block that takes parameters.
+     BranchIntoParameters(Block),
+     /// A branch enters a block that is also entered another way: by the
+@@ -152,6 +160,17 @@ impl fmt::Display for Finding<'_> {
+                 f,
+                 "{value} borrows from operand {at}, which its operation consumes"
+             ),
++            FaultKind::BorrowsUncounted(at) => write!(
++                f,
++                "{value} borrows from operand {at}, which holds no reference"
++            ),
++            FaultKind::BorrowsUnrelated(at) => write!(
++                f,
++                "{value} borrows from operand {at}, which doesn't hold it"
++            ),
++            FaultKind::OwnsRead => {
++                write!(f, "{value} is read out of an operand but given as owned")
++            }
+             FaultKind::BranchIntoParameters(block) => {
+                 write!(f, "a branch enters {block}, which takes parameters")
+             }
+@@ -285,6 +304,12 @@ impl<O: Operation> Checker<'_, O> {
+                                 let kind = FaultKind::BorrowsConsumed(source);
+                                 return Err(self.fault(here, Some(*value), kind));
+                             }
++                            if !super::maps::probe().unchecked
++                                && self.counted(*value)
++                                && !self.counted(from) {
++                                let kind = FaultKind::BorrowsUncounted(source);
++                                return Err(self.fault(here, Some(*value), kind));
++                            }
+                             self.sources[value.0] = Some(from);
+                         }
+                     }

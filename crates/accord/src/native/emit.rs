@@ -1,21 +1,28 @@
 //! LLVM IR written from a lowered function ([`super::lower`]) whose counts
 //! the verifier has accepted: a translation that decides nothing about
-//! memory. The function keeps the symbol, the signature, the runtime calls,
-//! the stop messages and the counting of calls inside one another that the
-//! existing emitter ([`super::ir::Module`]) gives it, so functions either one
-//! writes call each other.
+//! memory. Each function gets its symbol and signature from [`super::ir`],
+//! and its runtime calls, stop messages and counting of calls inside one
+//! another from the IR. A `fold`'s traversal takes
+//! the `fold` as written, and its length, after its own parameters, and
+//! the runtime writes why a read or an open failed to a stack slot made on
+//! entry.
 //!
 //! Each value is an SSA value, a constant written where it is used, and
 //! each block a label whose parameters are phi nodes. The entry block's
 //! parameters take the function's arguments from LLVM's own entry block,
-//! which no jump can enter. Checked arithmetic and calls write their own
-//! check, which stops the run through `accord_stop`, in the middle of their
-//! block.
+//! which no jump can enter. Checked arithmetic, indexing, joins, slices and
+//! calls write their own check, which stops the run through
+//! `accord_stop`, in the middle of their block, and `in` writes its own
+//! loop over the list. A `Text` literal is a constant on the heap whose
+//! count is 0, written where it is used; `retain` and `release` leave it
+//! as it is. Values on the heap, and records and variants that hold them,
+//! are laid out, allocated, counted and compared as [`super::ir`] describes,
+//! through the same runtime functions and helpers.
 
 use super::flow::{Block, Function, Instruction, Terminator, Value};
-use super::ir::{Code, Helper, Lines, Module, Unsupported};
-use super::lower::Op;
-use crate::syntax::{Arith, MAX_DEPTH, Width};
+use super::ir::{Code, Helper, Lines, Module, Ty, Unsupported};
+use super::lower::{Op, Runtime};
+use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
 
 /// The LLVM definition of `function`, the lowered form of `code`.
 pub(crate) fn define(
@@ -28,13 +35,12 @@ pub(crate) fn define(
     let mut constants = vec![None; function.values.len()];
     for block in &function.blocks {
         for instruction in &block.instructions {
-            if let Instruction::Define {
-                value,
-                op: Op::Constant(constant),
-                ..
-            } = instruction
-            {
-                constants[value.0] = Some(constant.clone());
+            if let Instruction::Define { value, op, .. } = instruction {
+                match op {
+                    Op::Constant(constant) => constants[value.0] = Some(constant.clone()),
+                    Op::Text(text) => constants[value.0] = Some(module.text(text)),
+                    _ => {}
+                }
             }
         }
     }
@@ -43,6 +49,7 @@ pub(crate) fn define(
         out: Lines::new(),
         constants,
         label: String::new(),
+        allocas: Vec::new(),
     };
     // Each block's lines, and the label its terminator is in.
     let mut bodies = Vec::new();
@@ -65,20 +72,28 @@ pub(crate) fn define(
         writer.end(module, &block.end);
         bodies.push(std::mem::take(&mut writer.out.lines));
     }
-    let params: Vec<String> = function.blocks[0]
+    let mut params: Vec<String> = function.blocks[0]
         .params
         .iter()
         .enumerate()
         .map(|(at, p)| format!("{} %arg.{at}", function.values[p.0].ty.llvm()))
         .collect();
+    let (declared, _) = code.of(module.program());
+    if matches!(declared.body, Body::Fold(_)) {
+        params.push(format!("ptr {FOLD}"));
+        params.push(format!("i64 {FOLD_LENGTH}"));
+    }
     let mut out = format!(
-        "; {}\ndefine internal {} {}({}) {{\nentry:\n  br label %{}\n",
+        "; {}\ndefine internal {} {}({}) {{\nentry:\n",
         function.name.replace('\n', " "),
         function.result.llvm(),
         code.symbol(),
         params.join(", "),
-        label(Block(0)),
     );
+    for line in &writer.allocas {
+        out.push_str(&format!("  {line}\n"));
+    }
+    out.push_str(&format!("  br label %{}\n", label(Block(0))));
     for (at, (block, body)) in function.blocks.iter().zip(bodies).enumerate() {
         out.push_str(&format!("{}:\n", label(Block(at))));
         for (place, param) in block.params.iter().enumerate() {
@@ -113,7 +128,15 @@ struct Writer<'f> {
     constants: Vec<Option<String>>,
     /// The label the next line lands in.
     label: String,
+    /// Lines of LLVM's entry block, before any other: the stack slots the
+    /// runtime writes to.
+    allocas: Vec<String>,
 }
+
+/// The parameters a traversal takes after its own: the `fold` as written,
+/// which a stop inside it names, and its length.
+const FOLD: &str = "%arg.fold";
+const FOLD_LENGTH: &str = "%arg.fold.length";
 
 impl Writer<'_> {
     /// The value as an LLVM operand.
@@ -126,6 +149,24 @@ impl Writer<'_> {
 
     fn llvm(&self, value: Value) -> String {
         self.function.values[value.0].ty.llvm()
+    }
+
+    fn ty(&self, value: Value) -> &Ty {
+        &self.function.values[value.0].ty
+    }
+
+    /// `value`, an integer, as an `i64`.
+    fn widened(&mut self, value: Value) -> String {
+        let name = self.name(value);
+        let how = match self.ty(value) {
+            Ty::Int(Width::I64) => return name,
+            Ty::Int(Width::U8) => "zext",
+            _ => "sext",
+        };
+        let wide = self.out.temp();
+        let t = self.llvm(value);
+        self.out.emit(format!("{wide} = {how} {t} {name} to i64"));
+        wide
     }
 
     fn start(&mut self, label: String) {
@@ -223,6 +264,196 @@ impl Writer<'_> {
                 self.out
                     .emit(format!("{out} = extractvalue {{{t}, i1}} {pair}, 0"));
             }
+            Op::Text(_) => {}
+            Op::Concat { message } => {
+                let (constant, length) = module.message(message);
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_text_concat(ptr {}, ptr {}, ptr {constant}, i64 {length})",
+                    names[0], names[1]
+                ));
+            }
+            Op::Decimal => {
+                let n = self.widened(operands[0]);
+                self.out
+                    .emit(format!("{out} = call ptr @accord_decimal(i64 {n})"));
+            }
+            Op::Slice { message, to } => {
+                let from = self.widened(operands[1]);
+                let (end, one) = if *to {
+                    (self.widened(operands[2]), 0)
+                } else {
+                    ("0".to_string(), 1)
+                };
+                let (constant, length) = module.message(message);
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_text_slice(ptr {}, i64 {from}, i64 {end}, i64 {one}, ptr {constant}, i64 {length})",
+                    names[0]
+                ));
+            }
+            Op::StartsWith => {
+                let answer = self.out.temp();
+                self.out.emit(format!(
+                    "{answer} = call i8 @accord_text_starts_with(ptr {}, ptr {})",
+                    names[0], names[1]
+                ));
+                self.out.emit(format!("{out} = icmp ne i8 {answer}, 0"));
+            }
+            Op::Length => {
+                let at = self.out.temp();
+                self.out.emit(format!(
+                    "{at} = getelementptr {{ i64, i64 }}, ptr {}, i64 0, i32 1",
+                    names[0]
+                ));
+                self.out.emit(format!("{out} = load i64, ptr {at}"));
+            }
+            Op::Index { message } => {
+                let of = self.ty(value).clone();
+                let k = self.widened(operands[1]);
+                if let Some(message) = message {
+                    let length = self.out.length(&names[0]);
+                    let outside = self.out.temp();
+                    self.out
+                        .emit(format!("{outside} = icmp uge i64 {k}, {length}"));
+                    self.check(module, &outside, message);
+                }
+                let at = self.out.element(&names[0], &k, &of);
+                self.out
+                    .emit(format!("{out} = load {}, ptr {at}", of.llvm()));
+            }
+            Op::List { .. } => {
+                let of = self.ty(value).items().expect("a list holds items");
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_alloc(i64 {}, i64 {bytes})",
+                    names.len()
+                ));
+                for (k, name) in names.iter().enumerate() {
+                    let at = self.out.element(&out, &k.to_string(), &of);
+                    self.out
+                        .emit(format!("store {} {name}, ptr {at}", of.llvm()));
+                }
+            }
+            Op::Record { .. } => {
+                let fields: Vec<(usize, Value)> = operands.iter().copied().enumerate().collect();
+                self.build(&out, value, None, &fields);
+            }
+            Op::Variant { place, offsets } => {
+                let fields: Vec<(usize, Value)> = offsets
+                    .iter()
+                    .copied()
+                    .zip(operands.iter().copied())
+                    .collect();
+                self.build(&out, value, Some(*place), &fields);
+            }
+            Op::Field(at) => {
+                let t = self.llvm(operands[0]);
+                self.out
+                    .emit(format!("{out} = extractvalue {t} {}, {at}", names[0]));
+            }
+            Op::Order(op) => {
+                let ty = self.ty(operands[0]).clone();
+                let (before, equal) = self.out.compare(module, &names[0], &names[1], &ty);
+                let line = match op {
+                    Operator::Eq => format!("{out} = and i1 {equal}, true"),
+                    Operator::Ne => format!("{out} = xor i1 {equal}, true"),
+                    Operator::Lt => format!("{out} = and i1 {before}, true"),
+                    Operator::Le => format!("{out} = or i1 {before}, {equal}"),
+                    Operator::Gt => {
+                        let not_after = self.out.temp();
+                        self.out
+                            .emit(format!("{not_after} = or i1 {before}, {equal}"));
+                        format!("{out} = xor i1 {not_after}, true")
+                    }
+                    Operator::Ge => format!("{out} = xor i1 {before}, true"),
+                    Operator::And | Operator::Or | Operator::Implies | Operator::In => {
+                        unreachable!("lowering orders only by a relation")
+                    }
+                };
+                self.out.emit(line);
+            }
+            Op::Member => self.member(module, &out, operands),
+            Op::Next => self.out.emit(format!("{out} = add i64 {}, 1", names[0])),
+            Op::Tally => {
+                let one = self.out.temp();
+                self.out
+                    .emit(format!("{one} = zext i1 {} to i64", names[1]));
+                self.out
+                    .emit(format!("{out} = add i64 {}, {one}", names[0]));
+            }
+            Op::Runtime(runtime) => self.runtime(&out, value, runtime, &names),
+            Op::Fold { code, text, .. } => {
+                let mut args = self.arguments(operands, &names);
+                let (written, length) = module.message(text);
+                args.push(format!("ptr {written}"));
+                args.push(format!("i64 {length}"));
+                let symbol = module.code(*code)?;
+                self.out.emit(format!(
+                    "{out} = call {} {symbol}({})",
+                    self.llvm(value),
+                    args.join(", ")
+                ));
+            }
+            Op::Run { code, .. } => {
+                let args = self.arguments(operands, &names);
+                let symbol = module.code(*code)?;
+                self.out.emit(format!(
+                    "{out} = call {} {symbol}({})",
+                    self.llvm(value),
+                    args.join(", ")
+                ));
+            }
+            Op::Enter => {
+                self.out.emit(format!(
+                    "call void @accord_within(ptr {FOLD}, i64 {FOLD_LENGTH})"
+                ));
+                self.out
+                    .emit(format!("{out} = load i64, ptr @accord.depth"));
+                self.out.emit("store i64 0, ptr @accord.depth".to_string());
+            }
+            // Its value, a `Bool` nothing reads, is never written.
+            Op::Leave => {
+                self.out
+                    .emit(format!("store i64 {}, ptr @accord.depth", names[0]));
+                self.out
+                    .emit("call void @accord_within(ptr null, i64 0)".to_string());
+            }
+            Op::Chunk => {
+                let slot = self.failure();
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_chunk(i64 {}, ptr {slot})",
+                    names[0]
+                ));
+            }
+            Op::Item => {
+                let slot = self.failure();
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_item(i64 {}, i64 {}, ptr {FOLD}, i64 {FOLD_LENGTH}, ptr {slot})",
+                    names[0], names[1]
+                ));
+            }
+            Op::Failure => {
+                let slot = self.failure();
+                self.out.emit(format!("{out} = load ptr, ptr {slot}"));
+            }
+            Op::Null => self
+                .out
+                .emit(format!("{out} = icmp eq ptr {}, null", names[0])),
+            Op::Mark => self
+                .out
+                .emit(format!("{out} = call i64 @accord_files_mark()")),
+            // Its value, a `Bool` nothing reads, is never written.
+            Op::Close => self
+                .out
+                .emit(format!("call void @accord_files_release(i64 {})", names[0])),
             Op::Call { code, message, .. } => {
                 let args: Vec<String> = operands
                     .iter()
@@ -253,6 +484,226 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// A record, or with `place` a variant of an enum with fields, named
+    /// `out`: each field's value at its place in the struct, every place
+    /// not given zero.
+    fn build(&mut self, out: &str, value: Value, place: Option<usize>, fields: &[(usize, Value)]) {
+        let t = self.llvm(value);
+        let mut steps: Vec<String> = Vec::new();
+        if let Some(place) = place {
+            steps.push(format!("i32 {place}, 0"));
+        }
+        for &(at, field) in fields {
+            steps.push(format!("{} {}, {at}", self.llvm(field), self.name(field)));
+        }
+        if steps.is_empty() {
+            self.out.emit(format!(
+                "{out} = select i1 true, {t} zeroinitializer, {t} zeroinitializer"
+            ));
+            return;
+        }
+        let mut whole = "zeroinitializer".to_string();
+        let last = steps.len() - 1;
+        for (k, step) in steps.into_iter().enumerate() {
+            let next = if k == last {
+                out.to_string()
+            } else {
+                self.out.temp()
+            };
+            self.out
+                .emit(format!("{next} = insertvalue {t} {whole}, {step}"));
+            whole = next;
+        }
+    }
+
+    /// The operands as a call's arguments, each with its type.
+    fn arguments(&self, operands: &[Value], names: &[String]) -> Vec<String> {
+        operands
+            .iter()
+            .zip(names)
+            .map(|(v, name)| format!("{} {name}", self.llvm(*v)))
+            .collect()
+    }
+
+    /// The slot the runtime writes why a read failed to, made on entry.
+    fn failure(&mut self) -> String {
+        let slot = "%failure.slot".to_string();
+        if !self.allocas.iter().any(|line| line.contains(&slot)) {
+            self.allocas.push(format!("{slot} = alloca ptr"));
+            self.allocas.push(format!("store ptr null, ptr {slot}"));
+        }
+        slot
+    }
+
+    /// A value of `value`'s type, an enum with fields, named `out`: the
+    /// variant at place `tag`, with each field given at its offset, every
+    /// other field zero.
+    fn tagged(&mut self, out: &str, value: Value, tag: &str, fields: &[(usize, &str, String)]) {
+        let t = self.llvm(value);
+        let mut whole = self.out.temp();
+        self.out.emit(format!(
+            "{whole} = insertvalue {t} zeroinitializer, i32 {tag}, 0"
+        ));
+        for (k, (at, field_ty, field)) in fields.iter().enumerate() {
+            let next = if k + 1 == fields.len() {
+                out.to_string()
+            } else {
+                self.out.temp()
+            };
+            self.out.emit(format!(
+                "{next} = insertvalue {t} {whole}, {field_ty} {field}, {at}"
+            ));
+            whole = next;
+        }
+    }
+
+    /// A call of the runtime's function, named `out`, which borrows its
+    /// operands and counts no call.
+    fn runtime(&mut self, out: &str, value: Value, runtime: &Runtime, names: &[String]) {
+        match runtime {
+            Runtime::Write(name) => {
+                let written = self.out.temp();
+                self.out.emit(format!(
+                    "{written} = call i8 @accord_{name}(ptr {})",
+                    names[0]
+                ));
+                self.out.emit(format!("{out} = icmp ne i8 {written}, 0"));
+            }
+            Runtime::StdinChunks => self
+                .out
+                .emit(format!("{out} = call i64 @accord_stdin_chunks()")),
+            Runtime::Items => self.out.emit(format!(
+                "{out} = call i64 @accord_items(i64 {}, i8 {})",
+                names[0], names[1]
+            )),
+            // `Set(value)` with the value the runtime gave, or `Unset` for
+            // null.
+            Runtime::Environment {
+                set,
+                unset,
+                value: at,
+            } => {
+                let given = self.out.temp();
+                self.out.emit(format!(
+                    "{given} = call ptr @accord_environment(ptr {})",
+                    names[0]
+                ));
+                let missing = self.out.temp();
+                self.out
+                    .emit(format!("{missing} = icmp eq ptr {given}, null"));
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{tag} = select i1 {missing}, i32 {unset}, i32 {set}"
+                ));
+                self.tagged(out, value, &tag, &[(*at, "ptr", given)]);
+            }
+            // `File(chunks)`, or `Missing(message)` with the reason the
+            // runtime gave, which it writes to a slot it is given.
+            Runtime::OpenFile {
+                file,
+                missing,
+                chunks: chunks_at,
+                message: message_at,
+            } => {
+                let slot = format!("%open.{}", out.trim_start_matches('%'));
+                self.allocas.push(format!("{slot} = alloca ptr"));
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                let handle = self.out.temp();
+                self.out.emit(format!(
+                    "{handle} = call i64 @accord_open_file(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+                let message = self.out.temp();
+                self.out.emit(format!("{message} = load ptr, ptr {slot}"));
+                let opened = self.out.temp();
+                self.out
+                    .emit(format!("{opened} = icmp sge i64 {handle}, 0"));
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{tag} = select i1 {opened}, i32 {file}, i32 {missing}"
+                ));
+                let chunks = self.out.temp();
+                self.out.emit(format!(
+                    "{chunks} = select i1 {opened}, i64 {handle}, i64 0"
+                ));
+                let fields = [(*chunks_at, "i64", chunks), (*message_at, "ptr", message)];
+                self.tagged(out, value, &tag, &fields);
+            }
+            // `Regular(bytes)` for a size, `Other` for -1, `Unknown` for -2.
+            Runtime::FileSize {
+                regular,
+                other,
+                unknown,
+                bytes: bytes_at,
+            } => {
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = call i64 @accord_file_size(ptr {})",
+                    names[0]
+                ));
+                let (sized, is_other) = (self.out.temp(), self.out.temp());
+                self.out.emit(format!("{sized} = icmp sge i64 {size}, 0"));
+                self.out
+                    .emit(format!("{is_other} = icmp eq i64 {size}, -1"));
+                let (unsized_tag, tag) = (self.out.temp(), self.out.temp());
+                self.out.emit(format!(
+                    "{unsized_tag} = select i1 {is_other}, i32 {other}, i32 {unknown}"
+                ));
+                self.out.emit(format!(
+                    "{tag} = select i1 {sized}, i32 {regular}, i32 {unsized_tag}"
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = select i1 {sized}, i64 {size}, i64 0"));
+                self.tagged(out, value, &tag, &[(*bytes_at, "i64", bytes)]);
+            }
+        }
+    }
+
+    /// Whether the list or `Bytes` `operands[1]` holds `operands[0]`, named
+    /// `out`: a loop that compares every element, as the interpreter does.
+    fn member(&mut self, module: &mut Module, out: &str, operands: &[Value]) {
+        let (item, list) = (self.name(operands[0]), self.name(operands[1]));
+        let of = self.ty(operands[0]).clone();
+        let length = self.out.length(&list);
+        let before = self.label.clone();
+        let (head, body, done) = (
+            self.out.label("head"),
+            self.out.label("body"),
+            self.out.label("done"),
+        );
+        let (k, next, more, seen) = (
+            self.out.temp(),
+            self.out.temp(),
+            self.out.temp(),
+            self.out.temp(),
+        );
+        self.out.emit(format!("br label %{head}"));
+        self.start(head.clone());
+        self.out.emit(format!(
+            "{k} = phi i64 [ 0, %{before} ], [ {next}, %{body} ]"
+        ));
+        self.out.emit(format!(
+            "{out} = phi i1 [ false, %{before} ], [ {seen}, %{body} ]"
+        ));
+        self.out
+            .emit(format!("{more} = icmp slt i64 {k}, {length}"));
+        self.out
+            .emit(format!("br i1 {more}, label %{body}, label %{done}"));
+        self.start(body.clone());
+        let at = self.out.element(&list, &k, &of);
+        let element = self.out.temp();
+        self.out
+            .emit(format!("{element} = load {}, ptr {at}", of.llvm()));
+        // Comparing writes no block of its own, so the loop comes back
+        // from `body`.
+        let (_, equal) = self.out.compare(module, &element, &item, &of);
+        self.out.emit(format!("{seen} = or i1 {out}, {equal}"));
+        self.out.emit(format!("{next} = add i64 {k}, 1"));
+        self.out.emit(format!("br label %{head}"));
+        self.start(done);
+    }
+
     fn end(&mut self, module: &mut Module, end: &Terminator) {
         match end {
             Terminator::Jump { target, .. } => {
@@ -273,6 +724,17 @@ impl Writer<'_> {
                 self.out.emit(ret);
             }
             Terminator::Stop(message) => self.stop(module, message),
+            // The runtime ends the run; the `ret` after it is never reached.
+            Terminator::Refused { read, noun, rest } => {
+                let (noun, noun_length) = module.message(noun);
+                let (rest, rest_length) = module.message(rest);
+                let read = self.name(*read);
+                self.out.emit(format!(
+                    "call void @accord_refused(ptr {FOLD}, i64 {FOLD_LENGTH}, ptr {noun}, i64 {noun_length}, i64 {read}, ptr {rest}, i64 {rest_length})"
+                ));
+                let ret = &self.function.result;
+                self.out.emit(format!("ret {} {}", ret.llvm(), ret.zero()));
+            }
         }
     }
 }

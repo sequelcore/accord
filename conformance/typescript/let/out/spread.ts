@@ -21,9 +21,9 @@ export function spread(low: number, high: number): number {
   if (!((BigInt(low) <= BigInt(high)) && ((BigInt(high) - BigInt(low)) <= 1000n))) {
     throw new RangeError("spread: requires low <= high and high - low <= 1000");
   }
-  return spread$(low, high);
+  return fn$spread(low, high);
 }
 
-function spread$(low: number, high: number): number {
+function fn$spread(low: number, high: number): number {
   return ((width) => width + width)(high - low);
 }

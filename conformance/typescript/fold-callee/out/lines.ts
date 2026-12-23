@@ -12,14 +12,14 @@ import { reason$ } from "./accord-runtime.ts";
 
 export type Fed$Lines = { readonly $kind: "ended"; readonly state: Lines } | { readonly $kind: "interrupted"; readonly state: Lines; readonly message: string };
 
-type Fed$Lines$ = { readonly $kind: "ended"; readonly state: Lines$ } | { readonly $kind: "interrupted"; readonly state: Lines$; readonly message: string };
+type Fed$Lines$in = { readonly $kind: "ended"; readonly state: Lines$in } | { readonly $kind: "interrupted"; readonly state: Lines$in; readonly message: string };
 
 export type Lines = {
   readonly lines: number;
   readonly bytes: number;
 };
 
-type Lines$ = {
+type Lines$in = {
   readonly lines: bigint;
   readonly bytes: bigint;
 };
@@ -28,18 +28,18 @@ export async function lines(chunks: Chunks): Promise<number> {
   if (typeof chunks !== "object" || chunks === null || typeof chunks.next !== "function") {
     throw new TypeError("lines: chunks must be a Chunks");
   }
-  const result = await lines$(chunks);
+  const result = await fn$lines(chunks);
   if (result < -9007199254740991n || result > 9007199254740991n) {
     throw new RangeError("lines: the result is not a safe integer");
   }
   return Number(result);
 }
 
-async function lines$(chunks: Chunks): Promise<bigint> {
-  return ((match$0) => (match$0.$kind === "ended") ? match$0.state.lines : -1n)((await fold$Chunks$Lines$start$take$(chunks)));
+async function fn$lines(chunks: Chunks): Promise<bigint> {
+  return (($match$0) => ($match$0.$kind === "ended") ? $match$0.state.lines : -1n)((await fn$fold$Chunks$Lines$start$take(chunks)));
 }
 
-function feeds$(chunk: Uint8Array, k: bigint, n: bigint): bigint {
+function fn$feeds(chunk: Uint8Array, k: bigint, n: bigint): bigint {
   for (;;) {
     if (k === BigInt(chunk.length)) return n;
     [k, n] = [k + 1n, (chunk[Number(k)]! === 10) ? (n + 1n) : n];
@@ -47,16 +47,16 @@ function feeds$(chunk: Uint8Array, k: bigint, n: bigint): bigint {
   }
 }
 
-function start$(): Lines {
+function fn$start(): Lines {
   return { lines: Number(0n), bytes: Number(0n) };
 }
 
-function take$(lines: bigint, bytes: bigint, chunk: Uint8Array): Lines {
-  return { lines: Number(lines + feeds$(chunk, 0n, 0n)), bytes: Number(bytes + BigInt(chunk.length)) };
+function fn$take(lines: bigint, bytes: bigint, chunk: Uint8Array): Lines {
+  return { lines: Number(lines + fn$feeds(chunk, 0n, 0n)), bytes: Number(bytes + BigInt(chunk.length)) };
 }
 
-async function fold$Chunks$Lines$start$take$(in$: Chunks): Promise<Fed$Lines$> {
-  let state$ = start$();
+async function fn$fold$Chunks$Lines$start$take(in$: Chunks): Promise<Fed$Lines$in> {
+  let state$ = fn$start();
   for (let chunk$ = 1; ; chunk$ += 1) {
     let next$: Uint8Array | undefined;
     try {
@@ -72,7 +72,7 @@ async function fold$Chunks$Lines$start$take$(in$: Chunks): Promise<Fed$Lines$> {
     if (!((BigInt(bytes) + BigInt(chunk.length)) <= 1000000n)) {
       throw new RangeError(`\`Lines.start\`'s fold: chunk ${chunk$} breaks \`requires bytes + length(chunk) <= 1000000\` of \`take\``);
     }
-    state$ = take$(BigInt(lines), BigInt(bytes), chunk);
+    state$ = fn$take(BigInt(lines), BigInt(bytes), chunk);
     if (!Number.isSafeInteger(state$.lines) || !Number.isSafeInteger(state$.bytes)) {
       throw new RangeError("`Lines.start`'s fold: the state has a field that is not a safe integer");
     }

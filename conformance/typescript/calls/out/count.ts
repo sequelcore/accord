@@ -15,13 +15,13 @@ export function twoSteps(n: number): number {
   if (!(BigInt(n) < 50n)) {
     throw new RangeError("twoSteps: requires n < 50");
   }
-  return twoSteps$(n);
+  return fn$twoSteps(n);
 }
 
-function twoSteps$(n: number): number {
-  return successor$(successor$(n));
+function fn$twoSteps(n: number): number {
+  return fn$successor(fn$successor(n));
 }
 
-function successor$(n: number): number {
+function fn$successor(n: number): number {
   return n + 1;
 }

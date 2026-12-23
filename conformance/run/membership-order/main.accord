@@ -1,0 +1,57 @@
+// `in` evaluates the item before the list or the `Bytes`, as every operator
+// evaluates its left operand first: each operand writes its own letter.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Slot { day: i64 }
+
+fn at(letter: Text, n: i64) -> i64 / { stdout }
+    ensures result == n
+{
+    let wrote = write_stdout(text: letter)
+    n
+}
+
+fn byte(letter: Text, n: u8) -> u8 / { stdout }
+    ensures result == n
+{
+    let wrote = write_stdout(text: letter)
+    n
+}
+
+fn list(letter: Text, xs: List<i64>) -> List<i64> / { stdout }
+    ensures result == xs
+{
+    let wrote = write_stdout(text: letter)
+    xs
+}
+
+fn bytes(letter: Text, xs: Bytes) -> Bytes / { stdout }
+    ensures result == xs
+{
+    let wrote = write_stdout(text: letter)
+    xs
+}
+
+fn slot(letter: Text, day: i64) -> Slot / { stdout }
+    ensures result.day == day
+{
+    let wrote = write_stdout(text: letter)
+    Slot { day: day }
+}
+
+fn slots(letter: Text, xs: List<Slot>) -> List<Slot> / { stdout }
+    ensures result == xs
+{
+    let wrote = write_stdout(text: letter)
+    xs
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let a = at(letter: "I", n: 2) in list(letter: "L", xs: [1, 2])
+    let b = at(letter: "I", n: 3) in [at(letter: "J", n: 1), at(letter: "K", n: 2)]
+    let c = byte(letter: "I", n: 7) in bytes(letter: "B", xs: [7])
+    let d = slot(letter: "I", day: 1) in slots(letter: "L", xs: [Slot { day: 1 }])
+    let shown = write_stdout(text: "\n")
+    if a and not b and c and d { 0 } else { 1 }
+}

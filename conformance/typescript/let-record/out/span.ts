@@ -29,10 +29,10 @@ export function span(low: number, width: number): Span {
   if (!((((0n <= BigInt(width)) && (BigInt(width) <= 1000n)) && (-1000n <= BigInt(low))) && (BigInt(low) <= 1000n))) {
     throw new RangeError("span: requires 0 <= width and width <= 1000 and -1000 <= low and low <= 1000");
   }
-  return span$(low, width);
+  return fn$span(low, width);
 }
 
-function span$(low: number, width: number): Span {
+function fn$span(low: number, width: number): Span {
   return ((high) => ({ low: low, high: high }))(low + width);
 }
 
@@ -46,9 +46,9 @@ export function doubled(size: number): Shape {
   if (!((0n <= BigInt(size)) && (BigInt(size) <= 1000n))) {
     throw new RangeError("doubled: requires 0 <= size and size <= 1000");
   }
-  return doubled$(size);
+  return fn$doubled(size);
 }
 
-function doubled$(size: number): Shape {
+function fn$doubled(size: number): Shape {
   return ((twice) => ({ $kind: "line" as const, size: twice }))(size + size);
 }
