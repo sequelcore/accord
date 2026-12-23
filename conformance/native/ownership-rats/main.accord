@@ -1,0 +1,32 @@
+// Heap-allocated `BigRat` values mixed with inline rationals across records,
+// lists, maps, `sort`, `group`, and `sum`. Verified by the runtime leak
+// counter and AddressSanitizer.
+pub record Sample { label: Text, value: Rat }
+
+fn make_big(k: i64) -> Rat
+{
+    let base = rat(9223372036854775807)
+    (base * base + rat(k)) / rat(3)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let b1 = make_big(k: 1)
+    let b2 = make_big(k: 2)
+    let small = ratio(1, 3)
+    let samples = [
+        Sample { label: "b2", value: b2 },
+        Sample { label: "s", value: small },
+        Sample { label: "b1", value: b1 },
+        Sample { label: "b2-dup", value: b2 },
+    ]
+    let ordered = sort s in samples by s.value
+    let grouped = group s in samples by s.value
+    let total = sum s in samples: s.value
+    let cancelled = (b1 * rat(3) - b1 * rat(3)) + small
+    let ok = length(ordered) == 4
+        and length(grouped) == 3
+        and cancelled == small
+        and total == small + b1 + b2 + b2
+    if ok { 0 } else { 1 }
+}

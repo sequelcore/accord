@@ -14,7 +14,7 @@ accord build <file or folder> --target native --out <folder>
 
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
-far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
+far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, `Rat`, enums,
 records, `Text`, `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables,
 calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
@@ -40,10 +40,10 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as `Rat` or runtime
-functions beyond the list above, is refused, naming what native code doesn't
-build yet (ACC0018). Functions `main` doesn't reach aren't written, so they
-may use anything.
+A program whose `main` reaches anything else, such as runtime functions
+beyond the list above, is refused, naming what native code doesn't build yet
+(ACC0018). Functions `main` doesn't reach aren't written, so they may use
+anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
 or `native`. `--target` and `--out` come once each, in either order.

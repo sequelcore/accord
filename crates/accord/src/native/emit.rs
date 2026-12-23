@@ -630,6 +630,151 @@ impl Writer<'_> {
                     names[0]
                 ));
             }
+            Op::RatFromInt => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_from_i64(i64 {}, ptr {slot})",
+                    names[0]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatRatio => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_ratio(i64 {}, i64 {}, ptr {slot})",
+                    names[0], names[1]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatParse => {
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_parse(ptr {})",
+                    names[0]
+                ));
+            }
+            Op::RatFormat => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[0]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[0]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_format(i64 {a}, i64 {b}, i64 {})",
+                    names[1]
+                ));
+            }
+            Op::RatNeg => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[0]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[0]));
+                let is_small = self.out.temp();
+                self.out.emit(format!("{is_small} = icmp ne i64 {b}, 0"));
+                let (small, big, done) = (
+                    self.out.label("rat.neg.small"),
+                    self.out.label("rat.neg.big"),
+                    self.out.label("rat.neg.done"),
+                );
+                self.out
+                    .emit(format!("br i1 {is_small}, label %{small}, label %{big}"));
+                self.out.start(&small);
+                let neg_a = self.out.temp();
+                self.out.emit(format!("{neg_a} = sub i64 0, {a}"));
+                let s0 = self.out.temp();
+                let small_res = self.out.temp();
+                self.out.emit(format!(
+                    "{s0} = insertvalue {{ i64, i64 }} undef, i64 {neg_a}, 0"
+                ));
+                self.out.emit(format!(
+                    "{small_res} = insertvalue {{ i64, i64 }} {s0}, i64 {b}, 1"
+                ));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&big);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_neg(i64 {a}, i64 {b}, ptr {slot})"
+                ));
+                let big_res = self.out.temp();
+                self.out
+                    .emit(format!("{big_res} = load {{ i64, i64 }}, ptr {slot}"));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&done);
+                self.label = done;
+                self.out.emit(format!(
+                    "{out} = phi {{ i64, i64 }} [ {small_res}, %{small} ], [ {big_res}, %{big} ]"
+                ));
+            }
+            Op::RatArith(arith) => {
+                let func = match arith {
+                    Arith::Add => "@accord_rat_add",
+                    Arith::Sub => "@accord_rat_sub",
+                    Arith::Mul => "@accord_rat_mul",
+                    Arith::Div => "@accord_rat_div",
+                };
+                let (a1, b1, a2, b2) = (
+                    self.out.temp(),
+                    self.out.temp(),
+                    self.out.temp(),
+                    self.out.temp(),
+                );
+                self.out.emit(format!(
+                    "{a1} = extractvalue {{ i64, i64 }} {}, 0",
+                    names[0]
+                ));
+                self.out.emit(format!(
+                    "{b1} = extractvalue {{ i64, i64 }} {}, 1",
+                    names[0]
+                ));
+                self.out.emit(format!(
+                    "{a2} = extractvalue {{ i64, i64 }} {}, 0",
+                    names[1]
+                ));
+                self.out.emit(format!(
+                    "{b2} = extractvalue {{ i64, i64 }} {}, 1",
+                    names[1]
+                ));
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatSumNew => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_rat_sum_new()"));
+            }
+            Op::RatSumPush => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[1]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_sum_push(ptr {}, i64 {a}, i64 {b})",
+                    names[0]
+                ));
+            }
+            Op::RatSumFinish => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_sum_finish(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
             Op::Call { code, message, .. } => {
                 let args: Vec<String> = operands
                     .iter()

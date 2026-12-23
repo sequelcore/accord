@@ -174,6 +174,8 @@ pub(crate) fn type_name(ty: &Ty) -> String {
         Ty::ListBuilder(element) => format!("ListBuilder<{}>", type_name(element)),
         Ty::VecBuilder(element) => format!("VecBuilder<{}>", type_name(element)),
         Ty::PairBuilder(key) => format!("PairBuilder<{}>", type_name(key)),
+        Ty::Rat => "Rat".to_string(),
+        Ty::RatSum => "RatSum".to_string(),
     }
 }
 

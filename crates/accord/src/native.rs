@@ -379,16 +379,12 @@ mod tests {
     }
 
     #[test]
-    fn native_refuses_rational_expressions() {
+    fn native_builds_rational_expressions() {
         let sources = crate::Sources::files(vec![(
             "main.accord".into(),
             "fn main(args: List<Text>) -> i32 { if rat(1) == rat(1) { 0 } else { 1 } }".into(),
         )]);
-        let Err(d) = super::program(&sources) else {
-            panic!("native accepted a rational")
-        };
-        assert_eq!(d.code, crate::DiagnosticCode::TargetUnsupported);
-        assert!(d.message.contains("Rat"), "{d:?}");
+        assert!(super::program(&sources).is_ok());
     }
 
     /// What `accord build` refuses a program of `files` for, as
@@ -421,25 +417,30 @@ mod tests {
              fn far(n: i64) -> i64\n\
              {\n    length(utf8(text: \"x\")) + n\n}\n",
         );
-        let main = |body: &str| format!("fn main(args: List<Text>) -> i32\n{{\n    {body}\n}}\n");
-        let first = main("if far(n: 1) == 2 and rat(1) == rat(1) { 0 } else { 1 }");
+        let main = |body: &str| {
+            format!(
+                "runtime fn sha256(bytes: Bytes) -> Text\n\
+                 fn main(args: List<Text>) -> i32\n{{\n    {body}\n}}\n"
+            )
+        };
+        let first = main("if far(n: 1) == 2 and sha256(bytes: []) == \"\" { 0 } else { 1 }");
         assert_eq!(
             refusal(&[("main.accord", &first), far]),
             format!("far.accord:4: native code doesn't build the runtime's `utf8`{SUFFIX}")
         );
-        let after = main("if rat(1) == rat(1) and far(n: 1) == 2 { 0 } else { 1 }");
+        let after = main("if sha256(bytes: []) == \"\" and far(n: 1) == 2 { 0 } else { 1 }");
         assert_eq!(
             refusal(&[("main.accord", &after), far]),
-            format!("main.accord:3: native code doesn't build Rat{SUFFIX}")
+            format!("main.accord:4: native code doesn't build the runtime's `sha256`{SUFFIX}")
         );
-        // `down` calls itself before its own `Rat`; `main` calls `far`
+        // `down` calls itself before its own `sha256`; `main` calls `far`
         // after it.
         let recursive = "fn down(n: i64) -> i64\n    requires n >= 0 and n < 100\n    decreases n\n\
-                         {\n    if n == 0 { 0 } else if down(n: n - 1) == 0 and rat(1) == rat(1) { 1 } else { 2 }\n}\n";
+                         {\n    if n == 0 { 0 } else if down(n: n - 1) == 0 and sha256(bytes: []) == \"\" { 1 } else { 2 }\n}\n";
         let body = main("if down(n: 3) == 1 and far(n: 1) == 2 { 0 } else { 1 }");
         assert_eq!(
             refusal(&[("main.accord", &format!("{body}{recursive}")), far]),
-            format!("main.accord:9: native code doesn't build Rat{SUFFIX}")
+            format!("main.accord:10: native code doesn't build the runtime's `sha256`{SUFFIX}")
         );
         let machine = "runtime type Chunks\n\
                        runtime fn stdin_chunks() -> Chunks / { stdin }\n\

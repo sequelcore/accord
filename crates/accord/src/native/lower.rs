@@ -228,6 +228,24 @@ pub(crate) enum Op {
     PairsGroup {
         by_index: bool,
     },
+    /// `rat(n: i64) -> Rat`.
+    RatFromInt,
+    /// `ratio(num: i64, den: i64) -> Rat`.
+    RatRatio,
+    /// `parse_rat(text: Text) -> List<Rat>`.
+    RatParse,
+    /// `format_rat(value: Rat, places: i64) -> Text`.
+    RatFormat,
+    /// Unary `-` on `Rat`.
+    RatNeg,
+    /// `+`, `-`, `*`, `/` on `Rat`.
+    RatArith(Arith),
+    /// Allocates a linear coalesced binary-splitting accumulator for `sum` over `Rat`.
+    RatSumNew,
+    /// Pushes one borrowed `Rat` into a linear `RatSum` accumulator.
+    RatSumPush,
+    /// Consumes a linear `RatSum` accumulator, producing the exact `Rat` total.
+    RatSumFinish,
 }
 
 /// A function of the runtime's that native code calls, with where its
@@ -345,6 +363,23 @@ impl fmt::Display for Op {
             Op::PairsPush => write!(f, "pairs_push"),
             Op::PairsSort { .. } => write!(f, "pairs_sort"),
             Op::PairsGroup { .. } => write!(f, "pairs_group"),
+            Op::RatFromInt => write!(f, "rat"),
+            Op::RatRatio => write!(f, "ratio"),
+            Op::RatParse => write!(f, "parse_rat"),
+            Op::RatFormat => write!(f, "format_rat"),
+            Op::RatNeg => write!(f, "rat.neg"),
+            Op::RatArith(arith) => {
+                let op = match arith {
+                    Arith::Add => "add",
+                    Arith::Sub => "sub",
+                    Arith::Mul => "mul",
+                    Arith::Div => "div",
+                };
+                write!(f, "rat.{op}")
+            }
+            Op::RatSumNew => write!(f, "rat_sum_new"),
+            Op::RatSumPush => write!(f, "rat_sum_push"),
+            Op::RatSumFinish => write!(f, "rat_sum_finish"),
         }
     }
 }
@@ -365,6 +400,7 @@ impl Operation for Op {
             | Op::Mark
             | Op::VecNew
             | Op::PairsNew
+            | Op::RatSumNew
             | Op::Runtime(Runtime::StdinChunks) => (Vec::new(), Gives::Owned),
             Op::Not
             | Op::Decimal
@@ -375,9 +411,18 @@ impl Operation for Op {
             | Op::Chunk
             | Op::Null
             | Op::Close
-            | Op::ListNewExact => (vec![Use::Borrow], Gives::Owned),
-            Op::ListFreezeExact | Op::VecFreeze => (vec![Use::Consume], Gives::Owned),
+            | Op::ListNewExact
+            | Op::RatFromInt
+            | Op::RatParse
+            | Op::RatNeg => (vec![Use::Borrow], Gives::Owned),
+            Op::ListFreezeExact | Op::VecFreeze | Op::RatSumFinish => {
+                (vec![Use::Consume], Gives::Owned)
+            }
             Op::VecPush => (vec![Use::Consume, Use::Consume], Gives::Owned),
+            Op::RatSumPush => (vec![Use::Consume, Use::Borrow], Gives::Owned),
+            Op::RatRatio | Op::RatFormat | Op::RatArith(_) => {
+                (vec![Use::Borrow, Use::Borrow], Gives::Owned)
+            }
             Op::ListSetExact => (vec![Use::Consume, Use::Borrow, Use::Consume], Gives::Owned),
             Op::PairsPush => (vec![Use::Consume, Use::Consume, Use::Borrow], Gives::Owned),
             Op::PairsSort { by_index } | Op::PairsGroup { by_index } => {
@@ -908,7 +953,13 @@ impl<'a> Lowering<'a> {
                 .and_then(|machine| state_type(program, machine).ok()),
             Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
-            Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
+            Expr::Arith(.., site) | Expr::Neg(_, site) => Some(site.width.map_or(Ty::Rat, Ty::Int)),
+            Expr::Rational(name, ..) => Some(match name.as_str() {
+                "rat" | "ratio" => Ty::Rat,
+                "parse_rat" => Ty::List(Box::new(Ty::Rat)),
+                "format_rat" => Ty::Text,
+                _ => return None,
+            }),
             Expr::Name(name, _) => names
                 .iter()
                 .rev()
@@ -1126,6 +1177,10 @@ impl<'a> Lowering<'a> {
                     .unwrap_or_else(|| self.fault("an ordering by another operator"));
                 Ok(self.define(Op::Compare(predicate), vec![l, r], Ty::Bool))
             }
+            Expr::Arith(arith, left, right, site) if site.width.is_none() => {
+                let (l, r) = self.operands(left, right, &Ty::Rat)?;
+                Ok(self.define(Op::RatArith(*arith), vec![l, r], Ty::Rat))
+            }
             Expr::Arith(arith, left, right, site) => {
                 let width = width(site)?;
                 // Both operands come first, so a construct either holds is
@@ -1135,6 +1190,10 @@ impl<'a> Lowering<'a> {
                     return declined(site.line, "Rat");
                 }
                 Ok(self.checked(*arith, width, l, r, site))
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                let value = self.value(inner, Some(Ty::Rat))?;
+                Ok(self.define(Op::RatNeg, vec![value], Ty::Rat))
             }
             // A literal's negation is a literal: `-9223372036854775808`
             // negates a value no `i64` holds.
@@ -1290,7 +1349,27 @@ impl<'a> Lowering<'a> {
                 self.text(t);
                 Ok(self.define(Op::StartsWith, vec![t, p], Ty::Bool))
             }
-            Expr::Rational(.., site) => declined(site.line, "Rat"),
+            Expr::Rational(name, args, _) => match name.as_str() {
+                "rat" => {
+                    let n = self.value(&args[0], Some(Ty::Int(Width::I64)))?;
+                    Ok(self.define(Op::RatFromInt, vec![n], Ty::Rat))
+                }
+                "ratio" => {
+                    let (num, den) = self.operands(&args[0], &args[1], &Ty::Int(Width::I64))?;
+                    Ok(self.define(Op::RatRatio, vec![num, den], Ty::Rat))
+                }
+                "parse_rat" => {
+                    let text = self.value(&args[0], Some(Ty::Text))?;
+                    self.text(text);
+                    Ok(self.define(Op::RatParse, vec![text], Ty::List(Box::new(Ty::Rat))))
+                }
+                "format_rat" => {
+                    let val = self.value(&args[0], Some(Ty::Rat))?;
+                    let places = self.value(&args[1], Some(Ty::Int(Width::I64)))?;
+                    Ok(self.define(Op::RatFormat, vec![val, places], Ty::Text))
+                }
+                _ => self.fault("an unknown rational operation"),
+            },
             Expr::Keyed(keyed, operands, ordered, site) => {
                 self.keyed(*keyed, operands, &ordered.ty, site)
             }
@@ -1644,6 +1723,20 @@ impl<'a> Lowering<'a> {
                     vec![final_builder],
                     Ty::List(Box::new(body_ty)),
                 ))
+            }
+            Form::Sum if body_ty == Ty::Rat => {
+                let (_, _, final_acc, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    Ty::RatSum,
+                    |this, _| this.define(Op::RatSumNew, vec![], Ty::RatSum),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(Ty::Rat))?;
+                        Ok(this.define(Op::RatSumPush, vec![acc, val], Ty::RatSum))
+                    },
+                )?;
+                Ok(self.define(Op::RatSumFinish, vec![final_acc], Ty::Rat))
             }
             Form::Sum => {
                 let Ty::Int(width) = body_ty else {

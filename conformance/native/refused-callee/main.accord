@@ -2,8 +2,9 @@
 // for the first construct the build reaches in evaluation order: a call
 // builds its callee first, so `plain` is refused for the runtime's `utf8`
 // that `encoded` calls, on that call's line, before it reaches its own
-// `Rat`.
+// `sha256`.
 runtime fn utf8(text: Text) -> Bytes
+runtime fn sha256(bytes: Bytes) -> Text
 
 fn encoded(text: Text) -> i64
 {
@@ -12,7 +13,7 @@ fn encoded(text: Text) -> i64
 
 fn plain(text: Text) -> Bool
 {
-    encoded(text: text) == length(text) and rat(1) == rat(1)
+    encoded(text: text) == length(text) and sha256(bytes: []) == ""
 }
 
 fn main(args: List<Text>) -> i32

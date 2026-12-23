@@ -92,6 +92,10 @@ pub(crate) enum Ty {
     VecBuilder(Box<Ty>),
     /// A linear growable `(key, u32 index)` buffer for `sort` and `group`.
     PairBuilder(Box<Ty>),
+    /// An exact rational: 16-byte tagged `{ i64 a, u64 b }`, `b == 0` -> RC `BigRat` ptr.
+    Rat,
+    /// A linear coalesced binary-splitting accumulator for `sum` over `Rat`.
+    RatSum,
 }
 
 impl Ty {
@@ -109,7 +113,9 @@ impl Ty {
             | Ty::Map(..)
             | Ty::ListBuilder(_)
             | Ty::VecBuilder(_)
-            | Ty::PairBuilder(_) => "ptr".to_string(),
+            | Ty::PairBuilder(_)
+            | Ty::RatSum => "ptr".to_string(),
+            Ty::Rat => "{ i64, i64 }".to_string(),
         }
     }
 
@@ -118,14 +124,15 @@ impl Ty {
     pub(crate) fn zero(&self) -> &'static str {
         match self {
             Ty::Bool => "false",
-            Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
+            Ty::Record(_) | Ty::Variant(_) | Ty::Rat => "zeroinitializer",
             Ty::Text
             | Ty::Bytes
             | Ty::List(_)
             | Ty::Map(..)
             | Ty::ListBuilder(_)
             | Ty::VecBuilder(_)
-            | Ty::PairBuilder(_) => "null",
+            | Ty::PairBuilder(_)
+            | Ty::RatSum => "null",
             _ => "0",
         }
     }
@@ -165,6 +172,8 @@ impl Ty {
             Ty::ListBuilder(element) => format!("list-builder.{}", element.key()),
             Ty::VecBuilder(element) => format!("vec-builder.{}", element.key()),
             Ty::PairBuilder(key) => format!("pair-builder.{}", key.key()),
+            Ty::Rat => "rat".to_string(),
+            Ty::RatSum => "rat-sum".to_string(),
         }
     }
 
@@ -173,7 +182,7 @@ impl Ty {
     pub(crate) fn linear(&self) -> bool {
         matches!(
             self,
-            Ty::ListBuilder(_) | Ty::VecBuilder(_) | Ty::PairBuilder(_)
+            Ty::ListBuilder(_) | Ty::VecBuilder(_) | Ty::PairBuilder(_) | Ty::RatSum
         )
     }
 
@@ -184,14 +193,17 @@ impl Ty {
 
     /// Whether `<` and `==` read it through a helper rather than inline.
     pub(crate) fn compound(&self) -> bool {
-        self.heap() || matches!(self, Ty::Record(_) | Ty::Variant(_))
+        self.heap() || matches!(self, Ty::Record(_) | Ty::Variant(_) | Ty::Rat)
     }
 }
 
 /// Whether a value of type `ty` holds a reference to count: it is on the
 /// heap, or holds such a value among its fields.
 pub(crate) fn counted(ty: &Ty, program: &Program) -> bool {
-    ty.heap() || ty.linear() || elements(ty, program).iter().any(|e| counted(e, program))
+    ty.heap()
+        || ty.linear()
+        || matches!(ty, Ty::Rat)
+        || elements(ty, program).iter().any(|e| counted(e, program))
 }
 
 /// The elements of a record or an enum with fields, in the order its
@@ -257,7 +269,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
             }
             Ok(Ty::Variant(index))
         }
-        Type::Rat => Err("Rat".into()),
+        Type::Rat => Ok(Ty::Rat),
         Type::Text => Ok(Ty::Text),
         Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
         Type::Bytes => Ok(Ty::Bytes),
@@ -626,6 +638,19 @@ declare ptr @accord_pairs_new(i64)
 declare ptr @accord_pairs_push(ptr, ptr, i64)
 declare ptr @accord_pairs_sort_gather(ptr, ptr, ptr, ptr, ptr)
 declare ptr @accord_pairs_group(ptr, ptr, ptr, ptr, ptr, ptr)
+declare void @accord_rat_from_i64(i64, ptr)
+declare void @accord_rat_ratio(i64, i64, ptr)
+declare ptr @accord_rat_parse(ptr)
+declare ptr @accord_rat_format(i64, i64, i64)
+declare void @accord_rat_neg(i64, i64, ptr)
+declare void @accord_rat_add(i64, i64, i64, i64, ptr)
+declare void @accord_rat_sub(i64, i64, i64, i64, ptr)
+declare void @accord_rat_mul(i64, i64, i64, i64, ptr)
+declare void @accord_rat_div(i64, i64, i64, i64, ptr)
+declare i32 @accord_rat_cmp(i64, i64, i64, i64)
+declare ptr @accord_rat_sum_new()
+declare ptr @accord_rat_sum_push(ptr, i64, i64)
+declare void @accord_rat_sum_finish(ptr, ptr)
 declare i64 @accord_items(i64, i8)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
@@ -829,6 +854,61 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
             let order = f.temp();
             f.emit(format!("{order} = select i1 {equal}, i32 0, i32 {diff}"));
             f.emit(format!("ret i32 {order}"));
+        }
+        (Helper::Retain, None) if *ty == Ty::Rat => {
+            f.emit("%b = extractvalue { i64, i64 } %a, 1".to_string());
+            f.emit("%is_big = icmp eq i64 %b, 0".to_string());
+            f.emit("br i1 %is_big, label %big, label %done".to_string());
+            f.start("big");
+            f.emit("%raw = extractvalue { i64, i64 } %a, 0".to_string());
+            f.emit("%ptr = inttoptr i64 %raw to ptr".to_string());
+            f.emit("call void @accord.retain(ptr %ptr)".to_string());
+            f.emit("br label %done".to_string());
+            f.start("done");
+            f.emit("ret void".to_string());
+        }
+        (Helper::Release, None) if *ty == Ty::Rat => {
+            f.emit("%b = extractvalue { i64, i64 } %a, 1".to_string());
+            f.emit("%is_big = icmp eq i64 %b, 0".to_string());
+            f.emit("br i1 %is_big, label %big, label %done".to_string());
+            f.start("big");
+            f.emit("%raw = extractvalue { i64, i64 } %a, 0".to_string());
+            f.emit("%ptr = inttoptr i64 %raw to ptr".to_string());
+            f.emit("%last = call i1 @accord.drop(ptr %ptr)".to_string());
+            f.emit("br i1 %last, label %free, label %done".to_string());
+            f.start("free");
+            f.emit("call void @accord_free(ptr %ptr)".to_string());
+            f.emit("br label %done".to_string());
+            f.start("done");
+            f.emit("ret void".to_string());
+        }
+        (Helper::Compare, None) if *ty == Ty::Rat => {
+            f.emit("%a1 = extractvalue { i64, i64 } %a, 0".to_string());
+            f.emit("%b1 = extractvalue { i64, i64 } %a, 1".to_string());
+            f.emit("%a2 = extractvalue { i64, i64 } %b, 0".to_string());
+            f.emit("%b2 = extractvalue { i64, i64 } %b, 1".to_string());
+            f.emit("%s1 = icmp ne i64 %b1, 0".to_string());
+            f.emit("%s2 = icmp ne i64 %b2, 0".to_string());
+            f.emit("%both = and i1 %s1, %s2".to_string());
+            f.emit("br i1 %both, label %small, label %slow".to_string());
+            f.start("small");
+            f.emit("%sa1 = sext i64 %a1 to i128".to_string());
+            f.emit("%sb2 = zext i64 %b2 to i128".to_string());
+            f.emit("%lhs = mul i128 %sa1, %sb2".to_string());
+            f.emit("%sa2 = sext i64 %a2 to i128".to_string());
+            f.emit("%sb1 = zext i64 %b1 to i128".to_string());
+            f.emit("%rhs = mul i128 %sa2, %sb1".to_string());
+            f.emit("%lt = icmp slt i128 %lhs, %rhs".to_string());
+            f.emit("%gt = icmp sgt i128 %lhs, %rhs".to_string());
+            f.emit("%gt.i = select i1 %gt, i32 1, i32 0".to_string());
+            f.emit("%res = select i1 %lt, i32 -1, i32 %gt.i".to_string());
+            f.emit("ret i32 %res".to_string());
+            f.start("slow");
+            f.emit(
+                "%slow_res = call i32 @accord_rat_cmp(i64 %a1, i64 %b1, i64 %a2, i64 %b2)"
+                    .to_string(),
+            );
+            f.emit("ret i32 %slow_res".to_string());
         }
         (Helper::Retain | Helper::Release, None) => {
             for (at, part) in parts.iter().enumerate() {
@@ -1129,7 +1209,7 @@ mod tests {
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}; refused {refusals}"
         );
         assert!(
-            flow > 1300 && heap > 800 && runtime > 75 && refusals > 100,
+            flow > 1400 && heap > 900 && runtime > 75 && refusals > 30,
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}, refused {refusals}"
         );
         let pinned = include_str!("refusals.txt");

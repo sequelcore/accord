@@ -1,0 +1,10 @@
+// Unproved: `format_rat` places outside 0..=1000 must stop.
+fn bad_format(x: Rat) -> Text
+{
+    format_rat(value: x, places: -1)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if bad_format(x: rat(1)) == "1" { 0 } else { 1 }
+}

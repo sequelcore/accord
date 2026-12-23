@@ -175,6 +175,23 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
     match (ty, value) {
         (Ty::Bool, Value::Bool(b)) => b.to_string(),
         (Ty::Int(_), Value::Int(n)) => n.to_string(),
+        (Ty::Rat, Value::Rat(r)) => match r.inner() {
+            accord_runtime::rat::Rat::Small(a, b) => format!("{{ i64 {a}, i64 {} }}", *b as i64),
+            big => {
+                let (meta, limbs) = big.big_literal().expect("big rational");
+                let items: Vec<String> =
+                    limbs.iter().map(|&w| format!("i64 {}", w as i64)).collect();
+                let n = limbs.len();
+                let global = module.global(
+                    format!("{{ i64, i64, [{n} x i64] }}"),
+                    format!(
+                        "{{ i64 0, i64 {meta}, [{n} x i64] [{}] }}",
+                        items.join(", ")
+                    ),
+                );
+                format!("{{ i64 ptrtoint (ptr {global} to i64), i64 0 }}")
+            }
+        },
         (Ty::Enum, Value::Variant(owner, variant, _)) => {
             let e = program.enums.iter().find(|e| e.name == *owner);
             let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
