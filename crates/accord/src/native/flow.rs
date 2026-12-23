@@ -167,6 +167,8 @@ pub(crate) fn type_name(ty: &Ty) -> String {
         Ty::Text => "Text".to_string(),
         Ty::Bytes => "Bytes".to_string(),
         Ty::List(element) => format!("List<{}>", type_name(element)),
+        Ty::Map(key, None) => format!("Set<{}>", type_name(key)),
+        Ty::Map(key, Some(value)) => format!("Map<{}, {}>", type_name(key), type_name(value)),
         Ty::Chunks => "chunks".to_string(),
         Ty::Items => "items".to_string(),
     }

@@ -287,10 +287,12 @@ include the regression tests and the comparison with the 14b scan.
 
 **14c.1 is in progress.** The [collection experiments](docs/design/native-collections.md)
 ran the same native programs with sorted arrays and persistent trees.
-The production compiler still rejects native maps and sets. Next, pin the
-expected results across the three executors and implement the operations
-in the existing ownership pipeline. The [selection method](docs/design/native-collections.md#when-to-choose-a-layout)
+Native code now builds maps and sets with every operation the language
+gives them, as a persistent tree. The three executors agree on the
+[map cases](conformance/run). The tree is provisional: the
+[selection method](docs/design/native-collections.md#when-to-choose-a-layout)
 keeps the layout open until both applications can run natively.
+Next is 14c.2, the list transformations.
 Steps 14c.1 through 14c.6 remain.
 
 Compile the [scorer](conformance/programs/e2-scorer) and

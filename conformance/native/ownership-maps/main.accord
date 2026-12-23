@@ -1,0 +1,66 @@
+// References maps share. An insertion copies the path to its key and shares
+// the rest, so a value is held by every map made since it was inserted; one
+// replaced is let go with the last map that holds it, and one read outlives
+// the map it was read from.
+pub record Label { name: Text, words: List<Text> }
+
+pub enum Held { Empty, Named(label: Label), Nested(inner: Map<Text, Text>) }
+
+fn no_words() -> Set<Text> { Set.empty }
+fn no_texts() -> Map<Text, Text> { Map.empty }
+fn no_held() -> Map<Text, Held> { Map.empty }
+fn no_labels() -> Map<Text, Label> { Map.empty }
+
+fn put<V>(m: Map<Text, V>, k: Text, v: V) -> Map<Text, V>
+{
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+// A value read out of a map that is let go here.
+pub fn read(m: Map<Text, Held>, k: Text) -> Held
+{
+    if k in m { m[k] } else { Held.Empty }
+}
+
+// Two levels down, through a value that is let go.
+pub fn named(m: Map<Text, Label>, k: Text) -> Text
+{
+    if k in m { if length(m[k].words) > 0 { m[k].words[0] } else { m[k].name } } else { "none" }
+}
+
+// The map given and the ones made from it, held together.
+pub fn replaced(m: Map<Text, Text>, k: Text, v: Text) -> Held
+{
+    let more = put(m: put(m: m, k: k, v: v), k: v, v: k)
+    if more == m { Held.Nested(inner: m) } else { Held.Nested(inner: put(m: more, k: k, v: k)) }
+}
+
+// Keys in order fill one side, and each rotation shares a part of the node
+// it takes apart; a set lets go of a key it holds already.
+fn filled(s: Set<Text>, k: i64) -> Set<Text>
+    decreases k
+{
+    if k <= 0 or length(s) >= 1000 { s } else {
+        let word = decimal(k)
+        filled(s: insert(insert(s, word), word), k: k - 1)
+    }
+}
+
+fn main(args: List<Text>) -> i32
+{
+    let words = filled(s: no_words(), k: 64)
+    // The list goes at once and the set keeps its keys, though texts made
+    // since may take the place of any freed with the list.
+    let listed = length(keys(words)) == 64 and filled(s: no_words(), k: 64) == words
+    let start = put(m: no_texts(), k: "a", v: decimal(1))
+    let grown = replaced(m: start, k: "a", v: decimal(2))
+    let label = Label { name: "y", words: keys(words) }
+    let held = put(m: put(m: no_held(), k: "x", v: grown), k: "y", v: Held.Named(label: label))
+    let over = put(m: held, k: "x", v: Held.Empty)
+    let kept = read(m: held, k: "x") == grown and read(m: over, k: "x") == Held.Empty
+    let shared = read(m: over, k: "y") == Held.Named(label: label) and held != over
+    let first = named(m: put(m: no_labels(), k: "l", v: label), k: "l")
+    if listed and kept and shared and first == "1" and start == put(m: no_texts(), k: "a", v: "1") {
+        if length(words) == 64 { 64 } else { 2 }
+    } else { 1 }
+}

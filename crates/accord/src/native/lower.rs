@@ -1,6 +1,6 @@
 //! A checked function lowered to the IR of [`super::flow`]: `Bool`,
-//! integers, enums, records, `Text`, `Bytes` and lists, built with `if`,
-//! `let`, `match`, decision tables, quantifiers, `in`, calls to other
+//! integers, enums, records, `Text`, `Bytes`, lists, maps and sets, built
+//! with `if`, `let`, `match`, decision tables, quantifiers, `in`, calls to other
 //! Accord functions and calls a function makes to itself in tail position,
 //! calls of the runtime's `write_stdout`, `write_stderr`, `environment`,
 //! `stdin_chunks`, `items`, `open_file` and `file_size`, the files a
@@ -11,8 +11,8 @@
 //! The IR evaluates as the interpreter does: left to right, both operands
 //! of `and` and `or` included. Arithmetic is checked and stops on overflow
 //! with the interpreter's words; an index is checked against its list's
-//! length, a slice against its text's, and a join against the longest
-//! `Text`; a call counts toward the calls running inside one another and
+//! length, a lookup against its map's keys, a slice against its text's, a
+//! join against the longest `Text` and an insertion against the largest map; a call counts toward the calls running inside one another and
 //! stops beyond [`MAX_DEPTH`]. Each check is part of its operation, which
 //! stops the run as `accord_stop` does. A call a function makes to itself
 //! in tail position is a jump back to its start, and counts nothing.
@@ -39,8 +39,9 @@
 //!
 //! What an operation does to references is its signature: a call consumes
 //! its arguments, and a list, a record or a variant consumes the values it
-//! is built from; every other operation borrows its operands. A field read
-//! and an element read borrow from the value they read, which stays alive
+//! is built from; an insertion consumes the key and the value and borrows
+//! the map or set; every other operation borrows its operands. A field read,
+//! an element read and a lookup borrow from the value they read, which stays alive
 //! while they are used; every other result is owned. `all`, `any` and
 //! `count` are a loop over the list's indices that evaluates the condition
 //! for every element, as the interpreter does; `in` compares every element
@@ -57,7 +58,7 @@ use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_
 use super::ownership::{Fault, FaultKind};
 use crate::check::holds_handle;
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH,
+    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH,
     Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type,
     Width,
 };
@@ -109,15 +110,28 @@ pub(crate) enum Op {
     },
     /// Whether the first `Text` begins with the second.
     StartsWith,
-    /// How many elements a `Text`, `Bytes` or list holds.
+    /// How many elements a `Text`, `Bytes` or list holds, or keys a map or
+    /// set.
     Length,
     /// The element of a list or `Bytes` at the index, borrowed from it.
     /// With a `message`, the index is checked against the length first and
     /// the run stops when it is out of range; without one, the index is
-    /// below the length by construction.
+    /// below the length by construction. Of a map, the value at the key,
+    /// always with a `message`, which the run stops with when the map
+    /// doesn't hold the key.
     Index {
         message: Option<String>,
     },
+    /// The map or set, the first operand, with the key, and for a map the
+    /// value (`value`), after it. The run stops with `message` when the
+    /// result holds more than a map holds.
+    Insert {
+        message: String,
+        value: bool,
+    },
+    /// The keys of a map or set in the built-in order, as a new list or
+    /// `Bytes`.
+    Keys,
     /// A new list or `Bytes` of its `arity` operands.
     List {
         arity: usize,
@@ -135,11 +149,12 @@ pub(crate) enum Op {
     /// The element at this place of a record's or an enum with fields'
     /// struct, borrowed from it: an enum's place 0 is its variant's place.
     Field(usize),
-    /// Two values of a record, an enum with fields, a `Text`, `Bytes` or a
-    /// list compared in the built-in order: `==`, `!=`, `<`, `<=`, `>` or
-    /// `>=`.
+    /// Two values of a record, an enum with fields, a `Text`, `Bytes`, a
+    /// list, a map or a set compared in the built-in order: `==`, `!=`, `<`,
+    /// `<=`, `>` or `>=`.
     Order(Operator),
-    /// Whether the list or `Bytes` (the second operand) holds the first.
+    /// Whether the list, `Bytes`, map or set (the second operand) holds the
+    /// first, a map as a key.
     Member,
     /// An index plus one, below a length so it can't overflow.
     Next,
@@ -275,6 +290,8 @@ impl fmt::Display for Op {
             Op::Length => write!(f, "length"),
             Op::Index { message: Some(_) } => write!(f, "index"),
             Op::Index { message: None } => write!(f, "element"),
+            Op::Insert { .. } => write!(f, "insert"),
+            Op::Keys => write!(f, "keys"),
             Op::List { .. } => write!(f, "list"),
             Op::Record { .. } => write!(f, "record"),
             Op::Variant { place, .. } => write!(f, "variant.{place}"),
@@ -300,8 +317,9 @@ impl fmt::Display for Op {
 
 /// A call of an Accord function, a traversal, an init or an event consumes
 /// its arguments, and a list, a record or a variant the values it is built
-/// from; every other operation, the runtime's functions included, borrows
-/// its operands. A field or an element read borrows from what it reads;
+/// from; an insertion borrows the map or set and consumes the rest; every
+/// other operation, the runtime's functions included, borrows its operands.
+/// A field, an element or a value looked up borrows from what it is read from;
 /// every other result is owned.
 impl Operation for Op {
     fn signature(&self) -> Signature {
@@ -315,6 +333,7 @@ impl Operation for Op {
             Op::Not
             | Op::Decimal
             | Op::Length
+            | Op::Keys
             | Op::Next
             | Op::Leave
             | Op::Chunk
@@ -342,6 +361,11 @@ impl Operation for Op {
                 (vec![Use::Borrow; operands], Gives::Owned)
             }
             Op::Index { .. } => (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0)),
+            Op::Insert { value, .. } => {
+                let mut operands = vec![Use::Borrow, Use::Consume];
+                operands.extend(value.then_some(Use::Consume));
+                (operands, Gives::Owned)
+            }
             Op::Field(_) => (vec![Use::Borrow], Gives::BorrowedFrom(0)),
             Op::Call { arity, .. } | Op::List { arity } | Op::Record { arity } => {
                 (vec![Use::Consume; *arity], Gives::Owned)
@@ -354,7 +378,7 @@ impl Operation for Op {
 
 /// Checks that each operation's result comes from where `signature` says,
 /// against the types of its operands: a value read out of a record, a
-/// variant, a list or `Bytes` borrows from an operand that holds a value of
+/// variant, a list, `Bytes` or a map borrows from an operand that holds a value of
 /// its type at the place read, and every other result is a new one.
 pub(crate) fn origins(
     function: &Flow<Op>,
@@ -406,6 +430,7 @@ impl Op {
                 elements(ty, program).into_iter().nth(*at)
             }
             (Op::Index { .. }, Ty::Bytes | Ty::List(_)) => ty.items(),
+            (Op::Index { .. }, Ty::Map(_, value)) => value.as_deref().cloned(),
             _ => None,
         }
     }
@@ -821,6 +846,9 @@ impl<'a> Lowering<'a> {
             }
             Expr::List(_, Some(element), line) => self.list_type(element, *line).ok(),
             Expr::Index(list, ..) => self.hint(list, names).and_then(|list| list.items()),
+            Expr::Keyed(keyed, _, ordered, site) => {
+                self.keyed_type(*keyed, &ordered.ty, site.line).ok()
+            }
             Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
                 lower_type(&Type::Enum(owner.clone()), program).ok()
             }
@@ -1165,7 +1193,7 @@ impl<'a> Lowering<'a> {
             }
             Expr::Index(list, index, site) => {
                 let value = self.value(list, None)?;
-                let of = self.collection(value, site.line)?;
+                let of = self.collection(value);
                 if *self.ty(value) == Ty::Text {
                     self.fault("a `Text` indexed as a list");
                 }
@@ -1213,7 +1241,9 @@ impl<'a> Lowering<'a> {
                 Ok(self.define(Op::StartsWith, vec![t, p], Ty::Bool))
             }
             Expr::Rational(.., site) => declined(site.line, "Rat"),
-            Expr::Keyed(.., site) => declined(site.line, "maps and sets"),
+            Expr::Keyed(keyed, operands, ordered, site) => {
+                self.keyed(*keyed, operands, &ordered.ty, site)
+            }
             Expr::Build(build) => declined(
                 build.site.line,
                 format!("`{}` over a list", build.form.name()),
@@ -1246,12 +1276,73 @@ impl<'a> Lowering<'a> {
     }
 
     /// What `value`, a `Text`, `Bytes` or a list, holds after its header;
-    /// anything else is declined on `line`.
-    fn collection(&self, value: Value, line: usize) -> Result<Ty, Declined> {
-        match self.ty(value).items() {
-            Some(of) => Ok(of),
-            None => declined(line, "maps and sets"),
+    /// anything else is a fault.
+    fn collection(&self, value: Value) -> Ty {
+        self.ty(value)
+            .items()
+            .unwrap_or_else(|| self.fault("a value with no elements read as a list"))
+    }
+
+    /// The type of what `keyed` gives on a map or set of type `of`, declined
+    /// on `line` when native code doesn't hold it.
+    fn keyed_type(&self, keyed: Keyed, of: &Type, line: usize) -> Result<Ty, Declined> {
+        match (keyed, of) {
+            (Keyed::Empty | Keyed::Insert, _) => typed(of, self.program, line),
+            (Keyed::Get, Type::Map(_, value)) => typed(value, self.program, line),
+            (Keyed::Keys, Type::Map(key, _) | Type::Set(key)) => self.list_type(key, line),
+            (Keyed::Has, _) => Ok(Ty::Bool),
+            (Keyed::Size, _) => Ok(Ty::Int(Width::I64)),
+            _ => self.fault("a map's operation on another type"),
         }
+    }
+
+    /// An operation on a map or a set of type `of`, its operands evaluated in
+    /// the order the source writes them.
+    fn keyed(
+        &mut self,
+        keyed: Keyed,
+        operands: &[Expr],
+        of: &Type,
+        site: &Site,
+    ) -> Result<Value, Declined> {
+        let map = typed(of, self.program, site.line)?;
+        let Ty::Map(key, value) = &map else {
+            self.fault("a map's operation on another type")
+        };
+        // What each operand is, as `operands` lists them, then as they are
+        // evaluated.
+        let mut wanted = vec![map.clone(), (**key).clone()];
+        wanted.extend(value.as_deref().cloned());
+        wanted.truncate(operands.len());
+        if keyed == Keyed::Has {
+            wanted.reverse();
+        }
+        let mut values = Vec::new();
+        for (operand, want) in keyed.evaluated(operands).into_iter().zip(wanted) {
+            let value = self.value(operand, Some(want.clone()))?;
+            if *self.ty(value) != want {
+                self.fault("operands of different types");
+            }
+            values.push(value);
+        }
+        let ty = self.keyed_type(keyed, of, site.line)?;
+        let op = match keyed {
+            Keyed::Empty => Op::Constant(super::maps::EMPTY.to_string()),
+            Keyed::Insert => Op::Insert {
+                message: format!("`{}` holds more entries than a map holds", site.text),
+                value: value.is_some(),
+            },
+            Keyed::Get => Op::Index {
+                message: Some(format!(
+                    "`{}` looks up a key the map doesn't hold",
+                    site.text
+                )),
+            },
+            Keyed::Has => Op::Member,
+            Keyed::Keys => Op::Keys,
+            Keyed::Size => Op::Length,
+        };
+        Ok(self.define(op, values, ty))
     }
 
     /// An integer operand: an index or a bound, `i64` where it is a literal.
@@ -1358,7 +1449,7 @@ impl<'a> Lowering<'a> {
         condition: &Expr,
     ) -> Result<Value, Declined> {
         let list = self.value(range.list(), None)?;
-        let of = self.collection(list, range.list().line())?;
+        let of = self.collection(list);
         if *self.ty(list) == Ty::Text {
             self.fault("a quantifier over a `Text`");
         }
@@ -1995,6 +2086,11 @@ fn byte(xs: Bytes, k: i64) -> u8 requires k >= 0 and k < length(xs) { xs[k] }
 fn name(tag: Tag) -> Text { tag.name }
 fn size(tag: Tag) -> i64 { tag.size }
 fn joined(a: Text, b: Text) -> Text { a + b }
+fn titled(m: Map<i64, Text>, k: i64) -> Text requires k in m { m[k] }
+fn renamed(m: Map<Text, Text>, k: Text) -> Text requires k in m { m[k] }
+fn tallied(m: Map<i64, i64>, k: i64) -> i64 requires k in m { m[k] }
+fn named(m: Map<i64, Text>) -> List<i64> { keys(m) }
+fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
 ";
 
     /// What [`origins`] finds in `name` of [`READS`] when `op` is declared
@@ -2033,6 +2129,9 @@ fn joined(a: Text, b: Text) -> Text { a + b }
             ("byte", "index"),
             ("name", "field.1"),
             ("size", "field.0"),
+            ("titled", "index"),
+            ("renamed", "index"),
+            ("tallied", "index"),
         ] {
             assert_eq!(declared(name, op, Gives::BorrowedFrom(0)), None, "{name}");
             // The result as a new reference: its owner would let go of what
@@ -2043,8 +2142,9 @@ fn joined(a: Text, b: Text) -> Text { a + b }
                 "{name}"
             );
         }
-        // The index for the list, whether the element is counted or not.
-        for name in ["word", "number", "byte"] {
+        // The index for the list or the key for the map, whether what is
+        // read is counted or not, and whether the key is of its type or not.
+        for name in ["word", "number", "byte", "titled", "renamed", "tallied"] {
             assert_eq!(
                 declared(name, "index", Gives::BorrowedFrom(1)),
                 Some(FaultKind::BorrowsUnrelated(1)),
@@ -2063,6 +2163,31 @@ fn joined(a: Text, b: Text) -> Text { a + b }
         assert_eq!(
             declared("joined", "concat", Gives::BorrowedFrom(0)),
             Some(FaultKind::BorrowsUnrelated(0))
+        );
+        // The keys are a new list, and a map with an entry a new map, though
+        // both hold what the map given holds.
+        for (name, op) in [("named", "keys"), ("added", "insert")] {
+            assert_eq!(declared(name, op, Gives::Owned), None, "{name}");
+            assert_eq!(
+                declared(name, op, Gives::BorrowedFrom(0)),
+                Some(FaultKind::BorrowsUnrelated(0)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_insertion_consumes_the_entry_and_a_lookup_borrows_from_the_map() {
+        assert_eq!(
+            counted(READS, "added"),
+            "fn added -> Map<Text, Text> {\nb0(%0: Map<Text, Text>, %1: Text):\n  retain %1\n  \
+             %2: Map<Text, Text> = insert &%0, %1, %1\n  release %0\n  return %2\n}"
+        );
+        assert_eq!(
+            counted(READS, "renamed"),
+            "fn renamed -> Text {\nb0(%0: Map<Text, Text>, %1: Text):\n  \
+             %2: Text = index &%0, &%1 (borrows %0)\n  release %1\n  retain %2\n  \
+             release %0\n  return %2\n}"
         );
     }
 
@@ -2090,8 +2215,8 @@ fn joined(a: Text, b: Text) -> Text { a + b }
         }
         let found = origins(&moved, &p, Op::signature).map_err(|fault| fault.kind);
         assert_eq!(found, Err(FaultKind::BorrowsUnrelated(0)));
-        // The list and its index the other way round.
-        for name in ["word", "number"] {
+        // The list and its index, or the map and its key, the other way round.
+        for name in ["word", "number", "titled", "renamed", "tallied"] {
             let mut swapped = flow(name);
             for instruction in swapped.blocks.iter_mut().flat_map(|b| &mut b.instructions) {
                 if read(instruction)
@@ -2263,7 +2388,8 @@ fn joined(a: Text, b: Text) -> Text { a + b }
     fn functions_that_call_the_runtime_are_lowered_and_others_are_refused() {
         // A `fold`'s traversal, a call of the runtime, files and the values
         // only the runtime makes are lowered; a runtime function native
-        // code doesn't call, and maps, are refused, as before.
+        // code doesn't call, and a set of a type it doesn't hold, are
+        // refused.
         let fold = paths("ownership-fold");
         assert!(
             fold.len() == 3 && fold.iter().all(|p| p.ends_with(": flow")),
@@ -2291,8 +2417,8 @@ fn joined(a: Text, b: Text) -> Text { a + b }
         assert_eq!(
             paths("refused-maps"),
             [
-                "seen: refused on line 3, maps and sets",
-                "main: refused on line 10, maps and sets"
+                "seen: refused on line 3, Rat",
+                "main: refused on line 10, Rat"
             ]
         );
         let write = "runtime fn write_stdout(text: Text) -> Bool / { stdout }\n\

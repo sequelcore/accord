@@ -1,0 +1,55 @@
+// Equal contents reached by inserting in different orders, up to 40 keys,
+// and maps that differ in one value, one key or their size, whether or not
+// one was grown from the other.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn put<K: Ord, V>(m: Map<K, V>, k: K, v: V) -> Map<K, V> {
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+fn up(n: i64, k: i64, m: Map<i64, Text>) -> Map<i64, Text>
+    decreases n - k
+{
+    if k >= n { m } else { up(n: n, k: k + 1, m: put(m: m, k: k, v: decimal(k))) }
+}
+
+fn down(k: i64, m: Map<i64, Text>) -> Map<i64, Text>
+    decreases k
+{
+    if k <= 0 { m } else { down(k: k - 1, m: put(m: m, k: k - 1, v: decimal(k - 1))) }
+}
+
+// The even keys and then the odd ones.
+fn apart(n: i64, k: i64, again: Bool, m: Map<i64, Text>) -> Map<i64, Text>
+    requires 0 <= k and k <= n + 1 and 1 <= n and n <= 1000
+    decreases if again { 2000 + n - k } else { n - k + 1 }
+{
+    if k >= n { if again { apart(n: n, k: 1, again: false, m: m) } else { m } }
+    else { apart(n: n, k: k + 2, again: again, m: put(m: m, k: k, v: decimal(k))) }
+}
+
+fn yes(b: Bool) -> Bool / { stdout } { write_stdout(text: if b { "T" } else { "F" }) }
+
+fn each(n: i64) -> Bool / { stdout }
+    requires n <= 40
+    decreases n
+{
+    if n <= 0 { write_stdout(text: "\n") } else {
+        let a = up(n: n, k: 0, m: Map.empty)
+        let b = down(k: n, m: Map.empty)
+        let c = apart(n: n, k: 0, again: true, m: Map.empty)
+        let last = put(m: b, k: n - 1, v: "other")
+        let first = put(m: c, k: 0, v: "other")
+        let moved = put(m: a, k: n, v: "more")
+        let wrote = yes(b: a == b) and yes(b: b == c) and yes(b: a == last) and yes(b: a == first)
+            and yes(b: a == moved) and yes(b: a == put(m: last, k: n - 1, v: decimal(n - 1)))
+            and yes(b: keys(a) == keys(c)) and yes(b: moved == put(m: b, k: n, v: "more"))
+            and yes(b: moved == put(m: b, k: n + 1, v: "more")) and yes(b: b == last) and yes(b: c == first)
+            and write_stdout(text: " ")
+        each(n: n - 1)
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    if each(n: 40) { 0 } else { 1 }
+}

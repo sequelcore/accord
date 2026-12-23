@@ -112,8 +112,9 @@ It doesn't establish these:
 - That a value is marked as counted when its type is. The mark is made once,
   from the type, and the verifier trusts it.
 
-Maps and sets aren't in this IR yet. A lookup needs the same rule when they
-are added. In the [experiment](measurements/2026-12-21-native-map-swap/README.md#wrong-owners)
+The same rule covers maps. A lookup borrows its value from the map, never
+from the key. An insertion borrows the map, consumes the key and the value,
+and gives a new map. In the [experiment](measurements/2026-12-21-native-map-swap/README.md#wrong-owners)
 balanced counts alone accept a wrong owner that then reads freed memory.
 
 Writing LLVM then becomes a translation of the IR, with no decisions about

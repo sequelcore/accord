@@ -1,0 +1,26 @@
+// Both maps hold the key, so its obligation is proved whichever is read.
+// The examples say which one was meant.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn first(l: Map<i64, Bool>, r: Map<i64, Bool>, k: i64) -> Bool
+    requires k in l and k in r
+{
+    l[k]
+}
+
+example first(l: insert(Map.empty, 1, true), r: insert(Map.empty, 1, false), k: 1) == true
+example first(l: insert(Map.empty, 1, false), r: insert(Map.empty, 1, true), k: 1) == false
+
+fn no_map() -> Map<i64, Bool>
+    ensures result == Map.empty
+{ Map.empty }
+
+fn yes(b: Bool) -> Bool / { stdout } {
+    write_stdout(text: if b { "T" } else { "F" })
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let a = insert(no_map(), 1, true)
+    let b = insert(no_map(), 1, false)
+    if yes(b: first(l: a, r: b, k: 1)) and yes(b: first(l: b, r: a, k: 1)) and write_stdout(text: "\n") { 0 } else { 1 }
+}

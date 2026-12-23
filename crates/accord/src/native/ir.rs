@@ -10,7 +10,7 @@
 //! before that construct is refused first ([`super::lower::Declined`]).
 //!
 //! Native code builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
-//! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, calls to
+//! `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables, calls, calls to
 //! the runtime's `write_stdout`, `write_stderr`, `environment`,
 //! `stdin_chunks`, `items`, `open_file` and `file_size`, and both kinds of
 //! `fold`. A machine's init and events are functions that give its state,
@@ -36,7 +36,9 @@
 //! [`super::counts`] inserts it. The last reference to go frees the value,
 //! and its elements' references with it, through the helpers here. The
 //! runtime allocates and frees, and stops a run that ends with a value
-//! still allocated.
+//! still allocated. A map or a set is a pointer too, to nodes with the same
+//! header, counted the same way; [`super::maps`] alone knows the rest of
+//! their layout.
 //!
 //! Every value is evaluated as the interpreter evaluates it, left to right,
 //! both operands of `and` and `or` included. Each arithmetic operation is
@@ -76,6 +78,9 @@ pub(crate) enum Ty {
     Bytes,
     /// Elements of the type on the heap.
     List(Box<Ty>),
+    /// Values of the second type by keys of the first, on the heap; without
+    /// a second type, a set.
+    Map(Box<Ty>, Option<Box<Ty>>),
     /// An input a `fold` reads, as the runtime numbers it: 0 for standard
     /// input, then each file `open_file` opened.
     Chunks,
@@ -92,7 +97,7 @@ impl Ty {
             Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
-            Ty::Text | Ty::Bytes | Ty::List(_) => "ptr".to_string(),
+            Ty::Text | Ty::Bytes | Ty::List(_) | Ty::Map(..) => "ptr".to_string(),
         }
     }
 
@@ -102,7 +107,7 @@ impl Ty {
         match self {
             Ty::Bool => "false",
             Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
-            Ty::Text | Ty::Bytes | Ty::List(_) => "null",
+            Ty::Text | Ty::Bytes | Ty::List(_) | Ty::Map(..) => "null",
             _ => "0",
         }
     }
@@ -113,7 +118,8 @@ impl Ty {
     }
 
     /// What a value on the heap holds after its header, as LLVM holds each:
-    /// a `Text`'s code points, `Bytes`' bytes or a list's elements.
+    /// a `Text`'s code points, `Bytes`' bytes or a list's elements. None for
+    /// a map or a set, whose entries aren't in one row.
     pub(crate) fn items(&self) -> Option<Ty> {
         match self {
             Ty::Text => Some(Ty::Int(Width::I32)),
@@ -124,7 +130,7 @@ impl Ty {
     }
 
     /// The type's part of a helper's symbol, unique to it.
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         match self {
             Ty::Bool => "bool".to_string(),
             Ty::Int(width) => width.name().to_string(),
@@ -134,6 +140,8 @@ impl Ty {
             Ty::Text => "text".to_string(),
             Ty::Bytes => "bytes".to_string(),
             Ty::List(element) => format!("list.{}", element.key()),
+            Ty::Map(key, None) => format!("set.{}", key.key()),
+            Ty::Map(key, Some(value)) => format!("map.{}.{}", key.key(), value.key()),
             Ty::Chunks => "chunks".to_string(),
             Ty::Items => "items".to_string(),
         }
@@ -141,7 +149,7 @@ impl Ty {
 
     /// Whether it is a value with a header, rather than one held inline.
     fn heap(&self) -> bool {
-        self.items().is_some()
+        self.items().is_some() || matches!(self, Ty::Map(..))
     }
 
     /// Whether `<` and `==` read it through a helper rather than inline.
@@ -223,7 +231,11 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
         Type::Text => Ok(Ty::Text),
         Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
         Type::Bytes => Ok(Ty::Bytes),
-        Type::Map(..) | Type::Set(_) => Err("maps and sets".to_string()),
+        Type::Map(key, value) => Ok(Ty::Map(
+            Box::new(lower(key, program)?),
+            Some(Box::new(lower(value, program)?)),
+        )),
+        Type::Set(key) => Ok(Ty::Map(Box::new(lower(key, program)?), None)),
         Type::Record(name) => {
             let Some(index) = program.records.iter().position(|r| r.name == *name) else {
                 return Err(format!("`{name}` here"));
@@ -271,8 +283,15 @@ pub(crate) enum Helper {
     /// Where one value comes against another in the built-in order: -1,
     /// 0 or 1. A `Text`, `Bytes` or a list compares element by element,
     /// then shorter first; the language orders only `Text` among them, and
-    /// reads the others' only to tell whether they are equal.
+    /// reads the others' only to tell whether they are equal. A map or a
+    /// set has no order: 0 when equal, 1 otherwise.
     Compare,
+    /// A map or a set with an entry inserted.
+    Insert,
+    /// Where a map or a set holds a key, or null.
+    Find,
+    /// The keys of a map or a set, as a list.
+    Keys,
 }
 
 impl Helper {
@@ -281,6 +300,9 @@ impl Helper {
             Helper::Retain => "retain",
             Helper::Release => "release",
             Helper::Compare => "compare",
+            Helper::Insert => "insert",
+            Helper::Find => "find",
+            Helper::Keys => "keys",
         }
     }
 }
@@ -516,6 +538,7 @@ impl<'a> Module<'a> {
             out.push_str(definition);
         }
         out.push_str(COUNTS);
+        out.push_str(super::maps::SIZE);
         out.push_str(
             "\ndeclare void @accord_stop(ptr, i64) cold noreturn nounwind
 declare ptr @accord_alloc(i64, i64)
@@ -691,6 +714,9 @@ impl Lines {
 
 /// The definition of `helper` for `ty`.
 fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
+    if matches!(ty, Ty::Map(..)) && helper != Helper::Retain {
+        return super::maps::define(module, helper, ty);
+    }
     let t = ty.llvm();
     let symbol = format!("@accord.{}.{}", helper.name(), ty.key());
     let mut f = Lines {
@@ -701,6 +727,9 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
     let (ret, params) = match helper {
         Helper::Compare => ("i32", format!("{t} %a, {t} %b")),
         Helper::Retain | Helper::Release => ("void", format!("{t} %a")),
+        Helper::Insert | Helper::Find | Helper::Keys => {
+            unreachable!("only a map or a set is asked for it")
+        }
     };
     match (helper, ty.items()) {
         (Helper::Retain | Helper::Release, None) => {
@@ -804,6 +833,9 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
             let order = f.temp();
             f.emit(format!("{order} = select i1 {longer}, i32 1, i32 {first}"));
             f.emit(format!("ret i32 {order}"));
+        }
+        (Helper::Insert | Helper::Find | Helper::Keys, _) => {
+            unreachable!("only a map or a set is asked for it")
         }
     }
     let mut out = format!("define internal {ret} {symbol}({params}) {{\nstart:\n");
@@ -999,7 +1031,7 @@ mod tests {
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}; refused {refusals}"
         );
         assert!(
-            flow > 950 && heap > 500 && runtime > 75 && refusals > 300,
+            flow > 1200 && heap > 750 && runtime > 75 && refusals > 150,
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}, refused {refusals}"
         );
         let pinned = include_str!("refusals.txt");

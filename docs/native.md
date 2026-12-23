@@ -15,13 +15,14 @@ accord build <file or folder> --target native --out <folder>
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
 far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
-records, `Text`, `Bytes`, lists, `if`, `let`, `match`, decision tables,
+records, `Text`, `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables,
 calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
 a state through an input's `Items`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
 `Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any` and
-`count`. Of the runtime's functions ([`accord run`](run.md)) it builds
+`count`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
+`keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
 `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file` and `file_size`:
 
@@ -39,9 +40,9 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as maps and sets, is
-refused, naming what native code doesn't build yet (ACC0018), as are `for`,
-`sum`, `group` and `sort`. Functions `main` doesn't reach aren't written, so they may use
+A program whose `main` reaches anything else, such as `Rat`, `for`, `sum`,
+`group` or `sort`, is refused, naming what native code doesn't build yet
+(ACC0018). Functions `main` doesn't reach aren't written, so they may use
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
@@ -81,6 +82,9 @@ with the same words on standard error and exit code 4:
 - A decision table no row of which holds stops the run.
 - An index or a `slice` outside its list or text stops the run
   (`` `xs[k]` is out of range ``).
+- A lookup of a key its map doesn't hold stops the run
+  (`` `m[k]` looks up a key the map doesn't hold ``), and so does an
+  `insert` that would give more than 4,294,967,295 keys.
 - A `fold` reads its input a chunk of at most 64 KiB at a time, and checks
   each against the event's `requires` before the event takes it: a chunk
   it breaks stops the run, naming the `fold` and the chunk's number
@@ -103,6 +107,10 @@ has a size the compiler knows.
 
 A `Text`, `Bytes` or a list lives on the heap: a count of the references
 to it, its length, then its elements, a `Text`'s as code points of 32 bits.
+A map or a set is a balanced tree of such values, one for each key.
+`insert` copies the path to its key and shares the rest with the map it was
+given, which doesn't change. This tree may be replaced: the
+[layout is still being chosen](design/native-collections.md).
 The compiled code counts each reference as it is made and let go, and the
 last to go frees the value; a literal is a constant, never counted or
 freed. The runtime counts the values allocated and not yet freed: a run

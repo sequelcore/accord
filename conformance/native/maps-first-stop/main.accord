@@ -1,0 +1,12 @@
+// Unproved: both sums overflow, so `accord build` refuses it. Built
+// without the proof, native code stops at the first operand that can't be
+// evaluated: an `insert`'s key comes before its value.
+fn grown(m: Map<i64, i64>, k: i64, v: i64) -> Map<i64, i64>
+{
+    insert(m, k + 1, v + 1)
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if length(grown(m: Map.empty, k: 9223372036854775807, v: 9223372036854775807)) == 1 { 0 } else { 1 }
+}

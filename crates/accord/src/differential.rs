@@ -106,19 +106,19 @@ impl Checked {
 }
 
 /// Keep this independent of the native writer's success or failure. Its
-/// documented exclusions include Rat, maps, sets and list-building forms.
+/// documented exclusions include Rat and list-building forms.
 fn uses_non_native_values(program: &Program) -> bool {
     fn ty(t: &Type) -> bool {
         match t {
-            Type::Rat | Type::Map(..) | Type::Set(_) => true,
-            Type::List(element) => ty(element),
+            Type::Rat => true,
+            Type::List(element) | Type::Set(element) => ty(element),
+            Type::Map(key, value) => ty(key) || ty(value),
             _ => false,
         }
     }
     fn expr(e: &crate::syntax::Expr) -> bool {
         use crate::syntax::Expr;
-        matches!(e, Expr::Keyed(..) | Expr::Build(..) | Expr::Rational(..))
-            || e.children().into_iter().any(expr)
+        matches!(e, Expr::Build(..) | Expr::Rational(..)) || e.children().into_iter().any(expr)
     }
     let types = program
         .records
