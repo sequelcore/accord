@@ -1,14 +1,91 @@
-//! Whole-value file and directory operations shared between the Accord
-//! interpreter and native executables.
+//! Whole-value file, directory, hashing, and process operations shared between
+//! the Accord interpreter and native executables.
 
-use std::fs;
-use std::hash::{BuildHasher, RandomState};
-use std::io::{self, Read};
-use std::process::{Command, Stdio};
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::ptr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::{Header, accord_alloc, borrowed, elements, holdable, list, owned};
+
+#[cfg(unix)]
+#[path = "os_unix.rs"]
+mod platform;
+
+#[cfg(windows)]
+#[path = "os_windows.rs"]
+mod platform;
+
+#[cfg(not(any(unix, windows)))]
+mod platform {
+    use std::fs;
+    use std::hash::{BuildHasher, RandomState};
+    use std::io;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use super::ProcessOutcome;
+
+    static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+    pub(super) fn fill_random_bytes(buf: &mut [u8; 16]) {
+        let seq = FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let a = RandomState::new().hash_one((seq, 0u8));
+        let b = RandomState::new().hash_one((seq, 1u8));
+        buf[..8].copy_from_slice(&a.to_le_bytes());
+        buf[8..].copy_from_slice(&b.to_le_bytes());
+    }
+
+    pub(super) fn replace_file(src: &Path, dst: &Path) -> io::Result<()> {
+        fs::rename(src, dst)
+    }
+
+    pub(super) fn remove_dir_all(path: &str) -> io::Result<()> {
+        fs::remove_dir_all(path)
+    }
+
+    pub(super) fn run_process(
+        _program: &str,
+        _args: &[&str],
+        _cwd: &str,
+        _timeout: Duration,
+    ) -> ProcessOutcome {
+        ProcessOutcome::LaunchFailed
+    }
+}
+
+pub(super) const PROCESS_CAPTURE_LIMIT: u64 = 16 * 1024 * 1024;
+pub(super) const POST_EXIT_GRACE: Duration = Duration::from_millis(100);
+
+fn random_hex_128() -> String {
+    let mut bytes = [0u8; 16];
+    platform::fill_random_bytes(&mut bytes);
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Removes a staged sibling temp file on drop unless disarmed after rename.
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
 
 /// Outcome of [`list_dir`].
 #[derive(Debug, PartialEq, Eq)]
@@ -18,9 +95,75 @@ pub enum Listing {
     Failed,
 }
 
-/// Writes `content` to `path`, returning whether it succeeded.
+/// Atomically writes `content` to `path` via a sibling temporary file,
+/// `sync_all`, and rename, returning whether it succeeded.
 pub fn write_file(path: &str, content: &[u8]) -> bool {
-    fs::write(path, content).is_ok()
+    if path.is_empty() {
+        return false;
+    }
+    let dst = Path::new(path);
+    let parent = match dst.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+
+    #[cfg(unix)]
+    let existing_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::symlink_metadata(dst)
+            .ok()
+            .filter(|m| m.file_type().is_file())
+            .map(|m| m.permissions().mode() & 0o777)
+    };
+
+    let mut staged: Option<(fs::File, PathBuf)> = None;
+    for _ in 0..16 {
+        let candidate = parent.join(format!(".accord-tmp-{}", random_hex_128()));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => {
+                staged = Some((file, candidate));
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+    let Some((mut file, tmp_path)) = staged else {
+        return false;
+    };
+    let mut guard = TempFileGuard(Some(tmp_path.clone()));
+
+    if file.write_all(content).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    if let Some(mode) = existing_mode {
+        use std::os::unix::fs::PermissionsExt;
+        if file
+            .set_permissions(fs::Permissions::from_mode(mode))
+            .is_err()
+        {
+            return false;
+        }
+    }
+    if file.sync_all().is_err() {
+        return false;
+    }
+    // Close the handle before renaming (mandatory on Windows).
+    drop(file);
+
+    if platform::replace_file(&tmp_path, dst).is_err() {
+        return false;
+    }
+    guard.disarm();
+    true
 }
 
 /// Creates `path` and any missing parent directories. Empty paths fail.
@@ -30,13 +173,13 @@ pub fn make_dir(path: &str) -> bool {
 
 /// Removes `path` and its contents recursively.
 pub fn remove_dir(path: &str) -> bool {
-    fs::remove_dir_all(path).is_ok()
+    platform::remove_dir_all(path).is_ok()
 }
 
 /// Creates a fresh temporary directory whose name starts with `prefix`
-/// (rejecting path separators).
+/// (rejecting path separators, NUL, and `..`).
 pub fn temp_dir(prefix: &str) -> Option<String> {
-    if prefix.contains(['/', '\\', ':']) {
+    if prefix.contains(['/', '\\', ':', '\0']) || prefix.contains("..") {
         return None;
     }
     let builder = &mut fs::DirBuilder::new();
@@ -45,10 +188,10 @@ pub fn temp_dir(prefix: &str) -> Option<String> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    for _ in 0..16 {
-        let suffix = RandomState::new().hash_one(prefix);
+    for _ in 0..64 {
+        let suffix = random_hex_128();
         let path = std::env::temp_dir()
-            .join(format!("{prefix}{suffix:016x}"))
+            .join(format!("{prefix}{suffix}"))
             .into_os_string()
             .into_string()
             .ok()?;
@@ -71,11 +214,15 @@ pub fn list_dir(path: &str) -> Listing {
     };
     let mut names = Vec::new();
     for entry in entries {
-        let Ok(entry) = entry else {
-            return Listing::Failed;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Listing::Failed,
         };
-        let Ok(kind) = entry.file_type() else {
-            return Listing::Failed;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Listing::Failed,
         };
         if kind.is_file() {
             let Ok(name) = entry.file_name().into_string() else {
@@ -247,7 +394,6 @@ pub fn sha256_hex(data: &[u8]) -> String {
             *slot = slot.wrapping_add(delta);
         }
     }
-    use std::fmt::Write;
     let mut out = String::with_capacity(64);
     for word in h {
         let _ = write!(out, "{word:08x}");
@@ -255,103 +401,13 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-const PROCESS_CAPTURE_LIMIT: u64 = 16 * 1024 * 1024;
-
-fn capture_pipe(
-    pipe: impl Read + Send + 'static,
-) -> io::Result<std::sync::mpsc::Receiver<io::Result<Vec<u8>>>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new().spawn(move || {
-        let mut data = Vec::new();
-        let result = pipe
-            .take(PROCESS_CAPTURE_LIMIT + 1)
-            .read_to_end(&mut data)
-            .map(|_| data);
-        let _ = tx.send(result);
-    })?;
-    Ok(rx)
-}
-
 /// Runs `program` with `args` in `cwd`, enforcing `timeout_ms` and the 16 MiB
-/// per-stream capture limit.
+/// per-stream capture limit, with process-tree containment.
 pub fn run_process(program: &str, args: &[&str], cwd: &str, ms: i128) -> ProcessOutcome {
     if !(1..=i128::from(i32::MAX)).contains(&ms) || cwd.is_empty() {
         return ProcessOutcome::LaunchFailed;
     }
-    // On Windows Command would otherwise run a batch file via cmd.exe.
-    if cfg!(windows)
-        && program
-            .trim_end_matches([' ', '.'])
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| {
-                ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
-            })
-    {
-        return ProcessOutcome::LaunchFailed;
-    }
-    let Ok(mut child) = Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
-        return ProcessOutcome::LaunchFailed;
-    };
-    let start = Instant::now();
-    let timeout = Duration::from_millis(ms as u64);
-    let result = (|| {
-        let out = capture_pipe(child.stdout.take()?).ok()?;
-        let err = capture_pipe(child.stderr.take()?).ok()?;
-        let mut streams = [out, err];
-        let mut captured: [Option<Vec<u8>>; 2] = [None, None];
-        let status = loop {
-            for (rx, slot) in streams.iter_mut().zip(&mut captured) {
-                if slot.is_none() {
-                    match rx.try_recv() {
-                        Ok(Ok(data)) if data.len() as u64 <= PROCESS_CAPTURE_LIMIT => {
-                            *slot = Some(data);
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                        _ => return None,
-                    }
-                }
-            }
-            if let Some(status) = child.try_wait().ok()?
-                && captured.iter().all(Option::is_some)
-            {
-                break status;
-            }
-            if start.elapsed() >= timeout {
-                return Some(ProcessOutcome::TimedOut);
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        };
-        let code = i64::from(status.code()?);
-        let [Some(out_bytes), Some(err_bytes)] = captured else {
-            return None;
-        };
-        let Ok(output) = String::from_utf8(out_bytes) else {
-            return Some(ProcessOutcome::DecodeFailed);
-        };
-        let Ok(errors) = String::from_utf8(err_bytes) else {
-            return Some(ProcessOutcome::DecodeFailed);
-        };
-        if holdable(0, &output).is_err() || holdable(0, &errors).is_err() {
-            return Some(ProcessOutcome::DecodeFailed);
-        }
-        Some(ProcessOutcome::Exited {
-            code,
-            output,
-            errors,
-        })
-    })();
-    let _ = child.kill();
-    if child.wait().is_err() {
-        return ProcessOutcome::CaptureFailed;
-    }
-    result.unwrap_or(ProcessOutcome::CaptureFailed)
+    platform::run_process(program, args, cwd, Duration::from_millis(ms as u64))
 }
 
 /// C-ABI wrapper for `utf8(text: Text) -> Bytes`.
@@ -433,17 +489,38 @@ pub unsafe extern "C" fn accord_run_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn temp_make_write_list_and_remove_round_trip() {
         assert_eq!(temp_dir("bad/prefix"), None);
+        assert_eq!(temp_dir("bad\\prefix"), None);
+        assert_eq!(temp_dir("bad:prefix"), None);
+        assert_eq!(temp_dir("bad..prefix"), None);
+        assert_eq!(temp_dir("bad\0prefix"), None);
+
         let root = temp_dir("accord-rt-os-").expect("temp dir created");
+        let name = Path::new(&root).file_name().unwrap().to_str().unwrap();
+        let suffix = name.strip_prefix("accord-rt-os-").unwrap();
+        assert_eq!(suffix.len(), 32);
+        assert!(suffix.bytes().all(|b| b.is_ascii_hexdigit()));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
         let sub = format!("{root}/sub");
         assert!(make_dir(&sub));
         assert!(!make_dir(""));
         assert!(write_file(&format!("{sub}/b.bin"), &[98, 0, 255]));
         assert!(write_file(&format!("{sub}/a.bin"), &[97, 10]));
+        assert!(write_file(&format!("{sub}/a.bin"), &[1, 2, 3, 4]));
+        assert_eq!(fs::read(format!("{sub}/a.bin")).unwrap(), vec![1, 2, 3, 4]);
         assert!(!write_file(&format!("{root}/nope/x.bin"), &[1]));
+        assert!(!write_file("", &[1]));
         assert_eq!(
             list_dir(&sub),
             Listing::Entries(vec!["a.bin".into(), "b.bin".into()])
@@ -452,6 +529,57 @@ mod tests {
         assert!(remove_dir(&root));
         assert_eq!(list_dir(&root), Listing::Missing);
         assert!(!remove_dir(&root));
+    }
+
+    #[test]
+    fn write_file_concurrent_overwrites_are_atomic() {
+        let root = temp_dir("accord-rt-atomic-").expect("temp dir");
+        let target = format!("{root}/shared.bin");
+        let payload_a = vec![b'A'; 64 * 1024];
+        let payload_b = vec![b'B'; 64 * 1024];
+        assert!(write_file(&target, &payload_a));
+
+        let t1 = target.clone();
+        let pa = payload_a.clone();
+        let h1 = std::thread::spawn(move || {
+            for _ in 0..20 {
+                assert!(write_file(&t1, &pa));
+            }
+        });
+        let t2 = target.clone();
+        let pb = payload_b.clone();
+        let h2 = std::thread::spawn(move || {
+            for _ in 0..20 {
+                assert!(write_file(&t2, &pb));
+            }
+        });
+        for _ in 0..40 {
+            if let Ok(bytes) = fs::read(&target) {
+                assert!(bytes == payload_a || bytes == payload_b);
+            }
+        }
+        h1.join().unwrap();
+        h2.join().unwrap();
+        assert_eq!(list_dir(&root), Listing::Entries(vec!["shared.bin".into()]));
+        assert!(remove_dir(&root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_write_file_preserves_mode_and_list_dir_skips_broken_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = temp_dir("accord-rt-unix-").expect("temp dir");
+        let file = format!("{root}/script.sh");
+        assert!(write_file(&file, b"first"));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(write_file(&file, b"second"));
+        assert_eq!(fs::read(&file).unwrap(), b"second");
+        let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+
+        symlink(format!("{root}/does-not-exist"), format!("{root}/broken")).unwrap();
+        assert_eq!(list_dir(&root), Listing::Entries(vec!["script.sh".into()]));
+        assert!(remove_dir(&root));
     }
 
     #[test]
@@ -483,6 +611,76 @@ mod tests {
         assert_eq!(
             run_process("accord-no-such-program-xyz", &[], "", 5000),
             ProcessOutcome::LaunchFailed
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_run_process_handles_still_active_code_and_grandchild_pipe_timeout() {
+        let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+        // Exit code 259 == STILL_ACTIVE on Windows.
+        assert_eq!(
+            run_process(&comspec, &["/C", "echo ok& exit /B 259"], ".", 5000),
+            ProcessOutcome::Exited {
+                code: 259,
+                output: "ok\r\n".into(),
+                errors: String::new(),
+            }
+        );
+
+        // Instant-exit stress test across 20 runs.
+        for _ in 0..20 {
+            assert_eq!(
+                run_process(&comspec, &["/C", "exit /B 0"], ".", 5000),
+                ProcessOutcome::Exited {
+                    code: 0,
+                    output: String::new(),
+                    errors: String::new(),
+                }
+            );
+        }
+
+        // Direct child spawns a long-lived grandchild that inherits stdout and
+        // exits immediately; Job Object + post-exit grace must terminate the
+        // grandchild instead of hanging for 30 seconds.
+        let start = Instant::now();
+        let outcome = run_process(
+            &comspec,
+            &["/C", "start /B ping -n 30 127.0.0.1 & exit /B 0"],
+            ".",
+            3000,
+        );
+        assert_eq!(outcome, ProcessOutcome::TimedOut);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "grandchild pipe leak took {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_run_process_handles_instant_exit_and_grandchild_pipe_timeout() {
+        // Instant-exit stress test across 20 runs (exercises fast exit / ESRCH).
+        for _ in 0..20 {
+            assert_eq!(
+                run_process("/bin/sh", &["-c", "exit 7"], ".", 5000),
+                ProcessOutcome::Exited {
+                    code: 7,
+                    output: String::new(),
+                    errors: String::new(),
+                }
+            );
+        }
+
+        // Grandchild inherits stdout and sleeps 30s while leader exits immediately.
+        let start = Instant::now();
+        let outcome = run_process("/bin/sh", &["-c", "sleep 30 & exit 0"], ".", 3000);
+        assert_eq!(outcome, ProcessOutcome::TimedOut);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "grandchild pipe leak took {:?}",
+            start.elapsed()
         );
     }
 }
