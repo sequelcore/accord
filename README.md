@@ -55,6 +55,7 @@ in the browser, or export the static site, see
   to [build an executable](docs/native.md) for a program with a `main`.
 - [Compare contracts](docs/diff.md) to see what changed between revisions.
 
+To report a vulnerability, follow the [security policy](SECURITY.md).
 See the [roadmap](ROADMAP.md) for progress and planned work. The
 [verification architecture](docs/design/architecture.md) shows how the CLI
 and browser share one checker.
