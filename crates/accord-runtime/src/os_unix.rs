@@ -126,7 +126,6 @@ pub(super) fn fill_random_bytes(buf: &mut [u8; 16]) {
         unsafe {
             arc4random_buf(buf.as_mut_ptr().cast::<c_void>(), buf.len());
         }
-        return;
     }
 
     #[cfg(target_os = "linux")]

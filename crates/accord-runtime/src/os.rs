@@ -57,7 +57,9 @@ mod platform {
     }
 }
 
+#[cfg(any(unix, windows))]
 pub(super) const PROCESS_CAPTURE_LIMIT: u64 = 16 * 1024 * 1024;
+#[cfg(any(unix, windows))]
 pub(super) const POST_EXIT_GRACE: Duration = Duration::from_millis(100);
 
 fn random_hex_128() -> String {
@@ -135,29 +137,30 @@ pub fn write_file(path: &str, content: &[u8]) -> bool {
             Err(_) => return false,
         }
     }
-    let Some((mut file, tmp_path)) = staged else {
+    let Some((file, tmp_path)) = staged else {
         return false;
     };
     let mut guard = TempFileGuard(Some(tmp_path.clone()));
 
-    if file.write_all(content).is_err() {
-        return false;
-    }
-    #[cfg(unix)]
-    if let Some(mode) = existing_mode {
-        use std::os::unix::fs::PermissionsExt;
-        if file
-            .set_permissions(fs::Permissions::from_mode(mode))
-            .is_err()
-        {
+    {
+        let mut file = file;
+        if file.write_all(content).is_err() {
+            return false;
+        }
+        #[cfg(unix)]
+        if let Some(mode) = existing_mode {
+            use std::os::unix::fs::PermissionsExt;
+            if file
+                .set_permissions(fs::Permissions::from_mode(mode))
+                .is_err()
+            {
+                return false;
+            }
+        }
+        if file.sync_all().is_err() {
             return false;
         }
     }
-    if file.sync_all().is_err() {
-        return false;
-    }
-    // Close the handle before renaming (mandatory on Windows).
-    drop(file);
 
     if platform::replace_file(&tmp_path, dst).is_err() {
         return false;
