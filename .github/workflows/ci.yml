@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [lib, conformance, integration, e2]
+        shard: [lib, native-differential, conformance, integration, e2]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -97,7 +97,7 @@ jobs:
         if: matrix.shard != 'e2'
         run: bash scripts/test-shard.sh "${{ matrix.shard }}"
       # Every construct native code builds, with the lowest LLVM. The
-      # differential test over every conformance program ran above with
+      # differential test over every conformance program has its own job, with
       # clang 23; its time is the interpreter's, which no clang changes.
       - name: Build native code with the lowest LLVM in range (library)
         if: matrix.shard == 'lib'
@@ -194,7 +194,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        shard: [lib, conformance, integration]
+        shard: [lib, native-differential, conformance, integration]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

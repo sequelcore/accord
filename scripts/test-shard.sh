@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# Partition cargo test --workspace --locked across the three CI jobs.
+# Partition cargo test --workspace --locked across the CI jobs.
 set -euo pipefail
+
+# Compares every conformance program's functions with the interpreter. With
+# the other library tests it exceeded the 30-minute limit on Windows. If it
+# is renamed, it runs with them again rather than nowhere.
+native_differential=native::differential::functions_and_machines_agree_with_the_interpreter
 
 case "${1:-}" in
   lib)
-    cargo test --locked -p accord --lib
+    cargo test --locked -p accord --lib -- --skip "$native_differential"
+    ;;
+  native-differential)
+    cargo test --locked -p accord --lib -- --exact "$native_differential"
     ;;
   conformance)
     cargo test --locked -p accord --test conformance
@@ -24,7 +32,7 @@ case "${1:-}" in
     cargo test --locked --workspace --exclude accord
     ;;
   *)
-    echo "usage: bash scripts/test-shard.sh {lib|conformance|integration}" >&2
+    echo "usage: bash scripts/test-shard.sh {lib|native-differential|conformance|integration}" >&2
     exit 2
     ;;
 esac
