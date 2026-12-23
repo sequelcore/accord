@@ -47,7 +47,8 @@ pub use rat::{
 };
 pub mod os;
 pub use os::{
-    accord_list_dir, accord_make_dir, accord_remove_dir, accord_temp_dir, accord_write_file,
+    accord_list_dir, accord_make_dir, accord_remove_dir, accord_run_process, accord_sha256,
+    accord_temp_dir, accord_utf8, accord_write_file,
 };
 
 /// The exit code of a run that couldn't finish.

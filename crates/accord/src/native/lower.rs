@@ -306,6 +306,21 @@ pub(crate) enum Runtime {
         failed: usize,
         names: usize,
     },
+    /// `utf8(text)` -> `Bytes`.
+    Utf8,
+    /// `sha256(bytes)` -> `Text`.
+    Sha256,
+    /// `run_process(program, args, cwd, timeout_ms)` -> `ProcessResult`.
+    RunProcess {
+        exited: usize,
+        launch_failed: usize,
+        timed_out: usize,
+        decode_failed: usize,
+        capture_failed: usize,
+        code: usize,
+        output: usize,
+        errors: usize,
+    },
 }
 
 impl Runtime {
@@ -322,6 +337,9 @@ impl Runtime {
             Runtime::RemoveDir { .. } => "remove_dir",
             Runtime::TempDir { .. } => "temp_dir",
             Runtime::ListDir { .. } => "list_dir",
+            Runtime::Utf8 => "utf8",
+            Runtime::Sha256 => "sha256",
+            Runtime::RunProcess { .. } => "run_process",
         }
     }
 }
@@ -469,6 +487,7 @@ impl Operation for Op {
             Op::Runtime(Runtime::Items | Runtime::WriteFile { .. }) | Op::Item => {
                 (vec![Use::Borrow, Use::Borrow], Gives::Owned)
             }
+            Op::Runtime(Runtime::RunProcess { .. }) => (vec![Use::Borrow; 4], Gives::Owned),
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
             Op::Fold { arity, .. } | Op::Run { arity, .. } => {
                 (vec![Use::Consume; *arity], Gives::Owned)
@@ -2016,8 +2035,76 @@ impl<'a> Lowering<'a> {
                 let op = Op::Runtime(Runtime::WriteFile { written, failed });
                 return Ok(self.define(op, vec![path, content], Ty::Enum));
             }
+            "sha256" => {
+                let [(_, data)] = args else {
+                    return here();
+                };
+                let data = self.value(data, Some(Ty::Bytes))?;
+                if *self.ty(data) != Ty::Bytes {
+                    self.fault("an argument of another type");
+                }
+                return Ok(self.define(Op::Runtime(Runtime::Sha256), vec![data], Ty::Text));
+            }
+            "run_process" => {
+                let [
+                    (_, program_arg),
+                    (_, args_arg),
+                    (_, cwd_arg),
+                    (_, timeout_arg),
+                ] = args
+                else {
+                    return here();
+                };
+                let program_val = self.value(program_arg, Some(Ty::Text))?;
+                self.text(program_val);
+                let args_val = self.value(args_arg, Some(Ty::List(Box::new(Ty::Text))))?;
+                let cwd_val = self.value(cwd_arg, Some(Ty::Text))?;
+                self.text(cwd_val);
+                let timeout_val = self.value(timeout_arg, Some(Ty::Int(Width::I64)))?;
+                let ty = typed(&callee.ret, self.program, line)?;
+                let Ty::Variant(e) = ty else {
+                    return here();
+                };
+                let prog = self.program;
+                let at = |variant: &str, field: &str| offset(prog, e, variant, field);
+                let place =
+                    |variant: &str| prog.enums[e].variants.iter().position(|v| v == variant);
+                let (
+                    Some(exited),
+                    Some(launch_failed),
+                    Some(timed_out),
+                    Some(decode_failed),
+                    Some(capture_failed),
+                    Some(code),
+                    Some(output),
+                    Some(errors),
+                ) = (
+                    place("Exited"),
+                    place("LaunchFailed"),
+                    place("TimedOut"),
+                    place("DecodeFailed"),
+                    place("CaptureFailed"),
+                    at("Exited", "code"),
+                    at("Exited", "output"),
+                    at("Exited", "errors"),
+                )
+                else {
+                    return here();
+                };
+                let op = Op::Runtime(Runtime::RunProcess {
+                    exited,
+                    launch_failed,
+                    timed_out,
+                    decode_failed,
+                    capture_failed,
+                    code,
+                    output,
+                    errors,
+                });
+                return Ok(self.define(op, vec![program_val, args_val, cwd_val, timeout_val], ty));
+            }
             "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size"
-            | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" => {}
+            | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" | "utf8" => {}
             _ => return declined(line, format!("the runtime's `{name}`")),
         }
         let [(_, arg)] = args else {
@@ -2028,6 +2115,7 @@ impl<'a> Lowering<'a> {
         let (runtime, ty) = match name {
             "write_stdout" => (Runtime::Write("write_stdout"), Ty::Bool),
             "write_stderr" => (Runtime::Write("write_stderr"), Ty::Bool),
+            "utf8" => (Runtime::Utf8, Ty::Bytes),
             "make_dir" | "remove_dir" => {
                 let ty = typed(&callee.ret, self.program, line)?;
                 if ty != Ty::Enum {

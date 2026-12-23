@@ -25,7 +25,7 @@ a state through an input's `Items`. Of `Text` it builds `==`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
 `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file`, `file_size`, `write_file`, `make_dir`, `remove_dir`,
-`temp_dir` and `list_dir`:
+`temp_dir`, `list_dir`, `utf8`, `sha256` and `run_process`:
 
 ```accord
 enum Light { Red, Amber, Green }

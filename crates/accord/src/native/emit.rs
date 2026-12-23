@@ -981,6 +981,75 @@ impl Writer<'_> {
                 ));
                 self.tagged(out, value, &tag, &[(*names_at, "ptr", list_ptr)]);
             }
+            Runtime::Utf8 => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_utf8(ptr {})", names[0]));
+            }
+            Runtime::Sha256 => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_sha256(ptr {})", names[0]));
+            }
+            Runtime::RunProcess {
+                exited,
+                launch_failed,
+                timed_out,
+                decode_failed,
+                capture_failed,
+                code: code_at,
+                output: output_at,
+                errors: errors_at,
+            } => {
+                let id = out.trim_start_matches('%');
+                let code_slot = format!("%proc.code.{id}");
+                let out_slot = format!("%proc.out.{id}");
+                let err_slot = format!("%proc.err.{id}");
+                self.allocas.push(format!("{code_slot} = alloca i64"));
+                self.allocas.push(format!("{out_slot} = alloca ptr"));
+                self.allocas.push(format!("{err_slot} = alloca ptr"));
+                let status = self.out.temp();
+                self.out.emit(format!(
+                    "{status} = call i32 @accord_run_process(ptr {}, ptr {}, ptr {}, i64 {}, ptr {code_slot}, ptr {out_slot}, ptr {err_slot})",
+                    names[0], names[1], names[2], names[3]
+                ));
+                let code_val = self.out.temp();
+                let out_val = self.out.temp();
+                let err_val = self.out.temp();
+                self.out
+                    .emit(format!("{code_val} = load i64, ptr {code_slot}"));
+                self.out
+                    .emit(format!("{out_val} = load ptr, ptr {out_slot}"));
+                self.out
+                    .emit(format!("{err_val} = load ptr, ptr {err_slot}"));
+                let is_0 = self.out.temp();
+                let is_1 = self.out.temp();
+                let is_2 = self.out.temp();
+                let is_3 = self.out.temp();
+                self.out.emit(format!("{is_0} = icmp eq i32 {status}, 0"));
+                self.out.emit(format!("{is_1} = icmp eq i32 {status}, 1"));
+                self.out.emit(format!("{is_2} = icmp eq i32 {status}, 2"));
+                self.out.emit(format!("{is_3} = icmp eq i32 {status}, 3"));
+                let t3 = self.out.temp();
+                let t2 = self.out.temp();
+                let t1 = self.out.temp();
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{t3} = select i1 {is_3}, i32 {decode_failed}, i32 {capture_failed}"
+                ));
+                self.out.emit(format!(
+                    "{t2} = select i1 {is_2}, i32 {timed_out}, i32 {t3}"
+                ));
+                self.out.emit(format!(
+                    "{t1} = select i1 {is_1}, i32 {launch_failed}, i32 {t2}"
+                ));
+                self.out
+                    .emit(format!("{tag} = select i1 {is_0}, i32 {exited}, i32 {t1}"));
+                let fields = [
+                    (*code_at, "i64", code_val),
+                    (*output_at, "ptr", out_val),
+                    (*errors_at, "ptr", err_val),
+                ];
+                self.tagged(out, value, &tag, &fields);
+            }
             // `Set(value)` with the value the runtime gave, or `Unset` for
             // null.
             Runtime::Environment {

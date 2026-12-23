@@ -656,6 +656,9 @@ declare i8 @accord_make_dir(ptr)
 declare i8 @accord_remove_dir(ptr)
 declare ptr @accord_temp_dir(ptr)
 declare i32 @accord_list_dir(ptr, ptr)
+declare ptr @accord_utf8(ptr)
+declare ptr @accord_sha256(ptr)
+declare i32 @accord_run_process(ptr, ptr, ptr, i64, ptr, ptr, ptr)
 declare i64 @accord_items(i64, i8)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
@@ -1214,7 +1217,7 @@ mod tests {
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}; refused {refusals}"
         );
         assert!(
-            flow > 1400 && heap > 900 && runtime > 75 && refusals > 30,
+            flow > 1400 && heap > 900 && runtime > 90 && refusals > 15,
             "lowered {flow}, holding values on the heap {heap}, reaching the runtime {runtime}, refused {refusals}"
         );
         let pinned = include_str!("refusals.txt");

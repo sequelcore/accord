@@ -37,9 +37,7 @@ build native/ownership-tail-drop: built
 build native/rat-div-zero: built
 build native/rat-format-places: built
 build native/records: built
-build native/refused-callee: main.accord:11: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
 build native/refused-maps: built
-build native/refused-runtime: main.accord:9: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
 build native/scalars: built
 build native/slice-out-of-range: built
 build native/tail-million: built
@@ -48,13 +46,13 @@ build native/text-loop: built
 build native/variants: built
 build native/widths: built
 build native/zero: built
-build programs/e2-materials: main.accord:78: native code doesn't build the runtime's `utf8` yet; `--target typescript` builds this program
+build programs/e2-materials: built
 build programs/e2-scorer: built
 build programs/wc: built
 build typescript/wc: built
 effects-files.accord present: effects-files.accord:10: the runtime's `file_exists`
 effects-files.accord tidy: effects-files.accord:16: the runtime's `remove_file`
-effects-run-process-allowed.accord attempt: effects-run-process-allowed.accord:7: the runtime's `run_process`
+effects-run-process-allowed.accord attempt: effects-run-process-allowed.accord:7: `run_process` here
 generic-bytes.accord copy: generic-bytes.accord:2: an unspecialized type
 generic-find-fault.accord find: generic-find-fault.accord:4: an unspecialized type
 generic-find-fault.accord wrong_key_read: generic-find-fault.accord:11: an unspecialized type
@@ -66,15 +64,6 @@ generic-find.accord find: generic-find.accord:4: an unspecialized type
 generic-record.accord pair: generic-record.accord:3: an unspecialized type
 generic-scope.accord same: generic-scope.accord:3: an unspecialized type
 native/ownership-maps put: main.accord:14: an unspecialized type
-native/refused-callee encoded: main.accord:11: the runtime's `utf8`
-native/refused-callee plain: main.accord:16: the runtime's `sha256`
-native/refused-runtime encoded: main.accord:9: the runtime's `utf8`
-programs/e2-materials read_exact: main.accord:78: the runtime's `utf8`
-programs/e2-materials save: main.accord:171: the runtime's `utf8`
-programs/e2-materials terminal: main.accord:186: the runtime's `run_process`
-programs/e2-materials check: main.accord:232: the runtime's `run_process`
-programs/e2-materials digest_files: main.accord:368: the runtime's `sha256`
-programs/e2-materials digest_texts: main.accord:423: the runtime's `sha256`
 programs/e2-materials json.member: json/json.accord:342: an unspecialized type
 programs/e2-scorer json.member: json/json.accord:342: an unspecialized type
 runtime-fresh-fault.accord same: runtime-fresh-fault.accord:9: the runtime's `read_byte`
