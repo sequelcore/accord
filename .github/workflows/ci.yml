@@ -83,7 +83,6 @@ jobs:
       # 23, the latest release, from LLVM's own apt repository, with the
       # AddressSanitizer runtime the native tests link on Linux.
       - name: Install clang 23
-        if: matrix.shard != 'e2'
         run: |
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
