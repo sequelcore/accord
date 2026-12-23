@@ -2904,10 +2904,9 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
 
     #[test]
     fn functions_that_call_the_runtime_are_lowered_and_others_are_refused() {
-        // A `fold`'s traversal, a call of the runtime, files and the values
-        // only the runtime makes are lowered; a runtime function native
-        // code doesn't call, and a set of a type it doesn't hold, are
-        // refused.
+        // A `fold`'s traversal, a call of the runtime, files, rationals, and
+        // maps of rationals are lowered; a runtime function native code
+        // doesn't provide is refused.
         let fold = paths("ownership-fold");
         assert!(
             fold.len() == 3 && fold.iter().all(|p| p.ends_with(": flow")),
@@ -2925,20 +2924,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
                 "{case}: {found:?}"
             );
         }
-        assert_eq!(
-            paths("refused-runtime"),
-            [
-                "encoded: refused on line 9, the runtime's `utf8`",
-                "main: flow"
-            ]
-        );
-        assert_eq!(
-            paths("refused-maps"),
-            [
-                "seen: refused on line 3, Rat",
-                "main: refused on line 10, Rat"
-            ]
-        );
+        assert_eq!(paths("refused-maps"), ["seen: flow", "main: flow"]);
         let write = "runtime fn write_stdout(text: Text) -> Bool / { stdout }\n\
                      fn say(t: Text) -> Bool / { stdout } { write_stdout(text: t) }";
         let said = counted(write, "say");
@@ -2946,12 +2932,13 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             said.contains("= runtime write_stdout &%0\n  release %0\n"),
             "{said}"
         );
-        let rational = "fn half() -> Bool { rat(1) == rat(1) }";
+        let unknown = "runtime fn custom_host() -> Bool / { stdout }\n\
+                       fn ask() -> Bool / { stdout } { custom_host() }";
         assert_eq!(
-            declined(rational, "half"),
+            declined(unknown, "ask"),
             Declined {
-                line: 1,
-                what: "Rat".to_string(),
+                line: 2,
+                what: "the runtime's `custom_host`".to_string(),
                 calls: Vec::new(),
             }
         );
@@ -2959,19 +2946,23 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
 
     #[test]
     fn a_decline_names_the_calls_evaluation_reaches_before_it() {
-        let source = "fn one() -> i64 { 1 }\n\
+        let source = "runtime fn custom_host() -> Bool / { stdout }\n\
+                      fn one() -> i64 { 1 }\n\
                       fn two() -> i64 { 2 }\n\
                       fn wide(n: i64) -> i64 { n }\n\
-                      fn mixed() -> Bool {\n\
-                        one() + wide(n: two()) + one() == 4 and rat(1) == rat(1) and two() == 2\n\
+                      fn mixed() -> Bool / { stdout } {\n\
+                        one() + wide(n: two()) + one() == 4 and custom_host() and two() == 2\n\
                       }\n\
-                      fn first() -> Bool { rat(1) == rat(1) and one() == 1 }";
+                      fn first() -> Bool / { stdout } { custom_host() and one() == 1 }";
         let p = program(source);
         let code = |name: &str| Code::Function(index(&p, name));
         // Each call is named once, a call's arguments before it, and none
         // past the construct declined.
         let mixed = function(&p, code("mixed")).expect_err("declined");
-        assert_eq!((mixed.line, mixed.what.as_str()), (5, "Rat"));
+        assert_eq!(
+            (mixed.line, mixed.what.as_str()),
+            (6, "the runtime's `custom_host`")
+        );
         assert_eq!(mixed.calls, vec![code("one"), code("two"), code("wide")]);
         let first = function(&p, code("first")).expect_err("declined");
         assert_eq!(first.calls, Vec::new());
