@@ -4,10 +4,48 @@
 protocol records how to choose one for [14c.1](../../ROADMAP.md#14c-native-coverage).
 It changes no language rule, supported input size or stage target.
 
-**Status, 21 December 2026.** The [ownership migration](native-ownership-ir.md#steps-and-their-checks)
+**Status, 23 December 2026.** The [ownership migration](native-ownership-ir.md#steps-and-their-checks)
 is complete. The standalone probes preserved older versions and handled
-equal rational keys in both layouts. They did not compile those operations
-through Accord. The next check is to swap layouts in native programs.
+equal rational keys in both layouts.
+
+An experimental compiler then [swapped the two layouts](measurements/2026-12-21-native-map-swap/README.md)
+in native programs, each with direct comparisons and with callbacks to Rust.
+All four gave the expected results, and every planted fault was rejected.
+The faster layout changed between the two call paths in two of 40 synthetic
+cases. The paths also used different compilers. Isolate the cost of the
+calls before ranking layouts, as step 2 below requires. These
+times cover no application and no rational keys. Nothing is selected, and
+Accord still refuses maps natively.
+
+A [follow-up](measurements/2026-12-21-native-call-paths/README.md) used one
+compiler and one implementation of each layout, and changed only the call. On
+Linux both reversals persist. On Windows one doesn't, and the other is
+undecided. Nothing reversed in the generator's receipt reader, nor in a Rust
+stand-in with rational keys. It recommends ranking the
+layouts with operations compiled for each type, which LLVM can inline. That
+choice, and the layout, are still open.
+
+An audit on 22 December 2026 [corrected the analysis](measurements/2026-12-21-native-call-paths/protocol.md#corrections-after-the-audit)
+without new samples. The rational replay had one code offset, not five. Two
+split-array workloads on Windows are set apart for a fixed cost. The first
+counts of single operations had favored the tree. The interpreter and generated
+TypeScript now evaluate `k in m` as written, key first, and `keys` of `u8` is
+`Bytes` in TypeScript. The [ownership check](native-ownership-ir.md#what-the-verifier-establishes)
+now rejects a value borrowed from the wrong operand.
+
+A [second check on Windows](measurements/2026-12-22-windows-scaling/README.md), with
+an upper limit too, cleared neither of them. They stay set apart. A
+[third, in short groups](measurements/2026-12-22-windows-matched-groups/README.md),
+accepted 12 of the 24 pairs of workload and allocator, among them both of these with
+mimalloc and `keys` with the system allocator. Split arrays of 256 and 2,048 entries
+keep bringing page faults with the system allocator, so building them there has no
+usable ratio. The record lists the earlier Windows ratios to exclude.
+
+On 23 December a [separate check of the eight unfinished pairs](measurements/2026-12-23-windows-incomplete-groups/README.md)
+accepted five more. Across both checks, 17 of 24 pairs passed and seven did
+not meet the criteria. Even among the five newly accepted pairs, the inlined
+comparison of independently built maps with mimalloc was too noisy to use.
+The faster layout still depends on the workload and how comparisons are called.
 
 ## Review of the selection method
 

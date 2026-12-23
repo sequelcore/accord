@@ -1,0 +1,25 @@
+// Not proved on purpose: the argument picks an operation that must stop,
+// and the first operand that can't be evaluated is the one named.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn left(l: i64) -> i64 { l + 1 }
+fn right(r: i64) -> i64 { r + 1 }
+fn third(t: i64) -> i64 { t + 1 }
+
+fn look(m: Map<i64, i64>, k: i64) -> i64 { m[k] }
+
+fn pick(which: Text, top: i64, m: Map<i64, i64>, none: Map<i64, i64>) -> i64 {
+    if which == "insert" { length(insert(m, right(r: top), third(t: top))) }
+    else if which == "value" { length(insert(m, 1, third(t: top))) }
+    else if which == "has" { if left(l: top) in insert(m, right(r: top), 1) { 1 } else { 0 } }
+    else if which == "get" { insert(m, left(l: top), 1)[right(r: top)] }
+    else if which == "missing" { look(m: m, k: 2) }
+    else if which == "empty" { look(m: none, k: 1) }
+    else { look(m: m, k: 1) }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let which = if length(args) == 1 { args[0] } else { "" }
+    let n = pick(which: which, top: 9223372036854775807, m: insert(Map.empty, 1, 10), none: Map.empty)
+    if write_stdout(text: decimal(n)) and write_stdout(text: "\n") { 0 } else { 1 }
+}

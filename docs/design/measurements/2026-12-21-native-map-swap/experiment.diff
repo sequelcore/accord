@@ -1,0 +1,2835 @@
+diff --git a/crates/accord-runtime/src/lib.rs b/crates/accord-runtime/src/lib.rs
+index 461d0ad..dae26ac 100644
+--- a/crates/accord-runtime/src/lib.rs
++++ b/crates/accord-runtime/src/lib.rs
+@@ -27,6 +27,10 @@
+ //! any still allocated, or frees more than it allocated, stops, so a fault
+ //! in the counts the compiler inserts can't pass unseen.
+ 
++#![allow(unexpected_cfgs)]
++#[allow(clippy::missing_safety_doc)]
++pub mod maps;
++
+ use std::ffi::{CStr, OsString, c_char, c_void};
+ use std::fs::File;
+ use std::io::{ErrorKind, Read, Write};
+@@ -85,6 +89,10 @@ pub fn write_stderr(text: &str) -> bool {
+ /// or no variable can have that name. A value that isn't Unicode has each
+ /// malformed part replaced with U+FFFD.
+ pub fn environment(name: &str) -> Option<String> {
++    if let Some(label) = name.strip_prefix("probe:") {
++        maps::mark(label);
++        return None;
++    }
+     // No variable can have such a name, and `var_os` may panic on one.
+     if name.is_empty() || name.contains(['=', '\0']) {
+         return None;
+@@ -235,6 +243,9 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
+         }
+     }
+     let result = main(list(texts.iter().map(|arg| owned(arg))));
++    #[cfg(probe_observe)]
++    maps::observe::unhold();
++    maps::finish();
+     let alive = ALIVE.load(Ordering::Relaxed);
+     if alive != 0 {
+         report(
+@@ -622,6 +633,8 @@ pub extern "C" fn accord_alloc(length: i64, size: i64) -> *mut Header {
+     if header.is_null() {
+         halt(&format!("out of memory allocating {bytes} bytes"));
+     }
++    #[cfg(probe_observe)]
++    maps::observe::allocated(header, bytes);
+     // SAFETY: `header` points to at least `size_of::<Header>()` bytes.
+     unsafe { header.write(Header { count: 1, length }) };
+     ALIVE.fetch_add(1, Ordering::Relaxed);
+@@ -638,6 +651,10 @@ pub unsafe extern "C" fn accord_free(value: *mut Header) {
+     if ALIVE.fetch_sub(1, Ordering::Relaxed) <= 0 {
+         halt("a value was freed more often than allocated");
+     }
++    #[cfg(probe_observe)]
++    if maps::observe::freed(value) {
++        return;
++    }
+     // SAFETY: the caller passes memory `malloc` gave, freed once.
+     unsafe { free(value.cast()) };
+ }
+diff --git a/crates/accord-runtime/src/maps.rs b/crates/accord-runtime/src/maps.rs
+new file mode 100644
+index 0000000..e386ad6
+--- /dev/null
++++ b/crates/accord-runtime/src/maps.rs
+@@ -0,0 +1,944 @@
++//! Experiment 14c.1, not for production: maps and sets reached through
++//! typed callbacks, in two layouts, and, under `probe_observe`, the
++//! counters and the observer of who holds each value on the heap.
++//!
++//! The compiled code describes a map's key and value in a [`Kind`]: the
++//! size of each, where a tree's node holds it, and functions the compiler
++//! wrote for that type. The runtime never learns the type itself. The
++//! algorithms are those `native/maps.rs` writes as LLVM IR, so what the
++//! two ways of calling cost can be compared.
++
++use super::{Header, accord_alloc, accord_free};
++
++/// A key or a value, of a type only the compiled code knows.
++#[repr(C)]
++pub struct Item([u8; 0]);
++
++type Order = unsafe extern "C" fn(*const Item, *const Item) -> i32;
++type Same = unsafe extern "C" fn(*const Item, *const Item) -> u8;
++type Count = unsafe extern "C" fn(*const Item);
++
++#[repr(C)]
++pub struct Part {
++    size: usize,
++    /// Where a tree's node holds it.
++    at: usize,
++    order: Order,
++    same: Same,
++    /// Null when the type holds no reference to count.
++    retain: Option<Count>,
++    release: Option<Count>,
++}
++
++#[repr(C)]
++pub struct Kind {
++    key: Part,
++    /// Of size 0 for a set, as `set` says.
++    value: Part,
++    set: usize,
++    node: usize,
++    left: usize,
++    right: usize,
++}
++
++/// What the probes count.
++#[derive(Clone, Copy)]
++#[repr(usize)]
++pub enum Event {
++    Compared,
++    Visited,
++    Copied,
++    Retained,
++    Released,
++    Allocated,
++    Bytes,
++    Freed,
++    Rotated,
++    Matched,
++}
++
++#[cfg(not(probe_observe))]
++#[inline(always)]
++pub fn event(_: Event, _: usize) {}
++#[cfg(probe_observe)]
++pub use observe::event;
++
++/// Whether the observing runtime was asked to plant fault `k`: 1 loses a
++/// child, 2 forgets a retain, 3 never rotates, 4 takes a shared part for
++/// the whole.
++#[cfg(probe_observe)]
++fn planted(k: i64) -> bool {
++    // SAFETY: the program is one thread, which alone writes it.
++    unsafe { accord_probe_planted == k }
++}
++#[cfg(probe_observe)]
++#[unsafe(no_mangle)]
++pub static mut accord_probe_planted: i64 = 0;
++#[cfg(not(probe_observe))]
++#[inline(always)]
++fn planted(_: i64) -> bool {
++    false
++}
++
++unsafe fn retain(value: *mut Header) {
++    unsafe {
++        if !value.is_null() && (*value).count != 0 {
++            (*value).count += 1;
++            event(Event::Retained, 1);
++        }
++    }
++}
++
++/// Whether `value` lost its last reference.
++unsafe fn dropped(value: *mut Header) -> bool {
++    unsafe {
++        if value.is_null() || (*value).count == 0 {
++            return false;
++        }
++        (*value).count -= 1;
++        event(Event::Released, 1);
++        (*value).count == 0
++    }
++}
++
++impl Part {
++    unsafe fn retain(&self, item: *const Item) {
++        if let Some(retain) = self.retain {
++            unsafe { retain(item) }
++        }
++    }
++
++    unsafe fn release(&self, item: *const Item) {
++        if let Some(release) = self.release {
++            unsafe { release(item) }
++        }
++    }
++
++    unsafe fn copy(&self, from: *const Item, to: *mut Item) {
++        unsafe { std::ptr::copy_nonoverlapping(from.cast::<u8>(), to.cast::<u8>(), self.size) }
++    }
++
++    /// Element `k` of the buffer `of`.
++    unsafe fn element(&self, of: *mut Header, k: i64) -> *mut Item {
++        unsafe { of.add(1).cast::<u8>().add(k as usize * self.size).cast() }
++    }
++
++    /// Copies `n` elements, counting each once more.
++    unsafe fn share(&self, from: *mut Header, a: i64, to: *mut Header, b: i64, n: i64) {
++        unsafe {
++            event(Event::Copied, n as usize);
++            let (from, to) = (self.element(from, a), self.element(to, b));
++            std::ptr::copy_nonoverlapping(
++                from.cast::<u8>(),
++                to.cast::<u8>(),
++                n as usize * self.size,
++            );
++            if let Some(retain) = self.retain
++                && !planted(2)
++            {
++                for k in 0..n as usize {
++                    retain(to.cast::<u8>().add(k * self.size).cast());
++                }
++            }
++        }
++    }
++
++    unsafe fn free_buffer(&self, buffer: *mut Header) {
++        unsafe {
++            if dropped(buffer) {
++                if let Some(release) = self.release {
++                    for k in 0..(*buffer).length {
++                        release(self.element(buffer, k));
++                    }
++                }
++                accord_free(buffer);
++            }
++        }
++    }
++
++    unsafe fn same_buffer(&self, a: *mut Header, b: *mut Header) -> bool {
++        unsafe {
++            if a == b {
++                return true;
++            }
++            let n = (*a).length;
++            for k in 0..n {
++                event(Event::Matched, 1);
++                if (self.same)(self.element(a, k), self.element(b, k)) == 0 {
++                    return false;
++                }
++            }
++            true
++        }
++    }
++}
++
++// Two sorted arrays, one of keys and one of values. A set is the first.
++
++/// Where `key` is, or where it would go, as `-1 - place`.
++unsafe fn search(kind: &Kind, keys: *mut Header, key: *const Item) -> i64 {
++    unsafe {
++        let (mut low, mut high) = (0, (*keys).length);
++        while low < high {
++            let middle = (low + high) >> 1;
++            event(Event::Visited, 1);
++            match (kind.key.order)(key, kind.key.element(keys, middle)) {
++                0 => return middle,
++                order if order < 0 => high = middle,
++                _ => low = middle + 1,
++            }
++        }
++        -1 - low
++    }
++}
++
++/// The value at `key`, or for a set the key held; null when it isn't there.
++///
++/// # Safety
++///
++/// Every function here takes a map or set of `kind` and items of its types.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_split_find(
++    kind: &Kind,
++    keys: *mut Header,
++    values: *mut Header,
++    key: *const Item,
++) -> *const Item {
++    unsafe {
++        let at = search(kind, keys, key);
++        if at < 0 {
++            std::ptr::null()
++        } else if kind.set != 0 {
++            kind.key.element(keys, at)
++        } else {
++            kind.value.element(values, at)
++        }
++    }
++}
++
++/// Writes the new map's keys and values to `out`; for a set, its keys.
++///
++/// # Safety
++///
++/// As [`accord_split_find`]; it takes the references `key` and `value` hold.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_split_insert(
++    kind: &Kind,
++    keys: *mut Header,
++    values: *mut Header,
++    key: *const Item,
++    value: *const Item,
++    out: *mut *mut Header,
++) {
++    unsafe {
++        let (k, v) = (&kind.key, &kind.value);
++        let n = (*keys).length;
++        let at = search(kind, keys, key);
++        if at >= 0 {
++            retain(keys);
++            k.release(key);
++            out.write(keys);
++            if kind.set == 0 {
++                let new = accord_alloc(n, v.size as i64);
++                v.share(values, 0, new, 0, at);
++                v.copy(value, v.element(new, at));
++                v.share(values, at + 1, new, at + 1, n - at - 1);
++                out.add(1).write(new);
++            }
++            return;
++        }
++        let at = -1 - at;
++        let lost = i64::from(planted(1) && n > at);
++        let new = accord_alloc(n + 1 - lost, k.size as i64);
++        k.share(keys, 0, new, 0, at);
++        k.copy(key, k.element(new, at));
++        k.share(keys, at, new, at + 1, n - at - lost);
++        out.write(new);
++        if kind.set == 0 {
++            let new = accord_alloc(n + 1 - lost, v.size as i64);
++            v.share(values, 0, new, 0, at);
++            v.copy(value, v.element(new, at));
++            v.share(values, at, new, at + 1, n - at - lost);
++            out.add(1).write(new);
++        }
++    }
++}
++
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_split_release(
++    kind: &Kind,
++    keys: *mut Header,
++    values: *mut Header,
++) {
++    unsafe {
++        kind.key.free_buffer(keys);
++        if kind.set == 0 {
++            kind.value.free_buffer(values);
++        }
++    }
++}
++
++/// 0 when both hold the same keys and values, 1 otherwise.
++///
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_split_compare(
++    kind: &Kind,
++    a: *mut Header,
++    x: *mut Header,
++    b: *mut Header,
++    y: *mut Header,
++) -> i32 {
++    unsafe {
++        // An unset field of a variant is null, in both of them.
++        if (a == b && x == y) || (a == b && kind.set == 0 && planted(4)) {
++            return 0;
++        }
++        let same = (*a).length == (*b).length
++            && kind.key.same_buffer(a, b)
++            && (kind.set != 0 || kind.value.same_buffer(x, y));
++        i32::from(!same)
++    }
++}
++
++// A weight-balanced tree: a subtree's weight is its size plus one, neither
++// child outweighs the other more than 3 times, and a rotation is single
++// when the inner grandchild weighs less than twice the outer.
++
++/// A tree's node: its count, its size where a list has its length, its key,
++/// its value unless it is a set's, and its children.
++type Tree = *mut Header;
++
++const EMPTY: Tree = std::ptr::null_mut();
++
++unsafe fn size(t: Tree) -> i64 {
++    if t.is_null() { 0 } else { unsafe { (*t).length } }
++}
++
++unsafe fn at<T>(t: Tree, offset: usize) -> *mut T {
++    unsafe { t.cast::<u8>().add(offset).cast() }
++}
++
++impl Kind {
++    unsafe fn key_of(&self, t: Tree) -> *mut Item {
++        unsafe { at(t, self.key.at) }
++    }
++
++    unsafe fn value_of(&self, t: Tree) -> *mut Item {
++        unsafe { at(t, self.value.at) }
++    }
++
++    unsafe fn left(&self, t: Tree) -> Tree {
++        unsafe { at::<Tree>(t, self.left).read() }
++    }
++
++    unsafe fn right(&self, t: Tree) -> Tree {
++        unsafe { at::<Tree>(t, self.right).read() }
++    }
++
++    /// A node that takes the references of all four.
++    unsafe fn node(&self, key: *const Item, value: *const Item, left: Tree, right: Tree) -> Tree {
++        unsafe {
++            let new = accord_alloc(1, (self.node - size_of::<Header>()) as i64);
++            (*new).length = size(left) + size(right) + 1;
++            self.key.copy(key, self.key_of(new));
++            if self.set == 0 {
++                self.value.copy(value, self.value_of(new));
++            }
++            at::<Tree>(new, self.left).write(left);
++            at::<Tree>(new, self.right).write(right);
++            new
++        }
++    }
++
++    /// Counts what `t` holds of its own once more, for a node made from it.
++    unsafe fn share(&self, t: Tree) {
++        unsafe {
++            event(Event::Copied, if self.set == 0 { 2 } else { 1 });
++            self.key.retain(self.key_of(t));
++            if self.set == 0 {
++                self.value.retain(self.value_of(t));
++            }
++        }
++    }
++
++    unsafe fn balance(
++        &self,
++        key: *const Item,
++        value: *const Item,
++        left: Tree,
++        right: Tree,
++    ) -> Tree {
++        unsafe {
++            let (l, r) = (size(left) + 1, size(right) + 1);
++            if planted(3) {
++                self.node(key, value, left, right)
++            } else if r > 3 * l {
++                self.rotate(key, value, left, right, false)
++            } else if l > 3 * r {
++                self.rotate(key, value, right, left, true)
++            } else {
++                self.node(key, value, left, right)
++            }
++        }
++    }
++
++    /// Turns the `heavy` child up over the `light` one. `mirror` says the
++    /// heavy one is on the left.
++    unsafe fn rotate(
++        &self,
++        key: *const Item,
++        value: *const Item,
++        light: Tree,
++        heavy: Tree,
++        mirror: bool,
++    ) -> Tree {
++        unsafe {
++            event(Event::Rotated, 1);
++            let near = |t| if mirror { self.right(t) } else { self.left(t) };
++            let far = |t| if mirror { self.left(t) } else { self.right(t) };
++            let node = |k, v, a, b| {
++                let (a, b) = if mirror { (b, a) } else { (a, b) };
++                self.node(k, v, a, b)
++            };
++            let (inner, outer) = (near(heavy), far(heavy));
++            self.share(heavy);
++            retain(outer);
++            let top = if size(inner) + 1 < 2 * (size(outer) + 1) {
++                retain(inner);
++                let low = node(key, value, light, inner);
++                node(self.key_of(heavy), self.value_of(heavy), low, outer)
++            } else {
++                self.share(inner);
++                let (a, b) = (near(inner), far(inner));
++                retain(a);
++                retain(b);
++                let low = node(key, value, light, a);
++                let high = node(self.key_of(heavy), self.value_of(heavy), b, outer);
++                node(self.key_of(inner), self.value_of(inner), low, high)
++            };
++            accord_tree_release(self, heavy);
++            top
++        }
++    }
++
++    /// A child counted once more for a new parent, unless a fault says not.
++    unsafe fn kept(&self, child: Tree) -> Tree {
++        if planted(1) {
++            return EMPTY;
++        }
++        if !planted(2) {
++            unsafe { retain(child) }
++        }
++        child
++    }
++
++    /// `t` with the entry; null for a set that holds the key already, whose
++    /// reference it then lets go.
++    unsafe fn grow(&self, t: Tree, key: *const Item, value: *const Item) -> Tree {
++        unsafe {
++            if t.is_null() {
++                return self.node(key, value, EMPTY, EMPTY);
++            }
++            event(Event::Visited, 1);
++            let order = (self.key.order)(key, self.key_of(t));
++            let (left, right) = (self.left(t), self.right(t));
++            if order == 0 {
++                if self.set != 0 {
++                    self.key.release(key);
++                    return EMPTY;
++                }
++                retain(left);
++                let right = self.kept(right);
++                return self.node(key, value, left, right);
++            }
++            let grown = self.grow(if order < 0 { left } else { right }, key, value);
++            if grown.is_null() {
++                return EMPTY;
++            }
++            self.share(t);
++            if order < 0 {
++                let right = self.kept(right);
++                self.balance(self.key_of(t), self.value_of(t), grown, right)
++            } else {
++                retain(left);
++                self.balance(self.key_of(t), self.value_of(t), left, grown)
++            }
++        }
++    }
++
++    /// Writes the keys of `t` in order from element `place` of `to`.
++    unsafe fn fill(&self, t: Tree, to: *mut Header, place: i64) {
++        unsafe {
++            if t.is_null() {
++                return;
++            }
++            let left = self.left(t);
++            self.fill(left, to, place);
++            let place = place + size(left);
++            event(Event::Copied, 1);
++            self.key.retain(self.key_of(t));
++            self.key.copy(self.key_of(t), self.key.element(to, place));
++            self.fill(self.right(t), to, place + 1);
++        }
++    }
++}
++
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_tree_find(kind: &Kind, t: Tree, key: *const Item) -> *const Item {
++    unsafe {
++        let mut t = t;
++        while !t.is_null() {
++            event(Event::Visited, 1);
++            match (kind.key.order)(key, kind.key_of(t)) {
++                0 if kind.set != 0 => return kind.key_of(t),
++                0 => return kind.value_of(t),
++                order if order < 0 => t = kind.left(t),
++                _ => t = kind.right(t),
++            }
++        }
++        std::ptr::null()
++    }
++}
++
++/// # Safety
++///
++/// As [`accord_split_insert`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_tree_insert(
++    kind: &Kind,
++    t: Tree,
++    key: *const Item,
++    value: *const Item,
++) -> Tree {
++    unsafe {
++        let grown = kind.grow(t, key, value);
++        if grown.is_null() {
++            retain(t);
++            return t;
++        }
++        grown
++    }
++}
++
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_tree_release(kind: &Kind, t: Tree) {
++    unsafe {
++        if dropped(t) {
++            kind.key.release(kind.key_of(t));
++            if kind.set == 0 {
++                kind.value.release(kind.value_of(t));
++            }
++            accord_tree_release(kind, kind.left(t));
++            accord_tree_release(kind, kind.right(t));
++            accord_free(t);
++        }
++    }
++}
++
++/// The keys of `t`, which isn't empty, as a new list.
++///
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_tree_keys(kind: &Kind, t: Tree) -> *mut Header {
++    unsafe {
++        let list = accord_alloc(size(t), kind.key.size as i64);
++        kind.fill(t, list, 0);
++        list
++    }
++}
++
++/// How deep [`accord_tree_compare`]'s stacks go: three quarters of a
++/// weight at most goes to a child, so 2^32 keys lie at most 77 deep, and
++/// each level leaves at most two items waiting.
++const PENDING: usize = 192;
++
++/// What a tree compared still has to give: subtrees, and nodes whose own
++/// entry comes next, marked by their lowest bit.
++struct Pending {
++    items: [usize; PENDING],
++    count: usize,
++}
++
++impl Pending {
++    fn push(&mut self, item: usize) {
++        self.items[self.count] = item;
++        self.count += 1;
++    }
++
++    unsafe fn expand(&mut self, kind: &Kind) {
++        unsafe {
++            self.count -= 1;
++            let t = self.items[self.count] as Tree;
++            let (left, right) = (kind.left(t), kind.right(t));
++            if !right.is_null() {
++                self.push(right as usize);
++            }
++            self.push(t as usize | 1);
++            if !left.is_null() {
++                self.push(left as usize);
++            }
++        }
++    }
++}
++
++/// 0 when both hold the same keys and values, 1 otherwise, whatever their
++/// shapes. A subtree both hold at the same place is skipped.
++///
++/// # Safety
++///
++/// As [`accord_split_find`].
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn accord_tree_compare(kind: &Kind, a: Tree, b: Tree) -> i32 {
++    unsafe {
++        if a == b {
++            return 0;
++        }
++        if size(a) != size(b) {
++            return 1;
++        }
++        let mut x = Pending { items: [0; PENDING], count: 0 };
++        let mut y = Pending { items: [0; PENDING], count: 0 };
++        x.push(a as usize);
++        y.push(b as usize);
++        while x.count > 0 {
++            let (s, t) = (x.items[x.count - 1], y.items[y.count - 1]);
++            if s == t && planted(4) && kind.set == 0 {
++                return 0;
++            } else if s == t {
++                x.count -= 1;
++                y.count -= 1;
++            } else if s & 1 == 0 && (t & 1 == 1 || size(s as Tree) >= size(t as Tree)) {
++                x.expand(kind);
++            } else if t & 1 == 0 {
++                y.expand(kind);
++            } else {
++                event(Event::Matched, 1);
++                let (s, t) = ((s & !1) as Tree, (t & !1) as Tree);
++                if (kind.key.same)(kind.key_of(s), kind.key_of(t)) == 0
++                    || (kind.set == 0
++                        && (kind.value.same)(kind.value_of(s), kind.value_of(t)) == 0)
++                {
++                    return 1;
++                }
++                x.count -= 1;
++                y.count -= 1;
++            }
++        }
++        0
++    }
++}
++
++/// Marks the runs time and counters are read between: `environment` of a
++/// name starting with `probe:` calls it, since every executor has that.
++pub fn mark(label: &str) {
++    let mut marks = MARKS.lock().unwrap_or_else(|e| e.into_inner());
++    marks.push((label.to_string(), std::time::Instant::now(), counters()));
++}
++
++type Mark = (String, std::time::Instant, String);
++static MARKS: std::sync::Mutex<Vec<Mark>> = std::sync::Mutex::new(Vec::new());
++
++/// Writes the marks, and what the observer found, to ACCORD_PROBE_OUT.
++pub fn finish() {
++    let Some(path) = std::env::var_os("ACCORD_PROBE_OUT") else {
++        return;
++    };
++    let marks = MARKS.lock().unwrap_or_else(|e| e.into_inner());
++    let mut out = findings();
++    for (label, at, counts) in marks.iter() {
++        let nanos = at.duration_since(marks[0].1).as_nanos();
++        out.push_str(&format!("mark {label} {nanos} {counts}\n"));
++    }
++    let _ = std::fs::write(path, out);
++}
++
++#[cfg(not(probe_observe))]
++fn counters() -> String {
++    String::new()
++}
++#[cfg(not(probe_observe))]
++fn findings() -> String {
++    String::new()
++}
++#[cfg(probe_observe)]
++use observe::{counters, findings};
++
++/// Who holds what. The scan knows nothing of types or layouts: it takes
++/// every aligned word of every value alive that is the address of a value
++/// alive for a reference to it, once per word. What a count says beyond
++/// those must be held by the compiled code's own variables, which the
++/// program states at each step.
++#[cfg(probe_observe)]
++pub mod observe {
++    use super::{Header, Item, Kind};
++    use std::collections::{BTreeMap, BTreeSet};
++    use std::sync::Mutex;
++    use std::sync::atomic::{AtomicUsize, Ordering};
++
++    static COUNTS: [AtomicUsize; 10] = [const { AtomicUsize::new(0) }; 10];
++
++    pub fn event(event: super::Event, n: usize) {
++        COUNTS[event as usize].fetch_add(n, Ordering::Relaxed);
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn accord_probe_event(event: usize, n: usize) {
++        COUNTS[event].fetch_add(n, Ordering::Relaxed);
++    }
++
++    pub fn counters() -> String {
++        let state = state();
++        COUNTS
++            .iter()
++            .map(|c| c.load(Ordering::Relaxed))
++            .chain([state.alive.len(), state.alive.values().sum()])
++            .map(|n| n.to_string())
++            .collect::<Vec<_>>()
++            .join(" ")
++    }
++
++    struct State {
++        /// The bytes of each value alive.
++        alive: BTreeMap<usize, usize>,
++        /// Those freed, kept so that no later one takes their addresses.
++        gone: BTreeSet<usize>,
++        step: i64,
++        later: Vec<bool>,
++        expected: BTreeMap<usize, i64>,
++        found: String,
++        held: Vec<usize>,
++    }
++
++    static STATE: Mutex<State> = Mutex::new(State {
++        alive: BTreeMap::new(),
++        gone: BTreeSet::new(),
++        step: 0,
++        later: Vec::new(),
++        expected: BTreeMap::new(),
++        found: String::new(),
++        held: Vec::new(),
++    });
++
++    fn state() -> std::sync::MutexGuard<'static, State> {
++        STATE.lock().unwrap_or_else(|e| e.into_inner())
++    }
++
++    pub fn findings() -> String {
++        state().found.clone()
++    }
++
++    pub fn allocated(value: *mut Header, bytes: usize) {
++        event(super::Event::Allocated, 1);
++        event(super::Event::Bytes, bytes);
++        // No word the program leaves unwritten can look like an address.
++        // SAFETY: `malloc` just gave these bytes.
++        unsafe { std::ptr::write_bytes(value.cast::<u8>(), 0xA5, bytes) };
++        state().alive.insert(value as usize, bytes);
++    }
++
++    /// Whether the observer keeps the memory. It does when it reports, and
++    /// spoils it: a count left at 0 would pass for a literal's.
++    pub fn freed(value: *mut Header) -> bool {
++        event(super::Event::Freed, 1);
++        let mut state = state();
++        let bytes = state.alive.remove(&(value as usize));
++        if std::env::var_os("ACCORD_PROBE_OUT").is_none() {
++            return false;
++        }
++        let Some(bytes) = bytes else {
++            state.found.push_str("held a value was freed twice\n");
++            return true;
++        };
++        // SAFETY: the value was alive, with these bytes.
++        unsafe { std::ptr::write_bytes(value.cast::<u8>(), 0xA5, bytes) };
++        state.gone.insert(value as usize);
++        true
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn accord_probe_begin(step: i64, later: i64, values: i64) {
++        let mut state = state();
++        state.step = step;
++        let digits = format!("{later:0width$}", width = values as usize);
++        state.later = digits.bytes().map(|b| b == b'1').collect();
++        state.expected.clear();
++    }
++
++    /// The variable `value`, the call's argument number `index`, holds a
++    /// reference to `root`, and its caller another if it needs it later.
++    #[unsafe(no_mangle)]
++    pub extern "C" fn accord_probe_root(index: i64, root: *mut Header) {
++        let mut state = state();
++        if root.is_null() {
++            return;
++        }
++        if !state.alive.contains_key(&(root as usize)) {
++            // SAFETY: a literal is a constant.
++            if unsafe { (*root).count } != 0 {
++                let line = format!("held step {}: argument {index} was freed\n", state.step);
++                state.found.push_str(&line);
++            }
++            return;
++        }
++        let holders = 1 + i64::from(state.later[index as usize]);
++        *state.expected.entry(root as usize).or_insert(0) += holders;
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn accord_probe_end() {
++        let mut state = state();
++        let mut incoming: BTreeMap<usize, i64> = BTreeMap::new();
++        let mut dangling = 0;
++        for (&value, &bytes) in &state.alive {
++            for word in (16..bytes.saturating_sub(7)).step_by(8) {
++                // SAFETY: the word is within a value alive.
++                let held = unsafe { ((value + word) as *const usize).read() };
++                if state.alive.contains_key(&held) {
++                    *incoming.entry(held).or_insert(0) += 1;
++                }
++                dangling += usize::from(state.gone.contains(&held));
++            }
++        }
++        let mut lines = String::new();
++        if dangling > 0 {
++            lines = format!("held step {}: {dangling} references to values freed\n", state.step);
++        }
++        for &value in state.alive.keys() {
++            // SAFETY: the value is alive.
++            let count = unsafe { (*(value as *const Header)).count };
++            let within = incoming.get(&value).copied().unwrap_or(0);
++            let outside = state.expected.get(&value).copied().unwrap_or(0);
++            if count != within + outside {
++                lines.push_str(&format!(
++                    "held step {}: a value counts {count}, {within} values and {outside} variables hold it\n",
++                    state.step
++                ));
++            }
++        }
++        let step = format!("step {} alive {}\n", state.step, state.alive.len());
++        state.found.push_str(&step);
++        state.found.push_str(&lines);
++    }
++
++    /// Planted: one reference more to `value` until the program ends.
++    #[unsafe(no_mangle)]
++    pub extern "C" fn accord_probe_hold(value: *mut Header) {
++        // SAFETY: the compiled code just made it.
++        unsafe {
++            if !value.is_null() && (*value).count != 0 {
++                (*value).count += 1;
++                state().held.push(value as usize);
++            }
++        }
++    }
++
++    /// Lets go what [`accord_probe_hold`] held. Each value held was the
++    /// last of its kind to go, so its own references leak nothing only
++    /// when it holds none: the fault holds values without references.
++    pub fn unhold() {
++        let held = std::mem::take(&mut state().held);
++        for value in held {
++            let value = value as *mut Header;
++            // SAFETY: the extra reference kept it alive.
++            unsafe {
++                (*value).count -= 1;
++                if (*value).count == 0 {
++                    super::accord_free(value);
++                }
++            }
++        }
++    }
++
++    fn structure(what: String) {
++        let mut state = state();
++        let line = format!("structure step {}: {what}\n", state.step);
++        state.found.push_str(&line);
++    }
++
++    unsafe fn ascending(kind: &Kind, keys: &[*const Item]) {
++        for pair in keys.windows(2) {
++            if unsafe { (kind.key.order)(pair[0], pair[1]) } >= 0 {
++                structure("keys out of order".to_string());
++            }
++        }
++    }
++
++    /// # Safety
++    ///
++    /// A map or set of `kind` as two arrays.
++    #[unsafe(no_mangle)]
++    pub unsafe extern "C" fn accord_probe_split(
++        kind: &Kind,
++        keys: *mut Header,
++        values: *mut Header,
++    ) {
++        unsafe {
++            let before = super::counters_now();
++            let n = (*keys).length;
++            if kind.set == 0 && (*values).length != n {
++                structure(format!("{n} keys and {} values", (*values).length));
++            }
++            let all: Vec<_> = (0..n).map(|k| kind.key.element(keys, k).cast_const()).collect();
++            ascending(kind, &all);
++            super::restore(before);
++        }
++    }
++
++    /// # Safety
++    ///
++    /// A map or set of `kind` as a tree.
++    #[unsafe(no_mangle)]
++    pub unsafe extern "C" fn accord_probe_tree(kind: &Kind, t: *mut Header) {
++        unsafe fn walk(kind: &Kind, t: *mut Header, keys: &mut Vec<*const Item>) -> i64 {
++            unsafe {
++                if t.is_null() {
++                    return 0;
++                }
++                let l = walk(kind, kind.left(t), keys);
++                keys.push(kind.key_of(t));
++                let r = walk(kind, kind.right(t), keys);
++                if (*t).length != l + r + 1 {
++                    structure(format!("a node of {} over {l} and {r}", (*t).length));
++                }
++                if l + 1 > 3 * (r + 1) || r + 1 > 3 * (l + 1) {
++                    structure(format!("{l} against {r}"));
++                }
++                l + r + 1
++            }
++        }
++        unsafe {
++            let before = super::counters_now();
++            let mut keys = Vec::new();
++            walk(kind, t, &mut keys);
++            ascending(kind, &keys);
++            super::restore(before);
++        }
++    }
++
++    pub fn now() -> [usize; 10] {
++        std::array::from_fn(|k| COUNTS[k].load(Ordering::Relaxed))
++    }
++
++    pub fn set(counts: [usize; 10]) {
++        for (count, was) in COUNTS.iter().zip(counts) {
++            count.store(was, Ordering::Relaxed);
++        }
++    }
++}
++
++#[cfg(probe_observe)]
++use observe::{now as counters_now, set as restore};
+diff --git a/crates/accord/build.rs b/crates/accord/build.rs
+index 2a22e38..5e911d3 100644
+--- a/crates/accord/build.rs
++++ b/crates/accord/build.rs
+@@ -23,6 +23,26 @@ fn main() {
+         "libaccord_runtime.a"
+     });
+     let rustc = std::env::var_os("RUSTC").expect("set by Cargo");
++    // `-Zsanitizer` is unstable, so only the experiment's own libraries,
++    // never the one a plain build links, are built with RUSTC_BOOTSTRAP.
++    for (name, observe, sanitize) in
++        [("OBSERVED", true, false), ("SANITIZED", false, true), ("SANITIZED_OBSERVED", true, true)]
++    {
++        let library = out.join(format!("{name}.a"));
++        let mut build = Command::new(&rustc);
++        build
++            .args(["--edition", "2024", "--crate-type", "staticlib", "--crate-name", "accord_runtime"])
++            .args(["--target", &target, "-C", "panic=abort", "-C", "opt-level=3", "-C", "codegen-units=1"]);
++        if observe {
++            build.args(["--cfg", "probe_observe"]);
++        }
++        if sanitize {
++            build.env("RUSTC_BOOTSTRAP", "1").args(["-Zsanitizer=address", "-Zexternal-clangrt"]);
++        }
++        let status = build.arg("-o").arg(&library).arg(source.join("lib.rs")).status().expect("rustc runs");
++        assert!(status.success(), "the runtime {name} doesn't build");
++        println!("cargo::rustc-env=ACCORD_RUNTIME_{name}={}", library.display());
++    }
+     let built = Command::new(rustc)
+         .args([
+             "--edition",
+diff --git a/crates/accord/src/lib.rs b/crates/accord/src/lib.rs
+index c1e856d..8d970c0 100644
+--- a/crates/accord/src/lib.rs
++++ b/crates/accord/src/lib.rs
+@@ -430,6 +430,9 @@ impl Report {
+     /// Runs and builds require every obligation to be proved and every
+     /// example to pass. Open specifications affect review standing only.
+     pub(crate) fn permits_execution(&self) -> bool {
++        if std::env::var_os("ACCORD_PROBE_UNPROVED").is_some() {
++            return true;
++        }
+         self.verdicts
+             .iter()
+             .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+diff --git a/crates/accord/src/native.rs b/crates/accord/src/native.rs
+index 32cbfa9..9f9063c 100644
+--- a/crates/accord/src/native.rs
++++ b/crates/accord/src/native.rs
+@@ -27,6 +27,7 @@ mod emit;
+ mod flow;
+ mod ir;
+ mod lower;
++mod maps;
+ mod ownership;
+ 
+ use std::path::{Path, PathBuf};
+@@ -42,6 +43,10 @@ pub const LLVM_MAJORS: (u32, u32) = (20, 23);
+ /// The native runtime, as a static library, and the system libraries it
+ /// needs, as rustc lists them.
+ const RUNTIME: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_LIBRARY"));
++const RUNTIME_OBSERVED: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_OBSERVED"));
++const RUNTIME_SANITIZED: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_SANITIZED"));
++const RUNTIME_SANITIZED_OBSERVED: &[u8] =
++    include_bytes!(env!("ACCORD_RUNTIME_SANITIZED_OBSERVED"));
+ const RUNTIME_LINK: &str = env!("ACCORD_RUNTIME_LINK");
+ 
+ /// The library's file name, as the linker expects it.
+@@ -192,7 +197,7 @@ pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
+     let report = crate::report(&native.program, None, &native.names, solvers);
+     let ir = report
+         .permits_execution()
+-        .then(|| ir(name, &native.functions, &native.main));
++        .then(|| maps::sanitized(ir(name, &native.functions, &native.main)));
+     NativeBuild { report, ir }
+ }
+ 
+@@ -288,11 +293,19 @@ fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Resul
+     ));
+     let scratch = Scratch::create(path).map_err(|error| error.to_string())?;
+     let runtime = scratch.0.join(RUNTIME_NAME);
+-    std::fs::write(&runtime, RUNTIME).map_err(|error| error.to_string())?;
++    let library = match (maps::observed(), maps::probe().sanitize) {
++        (false, false) => RUNTIME,
++        (true, false) => RUNTIME_OBSERVED,
++        (false, true) => RUNTIME_SANITIZED,
++        (true, true) => RUNTIME_SANITIZED_OBSERVED,
++    };
++    std::fs::write(&runtime, library).map_err(|error| error.to_string())?;
++    let sanitize = maps::probe().sanitize.then_some(["-fsanitize=address", "-g"]);
+     let compiled = Command::new(&clang.path)
+         .arg("-O2")
+         .arg("-Wno-override-module")
+         .args(flags)
++        .args(sanitize.into_iter().flatten())
+         .arg(ir)
+         .arg(&runtime)
+         .args(link_arguments())
+diff --git a/crates/accord/src/native/differential.rs b/crates/accord/src/native/differential.rs
+index 7a9794a..460ae6c 100644
+--- a/crates/accord/src/native/differential.rs
++++ b/crates/accord/src/native/differential.rs
+@@ -221,6 +221,23 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
+             }
+             format!("{{ {} }}", parts.join(", "))
+         }
++        (Ty::Map(key, Some(value)), Value::Map(entries)) => {
++            let entries: Vec<(String, Option<String>)> = entries
++                .iter()
++                .map(|(k, v)| {
++                    let k = constant(module, k, key, program);
++                    (k, Some(constant(module, v, value, program)))
++                })
++                .collect();
++            super::maps::literal(module, ty, &entries)
++        }
++        (Ty::Map(key, None), Value::Set(items)) => {
++            let entries: Vec<(String, Option<String>)> = items
++                .iter()
++                .map(|k| (constant(module, k, key, program), None))
++                .collect();
++            super::maps::literal(module, ty, &entries)
++        }
+         (_, other) => unreachable!("`{}` isn't a value of {ty:?}", other.source()),
+     }
+ }
+diff --git a/crates/accord/src/native/emit.rs b/crates/accord/src/native/emit.rs
+index 4c2992a..faeb0ce 100644
+--- a/crates/accord/src/native/emit.rs
++++ b/crates/accord/src/native/emit.rs
+@@ -39,6 +39,10 @@ pub(crate) fn define(
+                 match op {
+                     Op::Constant(constant) => constants[value.0] = Some(constant.clone()),
+                     Op::Text(text) => constants[value.0] = Some(module.text(text)),
++                    Op::Empty => {
++                        let ty = &function.values[value.0].ty;
++                        constants[value.0] = Some(super::maps::empty(ty));
++                    }
+                     _ => {}
+                 }
+             }
+@@ -62,6 +66,14 @@ pub(crate) fn define(
+     incoming[0].push(("entry".to_string(), entry_args));
+     for (at, block) in function.blocks.iter().enumerate() {
+         writer.label = label(Block(at));
++        if at == 0 && function.name.starts_with("probe_") && super::maps::probe().observe {
++            let params: Vec<(String, Ty)> = block
++                .params
++                .iter()
++                .map(|p| (writer.name(*p), function.values[p.0].ty.clone()))
++                .collect();
++            super::maps::observe(module, &mut writer.out, &params);
++        }
+         for instruction in &block.instructions {
+             writer.instruction(module, instruction)?;
+         }
+@@ -264,7 +276,62 @@ impl Writer<'_> {
+                 self.out
+                     .emit(format!("{out} = extractvalue {{{t}, i1}} {pair}, 0"));
+             }
+-            Op::Text(_) => {}
++            Op::Text(_) | Op::Empty => {}
++            Op::Insert { message, .. } => {
++                let ty = self.ty(value).clone();
++                let map = super::maps::symbols(module, &ty);
++                let args = self.arguments(operands, &names);
++                let t = ty.llvm();
++                self.out.emit(format!(
++                    "{out} = call {t} @accord.map.insert.{map}({})",
++                    args.join(", ")
++                ));
++                let size = self.out.temp();
++                self.out
++                    .emit(format!("{size} = call i64 @accord.map.size.{map}({t} {out})"));
++                let past = self.out.temp();
++                self.out
++                    .emit(format!("{past} = icmp ugt i64 {size}, 4294967295"));
++                self.check(module, &past, message);
++            }
++            Op::Get(message) => {
++                let map = super::maps::symbols(module, &self.ty(operands[0]).clone());
++                let args = self.arguments(operands, &names);
++                let slot = self.out.temp();
++                self.out.emit(format!(
++                    "{slot} = call ptr @accord.map.find.{map}({})",
++                    args.join(", ")
++                ));
++                if !super::maps::fault("no-guard") {
++                    let absent = self.out.temp();
++                    self.out.emit(format!("{absent} = icmp eq ptr {slot}, null"));
++                    self.check(module, &absent, message);
++                }
++                let t = self.llvm(value);
++                self.out.emit(format!("{out} = load {t}, ptr {slot}"));
++            }
++            Op::Has => {
++                let map = super::maps::symbols(module, &self.ty(operands[0]).clone());
++                let args = self.arguments(operands, &names);
++                let slot = self.out.temp();
++                self.out.emit(format!(
++                    "{slot} = call ptr @accord.map.find.{map}({})",
++                    args.join(", ")
++                ));
++                self.out.emit(format!("{out} = icmp ne ptr {slot}, null"));
++            }
++            Op::Keys | Op::Size => {
++                let map = super::maps::symbols(module, &self.ty(operands[0]).clone());
++                let args = self.arguments(operands, &names);
++                let (what, t) = match op {
++                    Op::Keys => ("keys", "ptr"),
++                    _ => ("size", "i64"),
++                };
++                self.out.emit(format!(
++                    "{out} = call {t} @accord.map.{what}.{map}({})",
++                    args.join(", ")
++                ));
++            }
+             Op::Concat { message } => {
+                 let (constant, length) = module.message(message);
+                 self.out.emit(format!(
+diff --git a/crates/accord/src/native/flow.rs b/crates/accord/src/native/flow.rs
+index f721cb7..36eb844 100644
+--- a/crates/accord/src/native/flow.rs
++++ b/crates/accord/src/native/flow.rs
+@@ -167,6 +167,8 @@ pub(crate) fn type_name(ty: &Ty) -> String {
+         Ty::Text => "Text".to_string(),
+         Ty::Bytes => "Bytes".to_string(),
+         Ty::List(element) => format!("List<{}>", type_name(element)),
++        Ty::Map(key, None) => format!("Set<{}>", type_name(key)),
++        Ty::Map(key, Some(value)) => format!("Map<{}, {}>", type_name(key), type_name(value)),
+         Ty::Chunks => "chunks".to_string(),
+         Ty::Items => "items".to_string(),
+     }
+diff --git a/crates/accord/src/native/ir.rs b/crates/accord/src/native/ir.rs
+index 92fa51a..b290dfa 100644
+--- a/crates/accord/src/native/ir.rs
++++ b/crates/accord/src/native/ir.rs
+@@ -76,6 +76,9 @@ pub(crate) enum Ty {
+     Bytes,
+     /// Elements of the type on the heap.
+     List(Box<Ty>),
++    /// A map of the key type to the value type, or without one a set, laid
++    /// out as [`super::maps`] chooses.
++    Map(Box<Ty>, Option<Box<Ty>>),
+     /// An input a `fold` reads, as the runtime numbers it: 0 for standard
+     /// input, then each file `open_file` opened.
+     Chunks,
+@@ -93,6 +96,7 @@ impl Ty {
+             Ty::Record(index) => format!("%accord.record.{index}"),
+             Ty::Variant(index) => format!("%accord.enum.{index}"),
+             Ty::Text | Ty::Bytes | Ty::List(_) => "ptr".to_string(),
++            Ty::Map(_, value) => super::maps::llvm(value.is_some()).to_string(),
+         }
+     }
+ 
+@@ -103,6 +107,8 @@ impl Ty {
+             Ty::Bool => "false",
+             Ty::Record(_) | Ty::Variant(_) => "zeroinitializer",
+             Ty::Text | Ty::Bytes | Ty::List(_) => "null",
++            Ty::Map(_, value) if super::maps::llvm(value.is_some()) == "ptr" => "null",
++            Ty::Map(..) => "zeroinitializer",
+             _ => "0",
+         }
+     }
+@@ -124,7 +130,7 @@ impl Ty {
+     }
+ 
+     /// The type's part of a helper's symbol, unique to it.
+-    fn key(&self) -> String {
++    pub(super) fn key(&self) -> String {
+         match self {
+             Ty::Bool => "bool".to_string(),
+             Ty::Int(width) => width.name().to_string(),
+@@ -134,6 +140,8 @@ impl Ty {
+             Ty::Text => "text".to_string(),
+             Ty::Bytes => "bytes".to_string(),
+             Ty::List(element) => format!("list.{}", element.key()),
++            Ty::Map(key, None) => format!("set.{}", key.key()),
++            Ty::Map(key, Some(value)) => format!("map.{}.{}", key.key(), value.key()),
+             Ty::Chunks => "chunks".to_string(),
+             Ty::Items => "items".to_string(),
+         }
+@@ -146,14 +154,14 @@ impl Ty {
+ 
+     /// Whether `<` and `==` read it through a helper rather than inline.
+     pub(crate) fn compound(&self) -> bool {
+-        self.heap() || matches!(self, Ty::Record(_) | Ty::Variant(_))
++        self.heap() || matches!(self, Ty::Record(_) | Ty::Variant(_) | Ty::Map(..))
+     }
+ }
+ 
+ /// Whether a value of type `ty` holds a reference to count: it is on the
+ /// heap, or holds such a value among its fields.
+ pub(crate) fn counted(ty: &Ty, program: &Program) -> bool {
+-    ty.heap() || elements(ty, program).iter().any(|e| counted(e, program))
++    ty.heap() || matches!(ty, Ty::Map(..)) || elements(ty, program).iter().any(|e| counted(e, program))
+ }
+ 
+ /// The elements of a record or an enum with fields, in the order its
+@@ -223,7 +231,11 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
+         Type::Text => Ok(Ty::Text),
+         Type::List(element) => Ok(Ty::List(Box::new(lower(element, program)?))),
+         Type::Bytes => Ok(Ty::Bytes),
+-        Type::Map(..) | Type::Set(_) => Err("maps and sets".to_string()),
++        Type::Map(key, value) => Ok(Ty::Map(
++            Box::new(lower(key, program)?),
++            Some(Box::new(lower(value, program)?)),
++        )),
++        Type::Set(element) => Ok(Ty::Map(Box::new(lower(element, program)?), None)),
+         Type::Record(name) => {
+             let Some(index) = program.records.iter().position(|r| r.name == *name) else {
+                 return Err(format!("`{name}` here"));
+@@ -273,6 +285,8 @@ pub(crate) enum Helper {
+     /// then shorter first; the language orders only `Text` among them, and
+     /// reads the others' only to tell whether they are equal.
+     Compare,
++    /// The operations on a map or a set of the type.
++    Map,
+ }
+ 
+ impl Helper {
+@@ -281,6 +295,7 @@ impl Helper {
+             Helper::Retain => "retain",
+             Helper::Release => "release",
+             Helper::Compare => "compare",
++            Helper::Map => "map",
+         }
+     }
+ }
+@@ -513,7 +528,7 @@ impl<'a> Module<'a> {
+             out.push('\n');
+             out.push_str(definition);
+         }
+-        out.push_str(COUNTS);
++        out.push_str(&super::maps::counts(COUNTS));
+         out.push_str(
+             "\ndeclare void @accord_stop(ptr, i64) cold noreturn nounwind
+ declare ptr @accord_alloc(i64, i64)
+@@ -689,6 +704,9 @@ impl Lines {
+ 
+ /// The definition of `helper` for `ty`.
+ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
++    if let Ty::Map(key, value) = ty {
++        return super::maps::define(module, helper, ty, key, value.as_deref());
++    }
+     let t = ty.llvm();
+     let symbol = format!("@accord.{}.{}", helper.name(), ty.key());
+     let mut f = Lines {
+@@ -699,6 +717,7 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
+     let (ret, params) = match helper {
+         Helper::Compare => ("i32", format!("{t} %a, {t} %b")),
+         Helper::Retain | Helper::Release => ("void", format!("{t} %a")),
++        Helper::Map => unreachable!("defined above"),
+     };
+     match (helper, ty.items()) {
+         (Helper::Retain | Helper::Release, None) => {
+@@ -803,6 +822,7 @@ fn define_helper(module: &mut Module, helper: Helper, ty: &Ty) -> String {
+             f.emit(format!("{order} = select i1 {longer}, i32 1, i32 {first}"));
+             f.emit(format!("ret i32 {order}"));
+         }
++        (Helper::Map, _) => unreachable!("defined above"),
+     }
+     let mut out = format!("define internal {ret} {symbol}({params}) {{\nstart:\n");
+     for line in f.lines {
+diff --git a/crates/accord/src/native/lower.rs b/crates/accord/src/native/lower.rs
+index 230fe72..99ebb28 100644
+--- a/crates/accord/src/native/lower.rs
++++ b/crates/accord/src/native/lower.rs
+@@ -56,7 +56,7 @@ use super::flow::{
+ use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
+ use crate::check::holds_handle;
+ use crate::syntax::{
+-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, MAX_DEPTH,
++    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH,
+     Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type,
+     Width,
+ };
+@@ -140,6 +140,21 @@ pub(crate) enum Op {
+     Order(Operator),
+     /// Whether the list or `Bytes` (the second operand) holds the first.
+     Member,
++    /// An empty map or set.
++    Empty,
++    /// The map or set with a key and, for a map, its value, both consumed;
++    /// stops with `message` past the most keys one holds.
++    Insert {
++        message: String,
++        value: bool,
++    },
++    /// The value a map holds at a key, borrowed from the map; stops with
++    /// the message when it holds none.
++    Get(String),
++    /// Whether the map or set holds the key, the second operand.
++    Has,
++    Keys,
++    Size,
+     /// An index plus one, below a length so it can't overflow.
+     Next,
+     /// A tally plus one if the condition, the second operand, holds.
+@@ -235,6 +250,21 @@ impl Runtime {
+     }
+ }
+ 
++/// What an operation on a map or set of type `ty` gives.
++fn keyed_type(keyed: Keyed, ty: Ty) -> Option<Ty> {
++    let Ty::Map(key, value) = &ty else {
++        return None;
++    };
++    Some(match keyed {
++        Keyed::Empty | Keyed::Insert => ty,
++        Keyed::Get => (**value.as_ref()?).clone(),
++        Keyed::Has => Ty::Bool,
++        Keyed::Keys if **key == Ty::Int(Width::U8) => Ty::Bytes,
++        Keyed::Keys => Ty::List(key.clone()),
++        Keyed::Size => Ty::Int(Width::I64),
++    })
++}
++
+ fn relation(op: Operator) -> &'static str {
+     match op {
+         Operator::Eq => "eq",
+@@ -280,6 +310,12 @@ impl fmt::Display for Op {
+             Op::Field(at) => write!(f, "field.{at}"),
+             Op::Order(op) => write!(f, "order.{}", relation(*op)),
+             Op::Member => write!(f, "in"),
++            Op::Empty => write!(f, "empty"),
++            Op::Insert { .. } => write!(f, "insert"),
++            Op::Get(_) => write!(f, "get"),
++            Op::Has => write!(f, "has"),
++            Op::Keys => write!(f, "keys"),
++            Op::Size => write!(f, "size"),
+             Op::Next => write!(f, "next"),
+             Op::Tally => write!(f, "tally"),
+             Op::Runtime(runtime) => write!(f, "runtime {}", runtime.name()),
+@@ -307,6 +343,7 @@ impl Operation for Op {
+         let (operands, result) = match self {
+             Op::Constant(_)
+             | Op::Text(_)
++            | Op::Empty
+             | Op::Enter
+             | Op::Failure
+             | Op::Mark
+@@ -314,6 +351,8 @@ impl Operation for Op {
+             Op::Not
+             | Op::Decimal
+             | Op::Length
++            | Op::Keys
++            | Op::Size
+             | Op::Next
+             | Op::Leave
+             | Op::Chunk
+@@ -340,7 +379,20 @@ impl Operation for Op {
+                 let operands = if *to { 3 } else { 2 };
+                 (vec![Use::Borrow; operands], Gives::Owned)
+             }
+-            Op::Index { .. } => (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0)),
++            Op::Index { .. } | Op::Get(_) => {
++                (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0))
++            }
++            Op::Has => (vec![Use::Borrow, Use::Borrow], Gives::Owned),
++            Op::Insert { value, .. } => {
++                let key = if super::maps::fault("borrowed-key") {
++                    Use::Borrow
++                } else {
++                    Use::Consume
++                };
++                let mut operands = vec![Use::Borrow, key];
++                operands.extend(value.then_some(Use::Consume));
++                (operands, Gives::Owned)
++            }
+             Op::Field(_) => (vec![Use::Borrow], Gives::BorrowedFrom(0)),
+             Op::Call { arity, .. } | Op::List { arity } | Op::Record { arity } => {
+                 (vec![Use::Consume; *arity], Gives::Owned)
+@@ -771,6 +823,9 @@ impl<'a> Lowering<'a> {
+             Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
+             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
+             Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
++            Expr::Keyed(keyed, _, ordered, _) => {
++                keyed_type(*keyed, lower_type(&ordered.ty, program).ok()?)
++            }
+             Expr::Name(name, _) => names
+                 .iter()
+                 .rev()
+@@ -1153,7 +1208,9 @@ impl<'a> Lowering<'a> {
+                 Ok(self.define(Op::StartsWith, vec![t, p], Ty::Bool))
+             }
+             Expr::Rational(.., site) => declined(site.line, "Rat"),
+-            Expr::Keyed(.., site) => declined(site.line, "maps and sets"),
++            Expr::Keyed(keyed, operands, ordered, site) => {
++                self.keyed(*keyed, operands, &ordered.ty, site)
++            }
+             Expr::Build(build) => declined(
+                 build.site.line,
+                 format!("`{}` over a list", build.form.name()),
+@@ -1162,6 +1219,58 @@ impl<'a> Lowering<'a> {
+         }
+     }
+ 
++    /// An operation on a map or a set. `check` lists the map first for
++    /// every one of them, membership included, which the source writes the
++    /// other way round: there the key is evaluated first, as written.
++    fn keyed(
++        &mut self,
++        keyed: Keyed,
++        operands: &[Expr],
++        ty: &Type,
++        site: &Site,
++    ) -> Result<Value, Declined> {
++        let ty = typed(ty, self.program, site.line)?;
++        let Ty::Map(key, value) = &ty else {
++            self.fault("an operation on a map of a value that isn't one")
++        };
++        let mut wants = vec![Some(ty.clone()), Some((**key).clone())];
++        wants.extend(value.iter().map(|value| Some((**value).clone())));
++        let mut order: Vec<usize> = (0..operands.len()).collect();
++        if (keyed == Keyed::Has) != super::maps::fault("reversed-effects") {
++            order.reverse();
++        }
++        let mut values = vec![None; operands.len()];
++        for at in order {
++            let value = self.value(&operands[at], wants[at].clone())?;
++            if Some(self.ty(value)) != wants[at].as_ref() {
++                self.fault("an operand of another type");
++            }
++            values[at] = Some(value);
++        }
++        let mut values: Vec<Value> = values.into_iter().flatten().collect();
++        let op = match keyed {
++            Keyed::Empty => Op::Empty,
++            Keyed::Insert => Op::Insert {
++                message: format!("`{}` holds more entries than a map holds", site.text),
++                value: value.is_some(),
++            },
++            Keyed::Get => {
++                if super::maps::fault("wrong-operand") {
++                    let other = self.names.iter().find(|(_, v)| {
++                        *v != values[0] && self.ty(*v) == &ty
++                    });
++                    values[0] = other.map_or(values[0], |(_, v)| *v);
++                }
++                Op::Get(format!("`{}` looks up a key the map doesn't hold", site.text))
++            }
++            Keyed::Has => Op::Has,
++            Keyed::Keys => Op::Keys,
++            Keyed::Size => Op::Size,
++        };
++        let gives = keyed_type(keyed, ty.clone()).unwrap_or_else(|| self.fault("a lookup in a set"));
++        Ok(self.define(op, values, gives))
++    }
++
+     /// A fault of the compiler: lowering met `what`, which a checked
+     /// program never holds ([`function`]).
+     fn fault(&self, what: &str) -> ! {
+diff --git a/crates/accord/src/native/maps.rs b/crates/accord/src/native/maps.rs
+new file mode 100644
+index 0000000..ecd897a
+--- /dev/null
++++ b/crates/accord/src/native/maps.rs
+@@ -0,0 +1,1270 @@
++//! Experiment 14c.1, not for production: maps and sets in two layouts,
++//! `split` arrays and a weight-balanced `tree`, each called two ways,
++//! `direct`ly as LLVM IR written for the types or through `callback`s from
++//! the runtime. The environment picks one for a build, so that nothing
++//! before this module knows which it is.
++//!
++//! Every build has the same typed operations for a map type `T`:
++//! `@accord.map.insert.T` borrows the map and takes the key and the value,
++//! `find.T` borrows all it is given and gives a pointer to the value, or to
++//! a set's key, null when there is none, `keys.T` gives a new reference to
++//! a list and `size.T` an `i64`. With `retain`, `release` and `compare`
++//! they are all the compiled code calls. The algorithms are those of
++//! `accord-runtime/src/maps.rs`, step for step.
++
++use std::sync::OnceLock;
++
++use super::ir::{Helper, Lines, Module, Ty, counted};
++
++pub(crate) struct Probe {
++    tree: bool,
++    callback: bool,
++    pub(crate) observe: bool,
++    pub(crate) sanitize: bool,
++    fault: String,
++}
++
++/// What the environment asks of this build.
++pub(crate) fn probe() -> &'static Probe {
++    static PROBE: OnceLock<Probe> = OnceLock::new();
++    PROBE.get_or_init(|| {
++        let given = |name: &str| std::env::var(format!("ACCORD_PROBE_{name}")).unwrap_or_default();
++        let choice = |name: &str, first: &str, second: &str| match given(name).as_str() {
++            "" => false,
++            other if other == first => false,
++            other if other == second => true,
++            other => panic!("ACCORD_PROBE_{name} is {other}, neither {first} nor {second}"),
++        };
++        Probe {
++            tree: choice("LAYOUT", "split", "tree"),
++            callback: choice("DISPATCH", "direct", "callback"),
++            observe: !given("OBSERVE").is_empty(),
++            sanitize: !given("SANITIZE").is_empty(),
++            fault: given("FAULT"),
++        }
++    })
++}
++
++/// Whether the build links the runtime that observes, which also plants
++/// the faults the runtime can have.
++pub(crate) fn observed() -> bool {
++    probe().observe || !probe().fault.is_empty()
++}
++
++/// Whether this build plants the fault.
++pub(crate) fn fault(name: &str) -> bool {
++    probe().fault == name
++}
++
++/// A map, or without `value` a set, as LLVM holds it: two arrays or the
++/// keys' array alone, or a tree's root.
++pub(crate) fn llvm(value: bool) -> &'static str {
++    if value && !probe().tree {
++        "{ ptr, ptr }"
++    } else {
++        "ptr"
++    }
++}
++
++/// An empty map or set, as a constant.
++pub(crate) fn empty(ty: &Ty) -> String {
++    match (probe().tree, ty) {
++        (true, _) => "null",
++        (false, Ty::Map(_, Some(_))) => "{ ptr @accord.empty, ptr @accord.empty }",
++        (false, _) => "@accord.empty",
++    }
++    .to_string()
++}
++
++/// A map or set of constant entries, in order and each a key and its value,
++/// as a literal: its values count 0.
++#[cfg(test)]
++pub(crate) fn literal(module: &mut Module, ty: &Ty, entries: &[(String, Option<String>)]) -> String {
++    let Ty::Map(key, value) = ty else {
++        unreachable!("a map or set")
++    };
++    if !probe().tree {
++        let keys: Vec<String> = entries.iter().map(|(key, _)| key.clone()).collect();
++        let keys = module.literal(key, &keys);
++        let Some(value) = value else {
++            return keys;
++        };
++        let values: Vec<String> = entries.iter().filter_map(|(_, value)| value.clone()).collect();
++        let values = module.literal(value, &values);
++        return format!("{{ ptr {keys}, ptr {values} }}");
++    }
++    if entries.is_empty() {
++        return "null".to_string();
++    }
++    let middle = entries.len() / 2;
++    let left = literal(module, ty, &entries[..middle]);
++    let right = literal(module, ty, &entries[middle + 1..]);
++    let (k, v) = &entries[middle];
++    let (mut types, mut parts) = (key.llvm(), format!("{} {k}", key.llvm()));
++    if let (Some(value), Some(v)) = (value, v) {
++        types = format!("{types}, {}", value.llvm());
++        parts = format!("{parts}, {} {v}", value.llvm());
++    }
++    module.global(
++        format!("{{ i64, i64, {types}, ptr, ptr }}"),
++        format!("{{ i64 0, i64 {}, {parts}, ptr {left}, ptr {right} }}", entries.len()),
++    )
++}
++
++/// `ir` for AddressSanitizer, which instruments only functions so marked.
++pub(crate) fn sanitized(ir: String) -> String {
++    if !probe().sanitize {
++        return ir;
++    }
++    ir.lines()
++        .map(|line| match line.strip_suffix(") {") {
++            Some(head) if line.starts_with("define ") => {
++                format!("{head}) sanitize_address {{\n")
++            }
++            _ => format!("{line}\n"),
++        })
++        .collect()
++}
++
++/// The end of the names of the operations on `ty`, which are written with
++/// the module.
++pub(crate) fn symbols(module: &mut Module, ty: &Ty) -> String {
++    module.helper(Helper::Map, ty);
++    ty.key()
++}
++
++/// The counting functions with their events counted, and what every map
++/// shares.
++pub(crate) fn counts(counts: &str) -> String {
++    let counts = if probe().observe {
++        counts
++            .replace(
++                "  %more = add",
++                "  call void @accord_probe_event(i64 3, i64 1)\n  %more = add",
++            )
++            .replace(
++                "  %less = sub",
++                "  call void @accord_probe_event(i64 4, i64 1)\n  %less = sub",
++            )
++    } else {
++        counts.to_string()
++    };
++    format!("{counts}{SHARED}")
++}
++
++const SHARED: &str = "
++@accord.empty = private unnamed_addr constant { i64, i64 } zeroinitializer
++
++define internal i64 @accord.tree.size(ptr %t) {
++start:
++  %none = icmp eq ptr %t, null
++  br i1 %none, label %empty, label %held
++empty:
++  ret i64 0
++held:
++  %at = getelementptr { i64, i64 }, ptr %t, i64 0, i32 1
++  %size = load i64, ptr %at
++  ret i64 %size
++}
++
++@accord_probe_planted = external global i64
++declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
++declare ptr @accord_split_find(ptr, ptr, ptr, ptr)
++declare void @accord_split_insert(ptr, ptr, ptr, ptr, ptr, ptr)
++declare void @accord_split_release(ptr, ptr, ptr)
++declare i32 @accord_split_compare(ptr, ptr, ptr, ptr, ptr)
++declare ptr @accord_tree_find(ptr, ptr, ptr)
++declare ptr @accord_tree_insert(ptr, ptr, ptr, ptr)
++declare void @accord_tree_release(ptr, ptr)
++declare ptr @accord_tree_keys(ptr, ptr)
++declare i32 @accord_tree_compare(ptr, ptr, ptr)
++declare void @accord_probe_event(i64, i64)
++declare void @accord_probe_begin(i64, i64, i64)
++declare void @accord_probe_root(i64, ptr)
++declare void @accord_probe_end()
++declare void @accord_probe_hold(ptr)
++declare void @accord_probe_split(ptr, ptr, ptr)
++declare void @accord_probe_tree(ptr, ptr)
++";
++
++/// Reports, where a function named `probe_` starts, every value its
++/// parameters after the first two hold.
++pub(crate) fn observe(module: &mut Module, out: &mut Lines, params: &[(String, Ty)]) {
++    let given = &params[2..];
++    out.emit(format!(
++        "call void @accord_probe_begin(i64 {}, i64 {}, i64 {})",
++        params[0].0,
++        params[1].0,
++        given.len()
++    ));
++    for (at, (name, ty)) in given.iter().enumerate() {
++        let mut roots = Vec::new();
++        if ty.llvm() == "ptr" {
++            roots.push(name.clone());
++        } else if let Ty::Map(..) = ty {
++            for half in 0..2 {
++                let root = out.temp();
++                out.emit(format!("{root} = extractvalue {{ ptr, ptr }} {name}, {half}"));
++                roots.push(root);
++            }
++        } else {
++            panic!("a probe takes values on the heap and maps");
++        }
++        for root in &roots {
++            out.emit(format!("call void @accord_probe_root(i64 {at}, ptr {root})"));
++        }
++        if let Ty::Map(..) = ty {
++            let kind = symbols(module, ty);
++            let values = roots.get(1).cloned().unwrap_or("null".to_string());
++            let first = &roots[0];
++            out.emit(if probe().tree {
++                format!("call void @accord_probe_tree(ptr @accord.map.kind.{kind}, ptr {first})")
++            } else {
++                format!("call void @accord_probe_split(ptr @accord.map.kind.{kind}, ptr {first}, ptr {values})")
++            });
++        }
++    }
++    out.emit("call void @accord_probe_end()".to_string());
++}
++
++/// Fills a template in: `$X` by what `names` gives it. A line starting
++/// with `?`, letters and a space is written only when all of them hold:
++/// `m` for a map, `s` for a set, `o` for a build that observes.
++fn fill(template: &str, map: bool, names: &[(&str, String)]) -> String {
++    let mut out = String::new();
++    for line in template.lines() {
++        let line = match line.strip_prefix('?') {
++            Some(rest) => {
++                let (flags, rest) = rest.split_once(' ').expect("a flagged line");
++                let holds = |flag| match flag {
++                    'm' => map,
++                    's' => !map,
++                    'o' => probe().observe,
++                    _ => unreachable!("a flag"),
++                };
++                if !flags.chars().all(holds) {
++                    continue;
++                }
++                rest
++            }
++            None => line,
++        };
++        out.push_str(line);
++        out.push('\n');
++    }
++    // Longer names first, so `$VP` isn't taken for `$V`.
++    let mut names: Vec<_> = names.iter().collect();
++    names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
++    for (name, value) in names {
++        out = out.replace(&format!("${name}"), value);
++    }
++    out
++}
++
++/// The line that counts `value` once more, or lets it go; nothing for a
++/// type that holds no reference.
++fn count(module: &mut Module, helper: Helper, value: &str, ty: &Ty) -> String {
++    let mut lines = Lines::new();
++    lines.count(module, helper, value, ty);
++    lines.lines.concat().trim().to_string()
++}
++
++/// `helper` for the map or set `ty` of `key` to `value`.
++pub(crate) fn define(
++    module: &mut Module,
++    helper: Helper,
++    ty: &Ty,
++    key: &Ty,
++    value: Option<&Ty>,
++) -> String {
++    let t = symbols(module, ty);
++    let map = value.is_some();
++    // A set's templates name no value; a line for one is left out.
++    let v = value.cloned().unwrap_or(Ty::Bool);
++    let nothing = String::new;
++    let keys = Ty::List(Box::new(key.clone()));
++    let values = Ty::List(Box::new(v.clone()));
++    let node = if map {
++        format!("{{ i64, i64, {}, {}, ptr, ptr }}", key.llvm(), v.llvm())
++    } else {
++        format!("{{ i64, i64, {}, ptr, ptr }}", key.llvm())
++    };
++    let given = |text: String| if map { text } else { nothing() };
++    let mut names = vec![
++        ("T", t.clone()),
++        ("M", ty.llvm()),
++        ("N", node),
++        ("K", key.llvm()),
++        ("V", v.llvm()),
++        // The value as a parameter and as an argument, and one of a node.
++        ("VP", given(format!(", {} %v", v.llvm()))),
++        ("VA", given(format!(", {} %v", v.llvm()))),
++        ("VT", given(format!(", {} %tv", v.llvm()))),
++        ("LEFT", if map { "4" } else { "3" }.to_string()),
++        ("RIGHT", if map { "5" } else { "4" }.to_string()),
++        ("RETAIN_TK", count(module, Helper::Retain, "%tk", key)),
++        ("RETAIN_TV", count(module, Helper::Retain, "%tv", &v)),
++        ("RELEASE_TK", count(module, Helper::Release, "%tk", key)),
++        ("RELEASE_K", count(module, Helper::Release, "%k", key)),
++    ];
++    let release_value = if fault("nested-leak") {
++        nothing()
++    } else {
++        count(module, Helper::Release, "%tv", &v)
++    };
++    names.push(("RELEASE_TV", release_value));
++    // A shared part says nothing of the rest, unless this fault is planted.
++    let skip = match (fault("shared-skip") && map, probe().tree) {
++        (true, _) => "%same",
++        (false, true) => "%pop",
++        (false, false) => "%keyed",
++    };
++    names.push(("SKIP", skip.to_string()));
++    let probe = probe();
++    match helper {
++        Helper::Retain if ty.llvm() == "ptr" => fill(
++            "define internal void @accord.retain.$T(ptr %a) {\nstart:\n  call void @accord.retain(ptr %a)\n  ret void\n}",
++            map,
++            &names,
++        ),
++        Helper::Retain => fill(
++            "define internal void @accord.retain.$T($M %a) {
++start:
++  %keys = extractvalue $M %a, 0
++  %values = extractvalue $M %a, 1
++  call void @accord.retain(ptr %keys)
++  call void @accord.retain(ptr %values)
++  ret void
++}",
++            map,
++            &names,
++        ),
++        Helper::Release if probe.tree => fill(
++            if probe.callback { TREE_RELEASE_CALLED } else { TREE_RELEASE },
++            map,
++            &names,
++        ),
++        Helper::Release => {
++            if !probe.callback {
++                names.push(("RELEASE_KEYS", count(module, Helper::Release, "%keys", &keys)));
++                let values = if fault("nested-leak") && counted(&v, module.program()) {
++                    // The buffer goes without what it holds.
++                    "%last = call i1 @accord.drop(ptr %values)\n  br i1 %last, label %go, label %gone\ngo:\n  call void @accord_free(ptr %values)\n  br label %gone\ngone:".to_string()
++                } else {
++                    count(module, Helper::Release, "%values", &values)
++                };
++                names.push(("RELEASE_VALUES", values));
++            }
++            fill(
++                if probe.callback { SPLIT_RELEASE_CALLED } else { SPLIT_RELEASE },
++                map,
++                &names,
++            )
++        }
++        Helper::Compare => {
++            if !probe.callback && !probe.tree {
++                names.push(("COMPARE_KEYS", module.helper(Helper::Compare, &keys)));
++                names.push(("COMPARE_VALUES", module.helper(Helper::Compare, &values)));
++            }
++            fill(
++                match (probe.tree, probe.callback) {
++                    (true, true) => TREE_COMPARE_CALLED,
++                    (true, false) => TREE_COMPARE,
++                    (false, true) => SPLIT_COMPARE_CALLED,
++                    (false, false) => SPLIT_COMPARE,
++                },
++                map,
++                &names,
++            )
++        }
++        Helper::Map => {
++            let mut out = typed(module, "key", key, &t);
++            if map {
++                out.push_str(&typed(module, "value", &v, &t));
++            }
++            out.push_str(&kind(module, key, value, &names));
++            out.push_str(&operations(module, key, &v, map, &names));
++            out
++        }
++    }
++}
++
++/// How the operations of the map `t` order and count its keys or values:
++/// `order` gives -1, 0 or 1 and `same` whether two are equal, each also as
++/// a function of two pointers for the runtime to call.
++fn typed(module: &mut Module, what: &str, ty: &Ty, t: &str) -> String {
++    let mut lines = Lines::new();
++    let (before, equal) = lines.compare(module, "%a", "%b", ty);
++    let (less, more) = if fault("reversed-order") && what == "key" { (1, -1) } else { (-1, 1) };
++    let release = if fault("nested-leak") && what == "value" {
++        String::new()
++    } else {
++        count(module, Helper::Release, "%x", ty)
++    };
++    let names = [
++        ("T", t.to_string()),
++        ("W", what.to_string()),
++        ("X", ty.llvm()),
++        ("COMPARE", lines.lines.join("\n")),
++        ("BEFORE", before),
++        ("EQUAL", equal),
++        ("LESS", less.to_string()),
++        ("MORE", more.to_string()),
++        ("RETAIN", count(module, Helper::Retain, "%x", ty)),
++        ("RELEASE", release),
++    ];
++    fill(TYPED, true, &names)
++}
++
++const TYPED: &str = "define internal i32 @accord.map.$W.order.$T($X %a, $X %b) {
++start:
++?o   call void @accord_probe_event(i64 0, i64 1)
++$COMPARE
++  %side = select i1 $BEFORE, i32 $LESS, i32 $MORE
++  %order = select i1 $EQUAL, i32 0, i32 %side
++  ret i32 %order
++}
++define internal i1 @accord.map.$W.same.$T($X %a, $X %b) {
++start:
++$COMPARE
++  ret i1 $EQUAL
++}
++define internal i32 @accord.map.$W.order.at.$T(ptr %p, ptr %q) {
++start:
++  %a = load $X, ptr %p
++  %b = load $X, ptr %q
++  %order = call i32 @accord.map.$W.order.$T($X %a, $X %b)
++  ret i32 %order
++}
++define internal i8 @accord.map.$W.same.at.$T(ptr %p, ptr %q) {
++start:
++  %a = load $X, ptr %p
++  %b = load $X, ptr %q
++  %same = call i1 @accord.map.$W.same.$T($X %a, $X %b)
++  %byte = zext i1 %same to i8
++  ret i8 %byte
++}
++define internal void @accord.map.$W.retain.at.$T(ptr %p) {
++start:
++  %x = load $X, ptr %p
++  $RETAIN
++  ret void
++}
++define internal void @accord.map.$W.release.at.$T(ptr %p) {
++start:
++  %x = load $X, ptr %p
++  $RELEASE
++  ret void
++}
++";
++
++/// The `Kind` the runtime reads the types through.
++fn kind(module: &Module, key: &Ty, value: Option<&Ty>, names: &[(&str, String)]) -> String {
++    let offset = |ty: &str, at: &str| format!("i64 ptrtoint (ptr getelementptr ({ty}, ptr null, {at}) to i64)");
++    let part = |what: &str, ty: &Ty, at: usize| {
++        let (retain, release) = if counted(ty, module.program()) {
++            (format!("@accord.map.{what}.retain.at.$T"), format!("@accord.map.{what}.release.at.$T"))
++        } else {
++            ("null".to_string(), "null".to_string())
++        };
++        format!(
++            "{}, {}, ptr @accord.map.{what}.order.at.$T, ptr @accord.map.{what}.same.at.$T, ptr {retain}, ptr {release}",
++            offset(&ty.llvm(), "i64 1"),
++            offset("$N", &format!("i64 0, i32 {at}")),
++        )
++    };
++    let none = "i64 0, i64 0, ptr @accord.map.key.order.at.$T, ptr @accord.map.key.same.at.$T, ptr null, ptr null".to_string();
++    let part_type = "i64, i64, ptr, ptr, ptr, ptr";
++    let text = format!(
++        "@accord.map.kind.$T = internal constant {{ {part_type}, {part_type}, i64, i64, i64, i64 }} {{ {}, {}, i64 {}, {}, {}, {} }}\n",
++        part("key", key, 2),
++        value.map_or(none, |v| part("value", v, 3)),
++        i64::from(value.is_none()),
++        offset("$N", "i64 1"),
++        offset("$N", "i64 0, i32 $LEFT"),
++        offset("$N", "i64 0, i32 $RIGHT"),
++    );
++    fill(&text, value.is_some(), names)
++}
++
++/// `insert`, `find`, `keys` and `size`, and for a direct call what they
++/// call.
++fn operations(
++    module: &mut Module,
++    key: &Ty,
++    value: &Ty,
++    map: bool,
++    names: &[(&str, String)],
++) -> String {
++    let mut names = names.to_vec();
++    // The faults an update can have.
++    let extra = if fault("extra-retain") {
++        count(module, Helper::Retain, "%k", key)
++    } else if fault("held-until-exit") && key.llvm() == "ptr" {
++        "call void @accord_probe_hold(ptr %k)".to_string()
++    } else {
++        String::new()
++    };
++    names.push(("EXTRA", extra));
++    let template = match (probe().tree, probe().callback) {
++        (true, true) => TREE_CALLED.to_string(),
++        (false, true) => SPLIT_CALLED.to_string(),
++        (true, false) => {
++            let lost = fault("lost-child");
++            let retained = |child: &str| {
++                if lost || fault("missing-retain") {
++                    String::new()
++                } else {
++                    format!("call void @accord.retain(ptr {child})")
++                }
++            };
++            names.push(("RETAIN_TR", retained("%tr")));
++            names.push(("TR", if lost { "null" } else { "%tr" }.to_string()));
++            names.push(("BALANCED", if fault("no-balance") { "0" } else { "1" }.to_string()));
++            format!("{TREE}{}{}", rotation(false), rotation(true))
++        }
++        (false, false) => {
++            let copy = |module: &mut Module, what: &str, ty: &Ty| {
++                let retain = if fault("missing-retain") {
++                    String::new()
++                } else {
++                    count(module, Helper::Retain, "%x", ty)
++                };
++                let names = [("X", ty.llvm()), ("W", what.to_string()), ("RETAIN", retain)];
++                fill(if counted(ty, module.program()) { COPY_COUNTED } else { COPY }, true, &names)
++            };
++            let mut text = copy(module, "key", key);
++            if map {
++                text.push_str(&copy(module, "value", value));
++            }
++            // The last entry is left behind.
++            names.push(("LOST", if fault("lost-child") { "1" } else { "0" }.to_string()));
++            format!("{text}{SPLIT}")
++        }
++    };
++    // The runtime plants these itself when asked to.
++    let planted = ["lost-child", "missing-retain", "no-balance", "shared-skip"];
++    let planted = planted.iter().position(|name| fault(name));
++    names.push(("PLANTED", planted.map_or(String::new(), |k| {
++        format!("store i64 {}, ptr @accord_probe_planted", k + 1)
++    })));
++    fill(&template, map, &names)
++}
++
++const COPY: &str = "define internal void @accord.map.$W.copy.$T(ptr %from, i64 %a, ptr %to, i64 %b, i64 %n) {
++start:
++?o   call void @accord_probe_event(i64 2, i64 %n)
++  %f = getelementptr { i64, i64, [0 x $X] }, ptr %from, i64 0, i32 2, i64 %a
++  %t = getelementptr { i64, i64, [0 x $X] }, ptr %to, i64 0, i32 2, i64 %b
++  %end = getelementptr $X, ptr null, i64 %n
++  %bytes = ptrtoint ptr %end to i64
++  call void @llvm.memcpy.p0.p0.i64(ptr %t, ptr %f, i64 %bytes, i1 false)
++  ret void
++}
++";
++
++const COPY_COUNTED: &str = "define internal void @accord.map.$W.copy.$T(ptr %from, i64 %a, ptr %to, i64 %b, i64 %n) {
++start:
++?o   call void @accord_probe_event(i64 2, i64 %n)
++  %f = getelementptr { i64, i64, [0 x $X] }, ptr %from, i64 0, i32 2, i64 %a
++  %t = getelementptr { i64, i64, [0 x $X] }, ptr %to, i64 0, i32 2, i64 %b
++  %end = getelementptr $X, ptr null, i64 %n
++  %bytes = ptrtoint ptr %end to i64
++  call void @llvm.memcpy.p0.p0.i64(ptr %t, ptr %f, i64 %bytes, i1 false)
++  br label %head
++head:
++  %k = phi i64 [ 0, %start ], [ %next, %body ]
++  %more = icmp slt i64 %k, %n
++  br i1 %more, label %body, label %done
++body:
++  %p = getelementptr $X, ptr %t, i64 %k
++  %x = load $X, ptr %p
++  $RETAIN
++  %next = add i64 %k, 1
++  br label %head
++done:
++  ret void
++}
++";
++
++const SPLIT: &str = "define internal i64 @accord.map.size.$T($M %m) {
++start:
++?m   %keys = extractvalue $M %m, 0
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  %at = getelementptr { i64, i64 }, ptr %keys, i64 0, i32 1
++  %n = load i64, ptr %at
++  ret i64 %n
++}
++define internal ptr @accord.map.keys.$T($M %m) {
++start:
++?m   %keys = extractvalue $M %m, 0
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  call void @accord.retain(ptr %keys)
++  ret ptr %keys
++}
++define internal i64 @accord.map.search.$T(ptr %keys, $K %k) {
++start:
++  %at = getelementptr { i64, i64 }, ptr %keys, i64 0, i32 1
++  %n = load i64, ptr %at
++  br label %head
++head:
++  %low = phi i64 [ 0, %start ], [ %low, %less ], [ %after, %greater ]
++  %high = phi i64 [ %n, %start ], [ %middle, %less ], [ %high, %greater ]
++  %more = icmp slt i64 %low, %high
++  br i1 %more, label %body, label %absent
++body:
++  %sum = add i64 %low, %high
++  %middle = lshr i64 %sum, 1
++?o   call void @accord_probe_event(i64 1, i64 1)
++  %p = getelementptr { i64, i64, [0 x $K] }, ptr %keys, i64 0, i32 2, i64 %middle
++  %tk = load $K, ptr %p
++  %order = call i32 @accord.map.key.order.$T($K %k, $K %tk)
++  %same = icmp eq i32 %order, 0
++  br i1 %same, label %found, label %other
++other:
++  %before = icmp slt i32 %order, 0
++  br i1 %before, label %less, label %greater
++less:
++  br label %head
++greater:
++  %after = add i64 %middle, 1
++  br label %head
++found:
++  ret i64 %middle
++absent:
++  %place = sub i64 -1, %low
++  ret i64 %place
++}
++define internal ptr @accord.map.find.$T($M %m, $K %k) {
++start:
++?m   %keys = extractvalue $M %m, 0
++?m   %values = extractvalue $M %m, 1
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  %at = call i64 @accord.map.search.$T(ptr %keys, $K %k)
++  %none = icmp slt i64 %at, 0
++  br i1 %none, label %absent, label %found
++absent:
++  ret ptr null
++found:
++?m   %p = getelementptr { i64, i64, [0 x $V] }, ptr %values, i64 0, i32 2, i64 %at
++?s   %p = getelementptr { i64, i64, [0 x $K] }, ptr %keys, i64 0, i32 2, i64 %at
++  ret ptr %p
++}
++define internal $M @accord.map.insert.$T($M %m, $K %k$VP) {
++start:
++  $EXTRA
++?m   %keys = extractvalue $M %m, 0
++?m   %values = extractvalue $M %m, 1
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  %kend = getelementptr $K, ptr null, i64 1
++  %kbytes = ptrtoint ptr %kend to i64
++?m   %vend = getelementptr $V, ptr null, i64 1
++?m   %vbytes = ptrtoint ptr %vend to i64
++  %nat = getelementptr { i64, i64 }, ptr %keys, i64 0, i32 1
++  %n = load i64, ptr %nat
++  %at = call i64 @accord.map.search.$T(ptr %keys, $K %k)
++  %none = icmp slt i64 %at, 0
++  br i1 %none, label %absent, label %found
++found:
++  call void @accord.retain(ptr %keys)
++  $RELEASE_K
++?s   ret ptr %keys
++?m   %fv = call ptr @accord_alloc(i64 %n, i64 %vbytes)
++?m   call void @accord.map.value.copy.$T(ptr %values, i64 0, ptr %fv, i64 0, i64 %at)
++?m   %fp = getelementptr { i64, i64, [0 x $V] }, ptr %fv, i64 0, i32 2, i64 %at
++?m   store $V %v, ptr %fp
++?m   %fafter = add i64 %at, 1
++?m   %frest = sub i64 %n, %fafter
++?m   call void @accord.map.value.copy.$T(ptr %values, i64 %fafter, ptr %fv, i64 %fafter, i64 %frest)
++?m   %f0 = insertvalue $M zeroinitializer, ptr %keys, 0
++?m   %f1 = insertvalue $M %f0, ptr %fv, 1
++?m   ret $M %f1
++absent:
++  %place = sub i64 -1, %at
++  %after = add i64 %place, 1
++  %tail = sub i64 %n, %place
++  %some = icmp sgt i64 %tail, 0
++  %drop = select i1 %some, i64 $LOST, i64 0
++  %rest = sub i64 %tail, %drop
++  %all = add i64 %n, 1
++  %size = sub i64 %all, %drop
++  %ak = call ptr @accord_alloc(i64 %size, i64 %kbytes)
++  call void @accord.map.key.copy.$T(ptr %keys, i64 0, ptr %ak, i64 0, i64 %place)
++  %akp = getelementptr { i64, i64, [0 x $K] }, ptr %ak, i64 0, i32 2, i64 %place
++  store $K %k, ptr %akp
++  call void @accord.map.key.copy.$T(ptr %keys, i64 %place, ptr %ak, i64 %after, i64 %rest)
++?s   ret ptr %ak
++?m   %av = call ptr @accord_alloc(i64 %size, i64 %vbytes)
++?m   call void @accord.map.value.copy.$T(ptr %values, i64 0, ptr %av, i64 0, i64 %place)
++?m   %avp = getelementptr { i64, i64, [0 x $V] }, ptr %av, i64 0, i32 2, i64 %place
++?m   store $V %v, ptr %avp
++?m   call void @accord.map.value.copy.$T(ptr %values, i64 %place, ptr %av, i64 %after, i64 %rest)
++?m   %a0 = insertvalue $M zeroinitializer, ptr %ak, 0
++?m   %a1 = insertvalue $M %a0, ptr %av, 1
++?m   ret $M %a1
++}
++";
++
++const SPLIT_RELEASE: &str = "define internal void @accord.release.$T($M %a) {
++start:
++?m   %keys = extractvalue $M %a, 0
++?m   %values = extractvalue $M %a, 1
++?s   %keys = getelementptr i8, ptr %a, i64 0
++  $RELEASE_KEYS
++?m   $RELEASE_VALUES
++  ret void
++}";
++
++const SPLIT_COMPARE: &str = "define internal i32 @accord.compare.$T($M %a, $M %b) {
++start:
++?m   %ak = extractvalue $M %a, 0
++?m   %av = extractvalue $M %a, 1
++?m   %bk = extractvalue $M %b, 0
++?m   %bv = extractvalue $M %b, 1
++?s   %ak = getelementptr i8, ptr %a, i64 0
++?s   %bk = getelementptr i8, ptr %b, i64 0
++  %shared = icmp eq ptr %ak, %bk
++  br i1 %shared, label $SKIP, label %sizes
++sizes:
++  %ap = getelementptr { i64, i64 }, ptr %ak, i64 0, i32 1
++  %bp = getelementptr { i64, i64 }, ptr %bk, i64 0, i32 1
++  %an = load i64, ptr %ap
++  %bn = load i64, ptr %bp
++  %sized = icmp eq i64 %an, %bn
++  br i1 %sized, label %read, label %differ
++read:
++?o   call void @accord_probe_event(i64 9, i64 %an)
++  %keys = call i32 $COMPARE_KEYS(ptr %ak, ptr %bk)
++  %agree = icmp eq i32 %keys, 0
++  br i1 %agree, label %keyed, label %differ
++keyed:
++?s   ret i32 0
++?m   %one = icmp eq ptr %av, %bv
++?m   br i1 %one, label %same, label %values
++?m values:
++?mo   %vp = getelementptr { i64, i64 }, ptr %av, i64 0, i32 1
++?mo   %vn = load i64, ptr %vp
++?mo   call void @accord_probe_event(i64 9, i64 %vn)
++?m   %order = call i32 $COMPARE_VALUES(ptr %av, ptr %bv)
++?m   ret i32 %order
++?m same:
++?m   ret i32 0
++differ:
++  ret i32 1
++}";
++
++const TREE: &str = "define internal i64 @accord.map.size.$T(ptr %t) {
++start:
++  %n = call i64 @accord.tree.size(ptr %t)
++  ret i64 %n
++}
++define internal ptr @accord.map.find.$T(ptr %t, $K %k) {
++start:
++  br label %head
++head:
++  %n = phi ptr [ %t, %start ], [ %next, %other ]
++  %none = icmp eq ptr %n, null
++  br i1 %none, label %absent, label %held
++held:
++?o   call void @accord_probe_event(i64 1, i64 1)
++  %kp = getelementptr $N, ptr %n, i64 0, i32 2
++  %tk = load $K, ptr %kp
++  %order = call i32 @accord.map.key.order.$T($K %k, $K %tk)
++  %same = icmp eq i32 %order, 0
++  br i1 %same, label %found, label %other
++other:
++  %before = icmp slt i32 %order, 0
++  %lp = getelementptr $N, ptr %n, i64 0, i32 $LEFT
++  %rp = getelementptr $N, ptr %n, i64 0, i32 $RIGHT
++  %p = select i1 %before, ptr %lp, ptr %rp
++  %next = load ptr, ptr %p
++  br label %head
++found:
++?m   %slot = getelementptr $N, ptr %n, i64 0, i32 3
++?s   %slot = getelementptr $N, ptr %n, i64 0, i32 2
++  ret ptr %slot
++absent:
++  ret ptr null
++}
++define internal void @accord.map.fill.$T(ptr %t, ptr %to, i64 %at) {
++start:
++  %none = icmp eq ptr %t, null
++  br i1 %none, label %done, label %held
++held:
++  %lp = getelementptr $N, ptr %t, i64 0, i32 $LEFT
++  %rp = getelementptr $N, ptr %t, i64 0, i32 $RIGHT
++  %l = load ptr, ptr %lp
++  %r = load ptr, ptr %rp
++  call void @accord.map.fill.$T(ptr %l, ptr %to, i64 %at)
++  %ls = call i64 @accord.tree.size(ptr %l)
++  %here = add i64 %at, %ls
++?o   call void @accord_probe_event(i64 2, i64 1)
++  %kp = getelementptr $N, ptr %t, i64 0, i32 2
++  %tk = load $K, ptr %kp
++  $RETAIN_TK
++  %p = getelementptr { i64, i64, [0 x $K] }, ptr %to, i64 0, i32 2, i64 %here
++  store $K %tk, ptr %p
++  %next = add i64 %here, 1
++  call void @accord.map.fill.$T(ptr %r, ptr %to, i64 %next)
++  br label %done
++done:
++  ret void
++}
++define internal ptr @accord.map.keys.$T(ptr %t) {
++start:
++  %none = icmp eq ptr %t, null
++  br i1 %none, label %empty, label %held
++empty:
++  ret ptr @accord.empty
++held:
++  %n = call i64 @accord.tree.size(ptr %t)
++  %end = getelementptr $K, ptr null, i64 1
++  %bytes = ptrtoint ptr %end to i64
++  %list = call ptr @accord_alloc(i64 %n, i64 %bytes)
++  call void @accord.map.fill.$T(ptr %t, ptr %list, i64 0)
++  ret ptr %list
++}
++define internal ptr @accord.map.node.$T($K %k$VP, ptr %l, ptr %r) {
++start:
++  %ls = call i64 @accord.tree.size(ptr %l)
++  %rs = call i64 @accord.tree.size(ptr %r)
++  %both = add i64 %ls, %rs
++  %size = add i64 %both, 1
++  %end = getelementptr $N, ptr null, i64 1
++  %whole = ptrtoint ptr %end to i64
++  %body = sub i64 %whole, 16
++  %n = call ptr @accord_alloc(i64 1, i64 %body)
++  %sp = getelementptr $N, ptr %n, i64 0, i32 1
++  store i64 %size, ptr %sp
++  %kp = getelementptr $N, ptr %n, i64 0, i32 2
++  store $K %k, ptr %kp
++?m   %vp = getelementptr $N, ptr %n, i64 0, i32 3
++?m   store $V %v, ptr %vp
++  %lp = getelementptr $N, ptr %n, i64 0, i32 $LEFT
++  store ptr %l, ptr %lp
++  %rp = getelementptr $N, ptr %n, i64 0, i32 $RIGHT
++  store ptr %r, ptr %rp
++  ret ptr %n
++}
++define internal ptr @accord.map.balance.$T($K %k$VP, ptr %l, ptr %r) {
++start:
++  %ls = call i64 @accord.tree.size(ptr %l)
++  %rs = call i64 @accord.tree.size(ptr %r)
++  %lw = add i64 %ls, 1
++  %rw = add i64 %rs, 1
++  %lmost = mul i64 %lw, 3
++  %rmost = mul i64 %rw, 3
++  %right = icmp ugt i64 %rw, %lmost
++  %rightward = and i1 %right, $BALANCED
++  br i1 %rightward, label %turn.left, label %next
++next:
++  %left = icmp ugt i64 %lw, %rmost
++  %leftward = and i1 %left, $BALANCED
++  br i1 %leftward, label %turn.right, label %even
++even:
++  %n = call ptr @accord.map.node.$T($K %k$VA, ptr %l, ptr %r)
++  ret ptr %n
++turn.left:
++  %a = call ptr @accord.map.rotate.0.$T($K %k$VA, ptr %l, ptr %r)
++  ret ptr %a
++turn.right:
++  %b = call ptr @accord.map.rotate.1.$T($K %k$VA, ptr %r, ptr %l)
++  ret ptr %b
++}
++define internal ptr @accord.map.grow.$T(ptr %t, $K %k$VP) {
++start:
++  %none = icmp eq ptr %t, null
++  br i1 %none, label %leaf, label %held
++leaf:
++  %new = call ptr @accord.map.node.$T($K %k$VA, ptr null, ptr null)
++  ret ptr %new
++held:
++?o   call void @accord_probe_event(i64 1, i64 1)
++  %kp = getelementptr $N, ptr %t, i64 0, i32 2
++  %tk = load $K, ptr %kp
++?m   %vp = getelementptr $N, ptr %t, i64 0, i32 3
++?m   %tv = load $V, ptr %vp
++  %lp = getelementptr $N, ptr %t, i64 0, i32 $LEFT
++  %rp = getelementptr $N, ptr %t, i64 0, i32 $RIGHT
++  %tl = load ptr, ptr %lp
++  %tr = load ptr, ptr %rp
++  %order = call i32 @accord.map.key.order.$T($K %k, $K %tk)
++  %same = icmp eq i32 %order, 0
++  br i1 %same, label %found, label %other
++found:
++?s   $RELEASE_K
++?s   ret ptr null
++?m   call void @accord.retain(ptr %tl)
++?m   $RETAIN_TR
++?m   %over = call ptr @accord.map.node.$T($K %k$VA, ptr %tl, ptr $TR)
++?m   ret ptr %over
++other:
++  %before = icmp slt i32 %order, 0
++  br i1 %before, label %less, label %more
++less:
++  %gl = call ptr @accord.map.grow.$T(ptr %tl, $K %k$VA)
++  %lsame = icmp eq ptr %gl, null
++  br i1 %lsame, label %unchanged, label %lgrown
++lgrown:
++?mo   call void @accord_probe_event(i64 2, i64 2)
++?so   call void @accord_probe_event(i64 2, i64 1)
++  $RETAIN_TK
++?m   $RETAIN_TV
++  $RETAIN_TR
++  %a = call ptr @accord.map.balance.$T($K %tk$VT, ptr %gl, ptr $TR)
++  ret ptr %a
++more:
++  %gr = call ptr @accord.map.grow.$T(ptr %tr, $K %k$VA)
++  %rsame = icmp eq ptr %gr, null
++  br i1 %rsame, label %unchanged, label %rgrown
++rgrown:
++?mo   call void @accord_probe_event(i64 2, i64 2)
++?so   call void @accord_probe_event(i64 2, i64 1)
++  $RETAIN_TK
++?m   $RETAIN_TV
++  call void @accord.retain(ptr %tl)
++  %b = call ptr @accord.map.balance.$T($K %tk$VT, ptr %tl, ptr %gr)
++  ret ptr %b
++unchanged:
++  ret ptr null
++}
++define internal ptr @accord.map.insert.$T(ptr %t, $K %k$VP) {
++start:
++  $EXTRA
++  %n = call ptr @accord.map.grow.$T(ptr %t, $K %k$VA)
++  %same = icmp eq ptr %n, null
++  br i1 %same, label %unchanged, label %grown
++unchanged:
++  call void @accord.retain(ptr %t)
++  ret ptr %t
++grown:
++  ret ptr %n
++}
++";
++
++/// The rotation that turns the heavy child up over the light one, the
++/// heavy one on the left when `mirror`.
++fn rotation(mirror: bool) -> String {
++    let pair = |a: &str, b: &str| {
++        if mirror { format!("ptr {b}, ptr {a}") } else { format!("ptr {a}, ptr {b}") }
++    };
++    let (near, far) = if mirror { ("$RIGHT", "$LEFT") } else { ("$LEFT", "$RIGHT") };
++    let load = |name: &str, from: &str| {
++        format!(
++            "  %{name}.kp = getelementptr $N, ptr {from}, i64 0, i32 2
++  %{name}.k = load $K, ptr %{name}.kp
++?m   %{name}.vp = getelementptr $N, ptr {from}, i64 0, i32 3
++?m   %{name}.v = load $V, ptr %{name}.vp
++  %{name}.np = getelementptr $N, ptr {from}, i64 0, i32 {near}
++  %{name}.n = load ptr, ptr %{name}.np
++  %{name}.fp = getelementptr $N, ptr {from}, i64 0, i32 {far}
++  %{name}.f = load ptr, ptr %{name}.fp
++"
++        )
++    };
++    // The heavy child's own fields, counted once more through its type.
++    let share = |name: &str| {
++        format!(
++            "?mo   call void @accord_probe_event(i64 2, i64 2)
++?so   call void @accord_probe_event(i64 2, i64 1)
++  call void @accord.map.key.retain.at.$T(ptr %{name}.kp)
++?m   call void @accord.map.value.retain.at.$T(ptr %{name}.vp)
++"
++        )
++    };
++    let release = "call void @accord.release.$T(ptr %heavy)";
++    format!(
++        "define internal ptr @accord.map.rotate.{turn}.$T($K %k$VP, ptr %light, ptr %heavy) {{
++start:
++?o   call void @accord_probe_event(i64 8, i64 1)
++{h}{hs}  call void @accord.retain(ptr %h.f)
++  %ns = call i64 @accord.tree.size(ptr %h.n)
++  %fs = call i64 @accord.tree.size(ptr %h.f)
++  %nw = add i64 %ns, 1
++  %fw = add i64 %fs, 1
++  %most = mul i64 %fw, 2
++  %single = icmp ult i64 %nw, %most
++  br i1 %single, label %one, label %two
++one:
++  call void @accord.retain(ptr %h.n)
++  %low1 = call ptr @accord.map.node.$T($K %k$VA, {low1})
++?m   %top1 = call ptr @accord.map.node.$T($K %h.k, $V %h.v, {top1})
++?s   %top1 = call ptr @accord.map.node.$T($K %h.k, {top1})
++  {release}
++  ret ptr %top1
++two:
++{i}{is}  call void @accord.retain(ptr %i.n)
++  call void @accord.retain(ptr %i.f)
++  %low2 = call ptr @accord.map.node.$T($K %k$VA, {low2})
++?m   %high = call ptr @accord.map.node.$T($K %h.k, $V %h.v, {high})
++?m   %top2 = call ptr @accord.map.node.$T($K %i.k, $V %i.v, {top2})
++?s   %high = call ptr @accord.map.node.$T($K %h.k, {high})
++?s   %top2 = call ptr @accord.map.node.$T($K %i.k, {top2})
++  {release}
++  ret ptr %top2
++}}
++",
++        turn = i32::from(mirror),
++        h = load("h", "%heavy"),
++        hs = share("h"),
++        i = load("i", "%h.n"),
++        is = share("i"),
++        low1 = pair("%light", "%h.n"),
++        top1 = pair("%low1", "%h.f"),
++        low2 = pair("%light", "%i.n"),
++        high = pair("%i.f", "%h.f"),
++        top2 = pair("%low2", "%high"),
++    )
++}
++
++const TREE_RELEASE: &str = "define internal void @accord.release.$T(ptr %t) {
++start:
++  %last = call i1 @accord.drop(ptr %t)
++  br i1 %last, label %free, label %done
++free:
++  %kp = getelementptr $N, ptr %t, i64 0, i32 2
++  %tk = load $K, ptr %kp
++  $RELEASE_TK
++?m   %vp = getelementptr $N, ptr %t, i64 0, i32 3
++?m   %tv = load $V, ptr %vp
++?m   $RELEASE_TV
++  %lp = getelementptr $N, ptr %t, i64 0, i32 $LEFT
++  %l = load ptr, ptr %lp
++  call void @accord.release.$T(ptr %l)
++  %rp = getelementptr $N, ptr %t, i64 0, i32 $RIGHT
++  %r = load ptr, ptr %rp
++  call void @accord.release.$T(ptr %r)
++  call void @accord_free(ptr %t)
++  br label %done
++done:
++  ret void
++}";
++
++/// Each stack holds subtrees still to compare, and nodes whose own entry
++/// comes next, marked by their lowest bit.
++const TREE_COMPARE: &str = "define internal void @accord.map.expand.$T(ptr %items, ptr %count) {
++start:
++  %n = load i64, ptr %count
++  %last = sub i64 %n, 1
++  %p = getelementptr i64, ptr %items, i64 %last
++  %item = load i64, ptr %p
++  %t = inttoptr i64 %item to ptr
++  %lp = getelementptr $N, ptr %t, i64 0, i32 $LEFT
++  %l = load ptr, ptr %lp
++  %rp = getelementptr $N, ptr %t, i64 0, i32 $RIGHT
++  %r = load ptr, ptr %rp
++  %ri = ptrtoint ptr %r to i64
++  store i64 %ri, ptr %p
++  %rn = icmp eq ptr %r, null
++  %a = select i1 %rn, i64 %last, i64 %n
++  %ep = getelementptr i64, ptr %items, i64 %a
++  %entry = or i64 %item, 1
++  store i64 %entry, ptr %ep
++  %b = add i64 %a, 1
++  %lq = getelementptr i64, ptr %items, i64 %b
++  %li = ptrtoint ptr %l to i64
++  store i64 %li, ptr %lq
++  %ln = icmp eq ptr %l, null
++  %c = add i64 %b, 1
++  %d = select i1 %ln, i64 %b, i64 %c
++  store i64 %d, ptr %count
++  ret void
++}
++define internal i32 @accord.compare.$T(ptr %a, ptr %b) {
++start:
++  %x = alloca [192 x i64]
++  %y = alloca [192 x i64]
++  %xn = alloca i64
++  %yn = alloca i64
++  %one = icmp eq ptr %a, %b
++  br i1 %one, label %same, label %sizes
++sizes:
++  %as = call i64 @accord.tree.size(ptr %a)
++  %bs = call i64 @accord.tree.size(ptr %b)
++  %sized = icmp eq i64 %as, %bs
++  br i1 %sized, label %walk, label %differ
++walk:
++  %ai = ptrtoint ptr %a to i64
++  %bi = ptrtoint ptr %b to i64
++  store i64 %ai, ptr %x
++  store i64 %bi, ptr %y
++  store i64 1, ptr %xn
++  store i64 1, ptr %yn
++  br label %head
++head:
++  %m = load i64, ptr %xn
++  %n = load i64, ptr %yn
++  %over = icmp eq i64 %m, 0
++  br i1 %over, label %same, label %next
++next:
++  %ml = sub i64 %m, 1
++  %nl = sub i64 %n, 1
++  %sp = getelementptr i64, ptr %x, i64 %ml
++  %tp = getelementptr i64, ptr %y, i64 %nl
++  %s = load i64, ptr %sp
++  %t = load i64, ptr %tp
++  %shared = icmp eq i64 %s, %t
++  br i1 %shared, label $SKIP, label %apart
++pop:
++  store i64 %ml, ptr %xn
++  store i64 %nl, ptr %yn
++  br label %head
++apart:
++  %sb = and i64 %s, 1
++  %tb = and i64 %t, 1
++  %st = icmp eq i64 %sb, 0
++  %tt = icmp eq i64 %tb, 0
++  br i1 %st, label %stree, label %sentry
++stree:
++  br i1 %tt, label %trees, label %left
++trees:
++  %su = inttoptr i64 %s to ptr
++  %tu = inttoptr i64 %t to ptr
++  %ss = call i64 @accord.tree.size(ptr %su)
++  %ts = call i64 @accord.tree.size(ptr %tu)
++  %larger = icmp uge i64 %ss, %ts
++  br i1 %larger, label %left, label %right
++left:
++  call void @accord.map.expand.$T(ptr %x, ptr %xn)
++  br label %head
++sentry:
++  br i1 %tt, label %right, label %entries
++right:
++  call void @accord.map.expand.$T(ptr %y, ptr %yn)
++  br label %head
++entries:
++?o   call void @accord_probe_event(i64 9, i64 1)
++  %si = and i64 %s, -2
++  %ti = and i64 %t, -2
++  %se = inttoptr i64 %si to ptr
++  %te = inttoptr i64 %ti to ptr
++  %skp = getelementptr $N, ptr %se, i64 0, i32 2
++  %tkp = getelementptr $N, ptr %te, i64 0, i32 2
++  %sk = load $K, ptr %skp
++  %tk = load $K, ptr %tkp
++  %keyed = call i1 @accord.map.key.same.$T($K %sk, $K %tk)
++?s   br i1 %keyed, label %pop, label %differ
++?m   br i1 %keyed, label %values, label %differ
++?m values:
++?m   %svp = getelementptr $N, ptr %se, i64 0, i32 3
++?m   %tvp = getelementptr $N, ptr %te, i64 0, i32 3
++?m   %sv = load $V, ptr %svp
++?m   %tv = load $V, ptr %tvp
++?m   %valued = call i1 @accord.map.value.same.$T($V %sv, $V %tv)
++?m   br i1 %valued, label %pop, label %differ
++same:
++  ret i32 0
++differ:
++  ret i32 1
++}";
++
++const TREE_CALLED: &str = "define internal i64 @accord.map.size.$T(ptr %t) {
++start:
++  %n = call i64 @accord.tree.size(ptr %t)
++  ret i64 %n
++}
++define internal ptr @accord.map.find.$T(ptr %t, $K %k) {
++start:
++  %key = alloca $K
++  store $K %k, ptr %key
++  %slot = call ptr @accord_tree_find(ptr @accord.map.kind.$T, ptr %t, ptr %key)
++  ret ptr %slot
++}
++define internal ptr @accord.map.keys.$T(ptr %t) {
++start:
++  %none = icmp eq ptr %t, null
++  br i1 %none, label %empty, label %held
++empty:
++  ret ptr @accord.empty
++held:
++  %list = call ptr @accord_tree_keys(ptr @accord.map.kind.$T, ptr %t)
++  ret ptr %list
++}
++define internal ptr @accord.map.insert.$T(ptr %t, $K %k$VP) {
++start:
++  $EXTRA
++  $PLANTED
++  %key = alloca $K
++  store $K %k, ptr %key
++?m   %value = alloca $V
++?m   store $V %v, ptr %value
++?m   %n = call ptr @accord_tree_insert(ptr @accord.map.kind.$T, ptr %t, ptr %key, ptr %value)
++?s   %n = call ptr @accord_tree_insert(ptr @accord.map.kind.$T, ptr %t, ptr %key, ptr null)
++  ret ptr %n
++}
++";
++
++const TREE_RELEASE_CALLED: &str = "define internal void @accord.release.$T(ptr %t) {
++start:
++  call void @accord_tree_release(ptr @accord.map.kind.$T, ptr %t)
++  ret void
++}";
++
++const TREE_COMPARE_CALLED: &str = "define internal i32 @accord.compare.$T(ptr %a, ptr %b) {
++start:
++  %order = call i32 @accord_tree_compare(ptr @accord.map.kind.$T, ptr %a, ptr %b)
++  ret i32 %order
++}";
++
++const SPLIT_CALLED: &str = "define internal i64 @accord.map.size.$T($M %m) {
++start:
++?m   %keys = extractvalue $M %m, 0
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  %at = getelementptr { i64, i64 }, ptr %keys, i64 0, i32 1
++  %n = load i64, ptr %at
++  ret i64 %n
++}
++define internal ptr @accord.map.keys.$T($M %m) {
++start:
++?m   %keys = extractvalue $M %m, 0
++?s   %keys = getelementptr i8, ptr %m, i64 0
++  call void @accord.retain(ptr %keys)
++  ret ptr %keys
++}
++define internal ptr @accord.map.find.$T($M %m, $K %k) {
++start:
++  %key = alloca $K
++  store $K %k, ptr %key
++?m   %keys = extractvalue $M %m, 0
++?m   %values = extractvalue $M %m, 1
++?m   %slot = call ptr @accord_split_find(ptr @accord.map.kind.$T, ptr %keys, ptr %values, ptr %key)
++?s   %slot = call ptr @accord_split_find(ptr @accord.map.kind.$T, ptr %m, ptr null, ptr %key)
++  ret ptr %slot
++}
++define internal $M @accord.map.insert.$T($M %m, $K %k$VP) {
++start:
++  $EXTRA
++  $PLANTED
++  %key = alloca $K
++  store $K %k, ptr %key
++  %out = alloca $M
++?m   %value = alloca $V
++?m   store $V %v, ptr %value
++?m   %keys = extractvalue $M %m, 0
++?m   %values = extractvalue $M %m, 1
++?m   call void @accord_split_insert(ptr @accord.map.kind.$T, ptr %keys, ptr %values, ptr %key, ptr %value, ptr %out)
++?s   call void @accord_split_insert(ptr @accord.map.kind.$T, ptr %m, ptr null, ptr %key, ptr null, ptr %out)
++  %n = load $M, ptr %out
++  ret $M %n
++}
++";
++
++const SPLIT_RELEASE_CALLED: &str = "define internal void @accord.release.$T($M %a) {
++start:
++?m   %keys = extractvalue $M %a, 0
++?m   %values = extractvalue $M %a, 1
++?m   call void @accord_split_release(ptr @accord.map.kind.$T, ptr %keys, ptr %values)
++?s   call void @accord_split_release(ptr @accord.map.kind.$T, ptr %a, ptr null)
++  ret void
++}";
++
++const SPLIT_COMPARE_CALLED: &str = "define internal i32 @accord.compare.$T($M %a, $M %b) {
++start:
++?m   %ak = extractvalue $M %a, 0
++?m   %av = extractvalue $M %a, 1
++?m   %bk = extractvalue $M %b, 0
++?m   %bv = extractvalue $M %b, 1
++?m   %order = call i32 @accord_split_compare(ptr @accord.map.kind.$T, ptr %ak, ptr %av, ptr %bk, ptr %bv)
++?s   %order = call i32 @accord_split_compare(ptr @accord.map.kind.$T, ptr %a, ptr null, ptr %b, ptr null)
++  ret i32 %order
++}";

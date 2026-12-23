@@ -1,0 +1,409 @@
+diff --git a/crates/accord-runtime/src/lib.rs b/crates/accord-runtime/src/lib.rs
+index dae26ac..937ef47 100644
+--- a/crates/accord-runtime/src/lib.rs
++++ b/crates/accord-runtime/src/lib.rs
+@@ -609,7 +609,9 @@ static ALIVE: AtomicI64 = AtomicI64::new(0);
+ const MAX_TEXT_LENGTH: i64 = 9_007_199_254_740_991;
+ 
+ unsafe extern "C" {
++    #[cfg_attr(probe_mimalloc, link_name = "mi_malloc")]
+     fn malloc(size: usize) -> *mut c_void;
++    #[cfg_attr(probe_mimalloc, link_name = "mi_free")]
+     fn free(pointer: *mut c_void);
+ }
+ 
+diff --git a/crates/accord-runtime/src/maps.rs b/crates/accord-runtime/src/maps.rs
+index e386ad6..e45fc47 100644
+--- a/crates/accord-runtime/src/maps.rs
++++ b/crates/accord-runtime/src/maps.rs
+@@ -705,7 +705,7 @@ pub mod observe {
+         COUNTS
+             .iter()
+             .map(|c| c.load(Ordering::Relaxed))
+-            .chain([state.alive.len(), state.alive.values().sum()])
++            .chain([state.alive.len(), state.live, state.peak])
+             .map(|n| n.to_string())
+             .collect::<Vec<_>>()
+             .join(" ")
+@@ -714,6 +714,8 @@ pub mod observe {
+     struct State {
+         /// The bytes of each value alive.
+         alive: BTreeMap<usize, usize>,
++        live: usize,
++        peak: usize,
+         /// Those freed, kept so that no later one takes their addresses.
+         gone: BTreeSet<usize>,
+         step: i64,
+@@ -725,6 +727,8 @@ pub mod observe {
+ 
+     static STATE: Mutex<State> = Mutex::new(State {
+         alive: BTreeMap::new(),
++        live: 0,
++        peak: 0,
+         gone: BTreeSet::new(),
+         step: 0,
+         later: Vec::new(),
+@@ -747,7 +751,10 @@ pub mod observe {
+         // No word the program leaves unwritten can look like an address.
+         // SAFETY: `malloc` just gave these bytes.
+         unsafe { std::ptr::write_bytes(value.cast::<u8>(), 0xA5, bytes) };
+-        state().alive.insert(value as usize, bytes);
++        let mut state = state();
++        state.alive.insert(value as usize, bytes);
++        state.live += bytes;
++        state.peak = state.peak.max(state.live);
+     }
+ 
+     /// Whether the observer keeps the memory. It does when it reports, and
+@@ -756,6 +763,7 @@ pub mod observe {
+         event(super::Event::Freed, 1);
+         let mut state = state();
+         let bytes = state.alive.remove(&(value as usize));
++        state.live -= bytes.unwrap_or(0);
+         if std::env::var_os("ACCORD_PROBE_OUT").is_none() {
+             return false;
+         }
+diff --git a/crates/accord/src/native/maps.rs b/crates/accord/src/native/maps.rs
+index ecd897a..44c9a22 100644
+--- a/crates/accord/src/native/maps.rs
++++ b/crates/accord/src/native/maps.rs
+@@ -11,12 +11,27 @@
+ //! a list and `size.T` an `i64`. With `retain`, `release` and `compare`
+ //! they are all the compiled code calls. The algorithms are those of
+ //! `accord-runtime/src/maps.rs`, step for step.
++//!
++//! `inline`, `noinline` and `indirect` are a third set, for isolating what a
++//! call costs. All three come from one template that reaches every typed
++//! function by pointers to the values. They differ in the call alone: a name
++//! LLVM may inline, the same name kept as a call, or a pointer loaded from a
++//! table that LLVM must take for unknown.
+ 
+ use std::sync::OnceLock;
+ 
+ use super::ir::{Helper, Lines, Module, Ty, counted};
+ 
++/// How the third set calls the typed functions.
++#[derive(Clone, Copy, PartialEq)]
++enum Calls {
++    Inline,
++    NoInline,
++    Indirect,
++}
++
+ pub(crate) struct Probe {
++    calls: Option<Calls>,
+     tree: bool,
+     callback: bool,
+     pub(crate) observe: bool,
+@@ -35,9 +50,16 @@ pub(crate) fn probe() -> &'static Probe {
+             other if other == second => true,
+             other => panic!("ACCORD_PROBE_{name} is {other}, neither {first} nor {second}"),
+         };
++        let calls = match given("DISPATCH").as_str() {
++            "inline" => Some(Calls::Inline),
++            "noinline" => Some(Calls::NoInline),
++            "indirect" => Some(Calls::Indirect),
++            _ => None,
++        };
+         Probe {
++            calls,
+             tree: choice("LAYOUT", "split", "tree"),
+-            callback: choice("DISPATCH", "direct", "callback"),
++            callback: calls.is_none() && choice("DISPATCH", "direct", "callback"),
+             observe: !given("OBSERVE").is_empty(),
+             sanitize: !given("SANITIZE").is_empty(),
+             fault: given("FAULT"),
+@@ -121,6 +143,9 @@ pub(crate) fn sanitized(ir: String) -> String {
+             Some(head) if line.starts_with("define ") => {
+                 format!("{head}) sanitize_address {{\n")
+             }
++            _ if line.starts_with("define ") && line.ends_with(") noinline {") => {
++                line.replace(") noinline {", ") noinline sanitize_address {\n")
++            }
+             _ => format!("{line}\n"),
+         })
+         .collect()
+@@ -313,6 +338,20 @@ pub(crate) fn define(
+         count(module, Helper::Release, "%tv", &v)
+     };
+     names.push(("RELEASE_TV", release_value));
++    if probe().calls.is_some() {
++        let through = |ty: &Ty, call: &str| {
++            if counted(ty, module.program()) { format!("call void @@{call}") } else { nothing() }
++        };
++        let uniform = [
++            ("RETAIN_TK", through(key, "key.retain(ptr %kp)")),
++            ("RETAIN_TV", through(&v, "value.retain(ptr %vp)")),
++            ("RELEASE_TK", through(key, "key.release(ptr %kp)")),
++            ("RELEASE_TV", through(&v, "value.release(ptr %vp)")),
++            ("RELEASE_K", through(key, "key.release(ptr %key)")),
++        ];
++        names.retain(|(name, _)| uniform.iter().all(|(other, _)| other != name));
++        names.extend(uniform);
++    }
+     // A shared part says nothing of the rest, unless this fault is planted.
+     let skip = match (fault("shared-skip") && map, probe().tree) {
+         (true, _) => "%same",
+@@ -321,7 +360,7 @@ pub(crate) fn define(
+     };
+     names.push(("SKIP", skip.to_string()));
+     let probe = probe();
+-    match helper {
++    let text = match helper {
+         Helper::Retain if ty.llvm() == "ptr" => fill(
+             "define internal void @accord.retain.$T(ptr %a) {\nstart:\n  call void @accord.retain(ptr %a)\n  ret void\n}",
+             map,
+@@ -345,7 +384,10 @@ start:
+             &names,
+         ),
+         Helper::Release => {
+-            if !probe.callback {
++            if probe.calls.is_some() {
++                names.push(("RELEASE_KEYS", format!("call void @accord.map.key.free.{t}(ptr %keys)")));
++                names.push(("RELEASE_VALUES", format!("call void @accord.map.value.free.{t}(ptr %values)")));
++            } else if !probe.callback {
+                 names.push(("RELEASE_KEYS", count(module, Helper::Release, "%keys", &keys)));
+                 let values = if fault("nested-leak") && counted(&v, module.program()) {
+                     // The buffer goes without what it holds.
+@@ -362,16 +404,24 @@ start:
+             )
+         }
+         Helper::Compare => {
+-            if !probe.callback && !probe.tree {
++            if probe.calls.is_some() {
++                names.push(("COMPARE_KEYS", format!("@accord.map.key.buffer.{t}")));
++                names.push(("COMPARE_VALUES", format!("@accord.map.value.buffer.{t}")));
++            } else if !probe.callback && !probe.tree {
+                 names.push(("COMPARE_KEYS", module.helper(Helper::Compare, &keys)));
+                 names.push(("COMPARE_VALUES", module.helper(Helper::Compare, &values)));
+             }
+             fill(
+-                match (probe.tree, probe.callback) {
+-                    (true, true) => TREE_COMPARE_CALLED,
+-                    (true, false) => TREE_COMPARE,
+-                    (false, true) => SPLIT_COMPARE_CALLED,
+-                    (false, false) => SPLIT_COMPARE,
++                &match (probe.tree, probe.callback) {
++                    (true, true) => TREE_COMPARE_CALLED.to_string(),
++                    (true, false) => uniform(TREE_COMPARE, &[
++                        (1, "%keyed = call i1 @accord.map.key.same.$T($K %sk, $K %tk)",
++                         "%keyed.byte = call i8 @@key.same(ptr %skp, ptr %tkp)\n  %keyed = icmp ne i8 %keyed.byte, 0"),
++                        (1, "?m   %valued = call i1 @accord.map.value.same.$T($V %sv, $V %tv)",
++                         "?m   %valued.byte = call i8 @@value.same(ptr %svp, ptr %tvp)\n?m   %valued = icmp ne i8 %valued.byte, 0"),
++                    ]),
++                    (false, true) => SPLIT_COMPARE_CALLED.to_string(),
++                    (false, false) => SPLIT_COMPARE.to_string(),
+                 },
+                 map,
+                 &names,
+@@ -386,8 +436,103 @@ start:
+             out.push_str(&operations(module, key, &v, map, &names));
+             out
+         }
++    };
++    reached(&text, &t)
++}
++
++/// The typed functions, in the order the table of calls holds them.
++const CALLS: [&str; 8] = [
++    "key.order", "key.same", "key.retain", "key.release",
++    "value.order", "value.same", "value.retain", "value.release",
++];
++
++/// Writes each call `@@what(` of the third set as this build makes it.
++fn reached(text: &str, t: &str) -> String {
++    let Some(calls) = probe().calls else {
++        return text.to_string();
++    };
++    let mut out = String::new();
++    for (at, line) in text.lines().enumerate() {
++        match line.split_once("@@") {
++            None => out.push_str(line),
++            Some((before, rest)) => {
++                let (what, after) = rest.split_once('(').expect("a call");
++                let place = CALLS.iter().position(|call| *call == what).expect("a typed function");
++                if calls == Calls::Indirect {
++                    // The table never changes, so a loop may load it once.
++                    out.push_str(&format!("  %via.{at} = load ptr, ptr getelementptr inbounds ([8 x ptr], ptr @accord.map.calls.{t}, i64 0, i64 {place}), !invariant.load !{{}}\n"));
++                    out.push_str(&format!("{before}%via.{at}({after}"));
++                } else {
++                    out.push_str(&format!("{before}@accord.map.{what}.at.{t}({after}"));
++                }
++            }
++        }
++        out.push('\n');
++    }
++    out
++}
++
++/// `template` for the third set: `pairs` of what it says and what it says
++/// there instead, each found as often as given.
++fn uniform(template: &str, pairs: &[(usize, &str, &str)]) -> String {
++    let mut out = template.to_string();
++    if probe().calls.is_some() {
++        for (times, old, new) in pairs {
++            assert_eq!(out.matches(old).count(), *times, "{old}");
++            out = out.replace(old, new);
++        }
+     }
++    out
++}
++
++const KEY_AT: &str = "{\nstart:\n  %key = alloca $K\n  store $K %k, ptr %key\n";
++
++/// What the third set does to a whole buffer.
++const BUFFER: &str = "define internal void @accord.map.$W.free.$T(ptr %b) {
++start:
++  %last = call i1 @accord.drop(ptr %b)
++  br i1 %last, label %size, label %done
++size:
++  %at = getelementptr { i64, i64 }, ptr %b, i64 0, i32 1
++  %n = load i64, ptr %at
++  br label %head
++head:
++  %k = phi i64 [ 0, %size ], [ %next, %body ]
++  %more = icmp slt i64 %k, $HELD
++  br i1 %more, label %body, label %free
++body:
++  %p = getelementptr { i64, i64, [0 x $X] }, ptr %b, i64 0, i32 2, i64 %k
++  $LET_GO
++  %next = add i64 %k, 1
++  br label %head
++free:
++  call void @accord_free(ptr %b)
++  br label %done
++done:
++  ret void
+ }
++define internal i32 @accord.map.$W.buffer.$T(ptr %a, ptr %b) {
++start:
++  %at = getelementptr { i64, i64 }, ptr %a, i64 0, i32 1
++  %n = load i64, ptr %at
++  br label %head
++head:
++  %k = phi i64 [ 0, %start ], [ %next, %body ]
++  %more = icmp slt i64 %k, %n
++  br i1 %more, label %body, label %equal
++body:
++  %p = getelementptr { i64, i64, [0 x $X] }, ptr %a, i64 0, i32 2, i64 %k
++  %q = getelementptr { i64, i64, [0 x $X] }, ptr %b, i64 0, i32 2, i64 %k
++  %same.byte = call i8 @@$W.same(ptr %p, ptr %q)
++  %same = icmp ne i8 %same.byte, 0
++  %next = add i64 %k, 1
++  br i1 %same, label %head, label %differ
++equal:
++  ret i32 0
++differ:
++  ret i32 1
++}
++";
+ 
+ /// How the operations of the map `t` order and count its keys or values:
+ /// `order` gives -1, 0 or 1 and `same` whether two are equal, each also as
+@@ -413,7 +558,17 @@ fn typed(module: &mut Module, what: &str, ty: &Ty, t: &str) -> String {
+         ("RETAIN", count(module, Helper::Retain, "%x", ty)),
+         ("RELEASE", release),
+     ];
+-    fill(TYPED, true, &names)
++    let mut kept = String::new();
++    for line in TYPED.lines() {
++        let called = line.starts_with("define ") && line.contains(".at.$T(ptr %p");
++        if called && probe().calls == Some(Calls::NoInline) {
++            kept.push_str(&line.replace(") {", ") noinline {"));
++        } else {
++            kept.push_str(line);
++        }
++        kept.push('\n');
++    }
++    fill(&kept, true, &names)
+ }
+ 
+ const TYPED: &str = "define internal i32 @accord.map.$W.order.$T($X %a, $X %b) {
+@@ -484,7 +639,20 @@ fn kind(module: &Module, key: &Ty, value: Option<&Ty>, names: &[(&str, String)])
+         offset("$N", "i64 0, i32 $LEFT"),
+         offset("$N", "i64 0, i32 $RIGHT"),
+     );
+-    fill(&text, value.is_some(), names)
++    let mut out = fill(&text, value.is_some(), names);
++    if probe().calls.is_some() {
++        let held = CALLS.map(|what| match what.split_once('.') {
++            Some(("value", _)) if value.is_none() => "ptr null".to_string(),
++            _ => {
++                let (part, call) = what.split_once('.').expect("two parts");
++                format!("ptr @accord.map.{part}.{call}.at.$T")
++            }
++        });
++        // Not `internal` and not `constant`, so LLVM can't know what it holds.
++        let table = format!("@accord.map.calls.$T = dso_local global [8 x ptr] [ {} ]\n", held.join(", "));
++        out.push_str(&fill(&table, true, names));
++    }
++    out
+ }
+ 
+ /// `insert`, `find`, `keys` and `size`, and for a direct call what they
+@@ -521,7 +689,24 @@ fn operations(
+             names.push(("RETAIN_TR", retained("%tr")));
+             names.push(("TR", if lost { "null" } else { "%tr" }.to_string()));
+             names.push(("BALANCED", if fault("no-balance") { "0" } else { "1" }.to_string()));
+-            format!("{TREE}{}{}", rotation(false), rotation(true))
++            let tree = uniform(TREE, &[
++                (1, "@accord.map.find.$T(ptr %t, $K %k) {\nstart:\n", &format!("@accord.map.find.$T(ptr %t, $K %k) {KEY_AT}")),
++                (1, "@accord.map.insert.$T(ptr %t, $K %k$VP) {\nstart:\n", &format!("@accord.map.insert.$T(ptr %t, $K %k$VP) {KEY_AT}")),
++                (2, "@accord.map.key.order.$T($K %k, $K %tk)", "@@key.order(ptr %key, ptr %kp)"),
++                (1, "@accord.map.grow.$T(ptr %t, $K %k$VP)", "@accord.map.grow.$T(ptr %t, ptr %key, $K %k$VP)"),
++                (1, "@accord.map.grow.$T(ptr %t, $K %k$VA)", "@accord.map.grow.$T(ptr %t, ptr %key, $K %k$VA)"),
++                (1, "@accord.map.grow.$T(ptr %tl, $K %k$VA)", "@accord.map.grow.$T(ptr %tl, ptr %key, $K %k$VA)"),
++                (1, "@accord.map.grow.$T(ptr %tr, $K %k$VA)", "@accord.map.grow.$T(ptr %tr, ptr %key, $K %k$VA)"),
++            ]);
++            let mut turns = format!("{}{}", rotation(false), rotation(true));
++            if probe().calls.is_some() {
++                for (what, ty) in [("key", key), ("value", value)] {
++                    if counted(ty, module.program()) {
++                        turns = turns.replace(&format!("@accord.map.{what}.retain.at.$T("), &format!("@@{what}.retain("));
++                    }
++                }
++            }
++            format!("{tree}{turns}")
+         }
+         (false, false) => {
+             let copy = |module: &mut Module, what: &str, ty: &Ty| {
+@@ -530,8 +715,21 @@ fn operations(
+                 } else {
+                     count(module, Helper::Retain, "%x", ty)
+                 };
+-                let names = [("X", ty.llvm()), ("W", what.to_string()), ("RETAIN", retain)];
+-                fill(if counted(ty, module.program()) { COPY_COUNTED } else { COPY }, true, &names)
++                let is_counted = counted(ty, module.program());
++                let once_more = if fault("missing-retain") { "" } else { "  call void @@$W.retain(ptr %p)\n" };
++                let mut names = vec![("X", ty.llvm()), ("W", what.to_string()), ("RETAIN", retain)];
++                let copy = if is_counted {
++                    uniform(COPY_COUNTED, &[(1, "  %x = load $X, ptr %p\n  $RETAIN\n", once_more)])
++                } else {
++                    COPY.to_string()
++                };
++                let mut text = fill(&copy, true, &names);
++                if probe().calls.is_some() {
++                    names.push(("HELD", if is_counted { "%n" } else { "0" }.to_string()));
++                    names.push(("LET_GO", if is_counted { format!("call void @@{what}.release(ptr %p)") } else { String::new() }));
++                    text.push_str(&fill(BUFFER, true, &names));
++                }
++                text
+             };
+             let mut text = copy(module, "key", key);
+             if map {
+@@ -539,7 +737,14 @@ fn operations(
+             }
+             // The last entry is left behind.
+             names.push(("LOST", if fault("lost-child") { "1" } else { "0" }.to_string()));
+-            format!("{text}{SPLIT}")
++            let split = uniform(SPLIT, &[
++                (1, "@accord.map.search.$T(ptr %keys, $K %k) {", "@accord.map.search.$T(ptr %keys, ptr %key) {"),
++                (2, "@accord.map.search.$T(ptr %keys, $K %k)\n", "@accord.map.search.$T(ptr %keys, ptr %key)\n"),
++                (1, "@accord.map.key.order.$T($K %k, $K %tk)", "@@key.order(ptr %key, ptr %p)"),
++                (1, "@accord.map.find.$T($M %m, $K %k) {\nstart:\n", &format!("@accord.map.find.$T($M %m, $K %k) {KEY_AT}")),
++                (1, "@accord.map.insert.$T($M %m, $K %k$VP) {\nstart:\n", &format!("@accord.map.insert.$T($M %m, $K %k$VP) {KEY_AT}")),
++            ]);
++            format!("{text}{split}")
+         }
+     };
+     // The runtime plants these itself when asked to.

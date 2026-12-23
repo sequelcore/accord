@@ -1,0 +1,20 @@
+[package]
+name = "replay"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+count = []
+mimalloc = []
+
+[dependencies]
+num-bigint = "=0.4.8"
+num-rational = "=0.4.2"
+
+[profile.release]
+codegen-units = 1
+panic = "abort"
+debug = 1
+
+[workspace]

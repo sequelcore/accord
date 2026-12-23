@@ -1,0 +1,167 @@
+// Runs the materials generator's own receipt reader and the JSON package,
+// both unchanged, natively. `run.py` puts this file beside copies of the
+// generator's `wire.accord` and `text.accord`. The arguments are `walk` or
+// `parse`, a path, and a text as long as the reading is to be repeated.
+import json
+
+runtime type Chunks
+runtime type Items
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn environment(name: Text) -> Variable / { env }
+enum Variable { Set(value: Text), Unset }
+
+// As the generator's `walk_file`, without its contracts.
+fn walk_file(path: Text, first: Walk) -> Walk / { files_read } {
+    match open_file(path: path) {
+        | Missing(message: _) => failed(first)
+        | File(chunks: stream) => {
+            match fold line in items(chunks: stream, separator: 10) from w = first: step(w: w, line: line) until not w.ok {
+                | Interrupted(state: _, message: _) => failed(first)
+                | Ended(last) => last
+            }
+        }
+    }
+}
+
+fn walks(path: Text, left: i64, last: Walk) -> Walk / { files_read }
+    decreases left
+{
+    if left <= 0 { last }
+    else { walks(path: path, left: left - 1, last: walk_file(path: path, first: start(collecting: true, wanted: insert(insert(Set.empty, "/definitions/0/name"), "/absent")))) }
+}
+
+record Input { text: Text, failed: Bool }
+
+fn line(acc: Input, part: Text) -> Input {
+    if length(acc.text) + length(part) >= 9007199254740991 { Input { text: "", failed: true } }
+    else { Input { text: acc.text + part + "\n", failed: false } }
+}
+
+fn read_file(path: Text) -> Text / { files_read } {
+    match open_file(path: path) {
+        | Missing(message: _) => ""
+        | File(chunks: stream) => {
+            match fold part in items(chunks: stream, separator: 10) from acc = Input { text: "", failed: false }: line(acc: acc, part: part) until acc.failed {
+                | Interrupted(state: _, message: _) => ""
+                | Ended(last) => last.text
+            }
+        }
+    }
+}
+
+fn parses(t: Text, left: i64, last: json.Document) -> json.Document
+    decreases left
+{
+    if left <= 0 { last } else { parses(t: t, left: left - 1, last: json.parse_json(t)) }
+}
+
+fn say(text: Text) -> Bool / { stdout } { write_stdout(text: cat([text, "\n"])) }
+
+fn say_facts(m: Map<Text, Text>, ks: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else if say(text: cat(["  ", ks[i], "=", if ks[i] in m { m[ks[i]] } else { "?" }])) { say_facts(m: m, ks: ks, i: i + 1) }
+    else { false }
+}
+
+fn say_texts(what: Text, m: Map<i64, Text>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else if say(text: cat([what, " ", decimal(ks[i]), "=", if ks[i] in m { m[ks[i]] } else { "?" }])) { say_texts(what: what, m: m, ks: ks, i: i + 1) }
+    else { false }
+}
+
+fn say_definitions(ds: Map<i64, Map<Text, Text>>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else {
+        let facts = if ks[i] in ds { ds[ks[i]] } else { Map.empty }
+        if not say(text: cat(["definition ", decimal(ks[i]), " ", decimal(length(facts))])) { false }
+        else if say_facts(m: facts, ks: keys(facts), i: 0) { say_definitions(ds: ds, ks: ks, i: i + 1) }
+        else { false }
+    }
+}
+
+fn say_names(xs: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(xs) - i
+{
+    if i < 0 or i >= length(xs) { true }
+    else if say(text: cat(["found ", xs[i]])) { say_names(xs: xs, i: i + 1) }
+    else { false }
+}
+
+fn said_walk(w: Walk) -> i32 / { stdout } {
+    let r = w.report
+    if not complete(w) { 5 }
+    else if not say(text: cat([r.receipt, " ", r.status, " ", r.standing])) { 1 }
+    else if not say_definitions(ds: r.defs, ks: keys(r.defs), i: 0) { 1 }
+    else if not say_texts(what: "code", m: r.codes, ks: keys(r.codes), i: 0) { 1 }
+    else if not say_texts(what: "evidence", m: r.evidence, ks: keys(r.evidence), i: 0) { 1 }
+    else if say_names(xs: keys(w.found), i: 0) { 0 } else { 1 }
+}
+
+fn say_items(m: Map<i64, i64>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else if say(text: cat(["  ", decimal(ks[i]), "=", decimal(if ks[i] in m { m[ks[i]] } else { -1 })])) { say_items(m: m, ks: ks, i: i + 1) }
+    else { false }
+}
+
+fn say_members(m: Map<Text, i64>, ks: List<Text>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else if say(text: cat(["  ", ks[i], "=", decimal(if ks[i] in m { m[ks[i]] } else { -1 })])) { say_members(m: m, ks: ks, i: i + 1) }
+    else { false }
+}
+
+fn say_nodes(ns: Map<i64, json.Node>, ks: List<i64>, i: i64) -> Bool / { stdout }
+    decreases length(ks) - i
+{
+    if i < 0 or i >= length(ks) { true }
+    else {
+        let at = cat(["node ", decimal(ks[i]), " "])
+        let value = if ks[i] in ns { ns[ks[i]].value } else { Null }
+        let good = match value {
+            | Null => say(text: cat([at, "null"]))
+            | Boolean(flag: b) => say(text: cat([at, if b { "true" } else { "false" }]))
+            | Number(raw: raw) => say(text: cat([at, "number ", raw]))
+            | Str(text: s) => say(text: cat([at, "text ", s]))
+            | Array(items: xs) => if say(text: cat([at, "array"])) { say_items(m: xs, ks: keys(xs), i: 0) } else { false }
+            | Object(members: m) => if say(text: cat([at, "object"])) { say_members(m: m, ks: keys(m), i: 0) } else { false }
+        }
+        if good { say_nodes(ns: ns, ks: ks, i: i + 1) } else { false }
+    }
+}
+
+fn said_document(d: json.Document) -> i32 / { stdout } {
+    match d {
+        | Invalid => 5
+        | Tree(root: r, nodes: ns) =>
+            if not say(text: cat(["root ", decimal(r)])) { 1 }
+            else if say_nodes(ns: ns, ks: keys(ns), i: 0) { 0 } else { 1 }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { files_read, stdout, env } {
+    if length(args) != 3 { 2 }
+    else if args[0] == "walk" {
+        let begun = environment(name: "probe:start")
+        let w = walks(path: args[1], left: length(args[2]), last: start(collecting: true, wanted: Set.empty))
+        let ended = environment(name: "probe:end")
+        said_walk(w)
+    } else {
+        let t = read_file(path: args[1])
+        let begun = environment(name: "probe:start")
+        let d = parses(t: t, left: length(args[2]), last: Invalid)
+        let ended = environment(name: "probe:end")
+        said_document(d)
+    }
+}
