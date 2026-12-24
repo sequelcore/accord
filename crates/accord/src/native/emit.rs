@@ -631,14 +631,42 @@ impl Writer<'_> {
                 ));
             }
             Op::RatFromInt => {
+                let n = &names[0];
+                let is_small = self.out.temp();
+                self.out
+                    .emit(format!("{is_small} = icmp ne i64 {n}, {}", i64::MIN));
+                let (small, big, done) = (
+                    self.out.label("rat.int.small"),
+                    self.out.label("rat.int.big"),
+                    self.out.label("rat.int.done"),
+                );
+                self.out
+                    .emit(format!("br i1 {is_small}, label %{small}, label %{big}"));
+                self.out.start(&small);
+                let s0 = self.out.temp();
+                let small_res = self.out.temp();
+                self.out.emit(format!(
+                    "{s0} = insertvalue {{ i64, i64 }} undef, i64 {n}, 0"
+                ));
+                self.out.emit(format!(
+                    "{small_res} = insertvalue {{ i64, i64 }} {s0}, i64 1, 1"
+                ));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&big);
                 let slot = format!("%slot.{}", self.allocas.len());
                 self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
                 self.out.emit(format!(
-                    "call void @accord_rat_from_i64(i64 {}, ptr {slot})",
-                    names[0]
+                    "call void @accord_rat_from_i64(i64 {n}, ptr {slot})"
                 ));
+                let big_res = self.out.temp();
                 self.out
-                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                    .emit(format!("{big_res} = load {{ i64, i64 }}, ptr {slot}"));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&done);
+                self.label = done;
+                self.out.emit(format!(
+                    "{out} = phi {{ i64, i64 }} [ {small_res}, %{small} ], [ {big_res}, %{big} ]"
+                ));
             }
             Op::RatRatio => {
                 let slot = format!("%slot.{}", self.allocas.len());
@@ -741,13 +769,79 @@ impl Writer<'_> {
                     "{b2} = extractvalue {{ i64, i64 }} {}, 1",
                     names[1]
                 ));
-                let slot = format!("%slot.{}", self.allocas.len());
-                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
-                self.out.emit(format!(
-                    "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
-                ));
-                self.out
-                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                let intrinsic = match arith {
+                    Arith::Add => Some("@llvm.sadd.with.overflow.i64"),
+                    Arith::Sub => Some("@llvm.ssub.with.overflow.i64"),
+                    Arith::Mul => Some("@llvm.smul.with.overflow.i64"),
+                    Arith::Div => None,
+                };
+                if let Some(intrinsic) = intrinsic {
+                    let (one1, one2, both_int) =
+                        (self.out.temp(), self.out.temp(), self.out.temp());
+                    self.out.emit(format!("{one1} = icmp eq i64 {b1}, 1"));
+                    self.out.emit(format!("{one2} = icmp eq i64 {b2}, 1"));
+                    self.out.emit(format!("{both_int} = and i1 {one1}, {one2}"));
+                    let (fast, ok, slow, done) = (
+                        self.out.label("rat.fast"),
+                        self.out.label("rat.ok"),
+                        self.out.label("rat.slow"),
+                        self.out.label("rat.done"),
+                    );
+                    self.out
+                        .emit(format!("br i1 {both_int}, label %{fast}, label %{slow}"));
+                    self.out.start(&fast);
+                    let (pair, val, ov, is_min, bad) = (
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                    );
+                    self.out.emit(format!(
+                        "{pair} = call {{i64, i1}} {intrinsic}(i64 {a1}, i64 {a2})"
+                    ));
+                    self.out
+                        .emit(format!("{val} = extractvalue {{i64, i1}} {pair}, 0"));
+                    self.out
+                        .emit(format!("{ov} = extractvalue {{i64, i1}} {pair}, 1"));
+                    self.out
+                        .emit(format!("{is_min} = icmp eq i64 {val}, {}", i64::MIN));
+                    self.out.emit(format!("{bad} = or i1 {ov}, {is_min}"));
+                    self.out
+                        .emit(format!("br i1 {bad}, label %{slow}, label %{ok}"));
+                    self.out.start(&ok);
+                    let (s0, fast_res) = (self.out.temp(), self.out.temp());
+                    self.out.emit(format!(
+                        "{s0} = insertvalue {{ i64, i64 }} undef, i64 {val}, 0"
+                    ));
+                    self.out.emit(format!(
+                        "{fast_res} = insertvalue {{ i64, i64 }} {s0}, i64 1, 1"
+                    ));
+                    self.out.emit(format!("br label %{done}"));
+                    self.out.start(&slow);
+                    let slot = format!("%slot.{}", self.allocas.len());
+                    self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                    self.out.emit(format!(
+                        "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                    ));
+                    let slow_res = self.out.temp();
+                    self.out
+                        .emit(format!("{slow_res} = load {{ i64, i64 }}, ptr {slot}"));
+                    self.out.emit(format!("br label %{done}"));
+                    self.out.start(&done);
+                    self.label = done;
+                    self.out.emit(format!(
+                        "{out} = phi {{ i64, i64 }} [ {fast_res}, %{ok} ], [ {slow_res}, %{slow} ]"
+                    ));
+                } else {
+                    let slot = format!("%slot.{}", self.allocas.len());
+                    self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                    self.out.emit(format!(
+                        "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                    ));
+                    self.out
+                        .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                }
             }
             Op::RatSumNew => {
                 self.out
