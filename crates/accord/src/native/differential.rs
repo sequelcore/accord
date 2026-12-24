@@ -657,7 +657,9 @@ fn compare(
             let budget = Budget::new(MAX_STEPS);
             let stdin = &stdins[streamed.len() % stdins.len()];
             let (ran, written) = if function.effects.is_empty() {
-                let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
+                let host = Std::new(Scripted::new(Vec::new()), program);
+                let ran =
+                    interpret::launch(function, &given, &program.functions, Some(&budget), &host);
                 (ran, None)
             } else {
                 let host = Std::new(Scripted::new(stdin.clone()), program);
