@@ -4,12 +4,14 @@ use std::process::ExitCode;
 
 use std::path::Path;
 
+use accord_runtime::net::Limits;
+
 use accord::{
     Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, native,
     receipt, verify, verify_program,
 };
 
-const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord serve <file or folder> --once [--max-body <bytes>] [--deadline <ms>]\n       accord --version";
 
 /// `check`'s exit code follows the file's standing: 0 verified; 1 failed (an
 /// obligation refuted or an example failed); 3 incomplete or unverified
@@ -19,6 +21,9 @@ const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-chec
 /// `run`'s: the exit code `main` gives, once every obligation is proved and
 /// every example passes; otherwise 1 and 3, as for `build`, with nothing
 /// run, and 4 when `main` couldn't be run or gave no exit code.
+/// `serve`'s: 0 once a connection has been taken and closed, whatever the
+/// answer; otherwise 1 and 3, as for `run`, and 4 when `handle` couldn't be
+/// served or stopped.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
 /// function was removed; 3 nothing proved weaker, but something couldn't be
 /// compared. For both, 2 is a usage error, a folder given to `diff` included,
@@ -72,9 +77,16 @@ fn run() -> ExitCode {
         },
         [command, path, flags @ ..] if command == "build" => match build_flags(flags) {
             Ok((Target::TypeScript, out)) => build_modules(path, out),
-            Ok((Target::Native, out)) => build_native(path, out),
+            Ok((Target::Native(entry), out)) => build_native(path, out, entry),
             Err(problem) => {
                 eprintln!("{problem}{USAGE}");
+                ExitCode::from(2)
+            }
+        },
+        [command, path, flags @ ..] if command == "serve" => match Limits::from_flags(flags) {
+            Some(limits) => serve(path, &limits),
+            None => {
+                eprintln!("{USAGE}");
                 ExitCode::from(2)
             }
         },
@@ -124,19 +136,30 @@ fn unwritable(path: &str, error: &std::io::Error) -> ExitCode {
 /// What `accord build` writes.
 enum Target {
     TypeScript,
-    Native,
+    Native(Entry),
+}
+
+/// What a native executable runs.
+#[derive(Clone, Copy)]
+enum Entry {
+    /// `main`, on its arguments.
+    Main,
+    /// `handle`, on one request.
+    Handle,
 }
 
 /// `build`'s flags, each once and in any order: `--out <folder>`, required,
-/// and `--target typescript|native`, `typescript` when not given. Gives what
-/// is wrong, as a line to print before the usage, when they don't parse.
+/// `--target typescript|native`, `typescript` when not given, and, for native
+/// code alone, `--entry main|handle`, `main` when not given. Gives what is
+/// wrong, as a line to print before the usage, when they don't parse.
 fn build_flags(flags: &[String]) -> Result<(Target, &str), String> {
-    let (mut target, mut out) = (None, None);
+    let (mut target, mut out, mut entry) = (None, None, None);
     let mut given = flags.iter();
     while let Some(flag) = given.next() {
         let slot = match flag.as_str() {
             "--target" => &mut target,
             "--out" => &mut out,
+            "--entry" => &mut entry,
             _ => return Err(String::new()),
         };
         match given.next() {
@@ -144,9 +167,22 @@ fn build_flags(flags: &[String]) -> Result<(Target, &str), String> {
             _ => return Err(String::new()),
         }
     }
+    let native = match entry {
+        None | Some("main") => Entry::Main,
+        Some("handle") => Entry::Handle,
+        Some(other) => {
+            return Err(format!(
+                "`--entry` takes main or handle, not `{other}`
+"
+            ));
+        }
+    };
     let target = match target {
+        None | Some("typescript") if entry.is_some() => {
+            return Err("`--entry` needs `--target native`\n".to_string());
+        }
         None | Some("typescript") => Target::TypeScript,
-        Some("native") => Target::Native,
+        Some("native") => Target::Native(native),
         Some(other) => {
             return Err(format!(
                 "`--target` takes typescript or native, not `{other}`
@@ -219,7 +255,7 @@ fn program_name(path: &str) -> String {
 /// `out`, with its LLVM IR and its receipt beside it, once every obligation
 /// is proved and every example passes. Nothing is written when clang can't
 /// be found or the program uses what native code doesn't build yet.
-fn build_native(path: &str, out: &str) -> ExitCode {
+fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
     let target = Path::new(path);
     let sources = match sources(target, true) {
         Ok(sources) => sources,
@@ -229,7 +265,11 @@ fn build_native(path: &str, out: &str) -> ExitCode {
         Ok(solvers) => solvers,
         Err(code) => return code,
     };
-    let program = match native::program(&sources) {
+    let lowered = match entry {
+        Entry::Main => native::program(&sources),
+        Entry::Handle => native::handler(&sources),
+    };
+    let program = match lowered {
         Ok(program) => program,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
@@ -327,7 +367,28 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
         Ok(solvers) => solvers.with_ledger(&ledger(target)),
         Err(code) => return code,
     };
-    match accord::run(&sources, &texts, &solvers) {
+    finished(path, accord::run(&sources, &texts, &solvers))
+}
+
+/// Serves one request with a file's, or a folder's as one program, `handle`,
+/// once every obligation is proved and every example passes.
+fn serve(path: &str, limits: &Limits) -> ExitCode {
+    let target = Path::new(path);
+    let sources = match sources(target, true) {
+        Ok(sources) => sources,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
+    let solvers = match solvers(path, false) {
+        Ok(solvers) => solvers.with_ledger(&ledger(target)),
+        Err(code) => return code,
+    };
+    finished(path, accord::serve(&sources, limits, &solvers))
+}
+
+/// The exit code of a run of `path` that ended so, once standard error says
+/// why it didn't finish.
+fn finished(path: &str, ended: Result<Execution, Diagnostic>) -> ExitCode {
+    match ended {
         Err(diagnostic) => check_error(path, false, diagnostic),
         Ok(Execution::NotRun(report)) => {
             eprintln!(

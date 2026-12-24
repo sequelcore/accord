@@ -188,7 +188,7 @@ evaluated, in order, before they are combined: `false and write_stdout(text:
 since `every`, `some` and `filter` can't wait.
 
 What Accord declares with `runtime` is `accord-runtime.ts`, which `build`
-writes beside the modules when a program declares one or has a `main`. It
+writes beside the modules when a program declares any or has a `main`. It
 provides the declarations [`accord run`](run.md#what-the-runtime-provides)
 does, as `accord run` does, and refuses the same ones; nothing in it is
 proved:
@@ -230,9 +230,30 @@ node accord-main.ts -l notes.txt
 As under `accord run`, an argument, a chunk or an item `main`'s checks refuse, and a
 result that isn't an exit code, say why on standard error and exit 4. The
 module that declares `main` exports it, `pub` or not. A file can't be named
-`accord-runtime.accord` or `accord-main.accord`. Value imports name the `.ts`
+`accord-runtime.accord`, `accord-main.accord` or `accord-serve.accord`. Value imports name the `.ts`
 file, `./accord-runtime.ts`, since Node resolves them as written; a project
 that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
+
+### Serving a request
+
+A program with a `handle` that [`accord serve`](serve.md#write-a-handler)
+takes gets two more files. `serve.ts` serves one request with it, and
+`accord-serve.ts` is the server that `serve.ts` calls:
+
+```
+node serve.ts --once --max-body 1048576
+```
+
+It takes the [flags](serve.md#limits), refuses the requests and gives the
+exit codes `accord serve` does. The server is written on `node:net`, not
+`node:http`, which admits more than the [subset](serve.md#what-it-admits)
+Accord serves and answers some requests before a program sees them. `handle`
+is exported, `pub` or not, and a project with a server of its own can call it
+with any [`Chunks`](#effects-and-the-runtime).
+
+A program with such a `handle` can't have a file named `serve.accord`. A
+`handle` of another shape is an ordinary function, and neither file is written
+for it.
 
 ## The boundary
 

@@ -58,6 +58,8 @@ const pages = {
     'Build a checked Accord program as TypeScript modules that a project imports with no dependency.'],
   '/native': ['Native code', 'docs/native.md',
     'Build a checked Accord program as native code. Experimental and unstable until the first release.'],
+  '/serve': ['Serve a request', 'docs/serve.md',
+    'Serve one HTTP request over loopback with a checked Accord program: write a handler, set its limits and see what the server refuses.'],
   '/receipt-json': ['Receipt JSON', 'docs/receipt-json.md',
     'The JSON receipt accord check --json writes: every field, obligation kinds and outcomes, typed witness values and stable diagnostic codes.'],
 }

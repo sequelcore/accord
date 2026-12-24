@@ -16,7 +16,8 @@
 //! (`ownership`) on every build, then written as LLVM (`emit`); no other
 //! code writes LLVM. A program is refused for the first construct lowering
 //! declines that evaluation reaches from `main`, a call reaching its callee
-//! first, with the line it names. A check that fails, or a checked program
+//! first, with the line it names; from `handle` when the executable serves
+//! requests ([`handler`]). A check that fails, or a checked program
 //! that lowering finds ill-typed, is a fault of the compiler: the build
 //! stops with exit code 101 and writes nothing.
 
@@ -120,12 +121,19 @@ fn version_of(line: &str) -> Option<String> {
 pub struct Native {
     program: Program,
     names: Vec<String>,
-    /// `main` and every function it calls, as LLVM IR, without the entry
-    /// point.
+    /// The entry and every function it calls, as LLVM IR, without the C
+    /// `main`.
     functions: String,
-    /// The symbol of `main`.
+    /// The symbol the C `main` hands to the runtime.
     main: String,
+    /// The runtime's function that takes it.
+    start: &'static str,
 }
+
+/// The runtime's function that runs a program's `main`.
+const START: &str = "accord_start";
+/// The runtime's function that serves one request with a program's `handle`.
+const SERVE: &str = "accord_serve_once";
 
 /// What [`build`] established, and the IR when every obligation is proved
 /// and every example passed.
@@ -168,22 +176,68 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
         )
         .in_file(names.get(main.file).map_or("", String::as_str)));
     }
-    let mut module = ir::Module::new(&program);
-    let main = module.function(index).map_err(|refused| {
-        unsupported(
-            refused.line,
-            refused.file,
-            &names,
-            &format!("native code doesn't build {} yet", refused.what),
-        )
-    })?;
-    let functions = module.finish();
+    let (functions, main) = written(&program, &names, index)?;
     Ok(Native {
         program,
         names,
         functions,
         main,
+        start: START,
     })
+}
+
+/// [`program`], for an executable that serves one request with the program's
+/// `handle` ([`crate::run::handler`]) as `accord serve` does.
+pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
+    let (program, names) = crate::package::program_of(sources)?;
+    crate::run::check_provided(&program, &names, "accord build")?;
+    let index = crate::run::handler(&program, &names, "accord build")?;
+    let (mut functions, handle) = written(&program, &names, index)?;
+    let reply = ir::lower(&program.functions[index].ret, &program)
+        .expect("lowered with `handle`")
+        .llvm();
+    // The runtime takes no struct: the variant's place is returned, and the
+    // text it holds, its first field after the place or its second, stored.
+    functions.push_str(&format!(
+        "
+define internal i32 @accord.handle(i64 %body, ptr %text) {{
+  %reply = call {reply} {handle}(i64 %body)
+  %place = extractvalue {reply} %reply, 0
+  %answered = extractvalue {reply} %reply, 1
+  %refused = extractvalue {reply} %reply, 2
+  %answers = icmp eq i32 %place, 0
+  %said = select i1 %answers, ptr %answered, ptr %refused
+  store ptr %said, ptr %text
+  ret i32 %place
+}}
+"
+    ));
+    Ok(Native {
+        program,
+        names,
+        functions,
+        main: "@accord.handle".to_string(),
+        start: SERVE,
+    })
+}
+
+/// `program.functions[index]` and every function it calls as LLVM IR, and
+/// its symbol; or a refusal of what native code doesn't build yet.
+fn written(
+    program: &Program,
+    names: &[String],
+    index: usize,
+) -> Result<(String, String), Diagnostic> {
+    let mut module = ir::Module::new(program);
+    let symbol = module.function(index).map_err(|refused| {
+        unsupported(
+            refused.line,
+            refused.file,
+            names,
+            &format!("native code doesn't build {} yet", refused.what),
+        )
+    })?;
+    Ok((module.finish(), symbol))
 }
 
 /// Checks `native` and writes it as LLVM IR when every obligation is proved
@@ -193,14 +247,20 @@ pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
     let report = crate::report(&native.program, None, &native.names, solvers);
     let ir = report
         .permits_execution()
-        .then(|| ir(name, &native.functions, &native.main));
+        .then(|| module(name, &native.functions, native.start, &native.main));
     NativeBuild { report, ir }
 }
 
-/// The module: the program's functions, and a C `main` that hands the
-/// program's `main`, whose symbol is `main`, to the runtime's
-/// `accord_start` with the program's name.
+/// [`module`] for a program's `main`, whose symbol is `main`.
+#[cfg(test)]
 fn ir(name: &str, functions: &str, main: &str) -> String {
+    module(name, functions, START, main)
+}
+
+/// The module: the program's functions, and a C `main` that hands the
+/// program's entry, whose symbol is `entry`, to `start`, a function of the
+/// runtime, with the program's name.
+fn module(name: &str, functions: &str, start: &str, entry: &str) -> String {
     let length = name.len() + 1;
     let name = ir::c_string(name);
     format!(
@@ -210,10 +270,10 @@ fn ir(name: &str, functions: &str, main: &str) -> String {
 
 @accord.program = private unnamed_addr constant [{length} x i8] c\"{name}\\00\"
 {functions}
-declare i32 @accord_start(ptr, ptr)
+declare i32 @{start}(ptr, ptr)
 
 define i32 @main(i32 %argc, ptr %argv) {{
-  %code = call i32 @accord_start(ptr {main}, ptr @accord.program)
+  %code = call i32 @{start}(ptr {entry}, ptr @accord.program)
   ret i32 %code
 }}
 "
@@ -385,6 +445,48 @@ mod tests {
             "fn main(args: List<Text>) -> i32 { if rat(1) == rat(1) { 0 } else { 1 } }".into(),
         )]);
         assert!(super::program(&sources).is_ok());
+    }
+
+    #[test]
+    fn a_handler_takes_a_body_and_may_only_use_input() {
+        let handler = |reply: &str, signature: &str| {
+            let source = format!(
+                "runtime type Chunks\nenum Reply {{ {reply} }}\n\
+                 fn handle({signature}\n{{ Answered(text: \"\") }}\n"
+            );
+            super::handler(&crate::Sources::files(vec![("main.accord".into(), source)]))
+                .map(|native| native.functions)
+                .map_err(|refused| refused.message)
+        };
+        let reply = "Answered(text: Text), Refused(reason: Text)";
+        for signature in [
+            "body: Chunks) -> Reply / { input }",
+            "body: Chunks) -> Reply",
+        ] {
+            let ir = handler(reply, signature).expect("builds");
+            assert!(ir.contains("define internal i32 @accord.handle(i64 %body, ptr %text)"));
+        }
+        for (reply, signature, why) in [
+            (reply, "n: i64) -> Reply", "serves `fn handle("),
+            (
+                reply,
+                "body: Chunks) -> Reply / { input, stdout }",
+                "not `stdout`",
+            ),
+            (
+                reply,
+                "body: Chunks) -> Reply\n    requires true",
+                "a `requires`",
+            ),
+            (
+                "Answered(text: Text)",
+                "body: Chunks) -> Reply",
+                "`enum Reply {",
+            ),
+        ] {
+            let refused = handler(reply, signature).expect_err(signature);
+            assert!(refused.contains(why), "{refused}");
+        }
     }
 
     #[test]

@@ -531,7 +531,7 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
         // The chunks a `fold` reads came with the effect that gave them.
         if function.effects.is_empty() && !function.spec && fold::holds_fold(function) {
             return at(format!(
-                "`{}` holds a `fold`, which reads input: give it the effects of what it reads, such as `stdin`",
+                "`{}` holds a `fold`, which reads input: give it the effects of what it reads, such as `stdin`, or `input` when it was given it",
                 function.name
             ));
         }

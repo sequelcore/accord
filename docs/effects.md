@@ -13,9 +13,13 @@ fn status(ok: Bool) -> i32 / { stderr }
 }
 ```
 
-- An effect is one of `stdin`, `stdout`, `stderr`, `files_read`,
+- An effect is one of `stdin`, `input`, `stdout`, `stderr`, `files_read`,
   `files_write`, `process`, `env` and `exit`, each listed once. Nothing is inferred,
   and there are no handlers.
+- `input` covers reading an open input the function was given, a `Chunks` or
+  an `Items`. It opens none, so a function that lists only `input` can't
+  reach standard input or a file by itself. A [request
+  handler](serve.md#write-a-handler) lists only that.
 - `files_read` covers opening, reading, listing and inspecting files and
   folders. `files_write` covers writing, making and deleting them. A
   function that does both lists both: one never permits the other.
@@ -284,8 +288,21 @@ fn copy(limit: i64) -> Bool / { stdin, stdout }
 - A function that is given chunks may read them whatever its effects, so a
   function declaring only `stdout` can count the lines of a file another
   function opened.
-- One `Chunks` type serves every source, so one `fold` reads standard input
-  or a file.
+- One `Chunks` type serves every source, so one `fold` reads standard input,
+  a file or the body of a [request](serve.md).
+- A `fold` needs a function with effects. One that only reads what it is
+  given lists `input`, and so does each function that calls it:
+
+```accord excerpt
+fn size(body: Chunks) -> i64 / { input }
+{
+    match fold chunk in body from Counter.start(): take(chunk: chunk) {
+        | Ended(counts)                     => counts.bytes
+        | Interrupted(state: _, message: _) => -1
+    }
+}
+```
+
 - Copies of the `Chunks` from one successful `open_file` share a read
   position. When a read observes the end of the file, the runtime closes
   the file. All copies stay at the end even if more bytes are appended.
@@ -312,7 +329,8 @@ syntax for it.
   open are closed: the ones it never read, the ones `until` stopped
   before their end and the ones whose read failed with `Interrupted`. A
   file already closed at its end isn't closed again, and standard input is
-  never closed.
+  never closed. A request's body belongs to the server that gave it to
+  `handle`, which closes the connection once it is answered.
 - The `Items` the function made are given up at the same moment, with the
   bytes they read ahead and hadn't given yet. Splitting standard input reads
   ahead too, so those bytes are lost to a later `stdin_chunks()`: make the

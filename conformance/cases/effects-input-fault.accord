@@ -1,0 +1,16 @@
+// expect: error
+// `input` reads the input a function was given. It opens no other: that
+// needs `files_read`, as it does anywhere else.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+
+fn other(body: Chunks, path: Text) -> Bool / { input }
+{
+    match open_file(path: path) {
+        | File(chunks: _)     => true
+        | Missing(message: _) => false
+    }
+}

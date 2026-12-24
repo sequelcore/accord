@@ -9,7 +9,7 @@ needed to compile the two E2 applications. The supported subset below
 describes what builds today.
 
 ```
-accord build <file or folder> --target native --out <folder>
+accord build <file or folder> --target native --out <folder> [--entry main|handle]
 ```
 
 `accord build --target native` checks a program as `accord build` does, and
@@ -47,7 +47,9 @@ beyond the list above, is refused, naming what native code doesn't build yet
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
-or `native`. `--target` and `--out` come once each, in either order.
+or `native`. `--target`, `--out` and `--entry` come once each, in any order.
+`--entry` needs `--target native`: it takes `main`, the default, or
+[`handle`](#serving-a-request).
 
 ## What it writes
 
@@ -66,6 +68,22 @@ meet `main`'s `requires`; otherwise it says why on standard error, after
 the program's name, in `accord run`'s words, and exits 4 before `main`
 runs. It exits with `main`'s result. A result outside 0 to 255 isn't an
 exit code: it says so the same way, and exits 4.
+
+## Serving a request
+
+With `--entry handle`, the executable [serves one request](serve.md) with the
+program's `handle` instead of running its `main`, as `accord serve` does. Its
+arguments are the server's flags:
+
+```
+accord build size.accord --target native --out build --entry handle
+build/size --once
+```
+
+What native code builds and refuses is then read from `handle`, so the
+program needs no `main`. `accord serve` and the executable run the same
+server, from the library both link. Anything but the server's flags is a
+usage error, exit 2.
 
 ## How it runs
 
@@ -120,7 +138,7 @@ with exit code 4 (`values never freed: 2`), since that is a fault in the
 compiler, not in the program. This layout is native code's own: no value
 crosses to code outside Accord yet.
 
-Apart from `main`'s, and those of the events and steps a `fold` applies,
+Apart from `main`'s (`handle` has none), and those of the events and steps a `fold` applies,
 `requires` and `ensures` aren't checked inside the program: its proof
 covers every call `main` makes. Those are evaluated as the program's code
 is, so an operation in one that overflows stops the run, where `accord run`

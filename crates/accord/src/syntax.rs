@@ -155,6 +155,9 @@ impl Type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Effect {
     Stdin,
+    /// Reading an open input, a `Chunks` or an `Items`, it was given: it
+    /// opens none.
+    Input,
     Stdout,
     Stderr,
     /// Opening, reading, listing and inspecting files and folders.
@@ -167,8 +170,9 @@ pub(crate) enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Effect; 8] = [
+    pub const ALL: [Effect; 9] = [
         Effect::Stdin,
+        Effect::Input,
         Effect::Stdout,
         Effect::Stderr,
         Effect::FilesRead,
@@ -182,6 +186,7 @@ impl Effect {
     pub fn name(self) -> &'static str {
         match self {
             Effect::Stdin => "stdin",
+            Effect::Input => "input",
             Effect::Stdout => "stdout",
             Effect::Stderr => "stderr",
             Effect::FilesRead => "files_read",

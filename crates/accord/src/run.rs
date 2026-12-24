@@ -1,14 +1,16 @@
 //! `accord run`: a checked program's `main`, run by the interpreter with the
-//! runtime's functions implemented in Rust.
+//! runtime's functions implemented in Rust; and `accord serve`: its
+//! `handle`, run on one request's body.
 
 use std::fs::File;
 use std::sync::Mutex;
 
+use accord_runtime::net::{Limits, Reply, Request, accept_once};
 use accord_runtime::{OpenFile, Splitting};
 
 use crate::check::holds_handle;
 use crate::interpret::{Host, Value, broken_requires, launch};
-use crate::syntax::{Body, Effect, Function, Program, Type, Width};
+use crate::syntax::{Body, ClauseKind, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
 
 mod os;
@@ -21,9 +23,9 @@ pub enum Execution {
     /// Not run: an obligation isn't proved or an example didn't pass. The
     /// report says which.
     NotRun(Report),
-    /// `main` gave this exit code.
+    /// `main` gave this exit code; 0 once `handle` served its request.
     Exited(u8),
-    /// `main` didn't give an exit code, for this reason.
+    /// `main` or `handle` didn't give its result, for this reason.
     Stopped(String),
 }
 
@@ -341,6 +343,12 @@ pub(crate) trait Streams: Send {
 
     /// Writes `text` to standard error: whether it was written.
     fn stderr(&mut self, text: &str) -> bool;
+
+    /// The next chunk of the body of the request being served; `None` once
+    /// it has ended, or why reading it failed.
+    fn request_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Err("there is no request to read".to_string())
+    }
 }
 
 /// The process's own streams, which `accord run` gives a program. Each
@@ -363,6 +371,32 @@ impl Streams for Process {
 
     fn stderr(&mut self, text: &str) -> bool {
         accord_runtime::write_stderr(text)
+    }
+}
+
+/// The request `accord serve` gives `handle`, which has no effect on the
+/// process's own streams.
+struct Serving(Request);
+
+impl Streams for Serving {
+    fn stdin_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Err("`handle` has no standard input".to_string())
+    }
+
+    fn stdout(&mut self, _text: &str) -> bool {
+        false
+    }
+
+    fn stdout_bytes(&mut self, _bytes: &[u8]) -> Result<(), String> {
+        Err("`handle` has no standard output".to_string())
+    }
+
+    fn stderr(&mut self, _text: &str) -> bool {
+        false
+    }
+
+    fn request_chunk(&mut self) -> Result<Option<Vec<u8>>, String> {
+        self.0.next_chunk()
     }
 }
 
@@ -462,7 +496,6 @@ impl<S: Streams> Std<S> {
     }
 
     /// The streams, once the run is over.
-    #[cfg(test)]
     pub(crate) fn into_streams(self) -> S {
         self.streams
             .into_inner()
@@ -475,6 +508,10 @@ impl<S: Streams> Std<S> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
+
+/// What the `Chunks` of the request being served holds: its host owns it, so
+/// it is among no function's files.
+const REQUEST: &str = "request";
 
 /// What an `Items` holds before its index in `Std`.
 const ITEMS: &str = "items ";
@@ -493,6 +530,9 @@ impl<S: Streams> Host for Std<S> {
         };
         if which == "stdin" {
             return self.streams().stdin_chunk();
+        }
+        if which == REQUEST {
+            return self.streams().request_chunk();
         }
         let mut files = self.files();
         let index = which
@@ -687,6 +727,87 @@ pub(crate) fn is_main(function: &Function) -> bool {
         && !function.is_runtime()
 }
 
+/// The enum `handle` gives.
+fn reply() -> Given {
+    Given {
+        name: "Reply",
+        by: &[],
+        variants: vec![
+            ("Answered", vec![("text", Type::Text)]),
+            ("Refused", vec![("reason", Type::Text)]),
+        ],
+    }
+}
+
+/// The place in `program.functions` of the `handle` that `command` serves
+/// requests with, or why there is none: it takes the request's body and
+/// gives a [`reply`], its one effect is `input`, and it has no `requires`,
+/// since a client can send anything.
+pub(crate) fn handler(
+    program: &Program,
+    names: &[String],
+    command: &str,
+) -> Result<usize, Diagnostic> {
+    const HANDLE: &str = "fn handle(body: Chunks) -> Reply / { input }";
+    let Some(index) = program.functions.iter().position(|f| f.name == "handle") else {
+        return Err(Diagnostic::new(0, format!("no `{HANDLE}` to serve")));
+    };
+    let handle = &program.functions[index];
+    let reject = |line: usize, file: usize, message: String| {
+        Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
+    };
+    let reply = reply();
+    let takes_body = matches!(
+        handle.params.as_slice(),
+        [(_, Type::Runtime(name))] if name == TYPES[0]
+    );
+    if !takes_body
+        || handle.ret != Type::Enum(reply.name.to_string())
+        || handle.spec
+        || handle.is_runtime()
+    {
+        return reject(
+            handle.line,
+            handle.file,
+            format!("`{command}` serves `{HANDLE}`"),
+        );
+    }
+    if let Some(effect) = handle.effects.iter().find(|e| **e != Effect::Input) {
+        return reject(
+            handle.line,
+            handle.file,
+            format!(
+                "`handle` may only use `input`, not `{}`: `{command}` serves `{HANDLE}`",
+                effect.name()
+            ),
+        );
+    }
+    if let Some(clause) = handle
+        .clauses
+        .iter()
+        .find(|c| c.kind == ClauseKind::Requires)
+    {
+        return reject(
+            clause.line,
+            handle.file,
+            "`handle` can't have a `requires`: a client can send anything".to_string(),
+        );
+    }
+    if let Some(declared) = program.enums.iter().find(|e| e.name == reply.name)
+        && !reply.matches(declared)
+    {
+        return reject(
+            declared.line,
+            declared.file,
+            format!(
+                "`{command}` takes `handle`'s result as `{}`",
+                reply.declaration()
+            ),
+        );
+    }
+    Ok(index)
+}
+
 /// Rejects a runtime declaration that the runtime `command` gives doesn't
 /// provide as declared. `accord run`'s runtime, in Rust, and the one
 /// `accord build` writes, in TypeScript, provide the same declarations.
@@ -818,4 +939,55 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
             Err(reason) => Execution::Stopped(reason),
         },
     )
+}
+
+/// Checks a program as [`run`] does and, when it may run, serves one request
+/// within `limits` with its `handle`: `Exited(0)` once a connection has been
+/// taken and closed, whatever the answer. When `handle` stops, the
+/// connection is closed with no answer.
+pub fn serve(
+    sources: &Sources,
+    limits: &Limits,
+    solvers: &Solvers,
+) -> Result<Execution, Diagnostic> {
+    let (program, names) = crate::package::program_of(sources)?;
+    check_provided(&program, &names, "accord serve")?;
+    let handle = &program.functions[handler(&program, &names, "accord serve")?];
+    let report = crate::report(&program, None, &names, solvers);
+    if !report.permits_execution() {
+        return Ok(Execution::NotRun(report));
+    }
+    let request = match accept_once(limits) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(Execution::Exited(0)),
+        Err(reason) => return Ok(Execution::Stopped(reason)),
+    };
+    let body = Value::Runtime(TYPES[0].to_string(), REQUEST.to_string());
+    let given = vec![(handle.params[0].0.clone(), body)];
+    let host = Std::new(Serving(request), &program);
+    let reply = match launch(handle, &given, &program.functions, None, &host) {
+        Ok(value) => value,
+        Err(reason) => return Ok(Execution::Stopped(reason)),
+    };
+    let reply = match &reply {
+        Value::Variant(_, variant, fields) => match (variant.as_str(), fields.as_slice()) {
+            ("Answered", [(_, Value::Text(text))]) => Reply::Answered(text.clone()),
+            ("Refused", [(_, Value::Text(reason))]) => Reply::Refused(reason.clone()),
+            _ => {
+                return Ok(Execution::Stopped(format!(
+                    "`handle` gave {}",
+                    reply.source()
+                )));
+            }
+        },
+        other => {
+            return Ok(Execution::Stopped(format!(
+                "`handle` gave {}",
+                other.source()
+            )));
+        }
+    };
+    let Serving(request) = host.into_streams();
+    request.reply(&reply);
+    Ok(Execution::Exited(0))
 }

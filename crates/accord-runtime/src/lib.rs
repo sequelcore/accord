@@ -10,7 +10,9 @@
 //! compiled code makes that fails, through [`accord_stop`].
 //!
 //! A `fold`'s input is a `Chunks`, which compiled code holds as a number:
-//! 0 for standard input, then each file [`accord_open_file`] opened. Its
+//! 0 for standard input, then each file [`accord_open_file`] opened; the
+//! body of the request [`accord_serve_once`] hands to a compiled `handle`
+//! has a number of its own ([`net`]). Its
 //! loop is compiled code that asks [`accord_chunk`] for each chunk, of at
 //! most [`CHUNK`] bytes, as `accord run` reads them with [`next_chunk`].
 //! An `Items` is a number too, of the input [`accord_items`] split; both
@@ -45,6 +47,8 @@ pub use rat::{
     accord_rat_from_i64, accord_rat_mul, accord_rat_neg, accord_rat_parse, accord_rat_ratio,
     accord_rat_sub, accord_rat_sum_finish, accord_rat_sum_new, accord_rat_sum_push,
 };
+pub mod net;
+pub use net::accord_serve_once;
 pub mod os;
 pub use os::{
     accord_list_dir, accord_make_dir, accord_remove_dir, accord_run_process, accord_sha256,
@@ -588,6 +592,40 @@ fn report(program: &str, reason: &str) {
     let _ = writeln!(std::io::stderr().lock(), "{program}: {reason}");
 }
 
+/// Prepares the process to run the compiled program `program`, whose name
+/// starts every message about the run, and gives the name.
+fn begin(program: &CStr) -> String {
+    #[cfg(unix)]
+    stdio::prepare();
+    let program = program.to_string_lossy().into_owned();
+    let _ = PROGRAM.set(program.clone());
+    let named = program.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        report(&named, &format!("the native runtime stopped: {info}"));
+        exit_stopped();
+    }));
+    program
+}
+
+/// Whether the compiled code, once it has run, freed every value it
+/// allocated; it says so on standard error when it didn't.
+fn balanced(program: &str) -> bool {
+    let alive = ALIVE.load(Ordering::Relaxed);
+    if alive != 0 {
+        report(
+            program,
+            &format!("the native runtime stopped: values never freed: {alive}"),
+        );
+    }
+    alive == 0
+}
+
+/// Ends a run that stopped, once standard error says why.
+fn exit_stopped() -> ! {
+    net::abandon();
+    std::process::exit(STOPPED);
+}
+
 /// Runs `main` and gives the process's exit code: its result, or 4 when the
 /// result isn't an exit code or the runtime stops, each saying why on
 /// standard error after `program`, the name of the Accord file or folder.
@@ -598,19 +636,9 @@ fn report(program: &str, reason: &str) {
 /// process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32 {
-    #[cfg(unix)]
-    stdio::prepare();
     // SAFETY: the caller passes a NUL-terminated string that lives as long
     // as the process.
-    let program = unsafe { CStr::from_ptr(program) }
-        .to_string_lossy()
-        .into_owned();
-    let _ = PROGRAM.set(program.clone());
-    let named = program.clone();
-    std::panic::set_hook(Box::new(move |info| {
-        report(&named, &format!("the native runtime stopped: {info}"));
-        std::process::exit(STOPPED);
-    }));
+    let program = begin(unsafe { CStr::from_ptr(program) });
     let mut texts = Vec::new();
     for (index, given) in std::env::args_os().skip(1).enumerate() {
         match decoded(index, given).and_then(|arg| holdable(index, &arg).map(|()| arg)) {
@@ -622,12 +650,7 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
         }
     }
     let result = main(list(texts.iter().map(|arg| owned(arg))));
-    let alive = ALIVE.load(Ordering::Relaxed);
-    if alive != 0 {
-        report(
-            &program,
-            &format!("the native runtime stopped: values never freed: {alive}"),
-        );
+    if !balanced(&program) {
         return STOPPED;
     }
     match exit_code(result) {
@@ -663,7 +686,7 @@ fn stop_within(message: &str) -> ! {
         Some(fold) => report(program, &format!("`{fold}`: {message}")),
         None => report(program, message),
     }
-    std::process::exit(STOPPED);
+    exit_stopped();
 }
 
 /// The `fold` whose machine is running, as written, if one is: a stop
@@ -723,7 +746,7 @@ pub unsafe extern "C" fn accord_refused(
     };
     let program = PROGRAM.get().map_or("", String::as_str);
     report(program, &format!("`{fold}`: {noun} {read}{rest}"));
-    std::process::exit(STOPPED);
+    exit_stopped();
 }
 
 /// The files `open_file` opened, whose chunks a `fold` reads: `Chunks` `k`
@@ -804,6 +827,9 @@ pub unsafe extern "C" fn accord_file_size(path: *const Header) -> i64 {
 fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
     if chunks == 0 {
         return next_chunk(&mut std::io::stdin().lock());
+    }
+    if chunks == net::REQUEST_CHUNKS {
+        return net::request_chunk();
     }
     let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
     let file = usize::try_from(chunks - 1)
@@ -1032,7 +1058,7 @@ pub unsafe extern "C" fn accord_item(
                 let fold = unsafe { utf8(fold, fold_length) };
                 let program = PROGRAM.get().map_or("", String::as_str);
                 report(program, &format!("`{fold}`: {reason}"));
-                std::process::exit(STOPPED);
+                exit_stopped();
             }
         },
         Ok(None) => std::ptr::null_mut(),
@@ -1048,7 +1074,7 @@ pub unsafe extern "C" fn accord_item(
 fn halt(reason: &str) -> ! {
     let program = PROGRAM.get().map_or("", String::as_str);
     report(program, &format!("the native runtime stopped: {reason}"));
-    std::process::exit(STOPPED);
+    exit_stopped();
 }
 
 /// What every value on the heap starts with: its count of references, 0
