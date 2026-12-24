@@ -28,7 +28,7 @@ jobs:
     if: github.event.action != 'labeled'
     name: linux (lint)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Install the pinned toolchain
@@ -58,7 +58,7 @@ jobs:
       matrix:
         shard: [lib, native-differential, conformance, integration, e2]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       ACCORD_TSC: ${{ github.workspace }}/scripts/typecheck/node_modules/.bin/tsc
       ACCORD_CLANG: /usr/bin/clang-23
@@ -83,7 +83,6 @@ jobs:
       # 23, the latest release, from LLVM's own apt repository, with the
       # AddressSanitizer runtime the native tests link on Linux.
       - name: Install clang 23
-        if: matrix.shard != 'e2'
         run: |
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
@@ -112,7 +111,7 @@ jobs:
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
-      - name: Check E2 scoring and materials in the interpreter and Node
+      - name: Check E2 scoring and materials in the interpreter, Node and native
         if: matrix.shard == 'e2'
         run: |
           cargo build --locked --release --bin accord
@@ -196,7 +195,7 @@ jobs:
         os: [windows-latest, macos-latest]
         shard: [lib, native-differential, conformance, integration]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Install the pinned toolchain

@@ -154,6 +154,7 @@ fn unproved_cases_stop_as_the_interpreter_does() {
         let entry = entry.expect("a main");
         let given = vec![(entry.params[0].0.clone(), Value::list(Vec::new()))];
         let interpreted = match interpret::execute(entry, &given, &program.functions, None) {
+            Ok(Value::Int(code)) => (i32::try_from(code).ok(), String::new(), String::new()),
             Ok(value) => panic!("{name}: the interpreter gives {}", value.source()),
             Err(reason) => (Some(4), String::new(), format!("main.accord: {reason}\n")),
         };
@@ -174,6 +175,23 @@ fn constant(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> S
     match (ty, value) {
         (Ty::Bool, Value::Bool(b)) => b.to_string(),
         (Ty::Int(_), Value::Int(n)) => n.to_string(),
+        (Ty::Rat, Value::Rat(r)) => match r.inner() {
+            accord_runtime::rat::Rat::Small(a, b) => format!("{{ i64 {a}, i64 {} }}", *b as i64),
+            big => {
+                let (meta, limbs) = big.big_literal().expect("big rational");
+                let items: Vec<String> =
+                    limbs.iter().map(|&w| format!("i64 {}", w as i64)).collect();
+                let n = limbs.len();
+                let global = module.global(
+                    format!("{{ i64, i64, [{n} x i64] }}"),
+                    format!(
+                        "{{ i64 0, i64 {meta}, [{n} x i64] [{}] }}",
+                        items.join(", ")
+                    ),
+                );
+                format!("{{ i64 ptrtoint (ptr {global} to i64), i64 0 }}")
+            }
+        },
         (Ty::Enum, Value::Variant(owner, variant, _)) => {
             let e = program.enums.iter().find(|e| e.name == *owner);
             let place = e.and_then(|e| e.variants.iter().position(|v| v == variant));
@@ -639,7 +657,9 @@ fn compare(
             let budget = Budget::new(MAX_STEPS);
             let stdin = &stdins[streamed.len() % stdins.len()];
             let (ran, written) = if function.effects.is_empty() {
-                let ran = interpret::execute(function, &given, &program.functions, Some(&budget));
+                let host = Std::new(Scripted::new(Vec::new()), program);
+                let ran =
+                    interpret::launch(function, &given, &program.functions, Some(&budget), &host);
                 (ran, None)
             } else {
                 let host = Std::new(Scripted::new(stdin.clone()), program);

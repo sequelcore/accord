@@ -171,6 +171,11 @@ pub(crate) fn type_name(ty: &Ty) -> String {
         Ty::Map(key, Some(value)) => format!("Map<{}, {}>", type_name(key), type_name(value)),
         Ty::Chunks => "chunks".to_string(),
         Ty::Items => "items".to_string(),
+        Ty::ListBuilder(element) => format!("ListBuilder<{}>", type_name(element)),
+        Ty::VecBuilder(element) => format!("VecBuilder<{}>", type_name(element)),
+        Ty::PairBuilder(key) => format!("PairBuilder<{}>", type_name(key)),
+        Ty::Rat => "Rat".to_string(),
+        Ty::RatSum => "RatSum".to_string(),
     }
 }
 
@@ -295,6 +300,12 @@ pub(crate) mod testing {
         /// first operand and consumes its second, and its result claims to
         /// borrow from the second.
         Swallow,
+        /// Creates a linear list builder.
+        NewBuilder,
+        /// Consumes a linear builder and an element, returning the next builder.
+        PushBuilder,
+        /// Consumes a linear builder, returning an owned list.
+        FreezeBuilder,
     }
 
     impl fmt::Display for Op {
@@ -307,6 +318,9 @@ pub(crate) mod testing {
                 Op::Field(at) => write!(f, "field.{at}"),
                 Op::Call(callee) => write!(f, "call {callee}"),
                 Op::Swallow => write!(f, "swallow"),
+                Op::NewBuilder => write!(f, "new_builder"),
+                Op::PushBuilder => write!(f, "push_builder"),
+                Op::FreezeBuilder => write!(f, "freeze_builder"),
             }
         }
     }
@@ -321,6 +335,9 @@ pub(crate) mod testing {
                 // The tests' calls take two arguments.
                 Op::Call(_) => (vec![Use::Consume, Use::Consume], Gives::Owned),
                 Op::Swallow => (vec![Use::Borrow, Use::Consume], Gives::BorrowedFrom(1)),
+                Op::NewBuilder => (vec![], Gives::Owned),
+                Op::PushBuilder => (vec![Use::Consume, Use::Consume], Gives::Owned),
+                Op::FreezeBuilder => (vec![Use::Consume], Gives::Owned),
             };
             Signature { operands, result }
         }

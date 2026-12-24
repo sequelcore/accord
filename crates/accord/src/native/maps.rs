@@ -128,7 +128,13 @@ pub(crate) fn define(module: &mut Module, helper: Helper, ty: &Ty) -> String {
             names.push(("RELEASE", types.count(module, Helper::Release)));
             RELEASE.to_string()
         }
-        Helper::Retain => unreachable!("a value on the heap is retained by its header"),
+        Helper::MakeNode => {
+            names.push(("BUILD", types.build()));
+            MAKE_NODE.to_string()
+        }
+        Helper::Retain | Helper::RetainPtr | Helper::ReleasePtr | Helper::ComparePtr => {
+            unreachable!("handled by `ir.rs`")
+        }
     };
     fill(&template, names)
 }
@@ -283,6 +289,31 @@ pub(crate) fn check(module: &mut Module, ty: &Ty) -> String {
     names.extend(types.order(module, "%last.key", "%key"));
     fill(CHECK, names)
 }
+
+const MAKE_NODE: &str = "
+define internal ptr @accord.make_node.$T(ptr %key.ptr, ptr %value, ptr %left, ptr %right) {
+start:
+  %key = load $KEY, ptr %key.ptr
+$BUILD
+  %ls = call i64 @accord.map.size(ptr %left)
+  %rs = call i64 @accord.map.size(ptr %right)
+  %lr = add i64 %ls, %rs
+  %size = add i64 %lr, 1
+  %end = getelementptr $NODE, ptr null, i64 1
+  %whole = ptrtoint ptr %end to i64
+  %bytes = sub i64 %whole, 16
+  %node = call ptr @accord_alloc(i64 1, i64 %bytes)
+  %size.at = getelementptr $NODE, ptr %node, i64 0, i32 1
+  store i64 %size, ptr %size.at
+  %entry.at = getelementptr $NODE, ptr %node, i64 0, i32 2
+  store $ENTRY %entry, ptr %entry.at
+  %left.at = getelementptr $NODE, ptr %node, i64 0, i32 3
+  store ptr %left, ptr %left.at
+  %right.at = getelementptr $NODE, ptr %node, i64 0, i32 4
+  store ptr %right, ptr %right.at
+  ret ptr %node
+}
+";
 
 /// Each node's key is checked against the last one met, going left to right.
 #[cfg(test)]

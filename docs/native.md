@@ -14,17 +14,18 @@ accord build <file or folder> --target native --out <folder>
 
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
-far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, enums,
+far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, `Rat`, enums,
 records, `Text`, `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables,
 calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
 a state through an input's `Items`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
-`Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any` and
-`count`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
+`Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any`,
+`count`, `for`, `sum`, `group` and `sort`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
 `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
-`open_file` and `file_size`:
+`open_file`, `file_size`, `write_file`, `make_dir`, `remove_dir`,
+`temp_dir`, `list_dir`, `utf8`, `sha256` and `run_process`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -40,8 +41,8 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as `Rat`, `for`, `sum`,
-`group` or `sort`, is refused, naming what native code doesn't build yet
+A program whose `main` reaches anything else, such as runtime functions
+beyond the list above, is refused, naming what native code doesn't build yet
 (ACC0018). Functions `main` doesn't reach aren't written, so they may use
 anything.
 

@@ -446,24 +446,11 @@ if (arg === "hang") {
     fs::remove_file(dir.join("pid")).unwrap();
     check_typescript("os-runtime", &dir, &input, &want);
     assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
-    let native = Command::new(env!("CARGO_BIN_EXE_accord"))
-        .current_dir(&dir)
-        .args([
-            "build",
-            "main.accord",
-            "--target",
-            "native",
-            "--out",
-            "native",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        !native.status.success()
-            && String::from_utf8_lossy(&native.stderr).contains("[ACC0018]")
-            && !dir.join("native").exists(),
-        "{native:?}"
-    );
+    fs::remove_file(dir.join("bytes")).unwrap();
+    fs::remove_file(dir.join("pid")).unwrap();
+    if check_native("os-runtime", &dir, &input, &want) {
+        assert_eq!(fs::read(dir.join("bytes")).unwrap(), [0, 255, 10]);
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -33,6 +33,24 @@ use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod collections;
+pub use collections::{
+    CmpFn, MakeNodeFn, PairBuilder, TypeDesc, VecBuilder, accord_pairs_group, accord_pairs_new,
+    accord_pairs_push, accord_pairs_sort_gather, accord_vec_freeze, accord_vec_new,
+    accord_vec_push,
+};
+pub mod rat;
+pub use rat::{
+    RatSum, RawRat, accord_rat_add, accord_rat_cmp, accord_rat_div, accord_rat_format,
+    accord_rat_from_i64, accord_rat_mul, accord_rat_neg, accord_rat_parse, accord_rat_ratio,
+    accord_rat_sub, accord_rat_sum_finish, accord_rat_sum_new, accord_rat_sum_push,
+};
+pub mod os;
+pub use os::{
+    accord_list_dir, accord_make_dir, accord_remove_dir, accord_run_process, accord_sha256,
+    accord_temp_dir, accord_utf8, accord_write_file,
+};
+
 /// The exit code of a run that couldn't finish.
 const STOPPED: i32 = 4;
 

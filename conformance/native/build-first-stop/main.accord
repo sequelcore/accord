@@ -1,0 +1,11 @@
+// Unproved: key overflows on a singleton list. Even though sorting one
+// element performs zero comparisons, the key must still be evaluated.
+fn bad_sort(xs: List<i64>) -> List<i64>
+{
+    sort x in xs by x + 1
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if length(bad_sort(xs: [9223372036854775807])) == 1 { 0 } else { 1 }
+}

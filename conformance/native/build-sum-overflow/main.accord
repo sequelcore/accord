@@ -1,0 +1,11 @@
+// Unproved: running-total overflow on [MAX, 1, -1] must stop even though the
+// final mathematical sum fits in `i64`.
+fn total(xs: List<i64>) -> i64
+{
+    sum x in xs: x
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if total(xs: [9223372036854775807, 1, -1]) == 9223372036854775807 { 0 } else { 1 }
+}

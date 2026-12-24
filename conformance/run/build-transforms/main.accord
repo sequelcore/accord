@@ -1,0 +1,96 @@
+// Collection transformations (`for`, `group`, `sort`) across empty inputs,
+// filtering, stable tie ordering, and `indices`.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Row { reviewer: Text, minutes: i64, id: i64 }
+
+fn filter_long(rows: List<Row>, at_least: i64) -> List<Row>
+{
+    for r in rows where r.minutes >= at_least: r
+}
+
+fn ids_of(rows: List<Row>) -> List<i64>
+{
+    for r in rows: r.id
+}
+
+fn by_reviewer(rows: List<Row>) -> Map<Text, List<Row>>
+{
+    group r in rows by r.reviewer
+}
+
+fn sorted_by_minutes(rows: List<Row>) -> List<Row>
+{
+    sort r in rows by r.minutes
+}
+
+fn sorted_filtered(rows: List<Row>, at_least: i64) -> List<Row>
+{
+    sort r in rows where r.minutes >= at_least by r.minutes
+}
+
+fn indexed_for(rows: List<Row>) -> List<i64>
+{
+    for k in indices(rows) where rows[k].minutes >= 5: k
+}
+
+fn indexed_sort(rows: List<Row>) -> List<i64>
+{
+    sort k in indices(rows) by rows[k].minutes
+}
+
+fn indexed_group(rows: List<Row>) -> Map<Text, List<i64>>
+{
+    group k in indices(rows) by rows[k].reviewer
+}
+
+fn rows_for(m: Map<Text, List<Row>>, k: Text) -> List<Row>
+{
+    if k in m { m[k] } else { [] }
+}
+
+fn indices_for(m: Map<Text, List<i64>>, k: Text) -> List<i64>
+{
+    if k in m { m[k] } else { [] }
+}
+
+fn empty_rows() -> List<Row> { [] }
+
+fn line(ok: Bool) -> Text
+{
+    if ok { "ok\n" } else { "bad\n" }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let rows = [
+        Row { reviewer: "b", minutes: 5, id: 1 },
+        Row { reviewer: "a", minutes: 3, id: 2 },
+        Row { reviewer: "b", minutes: 5, id: 3 },
+        Row { reviewer: "a", minutes: 5, id: 4 },
+        Row { reviewer: "c", minutes: 2, id: 5 },
+    ]
+    let long = filter_long(rows: rows, at_least: 5)
+    let ok_for = ids_of(rows: long) == [1, 3, 4] and ids_of(rows: filter_long(rows: empty_rows(), at_least: 1)) == []
+    let grouped = by_reviewer(rows: rows)
+    let ok_group = keys(grouped) == ["a", "b", "c"]
+        and ids_of(rows: rows_for(m: grouped, k: "a")) == [2, 4]
+        and ids_of(rows: rows_for(m: grouped, k: "b")) == [1, 3]
+        and ids_of(rows: rows_for(m: grouped, k: "c")) == [5]
+        and length(by_reviewer(rows: empty_rows())) == 0
+    // Ties (minutes == 5: ids 1, 3, 4) must keep input order.
+    let ordered = sorted_by_minutes(rows: rows)
+    let ok_sort = ids_of(rows: ordered) == [5, 2, 1, 3, 4]
+        and ids_of(rows: sorted_filtered(rows: rows, at_least: 3)) == [2, 1, 3, 4]
+        and ids_of(rows: sorted_by_minutes(rows: empty_rows())) == []
+    let ig = indexed_group(rows: rows)
+    let ok_idx = indexed_for(rows: rows) == [0, 2, 3]
+        and indexed_sort(rows: rows) == [4, 1, 0, 2, 3]
+        and indices_for(m: ig, k: "b") == [0, 2]
+        and indices_for(m: ig, k: "a") == [1, 3]
+    let _w1 = write_stdout(text: line(ok: ok_for))
+    let _w2 = write_stdout(text: line(ok: ok_group))
+    let _w3 = write_stdout(text: line(ok: ok_sort))
+    let _w4 = write_stdout(text: line(ok: ok_idx))
+    if ok_for and ok_group and ok_sort and ok_idx { 0 } else { 1 }
+}

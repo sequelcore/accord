@@ -100,13 +100,15 @@ runtime fn sha256(bytes: Bytes) -> Text
 runtime fn utf8(text: Text) -> Bytes
 ```
 
-- `write_file` creates or truncates a file and writes the exact bytes. A
-  failed write may leave partial contents. `make_dir` creates missing
-  parents and succeeds for an existing directory.
-- `temp_dir` creates a fresh directory under the system temporary directory.
-  The prefix cannot contain a slash, backslash or colon. The caller owns
-  cleanup. **`remove_dir` recursively deletes the named directory and its
-  contents**, including directories created by other means.
+- `write_file` writes the exact bytes to a sibling temporary file, syncs it,
+  and atomically replaces the target path so a failed write does not leave
+  partial contents. `make_dir` creates missing parents and succeeds for an
+  existing directory.
+- `temp_dir` creates a fresh directory under the system temporary directory
+  with a 128-bit random suffix. The prefix cannot contain a slash, backslash,
+  colon, NUL, or `..`. The caller owns cleanup. **`remove_dir` recursively
+  deletes the named directory and its contents**, including directories
+  created by other means.
 - `list_dir` gives immediate regular file names in code point order, skipping
   directories and symbolic links. An absent directory gives `Missing`.
   Other errors, including names outside `Text`, give `ListFailed`.
@@ -115,10 +117,11 @@ runtime fn utf8(text: Text) -> Bytes
   path to avoid platform differences in lookup. Windows batch files are
   rejected because they require a shell. The timeout must be 1 through
   2147483647 milliseconds. Invalid settings or spawn errors give
-  `LaunchFailed`. On timeout the runtime kills and reaps the direct child.
-  [Descendants are outside its control](effects.md#effects). If a descendant
-  keeps an output pipe open, the interpreter can return `TimedOut` while
-  its reader thread waits for that pipe to close.
+  `LaunchFailed`. The child runs in its own process group (Unix) or Job
+  Object (Windows); on timeout, capture overflow, or if a descendant keeps
+  an output pipe open past the post-exit drain grace period, the runtime
+  terminates the process tree, reaps the child, and returns `TimedOut` (or
+  `CaptureFailed` on overflow).
   `Exited` preserves nonzero codes and separate standard output and error.
   Invalid UTF-8 or characters beyond U+2FFFF give `DecodeFailed`. Capture
   errors, signal termination or more than 16 MiB per stream give
@@ -129,8 +132,8 @@ runtime fn utf8(text: Text) -> Bytes
   can take text: `utf8(text: "\u{E9}")` is `[195, 169]`. It has no effects
   and its implementation is trusted.
 
-These operations also run in generated TypeScript. Native builds reject
-calls to them.
+These operations run in `accord run`, generated TypeScript, and native
+executables.
 
 Declare the result types of `open_file`, `file_size` and `environment`
 exactly as in this excerpt. `Opened` also needs `runtime type Chunks`.

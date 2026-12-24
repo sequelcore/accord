@@ -496,6 +496,285 @@ impl Writer<'_> {
             Op::Close => self
                 .out
                 .emit(format!("call void @accord_files_release(i64 {})", names[0])),
+            Op::ListNewExact => {
+                let Ty::ListBuilder(of) = self.ty(value).clone() else {
+                    unreachable!("`ListNewExact` returns a `ListBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_alloc(i64 {}, i64 {bytes})",
+                    names[0]
+                ));
+            }
+            Op::ListSetExact => {
+                let Ty::ListBuilder(of) = self.ty(operands[0]).clone() else {
+                    unreachable!("`ListSetExact` takes a `ListBuilder`")
+                };
+                let at = self.out.element(&names[0], &names[1], &of);
+                self.out
+                    .emit(format!("store {} {}, ptr {at}", of.llvm(), names[2]));
+                self.out
+                    .emit(format!("{out} = getelementptr i8, ptr {}, i64 0", names[0]));
+            }
+            Op::ListFreezeExact => {
+                self.out
+                    .emit(format!("{out} = getelementptr i8, ptr {}, i64 0", names[0]));
+            }
+            Op::VecNew => {
+                let Ty::VecBuilder(of) = self.ty(value).clone() else {
+                    unreachable!("`VecNew` returns a `VecBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    of.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out
+                    .emit(format!("{out} = call ptr @accord_vec_new(i64 {bytes})"));
+            }
+            Op::VecPush => {
+                let elem_ty = self.llvm(operands[1]);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {elem_ty}"));
+                self.out
+                    .emit(format!("store {elem_ty} {}, ptr {slot}", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_vec_push(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+            }
+            Op::VecFreeze => {
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_vec_freeze(ptr {})",
+                    names[0]
+                ));
+            }
+            Op::PairsNew => {
+                let Ty::PairBuilder(key) = self.ty(value).clone() else {
+                    unreachable!("`PairsNew` returns a `PairBuilder`")
+                };
+                let size = self.out.temp();
+                self.out.emit(format!(
+                    "{size} = getelementptr {}, ptr null, i64 1",
+                    key.llvm()
+                ));
+                let bytes = self.out.temp();
+                self.out
+                    .emit(format!("{bytes} = ptrtoint ptr {size} to i64"));
+                self.out
+                    .emit(format!("{out} = call ptr @accord_pairs_new(i64 {bytes})"));
+            }
+            Op::PairsPush => {
+                let key_ty = self.llvm(operands[1]);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {key_ty}"));
+                self.out
+                    .emit(format!("store {key_ty} {}, ptr {slot}", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_push(ptr {}, ptr {slot}, i64 {})",
+                    names[0], names[2]
+                ));
+            }
+            Op::PairsSort { by_index } => {
+                let Ty::PairBuilder(key_ty) = self.ty(operands[0]).clone() else {
+                    unreachable!("`PairsSort` takes a `PairBuilder`")
+                };
+                let Ty::List(elem_ty) = self.ty(value).clone() else {
+                    unreachable!("`PairsSort` returns a `List`")
+                };
+                let elem_desc = module.type_desc(&elem_ty);
+                let key_desc = module.type_desc(&key_ty);
+                let cmp_key = module.helper(Helper::ComparePtr, &key_ty);
+                let xs = if *by_index {
+                    "null".to_string()
+                } else {
+                    names[1].clone()
+                };
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_sort_gather(ptr {}, ptr {xs}, ptr {elem_desc}, ptr {key_desc}, ptr {cmp_key})",
+                    names[0]
+                ));
+            }
+            Op::PairsGroup { by_index } => {
+                let Ty::PairBuilder(key_ty) = self.ty(operands[0]).clone() else {
+                    unreachable!("`PairsGroup` takes a `PairBuilder`")
+                };
+                let map_ty = self.ty(value).clone();
+                let Ty::Map(_, Some(list_ty)) = &map_ty else {
+                    unreachable!("`PairsGroup` returns a `Map`")
+                };
+                let Ty::List(elem_ty) = list_ty.as_ref() else {
+                    unreachable!("`PairsGroup` values are lists")
+                };
+                let elem_desc = module.type_desc(elem_ty);
+                let key_desc = module.type_desc(&key_ty);
+                let cmp_key = module.helper(Helper::ComparePtr, &key_ty);
+                let make_node = module.helper(Helper::MakeNode, &map_ty);
+                let xs = if *by_index {
+                    "null".to_string()
+                } else {
+                    names[1].clone()
+                };
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_pairs_group(ptr {}, ptr {xs}, ptr {elem_desc}, ptr {key_desc}, ptr {cmp_key}, ptr {make_node})",
+                    names[0]
+                ));
+            }
+            Op::RatFromInt => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_from_i64(i64 {}, ptr {slot})",
+                    names[0]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatRatio => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_ratio(i64 {}, i64 {}, ptr {slot})",
+                    names[0], names[1]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatParse => {
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_parse(ptr {})",
+                    names[0]
+                ));
+            }
+            Op::RatFormat => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[0]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[0]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_format(i64 {a}, i64 {b}, i64 {})",
+                    names[1]
+                ));
+            }
+            Op::RatNeg => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[0]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[0]));
+                let is_small = self.out.temp();
+                self.out.emit(format!("{is_small} = icmp ne i64 {b}, 0"));
+                let (small, big, done) = (
+                    self.out.label("rat.neg.small"),
+                    self.out.label("rat.neg.big"),
+                    self.out.label("rat.neg.done"),
+                );
+                self.out
+                    .emit(format!("br i1 {is_small}, label %{small}, label %{big}"));
+                self.out.start(&small);
+                let neg_a = self.out.temp();
+                self.out.emit(format!("{neg_a} = sub i64 0, {a}"));
+                let s0 = self.out.temp();
+                let small_res = self.out.temp();
+                self.out.emit(format!(
+                    "{s0} = insertvalue {{ i64, i64 }} undef, i64 {neg_a}, 0"
+                ));
+                self.out.emit(format!(
+                    "{small_res} = insertvalue {{ i64, i64 }} {s0}, i64 {b}, 1"
+                ));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&big);
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_neg(i64 {a}, i64 {b}, ptr {slot})"
+                ));
+                let big_res = self.out.temp();
+                self.out
+                    .emit(format!("{big_res} = load {{ i64, i64 }}, ptr {slot}"));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&done);
+                self.label = done;
+                self.out.emit(format!(
+                    "{out} = phi {{ i64, i64 }} [ {small_res}, %{small} ], [ {big_res}, %{big} ]"
+                ));
+            }
+            Op::RatArith(arith) => {
+                let func = match arith {
+                    Arith::Add => "@accord_rat_add",
+                    Arith::Sub => "@accord_rat_sub",
+                    Arith::Mul => "@accord_rat_mul",
+                    Arith::Div => "@accord_rat_div",
+                };
+                let (a1, b1, a2, b2) = (
+                    self.out.temp(),
+                    self.out.temp(),
+                    self.out.temp(),
+                    self.out.temp(),
+                );
+                self.out.emit(format!(
+                    "{a1} = extractvalue {{ i64, i64 }} {}, 0",
+                    names[0]
+                ));
+                self.out.emit(format!(
+                    "{b1} = extractvalue {{ i64, i64 }} {}, 1",
+                    names[0]
+                ));
+                self.out.emit(format!(
+                    "{a2} = extractvalue {{ i64, i64 }} {}, 0",
+                    names[1]
+                ));
+                self.out.emit(format!(
+                    "{b2} = extractvalue {{ i64, i64 }} {}, 1",
+                    names[1]
+                ));
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
+            Op::RatSumNew => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_rat_sum_new()"));
+            }
+            Op::RatSumPush => {
+                let a = self.out.temp();
+                let b = self.out.temp();
+                self.out
+                    .emit(format!("{a} = extractvalue {{ i64, i64 }} {}, 0", names[1]));
+                self.out
+                    .emit(format!("{b} = extractvalue {{ i64, i64 }} {}, 1", names[1]));
+                self.out.emit(format!(
+                    "{out} = call ptr @accord_rat_sum_push(ptr {}, i64 {a}, i64 {b})",
+                    names[0]
+                ));
+            }
+            Op::RatSumFinish => {
+                let slot = format!("%slot.{}", self.allocas.len());
+                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                self.out.emit(format!(
+                    "call void @accord_rat_sum_finish(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+                self.out
+                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+            }
             Op::Call { code, message, .. } => {
                 let args: Vec<String> = operands
                     .iter()
@@ -618,6 +897,159 @@ impl Writer<'_> {
                 "{out} = call i64 @accord_items(i64 {}, i8 {})",
                 names[0], names[1]
             )),
+            Runtime::WriteFile { written, failed } => {
+                let ok = self.out.temp();
+                self.out.emit(format!(
+                    "{ok} = call i8 @accord_write_file(ptr {}, ptr {})",
+                    names[0], names[1]
+                ));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {written}, i32 {failed}"
+                ));
+            }
+            Runtime::MakeDir { created, failed } => {
+                let ok = self.out.temp();
+                self.out
+                    .emit(format!("{ok} = call i8 @accord_make_dir(ptr {})", names[0]));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {created}, i32 {failed}"
+                ));
+            }
+            Runtime::RemoveDir { deleted, failed } => {
+                let ok = self.out.temp();
+                self.out.emit(format!(
+                    "{ok} = call i8 @accord_remove_dir(ptr {})",
+                    names[0]
+                ));
+                let cond = self.out.temp();
+                self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                self.out.emit(format!(
+                    "{out} = select i1 {cond}, i32 {deleted}, i32 {failed}"
+                ));
+            }
+            Runtime::TempDir {
+                ready,
+                failed,
+                path: at,
+            } => {
+                let given = self.out.temp();
+                self.out.emit(format!(
+                    "{given} = call ptr @accord_temp_dir(ptr {})",
+                    names[0]
+                ));
+                let is_null = self.out.temp();
+                self.out
+                    .emit(format!("{is_null} = icmp eq ptr {given}, null"));
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{tag} = select i1 {is_null}, i32 {failed}, i32 {ready}"
+                ));
+                self.tagged(out, value, &tag, &[(*at, "ptr", given)]);
+            }
+            Runtime::ListDir {
+                entries,
+                missing,
+                failed,
+                names: names_at,
+            } => {
+                let slot = format!("%list.{}", out.trim_start_matches('%'));
+                self.allocas.push(format!("{slot} = alloca ptr"));
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                let status = self.out.temp();
+                self.out.emit(format!(
+                    "{status} = call i32 @accord_list_dir(ptr {}, ptr {slot})",
+                    names[0]
+                ));
+                let list_ptr = self.out.temp();
+                self.out.emit(format!("{list_ptr} = load ptr, ptr {slot}"));
+                let is_ok = self.out.temp();
+                let is_missing = self.out.temp();
+                self.out.emit(format!("{is_ok} = icmp eq i32 {status}, 0"));
+                self.out
+                    .emit(format!("{is_missing} = icmp eq i32 {status}, 1"));
+                let err_tag = self.out.temp();
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{err_tag} = select i1 {is_missing}, i32 {missing}, i32 {failed}"
+                ));
+                self.out.emit(format!(
+                    "{tag} = select i1 {is_ok}, i32 {entries}, i32 {err_tag}"
+                ));
+                self.tagged(out, value, &tag, &[(*names_at, "ptr", list_ptr)]);
+            }
+            Runtime::Utf8 => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_utf8(ptr {})", names[0]));
+            }
+            Runtime::Sha256 => {
+                self.out
+                    .emit(format!("{out} = call ptr @accord_sha256(ptr {})", names[0]));
+            }
+            Runtime::RunProcess {
+                exited,
+                launch_failed,
+                timed_out,
+                decode_failed,
+                capture_failed,
+                code: code_at,
+                output: output_at,
+                errors: errors_at,
+            } => {
+                let id = out.trim_start_matches('%');
+                let code_slot = format!("%proc.code.{id}");
+                let out_slot = format!("%proc.out.{id}");
+                let err_slot = format!("%proc.err.{id}");
+                self.allocas.push(format!("{code_slot} = alloca i64"));
+                self.allocas.push(format!("{out_slot} = alloca ptr"));
+                self.allocas.push(format!("{err_slot} = alloca ptr"));
+                let status = self.out.temp();
+                self.out.emit(format!(
+                    "{status} = call i32 @accord_run_process(ptr {}, ptr {}, ptr {}, i64 {}, ptr {code_slot}, ptr {out_slot}, ptr {err_slot})",
+                    names[0], names[1], names[2], names[3]
+                ));
+                let code_val = self.out.temp();
+                let out_val = self.out.temp();
+                let err_val = self.out.temp();
+                self.out
+                    .emit(format!("{code_val} = load i64, ptr {code_slot}"));
+                self.out
+                    .emit(format!("{out_val} = load ptr, ptr {out_slot}"));
+                self.out
+                    .emit(format!("{err_val} = load ptr, ptr {err_slot}"));
+                let is_0 = self.out.temp();
+                let is_1 = self.out.temp();
+                let is_2 = self.out.temp();
+                let is_3 = self.out.temp();
+                self.out.emit(format!("{is_0} = icmp eq i32 {status}, 0"));
+                self.out.emit(format!("{is_1} = icmp eq i32 {status}, 1"));
+                self.out.emit(format!("{is_2} = icmp eq i32 {status}, 2"));
+                self.out.emit(format!("{is_3} = icmp eq i32 {status}, 3"));
+                let t3 = self.out.temp();
+                let t2 = self.out.temp();
+                let t1 = self.out.temp();
+                let tag = self.out.temp();
+                self.out.emit(format!(
+                    "{t3} = select i1 {is_3}, i32 {decode_failed}, i32 {capture_failed}"
+                ));
+                self.out.emit(format!(
+                    "{t2} = select i1 {is_2}, i32 {timed_out}, i32 {t3}"
+                ));
+                self.out.emit(format!(
+                    "{t1} = select i1 {is_1}, i32 {launch_failed}, i32 {t2}"
+                ));
+                self.out
+                    .emit(format!("{tag} = select i1 {is_0}, i32 {exited}, i32 {t1}"));
+                let fields = [
+                    (*code_at, "i64", code_val),
+                    (*output_at, "ptr", out_val),
+                    (*errors_at, "ptr", err_val),
+                ];
+                self.tagged(out, value, &tag, &fields);
+            }
             // `Set(value)` with the value the runtime gave, or `Unset` for
             // null.
             Runtime::Environment {

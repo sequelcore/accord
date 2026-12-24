@@ -1,0 +1,10 @@
+// Unproved: division by zero must stop with the interpreter's message.
+fn divide(a: Rat, b: Rat) -> Rat
+{
+    a / b
+}
+
+fn main(args: List<Text>) -> i32
+{
+    if divide(a: rat(1), b: rat(0)) == rat(0) { 0 } else { 1 }
+}

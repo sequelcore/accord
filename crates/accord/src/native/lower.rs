@@ -58,9 +58,9 @@ use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_
 use super::ownership::{Fault, FaultKind};
 use crate::check::holds_handle;
 use crate::syntax::{
-    Arith, Arm, Body, ClauseKind, ENDED, Expr, Feed, Function, INTERRUPTED, ITEM, Keyed, MAX_DEPTH,
-    Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site, Stepped, Traversal, Type,
-    Width,
+    Arith, Arm, Body, Build, ClauseKind, ENDED, Expr, Feed, Form, Function, INTERRUPTED, ITEM,
+    Keyed, MAX_DEPTH, Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site,
+    Stepped, Traversal, Type, Width,
 };
 
 /// An operation of a lowered function.
@@ -204,6 +204,48 @@ pub(crate) enum Op {
     Mark,
     /// Closes the files opened since the mark that are still open.
     Close,
+    /// Allocates an exact-size linear list builder for `length` elements.
+    ListNewExact,
+    /// Writes an element at index `k` of a linear exact-size list builder.
+    ListSetExact,
+    /// Consumes a linear exact-size list builder, freezing it into a `List<T>`.
+    ListFreezeExact,
+    /// Allocates a growable linear scratch builder for filtered `for`.
+    VecNew,
+    /// Appends one element to a growable linear builder.
+    VecPush,
+    /// Consumes a growable linear builder, freezing it into an exact `List<T>`.
+    VecFreeze,
+    /// Allocates a growable linear `(key, u32 index)` builder for `sort`/`group`.
+    PairsNew,
+    /// Appends `(key, index)` to a linear pair builder.
+    PairsPush,
+    /// Consumes a linear pair builder, stably sorting and gathering into `List<T>`.
+    PairsSort {
+        by_index: bool,
+    },
+    /// Consumes a linear pair builder, stably sorting and grouping into `Map<K, List<T>>`.
+    PairsGroup {
+        by_index: bool,
+    },
+    /// `rat(n: i64) -> Rat`.
+    RatFromInt,
+    /// `ratio(num: i64, den: i64) -> Rat`.
+    RatRatio,
+    /// `parse_rat(text: Text) -> List<Rat>`.
+    RatParse,
+    /// `format_rat(value: Rat, places: i64) -> Text`.
+    RatFormat,
+    /// Unary `-` on `Rat`.
+    RatNeg,
+    /// `+`, `-`, `*`, `/` on `Rat`.
+    RatArith(Arith),
+    /// Allocates a linear coalesced binary-splitting accumulator for `sum` over `Rat`.
+    RatSumNew,
+    /// Pushes one borrowed `Rat` into a linear `RatSum` accumulator.
+    RatSumPush,
+    /// Consumes a linear `RatSum` accumulator, producing the exact `Rat` total.
+    RatSumFinish,
 }
 
 /// A function of the runtime's that native code calls, with where its
@@ -236,6 +278,49 @@ pub(crate) enum Runtime {
     StdinChunks,
     /// The items of a `Chunks`, split at a byte.
     Items,
+    /// `write_file(path, content)` -> `Written` | `WriteFailed`.
+    WriteFile {
+        written: usize,
+        failed: usize,
+    },
+    /// `make_dir(path)` -> `Created` | `CreateFailed`.
+    MakeDir {
+        created: usize,
+        failed: usize,
+    },
+    /// `remove_dir(path)` -> `Deleted` | `DeleteFailed`.
+    RemoveDir {
+        deleted: usize,
+        failed: usize,
+    },
+    /// `temp_dir(prefix)` -> `Ready(path)` | `TempFailed`.
+    TempDir {
+        ready: usize,
+        failed: usize,
+        path: usize,
+    },
+    /// `list_dir(path)` -> `Entries(names)` | `Missing` | `ListFailed`.
+    ListDir {
+        entries: usize,
+        missing: usize,
+        failed: usize,
+        names: usize,
+    },
+    /// `utf8(text)` -> `Bytes`.
+    Utf8,
+    /// `sha256(bytes)` -> `Text`.
+    Sha256,
+    /// `run_process(program, args, cwd, timeout_ms)` -> `ProcessResult`.
+    RunProcess {
+        exited: usize,
+        launch_failed: usize,
+        timed_out: usize,
+        decode_failed: usize,
+        capture_failed: usize,
+        code: usize,
+        output: usize,
+        errors: usize,
+    },
 }
 
 impl Runtime {
@@ -247,6 +332,14 @@ impl Runtime {
             Runtime::FileSize { .. } => "file_size",
             Runtime::StdinChunks => "stdin_chunks",
             Runtime::Items => "items",
+            Runtime::WriteFile { .. } => "write_file",
+            Runtime::MakeDir { .. } => "make_dir",
+            Runtime::RemoveDir { .. } => "remove_dir",
+            Runtime::TempDir { .. } => "temp_dir",
+            Runtime::ListDir { .. } => "list_dir",
+            Runtime::Utf8 => "utf8",
+            Runtime::Sha256 => "sha256",
+            Runtime::RunProcess { .. } => "run_process",
         }
     }
 }
@@ -311,6 +404,33 @@ impl fmt::Display for Op {
             Op::Null => write!(f, "null"),
             Op::Mark => write!(f, "mark"),
             Op::Close => write!(f, "close"),
+            Op::ListNewExact => write!(f, "list_new_exact"),
+            Op::ListSetExact => write!(f, "list_set_exact"),
+            Op::ListFreezeExact => write!(f, "list_freeze_exact"),
+            Op::VecNew => write!(f, "vec_new"),
+            Op::VecPush => write!(f, "vec_push"),
+            Op::VecFreeze => write!(f, "vec_freeze"),
+            Op::PairsNew => write!(f, "pairs_new"),
+            Op::PairsPush => write!(f, "pairs_push"),
+            Op::PairsSort { .. } => write!(f, "pairs_sort"),
+            Op::PairsGroup { .. } => write!(f, "pairs_group"),
+            Op::RatFromInt => write!(f, "rat"),
+            Op::RatRatio => write!(f, "ratio"),
+            Op::RatParse => write!(f, "parse_rat"),
+            Op::RatFormat => write!(f, "format_rat"),
+            Op::RatNeg => write!(f, "rat.neg"),
+            Op::RatArith(arith) => {
+                let op = match arith {
+                    Arith::Add => "add",
+                    Arith::Sub => "sub",
+                    Arith::Mul => "mul",
+                    Arith::Div => "div",
+                };
+                write!(f, "rat.{op}")
+            }
+            Op::RatSumNew => write!(f, "rat_sum_new"),
+            Op::RatSumPush => write!(f, "rat_sum_push"),
+            Op::RatSumFinish => write!(f, "rat_sum_finish"),
         }
     }
 }
@@ -329,6 +449,9 @@ impl Operation for Op {
             | Op::Enter
             | Op::Failure
             | Op::Mark
+            | Op::VecNew
+            | Op::PairsNew
+            | Op::RatSumNew
             | Op::Runtime(Runtime::StdinChunks) => (Vec::new(), Gives::Owned),
             Op::Not
             | Op::Decimal
@@ -338,10 +461,33 @@ impl Operation for Op {
             | Op::Leave
             | Op::Chunk
             | Op::Null
-            | Op::Close => (vec![Use::Borrow], Gives::Owned),
-            Op::Runtime(Runtime::Items) | Op::Item => {
+            | Op::Close
+            | Op::ListNewExact
+            | Op::RatFromInt
+            | Op::RatParse
+            | Op::RatNeg => (vec![Use::Borrow], Gives::Owned),
+            Op::ListFreezeExact | Op::VecFreeze | Op::RatSumFinish => {
+                (vec![Use::Consume], Gives::Owned)
+            }
+            Op::VecPush => (vec![Use::Consume, Use::Consume], Gives::Owned),
+            Op::RatSumPush => (vec![Use::Consume, Use::Borrow], Gives::Owned),
+            Op::RatRatio | Op::RatFormat | Op::RatArith(_) => {
                 (vec![Use::Borrow, Use::Borrow], Gives::Owned)
             }
+            Op::ListSetExact => (vec![Use::Consume, Use::Borrow, Use::Consume], Gives::Owned),
+            Op::PairsPush => (vec![Use::Consume, Use::Consume, Use::Borrow], Gives::Owned),
+            Op::PairsSort { by_index } | Op::PairsGroup { by_index } => {
+                let operands = if *by_index {
+                    vec![Use::Consume]
+                } else {
+                    vec![Use::Consume, Use::Borrow]
+                };
+                (operands, Gives::Owned)
+            }
+            Op::Runtime(Runtime::Items | Runtime::WriteFile { .. }) | Op::Item => {
+                (vec![Use::Borrow, Use::Borrow], Gives::Owned)
+            }
+            Op::Runtime(Runtime::RunProcess { .. }) => (vec![Use::Borrow; 4], Gives::Owned),
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
             Op::Fold { arity, .. } | Op::Run { arity, .. } => {
                 (vec![Use::Consume; *arity], Gives::Owned)
@@ -849,6 +995,7 @@ impl<'a> Lowering<'a> {
             Expr::Keyed(keyed, _, ordered, site) => {
                 self.keyed_type(*keyed, &ordered.ty, site.line).ok()
             }
+            Expr::Build(build) => build.built().and_then(|ty| lower_type(&ty, program).ok()),
             Expr::Variant(owner, ..) | Expr::Construct(owner, ..) => {
                 lower_type(&Type::Enum(owner.clone()), program).ok()
             }
@@ -858,7 +1005,13 @@ impl<'a> Lowering<'a> {
                 .and_then(|machine| state_type(program, machine).ok()),
             Expr::Field(_, owner, field, _) => self.field(owner.as_ref(), field).map(|(_, ty)| ty),
             Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.hint(&arm.result, names)),
-            Expr::Arith(.., site) | Expr::Neg(_, site) => site.width.map(Ty::Int),
+            Expr::Arith(.., site) | Expr::Neg(_, site) => Some(site.width.map_or(Ty::Rat, Ty::Int)),
+            Expr::Rational(name, ..) => Some(match name.as_str() {
+                "rat" | "ratio" => Ty::Rat,
+                "parse_rat" => Ty::List(Box::new(Ty::Rat)),
+                "format_rat" => Ty::Text,
+                _ => return None,
+            }),
             Expr::Name(name, _) => names
                 .iter()
                 .rev()
@@ -1076,6 +1229,10 @@ impl<'a> Lowering<'a> {
                     .unwrap_or_else(|| self.fault("an ordering by another operator"));
                 Ok(self.define(Op::Compare(predicate), vec![l, r], Ty::Bool))
             }
+            Expr::Arith(arith, left, right, site) if site.width.is_none() => {
+                let (l, r) = self.operands(left, right, &Ty::Rat)?;
+                Ok(self.define(Op::RatArith(*arith), vec![l, r], Ty::Rat))
+            }
             Expr::Arith(arith, left, right, site) => {
                 let width = width(site)?;
                 // Both operands come first, so a construct either holds is
@@ -1085,6 +1242,10 @@ impl<'a> Lowering<'a> {
                     return declined(site.line, "Rat");
                 }
                 Ok(self.checked(*arith, width, l, r, site))
+            }
+            Expr::Neg(inner, site) if site.width.is_none() => {
+                let value = self.value(inner, Some(Ty::Rat))?;
+                Ok(self.define(Op::RatNeg, vec![value], Ty::Rat))
             }
             // A literal's negation is a literal: `-9223372036854775808`
             // negates a value no `i64` holds.
@@ -1240,14 +1401,31 @@ impl<'a> Lowering<'a> {
                 self.text(t);
                 Ok(self.define(Op::StartsWith, vec![t, p], Ty::Bool))
             }
-            Expr::Rational(.., site) => declined(site.line, "Rat"),
+            Expr::Rational(name, args, _) => match name.as_str() {
+                "rat" => {
+                    let n = self.value(&args[0], Some(Ty::Int(Width::I64)))?;
+                    Ok(self.define(Op::RatFromInt, vec![n], Ty::Rat))
+                }
+                "ratio" => {
+                    let (num, den) = self.operands(&args[0], &args[1], &Ty::Int(Width::I64))?;
+                    Ok(self.define(Op::RatRatio, vec![num, den], Ty::Rat))
+                }
+                "parse_rat" => {
+                    let text = self.value(&args[0], Some(Ty::Text))?;
+                    self.text(text);
+                    Ok(self.define(Op::RatParse, vec![text], Ty::List(Box::new(Ty::Rat))))
+                }
+                "format_rat" => {
+                    let val = self.value(&args[0], Some(Ty::Rat))?;
+                    let places = self.value(&args[1], Some(Ty::Int(Width::I64)))?;
+                    Ok(self.define(Op::RatFormat, vec![val, places], Ty::Text))
+                }
+                _ => self.fault("an unknown rational operation"),
+            },
             Expr::Keyed(keyed, operands, ordered, site) => {
                 self.keyed(*keyed, operands, &ordered.ty, site)
             }
-            Expr::Build(build) => declined(
-                build.site.line,
-                format!("`{}` over a list", build.form.name()),
-            ),
+            Expr::Build(build) => self.build_form(build),
             Expr::Fold(fold) => declined(fold.site.line, "`fold`"),
         }
     }
@@ -1438,6 +1616,87 @@ impl<'a> Lowering<'a> {
         Ok(self.define(Op::Member, vec![item, list], Ty::Bool))
     }
 
+    /// Shared loop skeleton over `0..length(range.list())`, binding `name` to
+    /// each element or index and threading one accumulator `acc` across
+    /// iterations. Used by quantifiers (`all`, `any`, `count`) and collection
+    /// transformations (`for`, `sum`, `group`, `sort`).
+    fn each_in_range<Init, Step>(
+        &mut self,
+        name: &str,
+        range: &Range,
+        filter: Option<&Expr>,
+        acc_ty: Ty,
+        init: Init,
+        step: Step,
+    ) -> Result<(Value, Value, Value, Ty), Declined>
+    where
+        Init: FnOnce(&mut Self, Value) -> Value,
+        Step: FnOnce(&mut Self, Value, Value) -> Result<Value, Declined>,
+    {
+        let list = self.value(range.list(), None)?;
+        let of = self.collection(list);
+        if *self.ty(list) == Ty::Text {
+            self.fault("a loop over a `Text`");
+        }
+        let i64 = Ty::Int(Width::I64);
+        let length = self.define(Op::Length, vec![list], i64.clone());
+        let zero = self.constant("0".to_string(), i64.clone());
+        let start_acc = init(self, length);
+        let head = self.block(&[i64.clone(), acc_ty.clone()]);
+        self.jump(head, vec![zero, start_acc]);
+        self.at = head;
+        let (k, acc) = (self.blocks[head.0].params[0], self.blocks[head.0].params[1]);
+        let more = self.define(Op::Compare("slt"), vec![k, length], Ty::Bool);
+        let (body, done) = (self.block(&[]), self.block(&[]));
+        self.end(Terminator::Branch {
+            condition: more,
+            then: body,
+            otherwise: done,
+        });
+        self.at = body;
+        let bound = match range {
+            Range::Elements(_) => {
+                self.define(Op::Index { message: None }, vec![list, k], of.clone())
+            }
+            Range::Indices(_) => k,
+        };
+        self.names.push((name.to_string(), bound));
+        let next_acc = match filter {
+            None => step(self, k, acc),
+            Some(predicate) => match self.value(predicate, Some(Ty::Bool)) {
+                Err(declined) => Err(declined),
+                Ok(keep) => {
+                    self.boolean(keep);
+                    let (then_block, else_block) = (self.block(&[]), self.block(&[]));
+                    let join = self.block(&[acc_ty]);
+                    self.end(Terminator::Branch {
+                        condition: keep,
+                        then: then_block,
+                        otherwise: else_block,
+                    });
+                    self.at = then_block;
+                    let updated = step(self, k, acc);
+                    match updated {
+                        Err(declined) => Err(declined),
+                        Ok(updated) => {
+                            self.jump(join, vec![updated]);
+                            self.at = else_block;
+                            self.jump(join, vec![acc]);
+                            self.at = join;
+                            Ok(self.blocks[join.0].params[0])
+                        }
+                    }
+                }
+            },
+        };
+        self.names.pop();
+        let next_acc = next_acc?;
+        let next = self.define(Op::Next, vec![k], i64);
+        self.jump(head, vec![next, next_acc]);
+        self.at = done;
+        Ok((list, length, acc, of))
+    }
+
     /// `all`, `any` or `count` over a list's elements or its indices: a
     /// loop over the indices that evaluates the condition for every
     /// element, as the interpreter does, and counts the times it holds.
@@ -1448,44 +1707,151 @@ impl<'a> Lowering<'a> {
         range: &Range,
         condition: &Expr,
     ) -> Result<Value, Declined> {
-        let list = self.value(range.list(), None)?;
-        let of = self.collection(list);
-        if *self.ty(list) == Ty::Text {
-            self.fault("a quantifier over a `Text`");
-        }
         let i64 = Ty::Int(Width::I64);
-        let length = self.define(Op::Length, vec![list], i64.clone());
         let zero = self.constant("0".to_string(), i64.clone());
-        let head = self.block(&[i64.clone(), i64.clone()]);
-        self.jump(head, vec![zero, zero]);
-        self.at = head;
-        let (k, holds) = (self.blocks[head.0].params[0], self.blocks[head.0].params[1]);
-        let more = self.define(Op::Compare("slt"), vec![k, length], Ty::Bool);
-        let (body, done) = (self.block(&[]), self.block(&[]));
-        self.end(Terminator::Branch {
-            condition: more,
-            then: body,
-            otherwise: done,
-        });
-        self.at = body;
-        let bound = match range {
-            Range::Elements(_) => self.define(Op::Index { message: None }, vec![list, k], of),
-            Range::Indices(_) => k,
-        };
-        self.names.push((name.to_string(), bound));
-        let holds_here = self.value(condition, Some(Ty::Bool));
-        self.names.pop();
-        let holds_here = holds_here?;
-        self.boolean(holds_here);
-        let tally = self.define(Op::Tally, vec![holds, holds_here], i64.clone());
-        let next = self.define(Op::Next, vec![k], i64);
-        self.jump(head, vec![next, tally]);
-        self.at = done;
+        let (_, length, holds, _) = self.each_in_range(
+            name,
+            range,
+            None,
+            i64.clone(),
+            |_, _| zero,
+            |this, _, acc| {
+                let holds_here = this.value(condition, Some(Ty::Bool))?;
+                this.boolean(holds_here);
+                Ok(this.define(Op::Tally, vec![acc, holds_here], i64.clone()))
+            },
+        )?;
         Ok(match quantifier {
             Quantifier::All => self.define(Op::Compare("eq"), vec![holds, length], Ty::Bool),
             Quantifier::Any => self.define(Op::Compare("ne"), vec![holds, zero], Ty::Bool),
             Quantifier::Count => holds,
         })
+    }
+
+    /// `for`, `sum`, `group` or `sort` over a list or `Bytes`, or its indices.
+    fn build_form(&mut self, build: &Build) -> Result<Value, Declined> {
+        let line = build.site.line;
+        let body_type = build
+            .body_type
+            .as_ref()
+            .unwrap_or_else(|| self.fault("an unchecked build form"));
+        let body_ty = typed(body_type, self.program, line)?;
+        let filter = build.filter.as_ref();
+        match build.form {
+            Form::For if filter.is_none() => {
+                let builder_ty = Ty::ListBuilder(Box::new(body_ty.clone()));
+                let (_, _, final_builder, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    None,
+                    builder_ty.clone(),
+                    |this, length| this.define(Op::ListNewExact, vec![length], builder_ty.clone()),
+                    |this, k, acc| {
+                        let val = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::ListSetExact, vec![acc, k, val], builder_ty.clone()))
+                    },
+                )?;
+                Ok(self.define(
+                    Op::ListFreezeExact,
+                    vec![final_builder],
+                    Ty::List(Box::new(body_ty)),
+                ))
+            }
+            Form::For => {
+                let builder_ty = Ty::VecBuilder(Box::new(body_ty.clone()));
+                let (_, _, final_builder, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    builder_ty.clone(),
+                    |this, _| this.define(Op::VecNew, vec![], builder_ty.clone()),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::VecPush, vec![acc, val], builder_ty.clone()))
+                    },
+                )?;
+                Ok(self.define(
+                    Op::VecFreeze,
+                    vec![final_builder],
+                    Ty::List(Box::new(body_ty)),
+                ))
+            }
+            Form::Sum if body_ty == Ty::Rat => {
+                let (_, _, final_acc, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    Ty::RatSum,
+                    |this, _| this.define(Op::RatSumNew, vec![], Ty::RatSum),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(Ty::Rat))?;
+                        Ok(this.define(Op::RatSumPush, vec![acc, val], Ty::RatSum))
+                    },
+                )?;
+                Ok(self.define(Op::RatSumFinish, vec![final_acc], Ty::Rat))
+            }
+            Form::Sum => {
+                let Ty::Int(width) = body_ty else {
+                    self.fault("`sum` of a non-integer");
+                };
+                let acc_ty = Ty::Int(width);
+                let message = format!("`{}` overflows `{}`", build.site.text, width.name());
+                let (_, _, total, _) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    acc_ty.clone(),
+                    |this, _| this.constant("0".to_string(), acc_ty.clone()),
+                    |this, _, acc| {
+                        let val = this.value(&build.body, Some(acc_ty.clone()))?;
+                        let op = Op::Checked {
+                            arith: Arith::Add,
+                            width,
+                            message: message.clone(),
+                        };
+                        Ok(this.define(op, vec![acc, val], acc_ty.clone()))
+                    },
+                )?;
+                Ok(total)
+            }
+            Form::Sort | Form::Group => {
+                let by_index = matches!(build.range, Range::Indices(_));
+                let builder_ty = Ty::PairBuilder(Box::new(body_ty.clone()));
+                let (list, _, pairs, of) = self.each_in_range(
+                    &build.name,
+                    &build.range,
+                    filter,
+                    builder_ty.clone(),
+                    |this, _| this.define(Op::PairsNew, vec![], builder_ty.clone()),
+                    |this, k, acc| {
+                        let key = this.value(&build.body, Some(body_ty.clone()))?;
+                        Ok(this.define(Op::PairsPush, vec![acc, key, k], builder_ty.clone()))
+                    },
+                )?;
+                let elem_ty = if by_index { Ty::Int(Width::I64) } else { of };
+                let operands = if by_index {
+                    vec![pairs]
+                } else {
+                    vec![pairs, list]
+                };
+                match build.form {
+                    Form::Sort => Ok(self.define(
+                        Op::PairsSort { by_index },
+                        operands,
+                        Ty::List(Box::new(elem_ty)),
+                    )),
+                    Form::Group => Ok(self.define(
+                        Op::PairsGroup { by_index },
+                        operands,
+                        Ty::Map(
+                            Box::new(body_ty),
+                            Some(Box::new(Ty::List(Box::new(elem_ty)))),
+                        ),
+                    )),
+                    Form::For | Form::Sum => unreachable!(),
+                }
+            }
+        }
     }
 
     /// A record of type `ty`, its fields in the order its struct holds them.
@@ -1642,7 +2008,103 @@ impl<'a> Lowering<'a> {
                 let op = Op::Runtime(Runtime::StdinChunks);
                 return Ok(self.define(op, Vec::new(), Ty::Chunks));
             }
-            "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size" => {}
+            "write_file" => {
+                let [(_, path), (_, content)] = args else {
+                    return here();
+                };
+                let path = self.value(path, Some(Ty::Text))?;
+                self.text(path);
+                let content = self.value(content, Some(Ty::Bytes))?;
+                if *self.ty(content) != Ty::Bytes {
+                    self.fault("an argument of another type");
+                }
+                let ty = typed(&callee.ret, self.program, line)?;
+                if ty != Ty::Enum {
+                    return here();
+                }
+                let Type::Enum(enum_name) = &callee.ret else {
+                    return here();
+                };
+                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                    return here();
+                };
+                let place = |v: &str| e.variants.iter().position(|name| name == v);
+                let (Some(written), Some(failed)) = (place("Written"), place("WriteFailed")) else {
+                    return here();
+                };
+                let op = Op::Runtime(Runtime::WriteFile { written, failed });
+                return Ok(self.define(op, vec![path, content], Ty::Enum));
+            }
+            "sha256" => {
+                let [(_, data)] = args else {
+                    return here();
+                };
+                let data = self.value(data, Some(Ty::Bytes))?;
+                if *self.ty(data) != Ty::Bytes {
+                    self.fault("an argument of another type");
+                }
+                return Ok(self.define(Op::Runtime(Runtime::Sha256), vec![data], Ty::Text));
+            }
+            "run_process" => {
+                let [
+                    (_, program_arg),
+                    (_, args_arg),
+                    (_, cwd_arg),
+                    (_, timeout_arg),
+                ] = args
+                else {
+                    return here();
+                };
+                let program_val = self.value(program_arg, Some(Ty::Text))?;
+                self.text(program_val);
+                let args_val = self.value(args_arg, Some(Ty::List(Box::new(Ty::Text))))?;
+                let cwd_val = self.value(cwd_arg, Some(Ty::Text))?;
+                self.text(cwd_val);
+                let timeout_val = self.value(timeout_arg, Some(Ty::Int(Width::I64)))?;
+                let ty = typed(&callee.ret, self.program, line)?;
+                let Ty::Variant(e) = ty else {
+                    return here();
+                };
+                let prog = self.program;
+                let at = |variant: &str, field: &str| offset(prog, e, variant, field);
+                let place =
+                    |variant: &str| prog.enums[e].variants.iter().position(|v| v == variant);
+                let (
+                    Some(exited),
+                    Some(launch_failed),
+                    Some(timed_out),
+                    Some(decode_failed),
+                    Some(capture_failed),
+                    Some(code),
+                    Some(output),
+                    Some(errors),
+                ) = (
+                    place("Exited"),
+                    place("LaunchFailed"),
+                    place("TimedOut"),
+                    place("DecodeFailed"),
+                    place("CaptureFailed"),
+                    at("Exited", "code"),
+                    at("Exited", "output"),
+                    at("Exited", "errors"),
+                )
+                else {
+                    return here();
+                };
+                let op = Op::Runtime(Runtime::RunProcess {
+                    exited,
+                    launch_failed,
+                    timed_out,
+                    decode_failed,
+                    capture_failed,
+                    code,
+                    output,
+                    errors,
+                });
+                return Ok(self.define(op, vec![program_val, args_val, cwd_val, timeout_val], ty));
+            }
+            "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size"
+            | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" | "utf8" => {}
             _ => return declined(line, format!("the runtime's `{name}`")),
         }
         let [(_, arg)] = args else {
@@ -1653,6 +2115,34 @@ impl<'a> Lowering<'a> {
         let (runtime, ty) = match name {
             "write_stdout" => (Runtime::Write("write_stdout"), Ty::Bool),
             "write_stderr" => (Runtime::Write("write_stderr"), Ty::Bool),
+            "utf8" => (Runtime::Utf8, Ty::Bytes),
+            "make_dir" | "remove_dir" => {
+                let ty = typed(&callee.ret, self.program, line)?;
+                if ty != Ty::Enum {
+                    return here();
+                }
+                let Type::Enum(enum_name) = &callee.ret else {
+                    return here();
+                };
+                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                    return here();
+                };
+                let place = |v: &str| e.variants.iter().position(|n| n == v);
+                let runtime = if name == "make_dir" {
+                    let (Some(created), Some(failed)) = (place("Created"), place("CreateFailed"))
+                    else {
+                        return here();
+                    };
+                    Runtime::MakeDir { created, failed }
+                } else {
+                    let (Some(deleted), Some(failed)) = (place("Deleted"), place("DeleteFailed"))
+                    else {
+                        return here();
+                    };
+                    Runtime::RemoveDir { deleted, failed }
+                };
+                (runtime, Ty::Enum)
+            }
             _ => {
                 let ty = typed(&callee.ret, self.program, line)?;
                 let Ty::Variant(e) = ty else {
@@ -1670,6 +2160,34 @@ impl<'a> Lowering<'a> {
                             return here();
                         };
                         Runtime::Environment { set, unset, value }
+                    }
+                    "temp_dir" => {
+                        let (Some(ready), Some(failed), Some(path)) =
+                            (place("Ready"), place("TempFailed"), at("Ready", "path"))
+                        else {
+                            return here();
+                        };
+                        Runtime::TempDir {
+                            ready,
+                            failed,
+                            path,
+                        }
+                    }
+                    "list_dir" => {
+                        let (Some(entries), Some(missing), Some(failed), Some(names)) = (
+                            place("Entries"),
+                            place("Missing"),
+                            place("ListFailed"),
+                            at("Entries", "names"),
+                        ) else {
+                            return here();
+                        };
+                        Runtime::ListDir {
+                            entries,
+                            missing,
+                            failed,
+                            names,
+                        }
                     }
                     "open_file" => {
                         let (Some(file), Some(missing), Some(chunks), Some(message)) = (
@@ -2386,10 +2904,9 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
 
     #[test]
     fn functions_that_call_the_runtime_are_lowered_and_others_are_refused() {
-        // A `fold`'s traversal, a call of the runtime, files and the values
-        // only the runtime makes are lowered; a runtime function native
-        // code doesn't call, and a set of a type it doesn't hold, are
-        // refused.
+        // A `fold`'s traversal, a call of the runtime, files, rationals, and
+        // maps of rationals are lowered; a runtime function native code
+        // doesn't provide is refused.
         let fold = paths("ownership-fold");
         assert!(
             fold.len() == 3 && fold.iter().all(|p| p.ends_with(": flow")),
@@ -2407,20 +2924,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
                 "{case}: {found:?}"
             );
         }
-        assert_eq!(
-            paths("refused-runtime"),
-            [
-                "encoded: refused on line 9, the runtime's `utf8`",
-                "main: flow"
-            ]
-        );
-        assert_eq!(
-            paths("refused-maps"),
-            [
-                "seen: refused on line 3, Rat",
-                "main: refused on line 10, Rat"
-            ]
-        );
+        assert_eq!(paths("refused-maps"), ["seen: flow", "main: flow"]);
         let write = "runtime fn write_stdout(text: Text) -> Bool / { stdout }\n\
                      fn say(t: Text) -> Bool / { stdout } { write_stdout(text: t) }";
         let said = counted(write, "say");
@@ -2428,12 +2932,13 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             said.contains("= runtime write_stdout &%0\n  release %0\n"),
             "{said}"
         );
-        let rational = "fn half() -> Bool { rat(1) == rat(1) }";
+        let unknown = "runtime fn custom_host() -> Bool / { stdout }\n\
+                       fn ask() -> Bool / { stdout } { custom_host() }";
         assert_eq!(
-            declined(rational, "half"),
+            declined(unknown, "ask"),
             Declined {
-                line: 1,
-                what: "Rat".to_string(),
+                line: 2,
+                what: "the runtime's `custom_host`".to_string(),
                 calls: Vec::new(),
             }
         );
@@ -2441,19 +2946,23 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
 
     #[test]
     fn a_decline_names_the_calls_evaluation_reaches_before_it() {
-        let source = "fn one() -> i64 { 1 }\n\
+        let source = "runtime fn custom_host() -> Bool / { stdout }\n\
+                      fn one() -> i64 { 1 }\n\
                       fn two() -> i64 { 2 }\n\
                       fn wide(n: i64) -> i64 { n }\n\
-                      fn mixed() -> Bool {\n\
-                        one() + wide(n: two()) + one() == 4 and rat(1) == rat(1) and two() == 2\n\
+                      fn mixed() -> Bool / { stdout } {\n\
+                        one() + wide(n: two()) + one() == 4 and custom_host() and two() == 2\n\
                       }\n\
-                      fn first() -> Bool { rat(1) == rat(1) and one() == 1 }";
+                      fn first() -> Bool / { stdout } { custom_host() and one() == 1 }";
         let p = program(source);
         let code = |name: &str| Code::Function(index(&p, name));
         // Each call is named once, a call's arguments before it, and none
         // past the construct declined.
         let mixed = function(&p, code("mixed")).expect_err("declined");
-        assert_eq!((mixed.line, mixed.what.as_str()), (5, "Rat"));
+        assert_eq!(
+            (mixed.line, mixed.what.as_str()),
+            (6, "the runtime's `custom_host`")
+        );
         assert_eq!(mixed.calls, vec![code("one"), code("two"), code("wide")]);
         let first = function(&p, code("first")).expect_err("declined");
         assert_eq!(first.calls, Vec::new());

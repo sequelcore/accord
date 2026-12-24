@@ -54,7 +54,11 @@ impl Facts {
             }
         }
         Facts {
-            counted: function.values.iter().map(|v| v.counted).collect(),
+            counted: function
+                .values
+                .iter()
+                .map(|v| v.counted && !v.ty.linear())
+                .collect(),
             sources,
         }
     }

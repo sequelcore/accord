@@ -1,0 +1,98 @@
+// Exact rational operations across interpreter, TypeScript, and native:
+// parsing, arithmetic beyond 64-bit, normalized map keys, rounding ties,
+// and `sum` over `Rat`.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn count_for(m: Map<Rat, i64>, k: Rat) -> i64
+{
+    if k in m { m[k] } else { 0 }
+}
+
+fn parsed_ok(text: Text, expected: Rat) -> Bool
+{
+    let got = parse_rat(text: text)
+    if length(got) == 1 { got[0] == expected } else { false }
+}
+
+fn sum_rats(xs: List<Rat>) -> Rat
+{
+    sum x in xs: x
+}
+
+fn sum_pos_rats(xs: List<Rat>) -> Rat
+{
+    sum x in xs where x > rat(0): x
+}
+
+fn empty_rats() -> List<Rat> { [] }
+
+fn empty_map() -> Map<Rat, i64> { Map.empty }
+
+fn put(m: Map<Rat, i64>, k: Rat, v: i64) -> Map<Rat, i64>
+{
+    if length(m) >= 4294967295 { m } else { insert(m, k, v) }
+}
+
+fn line(ok: Bool) -> Text
+{
+    if ok { "ok\n" } else { "bad\n" }
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    // Parsing: integers, decimals, fractions, negative zero, invalid inputs.
+    let ok_parse = parsed_ok(text: "42", expected: rat(42))
+        and parsed_ok(text: "-0.00", expected: rat(0))
+        and parsed_ok(text: "1.2500", expected: ratio(5, 4))
+        and parsed_ok(text: "-3/6", expected: ratio(-1, 2))
+        and length(parse_rat(text: "1/0")) == 0
+        and length(parse_rat(text: "1e5")) == 0
+        and length(parse_rat(text: " 1")) == 0
+        and length(parse_rat(text: "1.")) == 0
+
+    // Arithmetic beyond 64-bit and cancellation back to inline.
+    let big = rat(9223372036854775807)
+    let sq = big * big
+    let back = sq / big
+    let min_i64 = rat(-9223372036854775808)
+    let ok_arith = back == big
+        and -min_i64 == rat(9223372036854775807) + rat(1)
+        and ratio(1, 3) + ratio(1, 6) == ratio(1, 2)
+        and ratio(2, 3) - ratio(5, 6) == ratio(-1, 6)
+        and -ratio(3, 4) == ratio(-3, 4)
+        and sq > big
+        and min_i64 < big
+
+    // Normalized map keys (`2/4 == 1/2`, big and small keys together).
+    let m0 = empty_map()
+    let m1 = put(m: m0, k: ratio(2, 4), v: 10)
+    let m2 = put(m: m1, k: ratio(1, 2), v: 20)
+    let m3 = put(m: m2, k: sq, v: 30)
+    let m4 = put(m: m3, k: min_i64, v: 40)
+    let ok_map = length(m4) == 3
+        and count_for(m: m4, k: ratio(3, 6)) == 20
+        and count_for(m: m4, k: sq) == 30
+        and keys(m4) == [min_i64, ratio(1, 2), sq]
+
+    // Rounding ties (round-half-to-even), `-0.00` suppression, carries.
+    let ok_fmt = format_rat(value: ratio(1, 8), places: 2) == "0.12"
+        and format_rat(value: ratio(3, 8), places: 2) == "0.38"
+        and format_rat(value: ratio(-1, 200), places: 2) == "0.00"
+        and format_rat(value: ratio(-3, 200), places: 2) == "-0.02"
+        and format_rat(value: ratio(-1, 2), places: 0) == "0"
+        and format_rat(value: ratio(999995, 1000), places: 2) == "1000.00"
+        and format_rat(value: sq, places: 0) == "85070591730234615847396907784232501249"
+
+    // Exact `sum` over `Rat` (empty, shared denominators, distinct denominators, filtered).
+    let ok_sum = sum_rats(xs: empty_rats()) == rat(0)
+        and sum_rats(xs: [ratio(1, 7), ratio(2, 7), ratio(4, 7)]) == rat(1)
+        and sum_rats(xs: [ratio(1, 2), ratio(1, 3), ratio(1, 6), sq, -sq]) == rat(1)
+        and sum_pos_rats(xs: [ratio(-1, 2), ratio(1, 4), ratio(3, 4)]) == rat(1)
+
+    let _w1 = write_stdout(text: line(ok: ok_parse))
+    let _w2 = write_stdout(text: line(ok: ok_arith))
+    let _w3 = write_stdout(text: line(ok: ok_map))
+    let _w4 = write_stdout(text: line(ok: ok_fmt))
+    let _w5 = write_stdout(text: line(ok: ok_sum))
+    if ok_parse and ok_arith and ok_map and ok_fmt and ok_sum { 0 } else { 1 }
+}
