@@ -119,9 +119,11 @@ def copy_program_without_ledger(src, dst):
 
 
 def main():
-    repo = Path(sys.argv[1]).resolve()
-    accord = Path(sys.argv[2]).resolve()
-    out_csv = Path(sys.argv[3]).resolve()
+    args_cli = [a for a in sys.argv[1:] if not a.startswith("--")]
+    skip_check = "--skip-check" in sys.argv[1:]
+    repo = Path(args_cli[0]).resolve()
+    accord = Path(args_cli[1]).resolve()
+    out_csv = Path(args_cli[2]).resolve()
     env = clean_env()
     exe_suffix = ".exe" if sys.platform == "win32" else ""
 
@@ -166,38 +168,41 @@ def main():
 
         # 1. Checking (cold + warm) and native compilation (warm ledger)
         for name, src, check_ok, check_flags in programs:
-            print(f"[14d.1] {name}: cold check...", flush=True)
-            prog_copy = work / "conformance/programs" / name
-            copy_program_without_ledger(src, prog_copy)
+            if skip_check:
+                prog_copy = src
+            else:
+                print(f"[14d.1] {name}: cold check...", flush=True)
+                prog_copy = work / "conformance/programs" / name
+                copy_program_without_ledger(src, prog_copy)
 
-            # Cold check (no .accord ledger)
-            code, out, err, wall_ms, stats = run_cmd(
-                [str(accord), "check", str(prog_copy), *check_flags], repo, env, timeout=600
-            )
-            if code not in check_ok:
-                raise RuntimeError(
-                    f"cold check failed for {name} (code={code}): {err.decode('utf-8', 'replace')}"
-                )
-            record(name, "check_cold", "check", 0, True, wall_ms, code, out, stats)
-            print(f"  check_cold: {wall_ms:.1f} ms (code={code})", flush=True)
-
-            # Warm check (populated .accord ledger): 1 warm-up + 5 timed
-            # Note: wc has undecided obligations that re-run on check; cap at 2 warm runs if >10s.
-            warm_runs = 6
-            for i in range(warm_runs):
+                # Cold check (no .accord ledger)
                 code, out, err, wall_ms, stats = run_cmd(
-                    [str(accord), "check", str(prog_copy), *check_flags], repo, env, timeout=300
+                    [str(accord), "check", str(prog_copy), *check_flags], repo, env, timeout=600
                 )
                 if code not in check_ok:
                     raise RuntimeError(
-                        f"warm check failed for {name} (code={code}): {err.decode('utf-8', 'replace')}"
+                        f"cold check failed for {name} (code={code}): {err.decode('utf-8', 'replace')}"
                     )
-                record(name, "check_warm", "check", i, i >= 1, wall_ms, code, out, stats)
-                if i == 1 and wall_ms > 10_000:
-                    print(f"  check_warm: {wall_ms:.1f} ms (uncached undecided obligations; stopping warm loop early)", flush=True)
-                    break
-            else:
-                print(f"  check_warm (5 runs): last={wall_ms:.1f} ms", flush=True)
+                record(name, "check_cold", "check", 0, True, wall_ms, code, out, stats)
+                print(f"  check_cold: {wall_ms:.1f} ms (code={code})", flush=True)
+
+                # Warm check (populated .accord ledger): 1 warm-up + 5 timed
+                # Note: wc has undecided obligations that re-run on check; cap at 2 warm runs if >10s.
+                warm_runs = 6
+                for i in range(warm_runs):
+                    code, out, err, wall_ms, stats = run_cmd(
+                        [str(accord), "check", str(prog_copy), *check_flags], repo, env, timeout=300
+                    )
+                    if code not in check_ok:
+                        raise RuntimeError(
+                            f"warm check failed for {name} (code={code}): {err.decode('utf-8', 'replace')}"
+                        )
+                    record(name, "check_warm", "check", i, i >= 1, wall_ms, code, out, stats)
+                    if i == 1 and wall_ms > 10_000:
+                        print(f"  check_warm: {wall_ms:.1f} ms (uncached undecided obligations; stopping warm loop early)", flush=True)
+                        break
+                else:
+                    print(f"  check_warm (5 runs): last={wall_ms:.1f} ms", flush=True)
 
             # Native compilation (warm ledger): 1 warm-up + 5 timed
             print(f"[14d.1] {name}: compile_native...", flush=True)

@@ -311,6 +311,15 @@ passing as each capability lands.
 
 ### 14d. Compiler and runtime performance
 
+**14d is complete (14d.1–14d.5).** The [Stage 14d measurement record](docs/design/measurements/2026-12-23-stage-14d1-baseline/README.md)
+pins `wc`, `e2-scorer` and `e2-materials` across checking, compilation, startup
+and execution; lands inline integer `Rat` fast paths (14d.2), zero-copy file
+chunk reads and `rc == 1` in-place WBBT map updates (14d.3); records the
+14d.4 audit retaining all runtime safety checks until formal translation
+validation exists; and confirms non-overlapping paired A/B gains on `wc`
+(+7.2%–7.5%) and `e2-scorer` (+12.8%–13.4%) with zero regressions on
+`e2-materials` (14d.5).
+
 Keep the application sources fixed during each comparison. Use the
 [14b protocol](docs/design/measurements/2026-12-17-stage-14b-wc/README.md)
 for the matched scan. A faster check and a faster executable are separate

@@ -59,4 +59,70 @@ phases.
 3. **`wc` native execution on 256 MiB (`lines.txt`: 176.6 ms, 97.3% CPU, 4.52 MiB RSS).**
    - Already down from 303.2 ms in [14b](../2026-12-17-stage-14b-wc/README.md) after ownership-IR indexing, and now ~1.27× matched Rust (139.4 ms). Still copies each 64 KiB chunk into a fresh owned buffer per read (**14d.3** stream buffer reuse) and keeps bounds/overflow checks in the inner byte loop (**14d.2** / **14d.4**).
 4. **Native compile time & binary size (`e2-scorer` 4.3 s / 2.86 MiB, `e2-materials` 10.5 s / 3.09 MiB, 320 MiB compiler RSS).**
-   - Both binaries are ~9× larger than `wc` (0.33 MiB), with ~60% of `compile_native` time in `clang -O2` optimizing emitted LLVM IR and ~40% in `accord` itself (monomorphized map/collection helpers and IR size).
+   - Both binaries are ~9× larger than `wc` (0.33 MiB), with ~60% of `compile_native` time in `clang -O2` optimizing emitted LLVM IR and ~40% in `accord` itself (including a 1.69 MiB call-depth error message global for the Unicode lookup table in `e2-data/json`).
+
+## Stage 14d.2–14d.5 changes, audit, and generalization
+
+### 14d.2 — Compiler: inline integer fast paths for `Rat`
+
+Commit `8d55735` added inline LLVM fast paths in `crates/accord/src/native/emit.rs`
+for `Op::RatFromInt` (`n != i64::MIN`) and `Op::RatArith` (`+`, `-`, `*` when
+both denominators equal `1` without signed overflow or `i64::MIN`), falling
+back to the runtime helpers on non-integers or overflow.
+
+### 14d.3 — Runtime: zero-copy chunk reads and `rc == 1` in-place map updates
+
+Commit `51bbecd` made two runtime changes:
+- **`accord_chunk` (`crates/accord-runtime/src/lib.rs`):** reads file chunks
+  directly into the `accord_alloc` payload via `ReadFile` (Windows) / `read`
+  (Unix), eliminating the 64 KiB `vec![0]` zero-fill and `memcpy` per chunk.
+- **Persistent WBBT `insert` (`crates/accord/src/native/{lower,maps}.rs`):**
+  changed `Op::Insert` to consume the map operand so `@accord.map.grow` updates
+  uniquely owned (`rc == 1`) spine nodes in place (0 allocations on balanced
+  updates and in-place value replacement) while falling back to persistent
+  path-copying whenever `rc != 1`.
+
+### 14d.4 — Proved-fact check elision audit
+
+Audited the hot-loop safety checks (`wc`'s `Tally.add` byte-loop overflow and
+bounds checks; `e2-scorer`'s `draw` loop `left - 1` and `people[d.value]`)
+against all six conditions in
+[native-code-constraints.md](../../native-code-constraints.md#use-a-proved-fact-only-under-six-conditions):
+
+- **Condition 1 (Verified standing):** Fails for `wc` (`incomplete`) and `draw`
+  (`open when true`).
+- **Condition 3 (Exact fact):** Per-site obligation-to-IR provenance is not yet
+  threaded into `lower.rs`/`emit.rs`.
+- **Condition 6 (Stated trust / formal translation validation):** Blocked —
+  [native-code-constraints.md](../../native-code-constraints.md#test-generated-code-now-prove-it-later)
+  requires formal translation validation before emitting proof-reliant flags
+  (`nsw`, elided bounds checks); native builds currently rely on differential
+  testing.
+
+**Decision:** Retain all runtime safety checks (overflow, bounds, division,
+call depth, and allocation accounting) until formal translation validation is
+in place.
+
+### 14d.5 — Paired A/B results and generalization (`e10a602` vs `51bbecd`)
+
+Paired alternating A/B runs on a quiet desktop (12 timed rounds + 2 warm-ups
+for `wc`; 7 timed rounds + 2 warm-ups for `e2-scorer`), with zero range overlap
+between baseline and 14d.2+14d.3 on every workload:
+
+| Workload | Case | Baseline (`e10a602`), ms | After 14d.2+14d.3 (`51bbecd`), ms | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| `wc` | `mixed.bin` (64 MiB + 8 B) | 38.0 (37.2–39.4) | **35.3 (34.6–36.1)** | 1.08× (+7.2%) |
+| `wc` | `lines.txt` (256 MiB + 3 B) | 130.7 (129.5–131.8) | **120.9 (118.5–128.5)** | 1.08× (+7.5%) |
+| `e2-scorer` | `control-0` (`pass_true`) | 426.3 (418.6–436.5) | **370.6 (365.8–372.4)** | 1.15× (+13.1%) |
+| `e2-scorer` | `control-1` (`pass_false`) | 445.8 (438.1–500.7) | **385.9 (381.0–402.9)** | 1.16× (+13.4%) |
+| `e2-scorer` | `control-2` (`pass_null`) | 426.6 (418.9–443.1) | **372.0 (367.1–377.7)** | 1.15× (+12.8%) |
+
+Full post-optimization replay across all three workloads ([samples-after.csv](samples-after.csv),
+`measure.py --skip-check`):
+- `wc`: build `3.33 s`, startup `6.7 ms`, `lines.txt` `121.1 ms (119.6–122.8)`, RSS `4.52 MiB`
+- `e2-scorer`: build `4.00 s`, startup `6.7 ms`, controls `381.3 / 409.0 / 383.4 ms`, RSS `7.2–7.4 MiB`
+- `e2-materials`: build `7.15 s`, `verify-materials` `12.30 s (12.11–12.44 s, 6.5% CPU in binary)`, RSS `30.93 MiB`, no regressions.
+
+All outputs matched byte-for-byte across interpreter, Node, and native.
+Limits: measured on one Windows 11 x86_64 host; Linux and macOS performance
+generalization remains open until measured on those platforms.
