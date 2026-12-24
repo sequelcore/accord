@@ -11,7 +11,7 @@
 //!
 //! Native code builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables, calls, calls to
-//! the runtime's `write_stdout`, `write_stderr`, `environment`,
+//! the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
 //! `stdin_chunks`, `items`, `open_file` and `file_size`, and both kinds of
 //! `fold`. A machine's init and events are functions that give its state,
 //! the record `check` declares for it; its observers are functions its
@@ -621,6 +621,7 @@ declare ptr @accord_text_slice(ptr, i64, i64, i64, ptr, i64)
 declare i8 @accord_text_starts_with(ptr, ptr)
 declare ptr @accord_decimal(i64)
 declare i8 @accord_write_stdout(ptr)
+declare i8 @accord_write_stdout_bytes(ptr, ptr)
 declare i8 @accord_write_stderr(ptr)
 declare ptr @accord_environment(ptr)
 declare i64 @accord_stdin_chunks()
@@ -651,7 +652,7 @@ declare i32 @accord_rat_cmp(i64, i64, i64, i64)
 declare ptr @accord_rat_sum_new()
 declare ptr @accord_rat_sum_push(ptr, i64, i64)
 declare void @accord_rat_sum_finish(ptr, ptr)
-declare i8 @accord_write_file(ptr, ptr)
+declare i8 @accord_write_file(ptr, ptr, ptr)
 declare i8 @accord_make_dir(ptr)
 declare i8 @accord_remove_dir(ptr)
 declare ptr @accord_temp_dir(ptr)
@@ -659,7 +660,7 @@ declare i32 @accord_list_dir(ptr, ptr)
 declare ptr @accord_utf8(ptr)
 declare ptr @accord_sha256(ptr)
 declare i32 @accord_run_process(ptr, ptr, ptr, i64, ptr, ptr, ptr)
-declare i64 @accord_items(i64, i8)
+declare i64 @accord_items(i64, i8, i64)
 declare i64 @accord_items_mark()
 declare void @accord_items_release(i64)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)

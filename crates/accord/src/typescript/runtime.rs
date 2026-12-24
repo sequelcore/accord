@@ -36,8 +36,9 @@ pub(super) const RAT_EXPORTS: [&str; 10] = [
     "formatRat$",
 ];
 
-pub(super) const EXPORTS: [&str; 18] = [
+pub(super) const EXPORTS: [&str; 19] = [
     "writeStdout$",
+    "writeStdoutBytes$",
     "writeStderr$",
     "stdinChunks$",
     "items$",
@@ -100,7 +101,8 @@ pub(super) fn traversal(function: &Function, traversal: &Traversal, program: &Pr
     }
 }
 
-/// A traversal that threads a state: reads each item, checks the step's
+/// A traversal that threads a state: reads each item, or each chunk of a
+/// `Chunks`, checks the step's
 /// `requires` of it as `accord run` does, and calls the step, until the
 /// input ends, a read fails or `until` holds of the state. An item that
 /// can't be a `Text` stops the run. The runtime's `isBadItem$` tells it from
@@ -136,7 +138,26 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         })
         .collect();
     let mut names = function.params.clone();
-    names.push((ITEM.to_string(), Type::Text));
+    let chunked = function
+        .params
+        .iter()
+        .any(|(n, t)| n == ITEMS && *t == Type::Runtime("Chunks".to_string()));
+    let (noun, read) = if chunked {
+        ("chunk", Type::Bytes)
+    } else {
+        ("item", Type::Text)
+    };
+    let item = inner(&read, program);
+    // A chunk is bytes already, so none is refused.
+    let refused = if chunked {
+        ""
+    } else {
+        "      if (isBadItem$(error)) {
+        throw new RangeError(`item ${$count} ${error.message}`);
+      }
+"
+    };
+    names.push((ITEM.to_string(), read));
     let code = Scope {
         params: &names,
         context: Context::Code,
@@ -178,7 +199,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
         // A template literal: the escaped text around the item's number.
         let message = format!(
             "{}${{$count}}{}",
-            escaped(&format!("`{}`'s fold: item ", step.name)),
+            escaped(&format!("`{}`'s fold: {noun} ", step.name)),
             escaped(&format!(" breaks `{}` of `{}`", clause.text, step.name))
         );
         checks += &format!(
@@ -199,14 +220,11 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
     format!(
         "async function {name}({params}): {promise}<{ret}> {{
   for (let $count = 1; ; $count += 1) {{
-    let $item: string | undefined;
+    let $item: {item} | undefined;
     try {{
       $item = await $items.next();
     }} catch (error) {{
-      if (isBadItem$(error)) {{
-        throw new RangeError(`item ${{$count}} ${{error.message}}`);
-      }}
-      return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};
+{refused}      return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};
     }}
     if ($item === undefined) {{
       return {{ $kind: {ended}, state: $state }};

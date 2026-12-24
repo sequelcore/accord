@@ -1,7 +1,7 @@
 // Native and cross-executor file and directory operations: temp_dir, make_dir,
 // write_file, list_dir (sorted order & Missing), file_size, failed writes, and
 // remove_dir cleanup.
-enum WriteResult { Written, WriteFailed }
+enum WriteResult { Written, WriteFailed(message: Text) }
 enum Made { Created, CreateFailed }
 enum Removed { Deleted, DeleteFailed }
 enum Temporary { Ready(path: Text), TempFailed }
@@ -37,15 +37,15 @@ fn exercise(root: Text) -> Bool / { files_read, files_write }
     let a_path = sub + "/a.bin"
     let ok_w1 = match write_file(path: b_path, content: [98, 0, 255]) {
         | Written => true
-        | WriteFailed => false
+        | WriteFailed(message: _) => false
     }
     let ok_w2 = match write_file(path: a_path, content: [97, 10]) {
         | Written => true
-        | WriteFailed => false
+        | WriteFailed(message: _) => false
     }
     let ok_w_fail = match write_file(path: root + "/nope/x.bin", content: [1]) {
         | Written => false
-        | WriteFailed => true
+        | WriteFailed(message: _) => true
     }
     let ok_size = match file_size(path: b_path) {
         | Regular(bytes) => bytes == 3

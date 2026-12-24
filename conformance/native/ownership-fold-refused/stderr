@@ -1,1 +1,1 @@
-main.accord: `fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted)`: item 3 breaks `requires length(line) < 60` of `step`
+main.accord: `fold line in items(chunks: chunks, separator: 10, limit: 65536) from r = start: step(r: r, line: line, wanted: wanted)`: item 3 breaks `requires length(line) < 60` of `step`

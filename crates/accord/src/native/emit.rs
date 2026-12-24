@@ -991,20 +991,33 @@ impl Writer<'_> {
                 .out
                 .emit(format!("{out} = call i64 @accord_stdin_chunks()")),
             Runtime::Items => self.out.emit(format!(
-                "{out} = call i64 @accord_items(i64 {}, i8 {})",
-                names[0], names[1]
+                "{out} = call i64 @accord_items(i64 {}, i8 {}, i64 {})",
+                names[0], names[1], names[2]
             )),
-            Runtime::WriteFile { written, failed } => {
+            // `Written`, or `WriteFailed(message)` with the reason the
+            // runtime gave, which it writes to a slot it is given.
+            Runtime::WriteBytes {
+                name,
+                written,
+                failed,
+                message: message_at,
+            } => {
+                let slot = format!("%write.{}", out.trim_start_matches('%'));
+                self.allocas.push(format!("{slot} = alloca ptr"));
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                let given: String = names.iter().map(|n| format!("ptr {n}, ")).collect();
                 let ok = self.out.temp();
-                self.out.emit(format!(
-                    "{ok} = call i8 @accord_write_file(ptr {}, ptr {})",
-                    names[0], names[1]
-                ));
+                self.out
+                    .emit(format!("{ok} = call i8 @accord_{name}({given}ptr {slot})"));
+                let message = self.out.temp();
+                self.out.emit(format!("{message} = load ptr, ptr {slot}"));
                 let cond = self.out.temp();
                 self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                let tag = self.out.temp();
                 self.out.emit(format!(
-                    "{out} = select i1 {cond}, i32 {written}, i32 {failed}"
+                    "{tag} = select i1 {cond}, i32 {written}, i32 {failed}"
                 ));
+                self.tagged(out, value, &tag, &[(*message_at, "ptr", message)]);
             }
             Runtime::MakeDir { created, failed } => {
                 let ok = self.out.temp();

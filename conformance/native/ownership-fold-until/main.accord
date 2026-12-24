@@ -12,7 +12,7 @@ runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 runtime fn open_file(path: Text) -> Opened / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 enum Mark { Unseen, Seen(line: Text, at: List<i64>) }
 
@@ -41,7 +41,7 @@ fn main(args: List<Text>) -> i32 / { files_read }
         | Missing(message) => true
     }
     match open_file(path: "main.accord") {
-        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) until r.seen >= 6 {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10, limit: 65536) from r = start: step(r: r, line: line, wanted: wanted) until r.seen >= 6 {
             | Ended(s) => if missing and s.seen == 6
                 and s.last == "// The traversal stops after the sixth line, with lines left unread, and the"
                 and s.kept == ["// This line is the one the step keeps."]

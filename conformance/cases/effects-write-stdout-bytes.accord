@@ -1,0 +1,11 @@
+// expect: error
+// Writing bytes to standard output needs `stdout`, as writing text does:
+// `stderr` doesn't permit it.
+enum WriteResult { Written, WriteFailed(message: Text) }
+
+runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / { stdout }
+
+fn attempt() -> WriteResult / { stderr }
+{
+    write_stdout_bytes(bytes: [0, 255])
+}

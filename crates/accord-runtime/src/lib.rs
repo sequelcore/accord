@@ -88,6 +88,12 @@ pub fn write_stdout(text: &str) -> bool {
     write_raw_stdout(text.as_bytes()).is_ok()
 }
 
+/// Writes `bytes` to standard output before returning, exactly as they are,
+/// or says why it can't.
+pub fn write_stdout_bytes(bytes: &[u8]) -> Result<(), String> {
+    write_raw_stdout(bytes)
+}
+
 /// Writes `text` to standard error before returning: whether it was written.
 pub fn write_stderr(text: &str) -> bool {
     stdio::write(stdio::Stream::Error, text.as_bytes()).is_ok()
@@ -403,7 +409,8 @@ pub fn environment(name: &str) -> Option<String> {
 /// How many bytes a chunk holds at most.
 pub const CHUNK: usize = 64 * 1024;
 
-/// Why a file can't be opened or read: for the usual reasons, the words
+/// Why a file can't be opened, read or written, or a stream written: for the
+/// usual reasons, the words
 /// C's `strerror` gives them on every system, as `wc` and the other Unix
 /// tools print them; else the operating system's, each character beyond
 /// U+2FFFF, which a `Text` doesn't hold, replaced with U+FFFD.
@@ -412,6 +419,9 @@ pub fn failure(error: &std::io::Error) -> String {
         ErrorKind::NotFound => "No such file or directory".to_string(),
         ErrorKind::PermissionDenied => "Permission denied".to_string(),
         ErrorKind::IsADirectory => "Is a directory".to_string(),
+        ErrorKind::NotADirectory => "Not a directory".to_string(),
+        ErrorKind::BrokenPipe => "Broken pipe".to_string(),
+        ErrorKind::StorageFull => "No space left on device".to_string(),
         _ => error
             .to_string()
             .chars()
@@ -865,11 +875,18 @@ pub unsafe extern "C" fn accord_chunk(chunks: i64, message: *mut *mut Header) ->
     }
 }
 
+/// Why a [`Splitting`] gives no more items: one holds more bytes than its
+/// limit, or the limit admits none.
+pub const ITEM_LIMIT: &str = "Item exceeds limit";
+
 /// An input split into items at each `separator` byte, which is dropped: a
 /// separator at the end starts no empty item. It holds the bytes read past
-/// the last item given.
+/// the last item given, never more than the limit and one chunk.
 pub struct Splitting {
     separator: u8,
+    /// The most bytes an item holds. 0, which a limit below 1 and an item
+    /// over the limit leave here, fails every read from then on.
+    limit: usize,
     pending: Vec<u8>,
     /// Where the bytes not yet given start in `pending`.
     start: usize,
@@ -881,9 +898,10 @@ pub struct Splitting {
 }
 
 impl Splitting {
-    pub fn new(separator: u8) -> Self {
+    pub fn new(separator: u8, limit: i64) -> Self {
         Splitting {
             separator,
+            limit: usize::try_from(limit.max(0)).unwrap_or(usize::MAX),
             pending: Vec::new(),
             start: 0,
             scanned: 0,
@@ -892,15 +910,25 @@ impl Splitting {
     }
 
     /// The next item, reading chunks from `chunk` as it needs them; `None`
-    /// once the input has ended, or why a chunk can't be read.
+    /// once the input has ended, or why a chunk can't be read or that the item
+    /// exceeds the limit, which each later call says too.
     pub fn next(
         &mut self,
         mut chunk: impl FnMut() -> Result<Option<Vec<u8>>, String>,
     ) -> Result<Option<Vec<u8>>, String> {
+        if self.limit == 0 {
+            return Err(ITEM_LIMIT.to_string());
+        }
         loop {
             let unscanned = &self.pending[self.scanned..];
-            if let Some(at) = unscanned.iter().position(|b| *b == self.separator) {
-                let end = self.scanned + at;
+            let found = unscanned.iter().position(|b| *b == self.separator);
+            let end = found.map_or(self.pending.len(), |at| self.scanned + at);
+            if end - self.start > self.limit {
+                self.limit = 0;
+                self.pending = Vec::new();
+                return Err(ITEM_LIMIT.to_string());
+            }
+            if found.is_some() {
                 let item = self.pending[self.start..end].to_vec();
                 self.start = end + 1;
                 self.scanned = self.start;
@@ -944,11 +972,12 @@ pub fn item_text(read: i64, bytes: Vec<u8>) -> Result<String, String> {
 /// `Chunks` it reads.
 static ITEMS: Mutex<Vec<(i64, Splitting)>> = Mutex::new(Vec::new());
 
-/// The items of `chunks`, split at each `separator` byte.
+/// The items of `chunks`, split at each `separator` byte, each of at most
+/// `limit` bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn accord_items(chunks: i64, separator: u8) -> i64 {
+pub extern "C" fn accord_items(chunks: i64, separator: u8, limit: i64) -> i64 {
     let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
-    items.push((chunks, Splitting::new(separator)));
+    items.push((chunks, Splitting::new(separator, limit)));
     items.len() as i64 - 1
 }
 
@@ -972,7 +1001,8 @@ pub extern "C" fn accord_items_release(mark: i64) {
 /// The next item of `items`, as a new `Text`: item number `read` of the
 /// `fold` written as the `fold_length` bytes at `fold`, which an item that
 /// can't be a `Text` stops, naming it. Null at the input's end, or null
-/// with why a chunk can't be read, a new `Text`, written to `message`.
+/// with why a chunk can't be read, or that the item exceeds the limit, a new
+/// `Text`, written to `message`.
 ///
 /// # Safety
 ///
@@ -1149,6 +1179,39 @@ unsafe fn borrowed(t: *const Header) -> String {
 pub unsafe extern "C" fn accord_write_stdout(text: *const Header) -> u8 {
     // SAFETY: the caller passes a `Text`.
     u8::from(write_stdout(&unsafe { borrowed(text) }))
+}
+
+/// [`write_stdout_bytes`] for compiled code: 1 when `bytes` were written, or
+/// 0 with why they weren't, a new `Text`, written to `message`. `bytes`
+/// stays the caller's.
+///
+/// # Safety
+///
+/// `bytes` must be a `Bytes`, and `message` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_write_stdout_bytes(
+    bytes: *const Header,
+    message: *mut *mut Header,
+) -> u8 {
+    // SAFETY: the caller passes a `Bytes` and somewhere to write.
+    unsafe { written(write_stdout_bytes(elements::<u8>(bytes)), message) }
+}
+
+/// Whether a write succeeded, as compiled code reads it: 1, or 0 with why it
+/// didn't, a new `Text`, written to `message`.
+///
+/// # Safety
+///
+/// `message` must be writable.
+unsafe fn written(result: Result<(), String>, message: *mut *mut Header) -> u8 {
+    match result {
+        Ok(()) => 1,
+        Err(reason) => {
+            // SAFETY: the caller passes somewhere to write.
+            unsafe { message.write(owned(&reason)) };
+            0
+        }
+    }
 }
 
 /// [`write_stderr`] for compiled code: 1 when `text` was written, 0
@@ -1403,7 +1466,7 @@ mod tests {
     #[test]
     fn items_end_at_each_separator_and_no_empty_one_starts_at_the_end() {
         let mut chunks = vec![b"\0ab".to_vec(), b"\0c\0d".to_vec(), b"\0".to_vec()].into_iter();
-        let mut split = Splitting::new(0);
+        let mut split = Splitting::new(0, 64);
         let mut items = Vec::new();
         while let Some(item) = split.next(|| Ok(chunks.next())).expect("readable") {
             items.push(item);
@@ -1412,8 +1475,44 @@ mod tests {
     }
 
     #[test]
+    fn an_item_holds_at_most_the_limit_and_one_over_it_ends_the_items() {
+        /// What `chunks` give, split at NUL, and how many of up to three
+        /// reads after them fail.
+        fn split(limit: i64, chunks: &[&[u8]]) -> (Vec<Vec<u8>>, usize) {
+            let mut chunks = chunks.iter().map(|c| c.to_vec());
+            let mut split = Splitting::new(0, limit);
+            let (mut items, mut failed) = (Vec::new(), 0);
+            while failed < 3 {
+                match split.next(|| Ok(chunks.next())) {
+                    Ok(Some(item)) => items.push(item),
+                    Ok(None) => break,
+                    Err(why) => {
+                        assert_eq!(why, "Item exceeds limit");
+                        failed += 1;
+                    }
+                }
+            }
+            (items, failed)
+        }
+        let abc = || vec![b"abc".to_vec()];
+        assert_eq!(split(3, &[b"abc\0"]), (abc(), 0));
+        assert_eq!(split(3, &[b"ab", b"c"]), (abc(), 0));
+        assert_eq!(split(3, &[b"abc\0defg\0h"]), (abc(), 3), "a separator");
+        assert_eq!(split(3, &[b"abc\0de", b"fg"]), (abc(), 3), "the end");
+        assert_eq!(split(0, &[]), (Vec::new(), 3));
+        assert_eq!(split(-1, &[b"\0"]), (Vec::new(), 3));
+        assert_eq!(split(i64::MAX, &[b"abc"]), (abc(), 0));
+        let mut reads = 0;
+        let read = Splitting::new(0, 4).next(|| {
+            reads += 1;
+            Ok(Some(b"abc".to_vec()))
+        });
+        assert_eq!((read.is_err(), reads), (true, 2), "it reads no further");
+    }
+
+    #[test]
     fn an_item_that_spans_chunks_is_searched_once() {
-        let mut split = Splitting::new(0);
+        let mut split = Splitting::new(0, 64);
         let mut chunks = vec![b"a\0bc".to_vec(), b"de".to_vec()].into_iter();
         let mut chunk = || chunks.next().map(Some).ok_or("no more yet".to_string());
         assert_eq!(split.next(&mut chunk), Ok(Some(b"a".to_vec())));
@@ -1473,10 +1572,10 @@ mod tests {
     fn releasing_items_forgets_those_split_since_the_mark() {
         let held = || ITEMS.lock().expect("held by no one").len() as i64;
         let outer = accord_items_mark();
-        let kept = accord_items(0, 10);
+        let kept = accord_items(0, 10, 64);
         for _ in 0..3 {
             let inner = accord_items_mark();
-            assert_eq!(accord_items(0, 0), kept + 1, "places are reused");
+            assert_eq!(accord_items(0, 0, 64), kept + 1, "places are reused");
             accord_items_release(inner);
             assert_eq!(held(), inner);
         }

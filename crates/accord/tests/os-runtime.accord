@@ -1,4 +1,4 @@
-enum WriteResult { Written, WriteFailed }
+enum WriteResult { Written, WriteFailed(message: Text) }
 enum Made { Created, CreateFailed }
 enum Removed { Deleted, DeleteFailed }
 enum Temporary { Ready(path: Text), TempFailed }
@@ -49,7 +49,10 @@ fn main(args: List<Text>) -> i32 / { files_read, files_write, process, stdout }
     if length(args) == 1 {
         let node = args[0]
         let wrote = write_file(path: "bytes", content: [0, 255, 10])
-        let failed = write_file(path: ".", content: [1])
+        let refused = match write_file(path: ".", content: [1]) {
+            | Written => false
+            | WriteFailed(message) => message != ""
+        }
         let invalid = list_dir(path: "bytes")
         let ok = workspace()
         let zero = child(node: node, arg: "0")
@@ -60,7 +63,7 @@ fn main(args: List<Text>) -> i32 / { files_read, files_write, process, stdout }
         let missing = child(node: "accord-absent-executable-2718", arg: "0")
         let hang = run_process(program: node, args: ["child.cjs", "hang"], cwd: ".", timeout_ms: 5000)
         let check = child(node: node, arg: "check")
-        if wrote == Written and failed == WriteFailed and invalid == ListFailed and ok and hashes() and
+        if wrote == Written and refused and invalid == ListFailed and ok and hashes() and
             zero == Exited(code: 0, output: "out", errors: "err") and
             one == Exited(code: 1, output: "out", errors: "err") and
             three == Exited(code: 3, output: "out", errors: "err") and

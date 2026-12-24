@@ -33,14 +33,24 @@ export function reason$(error: unknown): string {
   return out;
 }
 
-// Writes `data`, a text as UTF-8, and gives whether it was written. It waits
+// Writes `data`, a text as UTF-8, and gives why it couldn't, or `undefined`
+// once it was written. It waits
 // for the write's own callback, which comes only once the system has taken
 // every byte: no earlier than `drain`, and also when the write fails, which
 // `drain` never reports. So a caller that awaits it never has more than one
 // write waiting, and none is left when `main` returns.
-function write$(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<boolean> {
+function write$(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<string | undefined> {
   return new Promise((resolve) => {
-    stream.write(data, (error) => resolve(error === null || error === undefined));
+    // Nothing to write can't fail, even on a stream that has.
+    if (data.length === 0) {
+      resolve(undefined);
+      return;
+    }
+    // A stream that failed once refuses each later write with an error of
+    // its own; the first says why.
+    stream.write(data, (error) =>
+      resolve(error === null || error === undefined ? undefined : failure$(stream.errored ?? error)),
+    );
   });
 }
 
@@ -49,12 +59,19 @@ function write$(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<
 process.stdout.on("error", () => {});
 process.stderr.on("error", () => {});
 
-export function writeStdout$(text: string): Promise<boolean> {
-  return write$(process.stdout, text);
+export async function writeStdout$(text: string): Promise<boolean> {
+  return (await write$(process.stdout, text)) === undefined;
 }
 
-export function writeStderr$(text: string): Promise<boolean> {
-  return write$(process.stderr, text);
+export type WriteResult$ = "written" | { readonly $kind: "write_failed"; readonly message: string };
+
+export async function writeStdoutBytes$(bytes: Uint8Array): Promise<WriteResult$> {
+  const message = await write$(process.stdout, bytes);
+  return message === undefined ? "written" : { $kind: "write_failed", message };
+}
+
+export async function writeStderr$(text: string): Promise<boolean> {
+  return (await write$(process.stderr, text)) === undefined;
 }
 
 // An input read by `next`, which once it has failed fails the same way each
@@ -128,7 +145,8 @@ export function stdinChunks$(): Chunks {
 // gives the text up to the next separator byte, which it drops, or
 // `undefined` at the end of the input; a separator at the end starts no
 // empty item. It rejects with the read's error, whatever its class, when a
-// read fails, and with a `BadItem$`, which stops the run, when an item can't
+// read fails, with an `Error` from then on once an item holds more bytes than
+// the limit, which fails every read when it is below 1, and with a `BadItem$`, which stops the run, when an item can't
 // be a `Text`.
 export type Items = {
   readonly next: () => Promise<string | undefined>;
@@ -143,7 +161,9 @@ export function isBadItem$(error: unknown): error is RangeError {
 
 const decoder$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-export function items$(chunks: Chunks, separator: number): Items {
+export function items$(chunks: Chunks, separator: number, limit: bigint): Items {
+  // 0, once an item is over the limit too, fails every read.
+  let most = Math.max(0, Number(limit));
   // The bytes read and not yet given are `buffer`'s from `start` to `end`,
   // and those before `scanned` hold no separator. The buffer at least
   // doubles when it grows, so each byte is scanned once and copied a bounded
@@ -198,7 +218,12 @@ export function items$(chunks: Chunks, separator: number): Items {
   return {
     next: async () => {
       for (;;) {
-        const found = buffer.subarray(scanned, end).indexOf(separator);
+        const found = most === 0 ? -1 : buffer.subarray(scanned, end).indexOf(separator);
+        if (most === 0 || (found >= 0 ? scanned + found : end) - start > most) {
+          most = 0;
+          buffer = new Uint8Array(0);
+          throw new Error("Item exceeds limit");
+        }
         if (found >= 0) {
           const item = buffer.subarray(start, scanned + found);
           scanned += found + 1;
@@ -225,7 +250,8 @@ export function items$(chunks: Chunks, separator: number): Items {
   };
 }
 
-// Why a file can't be opened or read: for the usual reasons, the words C's
+// Why a file can't be opened, read or written, or a stream written: for the
+// usual reasons, the words C's
 // `strerror` gives them, as `accord run` and the Unix tools print them; else
 // the system's.
 function failure$(error: unknown): string {
@@ -238,6 +264,12 @@ function failure$(error: unknown): string {
       return "Permission denied";
     case "EISDIR":
       return "Is a directory";
+    case "ENOTDIR":
+      return "Not a directory";
+    case "EPIPE":
+      return "Broken pipe";
+    case "ENOSPC":
+      return "No space left on device";
     default:
       return reason$(error);
   }
@@ -415,9 +447,9 @@ async function syncFolder$(folder: string): Promise<void> {
 
 // Writes `content` to a new file beside `path`, syncs it and renames it to
 // `path`, so `path` holds all of its old content or all of the new.
-export async function writeFile$(path: string, content: Uint8Array): Promise<"written" | "write_failed"> {
+export async function writeFile$(path: string, content: Uint8Array): Promise<WriteResult$> {
   if (path === "") {
-    return "write_failed";
+    return { $kind: "write_failed", message: failure$({ code: "ENOENT" }) };
   }
   try {
     const { name, file } = await staged$(path);
@@ -436,13 +468,14 @@ export async function writeFile$(path: string, content: Uint8Array): Promise<"wr
       }
       await replace$(name, path);
     } catch (error) {
-      await rm(name, { force: true });
+      // Why the write failed, not why its new file stays.
+      await rm(name, { force: true }).catch(() => undefined);
       throw error;
     }
     await syncFolder$(dirname(path));
     return "written";
-  } catch {
-    return "write_failed";
+  } catch (error) {
+    return { $kind: "write_failed", message: failure$(error) };
   }
 }
 

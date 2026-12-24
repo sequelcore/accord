@@ -1,10 +1,10 @@
 // expect: error
-// A `fold` that threads a state reads `Items`, not chunks.
+// A `fold` over `Chunks` gives its step each chunk, a `Bytes`, not a `Text`.
 runtime type Chunks
 runtime type Items
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 /// The names counted so far, and whether to stop.

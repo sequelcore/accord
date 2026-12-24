@@ -18,12 +18,12 @@ far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, `Rat`, enums,
 records, `Text`, `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables,
 calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
-a state through an input's `Items`. Of `Text` it builds `==`,
+a state through an input's `Items` or `Chunks`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
 `Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any`,
 `count`, `for`, `sum`, `group` and `sort`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
-`write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
+`write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file`, `file_size`, `write_file`, `make_dir`, `remove_dir`,
 `temp_dir`, `list_dir`, `utf8`, `sha256` and `run_process`:
 
@@ -93,7 +93,7 @@ with the same words on standard error and exit code 4:
   an event names the `fold` too. The init and the events run as `accord
   run` runs them, with none of the calls around the `fold` counted toward
   the 1000.
-- A `fold` that threads a state checks each item before the step takes
+- A `fold` that threads a state checks each item or chunk before the step takes
   it: an item that isn't UTF-8, holds a character beyond U+2FFFF, or
   breaks the step's `requires` stops the run, naming the `fold` and the
   item's number.

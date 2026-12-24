@@ -1,0 +1,40 @@
+// Bytes pass from standard input to standard output as they are. The input
+// isn't text: it holds each of the 256 byte values, sequences UTF-8 forbids
+// (a stray continuation, an overlong NUL, a surrogate, a character past
+// U+10FFFF), CRLF and 0x1A, which some systems read as the end of a file. It
+// is longer than one chunk holds, with a character split across the 65,536th
+// byte, and most of it differs from place to place, so a chunk lost, given
+// twice or given out of order changes the output.
+runtime type Chunks
+
+enum WriteResult { Written, WriteFailed(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / { stdout }
+
+/// How many chunks were written, counted up to two, and whether a write
+/// failed.
+record Copied {
+    chunks: i64,
+    failed: Bool,
+}
+
+/// `r` after `chunk`, which it writes.
+fn copied(r: Copied, chunk: Bytes) -> Copied / { stdout }
+    requires 0 <= r.chunks and r.chunks <= 2
+    ensures r.chunks <= result.chunks
+{
+    match write_stdout_bytes(bytes: chunk) {
+        | Written                 => Copied { chunks: if r.chunks < 2 { r.chunks + 1 } else { 2 }, failed: false }
+        | WriteFailed(message: _) => Copied { chunks: r.chunks, failed: true }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout }
+{
+    let first = Copied { chunks: 0, failed: false }
+    match fold chunk in stdin_chunks() from r = first: copied(r: r, chunk: chunk) until r.failed {
+        | Ended(last)                          => if last.failed { 1 } else if last.chunks == 2 { 0 } else { 2 }
+        | Interrupted(state: last, message: _) => 3
+    }
+}

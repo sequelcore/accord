@@ -37,15 +37,15 @@ struct Provided {
 }
 
 /// The runtime types `accord run` provides: the chunks of an input, which a
-/// `fold` over a machine reads, and its items, which a `fold` that threads a
-/// state reads.
+/// `fold` over a machine or a state reads, and its items, which a `fold` that
+/// threads a state reads.
 const TYPES: [&str; 2] = ["Chunks", "Items"];
 
-/// An enum a runtime function gives, which the program declares: its name,
-/// the function, and each variant with its fields.
+/// An enum runtime functions give, which the program declares: its name,
+/// the functions, and each variant with its fields.
 struct Given {
     name: &'static str,
-    by: &'static str,
+    by: &'static [&'static str],
     variants: Vec<(&'static str, Vec<(&'static str, Type)>)>,
 }
 
@@ -60,22 +60,25 @@ fn given() -> [Given; 9] {
     [
         Given {
             name: "WriteResult",
-            by: "write_file",
-            variants: vec![("Written", vec![]), ("WriteFailed", vec![])],
+            by: &["write_file", "write_stdout_bytes"],
+            variants: vec![
+                ("Written", vec![]),
+                ("WriteFailed", vec![("message", Type::Text)]),
+            ],
         },
         Given {
             name: "Made",
-            by: "make_dir",
+            by: &["make_dir"],
             variants: vec![("Created", vec![]), ("CreateFailed", vec![])],
         },
         Given {
             name: "Removed",
-            by: "remove_dir",
+            by: &["remove_dir"],
             variants: vec![("Deleted", vec![]), ("DeleteFailed", vec![])],
         },
         Given {
             name: "Temporary",
-            by: "temp_dir",
+            by: &["temp_dir"],
             variants: vec![
                 ("Ready", vec![("path", Type::Text)]),
                 ("TempFailed", vec![]),
@@ -83,7 +86,7 @@ fn given() -> [Given; 9] {
         },
         Given {
             name: "Listing",
-            by: "list_dir",
+            by: &["list_dir"],
             variants: vec![
                 ("Entries", vec![("names", Type::List(Box::new(Type::Text)))]),
                 ("Missing", vec![]),
@@ -92,7 +95,7 @@ fn given() -> [Given; 9] {
         },
         Given {
             name: "ProcessResult",
-            by: "run_process",
+            by: &["run_process"],
             variants: vec![
                 (
                     "Exited",
@@ -110,7 +113,7 @@ fn given() -> [Given; 9] {
         },
         Given {
             name: OPENED,
-            by: "open_file",
+            by: &["open_file"],
             variants: vec![
                 (
                     "File",
@@ -121,7 +124,7 @@ fn given() -> [Given; 9] {
         },
         Given {
             name: FILE_SIZE,
-            by: "file_size",
+            by: &["file_size"],
             variants: vec![
                 ("Regular", vec![("bytes", Type::Int(Width::I64))]),
                 ("Other", Vec::new()),
@@ -130,13 +133,13 @@ fn given() -> [Given; 9] {
         },
         Given {
             name: VARIABLE,
-            by: "environment",
+            by: &["environment"],
             variants: vec![("Set", vec![("value", Type::Text)]), ("Unset", Vec::new())],
         },
     ]
 }
 
-fn provided() -> [Provided; 15] {
+fn provided() -> [Provided; 16] {
     [
         Provided {
             name: "write_file",
@@ -196,6 +199,7 @@ fn provided() -> [Provided; 15] {
             params: vec![
                 ("chunks", Type::Runtime(TYPES[0].to_string())),
                 ("separator", Type::Int(Width::U8)),
+                ("limit", Type::Int(Width::I64)),
             ],
             ret: Type::Runtime(TYPES[1].to_string()),
             effects: &[],
@@ -204,6 +208,12 @@ fn provided() -> [Provided; 15] {
             name: "write_stdout",
             params: vec![("text", Type::Text)],
             ret: Type::Bool,
+            effects: &[Effect::Stdout],
+        },
+        Provided {
+            name: "write_stdout_bytes",
+            params: vec![("bytes", Type::Bytes)],
+            ret: Type::Enum("WriteResult".into()),
             effects: &[Effect::Stdout],
         },
         Provided {
@@ -326,6 +336,9 @@ pub(crate) trait Streams: Send {
     /// Writes `text` to standard output: whether it was written.
     fn stdout(&mut self, text: &str) -> bool;
 
+    /// Writes `bytes` to standard output, or says why it can't.
+    fn stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), String>;
+
     /// Writes `text` to standard error: whether it was written.
     fn stderr(&mut self, text: &str) -> bool;
 }
@@ -342,6 +355,10 @@ impl Streams for Process {
 
     fn stdout(&mut self, text: &str) -> bool {
         accord_runtime::write_stdout(text)
+    }
+
+    fn stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        accord_runtime::write_stdout_bytes(bytes)
     }
 
     fn stderr(&mut self, text: &str) -> bool {
@@ -378,6 +395,11 @@ impl Streams for Scripted {
     fn stdout(&mut self, text: &str) -> bool {
         self.stdout.extend_from_slice(text.as_bytes());
         true
+    }
+
+    fn stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.stdout.extend_from_slice(bytes);
+        Ok(())
     }
 
     fn stderr(&mut self, text: &str) -> bool {
@@ -501,18 +523,33 @@ impl<S: Streams> Host for Std<S> {
             return Ok(Value::Runtime(TYPES[0].to_string(), "stdin".to_string()));
         }
         if name == "items" {
-            let [(_, chunks), (_, Value::Int(separator))] = args else {
+            let [
+                (_, chunks),
+                (_, Value::Int(separator)),
+                (_, Value::Int(limit)),
+            ] = args
+            else {
                 return Err("`items` was given the wrong arguments".to_string());
             };
             let separator = u8::try_from(*separator)
                 .map_err(|_| "`items` was given a separator that isn't a byte".to_string())?;
+            let limit = i64::try_from(*limit)
+                .map_err(|_| "`items` was given a limit that isn't an `i64`".to_string())?;
             let mut all = self.items();
-            all.push((chunks.clone(), Splitting::new(separator)));
+            all.push((chunks.clone(), Splitting::new(separator, limit)));
 
             return Ok(Value::Runtime(
                 TYPES[1].to_string(),
                 format!("{ITEMS}{}", all.len() - 1),
             ));
+        }
+        if name == "write_stdout_bytes" {
+            let [(_, Value::List(bytes))] = args else {
+                return Err("`write_stdout_bytes` was given the wrong arguments".to_string());
+            };
+            let bytes = os::bytes(bytes)
+                .ok_or("`write_stdout_bytes` was given something other than bytes")?;
+            return Ok(os::write_result(self.streams().stdout_bytes(&bytes)));
         }
         if let Some(value) = os::call(name, args) {
             return Ok(value);
@@ -707,12 +744,12 @@ pub(crate) fn check_provided(
     }
     // An enum declared for a runtime result must match the provider exactly.
     for given in given() {
-        let calls = program
+        let by = program
             .functions
             .iter()
-            .any(|f| f.is_runtime() && f.name == given.by);
+            .find(|f| f.is_runtime() && given.by.contains(&f.name.as_str()));
         let declared = program.enums.iter().find(|e| e.name == given.name);
-        if let (true, Some(declared)) = (calls, declared)
+        if let (Some(by), Some(declared)) = (by, declared)
             && !given.matches(declared)
         {
             return reject(
@@ -720,7 +757,7 @@ pub(crate) fn check_provided(
                 declared.file,
                 format!(
                     "`{command}` provides `{}`'s result as `{}`",
-                    given.by,
+                    by.name,
                     given.declaration()
                 ),
             );

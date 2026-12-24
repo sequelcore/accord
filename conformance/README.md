@@ -57,7 +57,11 @@ Each folder in [`run/`](run) is a program, `main.accord`, run by
 `accord run` with the arguments in `args`, one per line, and `stdin` as its
 standard input. Its exit code must
 be the one in `exit`, and its standard output and standard error must equal
-`stdout` and `stderr` byte for byte; a missing file is empty. A case's `files`
+`stdout` and `stderr` byte for byte; a missing file is empty. A case whose
+input or output isn't text holds `stdin.bin` or `stdout.bin` in place of
+`stdin` or `stdout`, never both. `.gitattributes` marks every `.bin` file here
+`-text`, so Git keeps its bytes as they are, line endings included, on every
+system. `binary-io` and `binary-limit` use them. A case's `files`
 folder holds the files it reads, copied beside `main.accord` before it runs.
 The `wc-*` cases are stage 12's checkpoint, `wc -c -l` on standard input or
 on a file. Each program is also built with `accord build` and run in Node

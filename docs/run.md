@@ -71,10 +71,11 @@ included:
 | --- | --- |
 | `runtime fn write_stdout(text: Text) -> Bool / { stdout }` | Writes `text` to standard output, as UTF-8, and gives whether it was written |
 | `runtime fn write_stderr(text: Text) -> Bool / { stderr }` | The same, to standard error |
-| `runtime type Chunks` | An input, read one chunk at a time by a [`fold`](effects.md#feeding-chunks-to-a-machine) |
+| `runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / { stdout }` | Writes `bytes` to standard output [as they are](#writing-bytes), and gives `Written`, or `WriteFailed(message)` with the reason |
+| `runtime type Chunks` | An input, read one chunk at a time by a `fold`, which feeds each to a [machine](effects.md#feeding-chunks-to-a-machine) or a [step function](effects.md#passing-chunks-to-a-step-function) |
 | `runtime fn stdin_chunks() -> Chunks / { stdin }` | Standard input, in chunks of at most 64 KiB; a read that fails ends the `fold` as `Interrupted`, with the operating system's reason |
 | `runtime type Items` | An input split into items, read one item at a time by a [`fold` that threads a state](effects.md#passing-items-to-a-step-function) |
-| `runtime fn items(chunks: Chunks, separator: u8) -> Items` | The items of `chunks`, split at each `separator` byte, which is dropped; a separator at the end starts no empty item. Each item is a `Text`; a read that fails ends the `fold` as `Interrupted`, as for chunks |
+| `runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items` | The items of `chunks`, split at each `separator` byte, which is dropped; a separator at the end starts no empty item. Each item is a `Text` of at most `limit` bytes; a longer one, or a read that fails, ends the `fold` as `Interrupted` ([limit](effects.md#limiting-an-items-length)) |
 | `runtime fn open_file(path: Text) -> Opened / { files_read }` | Opens the file at `path`, relative to the folder `accord run` runs in, and gives `File(chunks)`, read as standard input is; or `Missing(message)` when it can't be opened |
 | `runtime fn file_size(path: Text) -> FileSize / { files_read }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
 | `runtime fn environment(name: Text) -> Variable / { env }` | The environment variable `name`: `Set(value)`, an empty value included, or `Unset`. An empty name, or one holding `=` or NUL, is `Unset`, since no variable can have it. A value that isn't UTF-8 has each invalid sequence replaced by U+FFFD |
@@ -83,7 +84,7 @@ Whole-value operations use these declarations. Include the result enums
 for the operations you use.
 
 ```accord excerpt
-enum WriteResult { Written, WriteFailed }
+enum WriteResult { Written, WriteFailed(message: Text) }
 enum Made { Created, CreateFailed }
 enum Removed { Deleted, DeleteFailed }
 enum Temporary { Ready(path: Text), TempFailed }
@@ -102,7 +103,8 @@ runtime fn utf8(text: Text) -> Bytes
 
 - `write_file` writes the exact bytes to a sibling temporary file, syncs it,
   and atomically replaces the target path so a failed write does not leave
-  partial contents. `make_dir` creates missing parents and succeeds for an
+  partial contents. A failure gives `WriteFailed` with the reason.
+  `make_dir` creates missing parents and succeeds for an
   existing directory.
 - `temp_dir` creates a fresh directory under the system temporary directory
   with a 128-bit random suffix. The prefix cannot contain a slash, backslash,
@@ -135,8 +137,9 @@ runtime fn utf8(text: Text) -> Bytes
 These operations run in `accord run`, generated TypeScript, and native
 executables.
 
-Declare the result types of `open_file`, `file_size` and `environment`
-exactly as in this excerpt. `Opened` also needs `runtime type Chunks`.
+`write_file` and `write_stdout_bytes` share `WriteResult`. Declare it, and
+the result types of `open_file`, `file_size` and `environment`, exactly as
+in these excerpts. `Opened` also needs `runtime type Chunks`.
 
 ```accord excerpt
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
@@ -144,9 +147,10 @@ enum FileSize { Regular(bytes: i64), Other, Unknown }
 enum Variable { Set(value: Text), Unset }
 ```
 
-`Missing`'s message, and the message of a read that fails, is `No such file
-or directory`, `Permission denied` or `Is a directory` for those reasons,
-the words C's `strerror` gives them, as `wc` and the other Unix tools print
+`Missing`'s message, `WriteFailed`'s, and the message of a read that fails,
+is `No such file or directory`, `Permission denied`, `Is a directory`, `Not a
+directory`, `Broken pipe` or `No space left on device` for those reasons, the
+words C's `strerror` gives them, as `wc` and the other Unix tools print
 them, on every system; and the operating system's reason for any other. Reading a file's chunks needs no effect: the
 effect was checked when it was opened
 ([`fold`](effects.md#feeding-chunks-to-a-machine)).
@@ -156,6 +160,57 @@ interleave in the order the program writes them. A runtime function or a
 `runtime type` it doesn't provide, or one declared with another signature, is
 rejected before anything runs. `accord check` accepts any runtime
 declaration: only `run` knows what its runtime provides.
+
+### Writing bytes
+
+This excerpt copies standard input to standard output, whatever bytes it
+holds.
+
+```accord excerpt
+record Copied { failed: Bool }
+
+fn copied(r: Copied, chunk: Bytes) -> Copied / { stdout }
+{
+    match write_stdout_bytes(bytes: chunk) {
+        | Written                 => Copied { failed: false }
+        | WriteFailed(message: _) => Copied { failed: true }
+    }
+}
+
+fn copy() -> Bool / { stdin, stdout }
+{
+    match fold chunk in stdin_chunks() from r = Copied { failed: false }: copied(r: r, chunk: chunk) until r.failed {
+        | Ended(last)                       => not last.failed
+        | Interrupted(state: _, message: _) => false
+    }
+}
+```
+
+- To a pipe or a file, `write_stdout_bytes` writes exactly the bytes it is
+  given, on every system: NUL, 0x1A and bytes that aren't UTF-8 included,
+  with no newline translated. `stdin_chunks` and `open_file` read bytes the
+  same way.
+- A Windows console shows characters, not bytes, so that guarantee doesn't
+  hold there. Bytes that are UTF-8 are shown as that text; how others look is
+  up to the console and the executor, and so is a character split between two
+  writes. Send binary output to a pipe or a file.
+- `Written` means the system took every byte, not that a reader received
+  them. `WriteFailed` can follow part of the bytes, so output that ends in a
+  failure is incomplete.
+- `write_stdout` stays the way to write text. Both write to the same stream,
+  in the order the program calls them.
+
+### Standard streams at startup
+
+- A write to a pipe whose reader is gone fails and the program goes on:
+  `write_stdout` gives `false`, and `write_stdout_bytes` gives
+  `WriteFailed(message: "Broken pipe")`. On Unix the runtime ignores
+  `SIGPIPE`, which would otherwise end the process; a program `run_process`
+  starts gets the signal's default again.
+- On Unix, when the process starts with descriptor 0, 1 or 2 closed, the
+  runtime opens `/dev/null` in its place before `main` runs, so no file the
+  program opens can take a standard stream's number. That input is empty,
+  and writes to that output succeed and go nowhere.
 
 ## The boundary
 
@@ -167,9 +222,9 @@ so before `main` runs:
 - `main`'s `requires` must hold of the arguments.
 
 While `main` runs, each chunk a `fold` reads must meet the event's
-`requires` before the event takes it, and each item must be UTF-8, hold only
-characters up to U+2FFFF, and meet the step's `requires` before the step
-takes it.
+`requires` before the event takes it, or the step's before the step does. Each
+item must be UTF-8, hold only characters up to U+2FFFF, and meet the step's
+`requires` before the step takes it.
 
 `main`'s result must be an exit code, from 0 to 255; one outside that range
 gives no exit code. Each of these failures, a chunk or an item refused, and

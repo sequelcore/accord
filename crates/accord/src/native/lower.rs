@@ -2,7 +2,7 @@
 //! integers, enums, records, `Text`, `Bytes`, lists, maps and sets, built
 //! with `if`, `let`, `match`, decision tables, quantifiers, `in`, calls to other
 //! Accord functions and calls a function makes to itself in tail position,
-//! calls of the runtime's `write_stdout`, `write_stderr`, `environment`,
+//! calls of the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
 //! `stdin_chunks`, `items`, `open_file` and `file_size`, the files a
 //! function opens, and both kinds of `fold` with their traversals.
 //! [`function`] declines any other function with the first reason it met,
@@ -32,7 +32,7 @@
 //! its arguments, then each chunk the runtime reads checked against the
 //! event's `requires` and given to the event, with the calls inside one
 //! another counted from 0 and stops naming the `fold`; for a step, each
-//! item checked against the step's `requires` and given to the step, a
+//! item or chunk checked against the step's `requires` and given to the step, a
 //! call that counts, until `until` holds of the state it gave. Either ends
 //! `Ended` at the input's end and `Interrupted` with the runtime's reason
 //! when a read fails; an input its event or step doesn't admit ends the
@@ -297,12 +297,15 @@ pub(crate) enum Runtime {
         bytes: usize,
     },
     StdinChunks,
-    /// The items of a `Chunks`, split at a byte.
+    /// The items of a `Chunks`, split at a byte, each up to a limit.
     Items,
-    /// `write_file(path, content)` -> `Written` | `WriteFailed`.
-    WriteFile {
+    /// `write_file(path, content)` or `write_stdout_bytes(bytes)`, its
+    /// symbol's name -> `Written` | `WriteFailed(message)`.
+    WriteBytes {
+        name: &'static str,
         written: usize,
         failed: usize,
+        message: usize,
     },
     /// `make_dir(path)` -> `Created` | `CreateFailed`.
     MakeDir {
@@ -353,7 +356,7 @@ impl Runtime {
             Runtime::FileSize { .. } => "file_size",
             Runtime::StdinChunks => "stdin_chunks",
             Runtime::Items => "items",
-            Runtime::WriteFile { .. } => "write_file",
+            Runtime::WriteBytes { name, .. } => name,
             Runtime::MakeDir { .. } => "make_dir",
             Runtime::RemoveDir { .. } => "remove_dir",
             Runtime::TempDir { .. } => "temp_dir",
@@ -505,9 +508,11 @@ impl Operation for Op {
                 };
                 (operands, Gives::Owned)
             }
-            Op::Runtime(Runtime::Items | Runtime::WriteFile { .. }) | Op::Item => {
-                (vec![Use::Borrow, Use::Borrow], Gives::Owned)
-            }
+            Op::Runtime(Runtime::WriteBytes {
+                name: "write_file", ..
+            })
+            | Op::Item => (vec![Use::Borrow, Use::Borrow], Gives::Owned),
+            Op::Runtime(Runtime::Items) => (vec![Use::Borrow; 3], Gives::Owned),
             Op::Runtime(Runtime::RunProcess { .. }) => (vec![Use::Borrow; 4], Gives::Owned),
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
             Op::Fold { arity, .. } | Op::Run { arity, .. } => {
@@ -2041,47 +2046,63 @@ impl<'a> Lowering<'a> {
         let here = || declined(line, format!("`{name}` here"));
         match name {
             "items" => {
-                let [(_, chunks), (_, separator)] = args else {
+                let [(_, chunks), (_, separator), (_, limit)] = args else {
                     return here();
                 };
                 let chunks = self.value(chunks, Some(Ty::Chunks))?;
                 let separator = self.value(separator, Some(Ty::Int(Width::U8)))?;
-                if *self.ty(chunks) != Ty::Chunks || *self.ty(separator) != Ty::Int(Width::U8) {
+                let limit = self.value(limit, Some(Ty::Int(Width::I64)))?;
+                if *self.ty(chunks) != Ty::Chunks
+                    || *self.ty(separator) != Ty::Int(Width::U8)
+                    || *self.ty(limit) != Ty::Int(Width::I64)
+                {
                     self.fault("an argument of another type");
                 }
                 let op = Op::Runtime(Runtime::Items);
-                return Ok(self.define(op, vec![chunks, separator], Ty::Items));
+                return Ok(self.define(op, vec![chunks, separator, limit], Ty::Items));
             }
             "stdin_chunks" => {
                 let op = Op::Runtime(Runtime::StdinChunks);
                 return Ok(self.define(op, Vec::new(), Ty::Chunks));
             }
-            "write_file" => {
-                let [(_, path), (_, content)] = args else {
-                    return here();
+            "write_file" | "write_stdout_bytes" => {
+                let mut given = Vec::new();
+                let (name, bytes) = match args {
+                    [(_, path), (_, content)] if name == "write_file" => {
+                        let path = self.value(path, Some(Ty::Text))?;
+                        self.text(path);
+                        given.push(path);
+                        ("write_file", content)
+                    }
+                    [(_, bytes)] if name == "write_stdout_bytes" => ("write_stdout_bytes", bytes),
+                    _ => return here(),
                 };
-                let path = self.value(path, Some(Ty::Text))?;
-                self.text(path);
-                let content = self.value(content, Some(Ty::Bytes))?;
-                if *self.ty(content) != Ty::Bytes {
+                let bytes = self.value(bytes, Some(Ty::Bytes))?;
+                if *self.ty(bytes) != Ty::Bytes {
                     self.fault("an argument of another type");
                 }
+                given.push(bytes);
                 let ty = typed(&callee.ret, self.program, line)?;
-                if ty != Ty::Enum {
-                    return here();
-                }
-                let Type::Enum(enum_name) = &callee.ret else {
+                let Ty::Variant(e) = ty else {
                     return here();
                 };
-                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                let program = self.program;
+                let place =
+                    |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+                let (Some(written), Some(failed), Some(message)) = (
+                    place("Written"),
+                    place("WriteFailed"),
+                    offset(program, e, "WriteFailed", "message"),
+                ) else {
                     return here();
                 };
-                let place = |v: &str| e.variants.iter().position(|name| name == v);
-                let (Some(written), Some(failed)) = (place("Written"), place("WriteFailed")) else {
-                    return here();
-                };
-                let op = Op::Runtime(Runtime::WriteFile { written, failed });
-                return Ok(self.define(op, vec![path, content], Ty::Enum));
+                let op = Op::Runtime(Runtime::WriteBytes {
+                    name,
+                    written,
+                    failed,
+                    message,
+                });
+                return Ok(self.define(op, given, ty));
             }
             "sha256" => {
                 let [(_, data)] = args else {
@@ -2474,8 +2495,8 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// A traversal that threads a state through a step: for each item the
-    /// runtime gives, the step's `requires` checked of its arguments and
+    /// A traversal that threads a state through a step: for each item, or
+    /// each chunk of a `Chunks`, the runtime gives, the step's `requires` checked of its arguments and
     /// the step called on them, until the input ends, a read fails, or
     /// `until` holds of the state the step gave. The step is called from
     /// here as from the function holding the `fold`, as in the
@@ -2505,7 +2526,11 @@ impl<'a> Lowering<'a> {
         self.at = read;
         let (now, before) = (self.blocks[read.0].params[0], self.blocks[read.0].params[1]);
         let count = self.define(Op::Next, vec![before], i64);
-        let item = self.define(Op::Item, vec![items, count], Ty::Text);
+        let (noun, item) = if *self.ty(items) == Ty::Chunks {
+            ("chunk", self.define(Op::Chunk, vec![items], Ty::Bytes))
+        } else {
+            ("item", self.define(Op::Item, vec![items, count], Ty::Text))
+        };
         let end = self.define(Op::Null, vec![item], Ty::Bool);
         let (take, ended) = (self.block(&[]), self.block(&[]));
         self.end(Terminator::Branch {
@@ -2532,7 +2557,9 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .collect();
-        let done = self.threaded(stepped, step, bound, &state, (read, over, count));
+        let done = self
+            .admitted(step, noun, count)
+            .and_then(|()| self.threaded(stepped, bound, &state, (read, over, count)));
         self.names = outside;
         done?;
         self.at = over;
@@ -2541,19 +2568,17 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// One step of [`Lowering::thread`], from the step's `requires` with
-    /// its parameters in scope: the step called with `bound` in scope, and
+    /// One step of [`Lowering::thread`], once the step's `requires` hold: the
+    /// step called with `bound` in scope, and
     /// `until`, with only the state it gave, deciding whether the next
     /// item is read, at `read`, or the traversal ends, at `over`.
     fn threaded(
         &mut self,
         stepped: &Stepped,
-        step: &Function,
         bound: Vec<(String, Value)>,
         state: &Ty,
         (read, over, count): (Block, Block, Value),
     ) -> Result<(), Declined> {
-        self.admitted(step, "item", count)?;
         self.names = bound;
         let next = self.value(&stepped.call, Some(state.clone()))?;
         if self.ty(next) != state {
@@ -3224,9 +3249,9 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
         let p = program(
             "runtime type Chunks\n\
              runtime type Items\n\
-             runtime fn items(chunks: Chunks, separator: u8) -> Items\n\
+             runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items\n\
              fn tally(reader: Items) -> i64 { 0 }\n\
-             fn split(chunks: Chunks, n: i64) -> i64 { if n == 0 { 0 } else { tally(reader: items(chunks: chunks, separator: 10)) } }",
+             fn split(chunks: Chunks, n: i64) -> i64 { if n == 0 { 0 } else { tally(reader: items(chunks: chunks, separator: 10, limit: 64)) } }",
         );
         for (name, marks, returns) in [("tally", 0, 0), ("split", 1, 2)] {
             let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));

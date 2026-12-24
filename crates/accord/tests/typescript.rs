@@ -206,7 +206,7 @@ fn names_fold(step_requires: &str, until: &str) -> String {
 runtime type Items
 
 runtime fn stdin_chunks() -> Chunks / {{ stdin }}
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 record Seen {{
     names: i64,
@@ -220,7 +220,7 @@ fn seen(r: Seen, name: Text) -> Seen
 
 fn main(args: List<Text>) -> i32 / {{ stdin }}
 {{
-    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = Seen {{ names: 0 }}: seen(r: r, name: name){until} {{
+    match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = Seen {{ names: 0 }}: seen(r: r, name: name){until} {{
         | Ended(last) => 0
         | Interrupted(state: last, message: _) => 1
     }}

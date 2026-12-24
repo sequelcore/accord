@@ -17,7 +17,8 @@
 //! first state, and its trusted `ensures` that they hold of the last. Those
 //! clauses become an `ensures` of the step too, read of its result, so the
 //! step's own obligations prove that each step gives them back; the runtime
-//! checks the others of each item before the step.
+//! checks the others of each item before the step. The item is a `Text` of an
+//! `Items`, or a chunk, a `Bytes`, of a `Chunks`.
 
 use super::Types;
 use super::calls::ordered;
@@ -34,8 +35,12 @@ use crate::syntax::{
 /// init's parameter has its name.
 const CHUNKS: &str = ITEMS;
 
-/// The runtime type whose items a `fold` over a state reads.
+/// The runtime type whose items, each a `Text`, a `fold` over a state reads.
 const ITEMS_TYPE: &str = "Items";
+
+/// The runtime type whose chunks, each a `Bytes`, a `fold` over a machine or
+/// a state reads.
+const CHUNKS_TYPE: &str = "Chunks";
 
 /// The machine a `Fed<M>` names.
 fn fed_machine(name: &str) -> Option<&str> {
@@ -251,7 +256,15 @@ impl Scope<'_> {
                 init_args,
                 event,
                 event_args,
-            } => self.feed(machine, init, init_args, event, event_args, &chunk, line),
+            } => {
+                if source != Type::Runtime(CHUNKS_TYPE.to_string()) {
+                    return err(format!(
+                        "a `fold` that feeds a machine reads `{CHUNKS_TYPE}`, not a `{}`",
+                        type_name(&source)
+                    ));
+                }
+                self.feed(machine, init, init_args, event, event_args, &chunk, line)
+            }
             Start::State {
                 name,
                 first,
@@ -260,13 +273,18 @@ impl Scope<'_> {
                 until,
                 ..
             } => {
-                if source != Type::Runtime(ITEMS_TYPE.to_string()) {
-                    return err(format!(
-                        "a `fold` that threads a state reads `{ITEMS_TYPE}`, not a `{}`",
-                        type_name(&source)
-                    ));
-                }
-                self.stepped(name, first, step, step_args, until.as_mut(), &chunk, line)
+                let read = match &source {
+                    Type::Runtime(name) if name == ITEMS_TYPE => ("item", Type::Text),
+                    Type::Runtime(name) if name == CHUNKS_TYPE => ("chunk", Type::Bytes),
+                    _ => {
+                        return err(format!(
+                            "a `fold` that threads a state reads `{ITEMS_TYPE}` or `{CHUNKS_TYPE}`, not a `{}`",
+                            type_name(&source)
+                        ));
+                    }
+                };
+                let bound = (chunk.as_str(), read.0, &read.1);
+                self.stepped(name, first, step, step_args, until.as_mut(), bound, line)
             }
         }
     }
@@ -325,8 +343,9 @@ impl Scope<'_> {
     }
 
     /// Checks a `fold` that threads the state `name` through `step`: the
-    /// step takes the state, which `first` starts, and the item, a `Text`,
-    /// each as itself, and its other arguments are of the scope around the
+    /// step takes the state, which `first` starts, and what the `fold` reads,
+    /// named `item`, a `noun` of type `read`, each as itself, and its other
+    /// arguments are of the scope around the
     /// `fold`; it gives the state again, a record. `until` reads the state
     /// alone. It gives `Fed<R>`.
     #[expect(
@@ -340,7 +359,7 @@ impl Scope<'_> {
         step: &str,
         step_args: &mut Vec<(Option<String>, Expr)>,
         until: Option<&mut Expr>,
-        item: &str,
+        (item, noun, read): (&str, &str, &Type),
         line: usize,
     ) -> Result<Type, Diagnostic> {
         let err = |message: String| Err(Diagnostic::new(line, message));
@@ -377,14 +396,15 @@ impl Scope<'_> {
                     ));
                 }
             } else if matches!(&expr, Expr::Name(n, _) if n == item) {
-                if *ty != Type::Text || taken.replace(param).is_some() {
+                if ty != read || taken.replace(param).is_some() {
                     return err(format!(
-                        "`{step}` takes the item `{item}` once, as a `Text` parameter"
+                        "`{step}` takes the {noun} `{item}` once, as a `{}` parameter",
+                        type_name(read)
                     ));
                 }
             } else if mentions(&expr, name) || mentions(&expr, item) {
                 return err(format!(
-                    "`{step}`'s `{param}` is computed once, before the first item: it can't read `{name}` or `{item}`, which `{step}` takes as they are"
+                    "`{step}`'s `{param}` is computed once, before the first {noun}: it can't read `{name}` or `{item}`, which `{step}` takes as they are"
                 ));
             } else {
                 self.value(
@@ -397,7 +417,7 @@ impl Scope<'_> {
         }
         if state.is_none() || taken.is_none() {
             return err(format!(
-                "`{step}` takes the state and the item themselves: `{step}(…: {name}, …: {item})`"
+                "`{step}` takes the state and the {noun} themselves: `{step}(…: {name}, …: {item})`"
             ));
         }
         if let Some(until) = until {

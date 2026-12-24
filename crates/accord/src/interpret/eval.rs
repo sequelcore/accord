@@ -137,10 +137,10 @@ impl<'a> Env<'a> {
 
 impl Env<'_> {
     /// Runs a `fold`'s traversal that threads a state on `names`, the first
-    /// state, the items and the step's other arguments: the step on each
-    /// item `host` gives, until the input ends, a read fails or `until`
-    /// holds of the state. An item that isn't UTF-8, or that the step's
-    /// `requires` doesn't admit, stops the run, as an argument does;
+    /// state, the items or chunks and the step's other arguments: the step on
+    /// each `host` gives, until the input ends, a read fails or `until`
+    /// holds of the state. An item that isn't UTF-8, or an item or a chunk
+    /// the step's `requires` doesn't admit, stops the run, as an argument does;
     /// `written` is the `fold` as written.
     fn step_through(
         &self,
@@ -164,9 +164,16 @@ impl Env<'_> {
             Value::Variant(fed(&stepped.record), variant.to_string(), fields)
         };
         let mut state = first.clone();
+        let chunked = matches!(items, Value::Runtime(ty, _) if ty == "Chunks");
+        let noun = if chunked { "chunk" } else { "item" };
         let mut read = 0i64;
         loop {
-            let bytes = match host.item(items) {
+            let next = if chunked {
+                host.chunk(items)
+            } else {
+                host.item(items)
+            };
+            let bytes = match next {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) => return Ok(give(ENDED, state, Vec::new())),
                 Err(message) => {
@@ -178,12 +185,13 @@ impl Env<'_> {
                 }
             };
             read += 1;
-            let item = accord_runtime::item_text(read, bytes).map_err(at)?;
+            let item = if chunked {
+                Value::list(bytes.into_iter().map(|b| Value::Int(b.into())).collect())
+            } else {
+                Value::Text(accord_runtime::item_text(read, bytes).map_err(at)?)
+            };
 
-            let mut bound = vec![
-                (STATE.to_string(), state),
-                (ITEM.to_string(), Value::Text(item)),
-            ];
+            let mut bound = vec![(STATE.to_string(), state), (ITEM.to_string(), item)];
             bound.extend(others.iter().cloned());
             let env = Env {
                 names: &bound,
@@ -203,7 +211,7 @@ impl Env<'_> {
                 .collect::<Result<Vec<_>, String>>()?;
             if let Some(clause) = broken_requires(step, &given, self.functions)? {
                 return Err(at(format!(
-                    "item {read} breaks `{clause}` of `{}`",
+                    "{noun} {read} breaks `{clause}` of `{}`",
                     step.name
                 )));
             }

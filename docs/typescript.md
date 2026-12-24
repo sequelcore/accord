@@ -196,14 +196,15 @@ proved:
 | Declaration | In Node |
 | --- | --- |
 | `write_stdout`, `write_stderr` | `process.stdout.write` or `process.stderr.write`, resolved with whether the stream took the text |
+| `write_stdout_bytes` | `process.stdout.write` of the bytes as they are: `Written`, or `WriteFailed` with the stream's error |
 | `runtime type Chunks` | `{ readonly next: () => Promise<Uint8Array \| undefined> }`: the next chunk, at most 64 KiB, `undefined` at the end, and a rejection when a read fails. A caller may pass any object of that shape, and the boundary checks it has `next` |
 | `stdin_chunks` | Standard input, read as a stream |
 | `runtime type Items` | `{ readonly next: () => Promise<string \| undefined> }`: the next item, `undefined` at the end, and a rejection when a read fails |
-| `items` | Splits the chunks at the separator byte and decodes each item with a `TextDecoder` that refuses what isn't UTF-8; an item that isn't, or holds a character beyond U+2FFFF, throws a `RangeError` |
+| `items` | Splits the chunks at the separator byte and decodes each item with a `TextDecoder` that refuses what isn't UTF-8; an item that isn't, or holds a character beyond U+2FFFF, throws a `RangeError`. One over the limit rejects, which the `fold` gives as `Interrupted` |
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 | `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
-| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes |
+| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes. A failed `write_file` gives `WriteFailed` with the system's reason |
 | `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
 | `sha256` | A synchronous digest from `node:crypto` |
 | `utf8` | A synchronous `TextEncoder` encoding |

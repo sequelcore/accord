@@ -10,7 +10,7 @@ runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 runtime fn open_file(path: Text) -> Opened / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 machine Counter {
@@ -89,7 +89,7 @@ fn main(args: List<Text>) -> i32 / { files_read, stdout }
 {
     match open_file(path: "lines.txt") {
         | File(chunks) => {
-            let reader = items(chunks: chunks, separator: 10)
+            let reader = items(chunks: chunks, separator: 10, limit: 65536)
             let first = head(reader: reader)
             let rest = tally(reader: reader, most: 10)
             let walked = match open_file(path: "lines.txt") {

@@ -4,7 +4,7 @@ runtime type Chunks
 runtime type Items
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 
 /// The names counted so far, and whether to stop.
@@ -25,7 +25,7 @@ fn counted(r: Tally, name: Text) -> Tally / { stdout }
 fn names() -> i64 / { stdin, stdout }
 {
     let first = Tally { names: 1000, stopped: false }
-    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) {
+    match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: counted(r: r, name: name) {
         | Ended(last)                         => last.names
         | Interrupted(state: last, message: _) => last.names
     }
