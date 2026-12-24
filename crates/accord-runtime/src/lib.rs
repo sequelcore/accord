@@ -82,21 +82,311 @@ pub fn holdable(index: usize, arg: &str) -> Result<(), String> {
     }
 }
 
-/// Writes `text` to standard output and flushes it, so the streams
+/// Writes `text` to standard output before returning, so the streams
 /// interleave in the order the program wrote them: whether it was written.
 pub fn write_stdout(text: &str) -> bool {
-    let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes())
-        .and_then(|()| out.flush())
-        .is_ok()
+    write_raw_stdout(text.as_bytes()).is_ok()
 }
 
-/// Writes `text` to standard error and flushes it: whether it was written.
+/// Writes `text` to standard error before returning: whether it was written.
 pub fn write_stderr(text: &str) -> bool {
-    let mut err = std::io::stderr().lock();
-    err.write_all(text.as_bytes())
-        .and_then(|()| err.flush())
-        .is_ok()
+    stdio::write(stdio::Stream::Error, text.as_bytes()).is_ok()
+}
+
+/// Writes every byte of `bytes` to standard output, or says why it can't.
+/// Nothing is buffered here: bytes a failed write leaves out are never
+/// written by a later write or at exit, as [`std::io::stdout`]'s buffer
+/// would.
+fn write_raw_stdout(bytes: &[u8]) -> Result<(), String> {
+    stdio::write(stdio::Stream::Output, bytes)
+}
+
+/// The standard streams, written with the system's own calls, and the state
+/// Rust's own `main` would give them, which a native executable's C `main`
+/// doesn't.
+#[cfg(unix)]
+mod stdio {
+    use std::ffi::{c_char, c_void};
+    use std::io::{Error, ErrorKind};
+
+    use super::failure;
+
+    const POLLOUT: i16 = 0x0004;
+    const O_RDWR: i32 = 2;
+
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+
+    unsafe extern "C" {
+        #[link_name = "write"]
+        fn write_fd(fd: i32, buf: *const c_void, count: usize) -> isize;
+        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        fn open(path: *const c_char, flags: i32, ...) -> i32;
+        fn dup(fd: i32) -> i32;
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+
+    pub(super) enum Stream {
+        Output = 1,
+        Error = 2,
+    }
+
+    pub(super) fn write(stream: Stream, bytes: &[u8]) -> Result<(), String> {
+        write_to(stream as i32, bytes)
+    }
+
+    /// Writes every byte of `bytes` to `fd`. One that would block is waited
+    /// for: whoever shares the descriptor chose `O_NONBLOCK`, so it stays set.
+    pub(super) fn write_to(fd: i32, mut bytes: &[u8]) -> Result<(), String> {
+        while !bytes.is_empty() {
+            // macOS refuses to write more than `i32::MAX` bytes at once.
+            let count = bytes.len().min(i32::MAX as usize);
+            // SAFETY: `bytes` holds at least `count` bytes.
+            let written = unsafe { write_fd(fd, bytes.as_ptr().cast(), count) };
+            if written > 0 {
+                bytes = &bytes[written as usize..];
+                continue;
+            }
+            if written == 0 {
+                return Err("write zero".to_string());
+            }
+            let error = Error::last_os_error();
+            match error.kind() {
+                ErrorKind::Interrupted => {}
+                ErrorKind::WouldBlock => wait_until_writable(fd)?,
+                _ => return Err(failure(&error)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Blocks until `fd` takes bytes or fails, which the next write reports.
+    fn wait_until_writable(fd: i32) -> Result<(), String> {
+        let mut waited = PollFd {
+            fd,
+            events: POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: `waited` is one `PollFd`.
+        if unsafe { poll(&mut waited, 1, -1) } < 0 {
+            let error = Error::last_os_error();
+            if error.kind() != ErrorKind::Interrupted {
+                return Err(failure(&error));
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepares the process as Rust's own `main` does: a write to a closed
+    /// pipe fails instead of ending the process with `SIGPIPE`, and each
+    /// standard stream the process was started without is `/dev/null`, so
+    /// no file it opens later takes the stream's place. `Command` gives the
+    /// processes it starts `SIGPIPE`'s default again.
+    pub(super) fn prepare() {
+        const SIGPIPE: i32 = 13;
+        const SIG_IGN: usize = 1;
+        const SIG_ERR: usize = usize::MAX;
+        // SAFETY: ignoring a signal installs no handler.
+        if unsafe { signal(SIGPIPE, SIG_IGN) } == SIG_ERR {
+            std::process::abort();
+        }
+        let mut null = None;
+        for (fd, closed) in (0..).zip(closed_streams()) {
+            if closed {
+                // Both give the lowest free descriptor, which is `fd`: those
+                // below it are open by now.
+                let opened = match null {
+                    // SAFETY: `dup` takes any descriptor.
+                    Some(null) => unsafe { dup(null) },
+                    // SAFETY: the path is NUL-terminated.
+                    None => unsafe { open(c"/dev/null".as_ptr(), O_RDWR) },
+                };
+                if opened != fd {
+                    std::process::abort();
+                }
+                null = Some(fd);
+            }
+        }
+    }
+
+    /// Which of descriptors 0, 1 and 2 are closed.
+    fn closed_streams() -> [bool; 3] {
+        // macOS's `poll` doesn't report a closed descriptor.
+        #[cfg(target_os = "linux")]
+        {
+            const POLLNVAL: i16 = 0x0020;
+            let mut streams = [0, 1, 2].map(|fd| PollFd {
+                fd,
+                events: 0,
+                revents: 0,
+            });
+            // SAFETY: `streams` holds three `PollFd`s.
+            if unsafe { poll(streams.as_mut_ptr(), streams.len(), 0) } >= 0 {
+                return streams.map(|stream| stream.revents & POLLNVAL != 0);
+            }
+            // A low limit on open files makes `poll` fail; `fcntl` doesn't.
+        }
+        const F_GETFD: i32 = 1;
+        const EBADF: i32 = 9;
+        [0, 1, 2].map(|fd| {
+            // SAFETY: `F_GETFD` only reads the descriptor's flags.
+            let flags = unsafe { fcntl(fd, F_GETFD) };
+            flags == -1 && Error::last_os_error().raw_os_error() == Some(EBADF)
+        })
+    }
+}
+
+/// The standard streams, written with the system's own calls.
+#[cfg(windows)]
+mod stdio {
+    use std::ffi::c_void;
+    use std::io::{Error, ErrorKind};
+    use std::ptr::null_mut;
+
+    use super::failure;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
+        fn GetConsoleMode(h_console_handle: *mut c_void, lp_mode: *mut u32) -> i32;
+        fn WriteConsoleW(
+            h_console_output: *mut c_void,
+            lp_buffer: *const c_void,
+            n_number_of_chars_to_write: u32,
+            lp_number_of_chars_written: *mut u32,
+            lp_reserved: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            h_file: *mut c_void,
+            lp_buffer: *const c_void,
+            n_number_of_bytes_to_write: u32,
+            lp_number_of_bytes_written: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+    }
+
+    pub(super) enum Stream {
+        /// `STD_OUTPUT_HANDLE`.
+        Output = -11,
+        /// `STD_ERROR_HANDLE`.
+        Error = -12,
+    }
+
+    pub(super) fn write(stream: Stream, bytes: &[u8]) -> Result<(), String> {
+        // SAFETY: it takes any number and gives a handle, null or -1.
+        let handle = unsafe { GetStdHandle(stream as i32 as u32) };
+        // A process started without the stream writes to nothing, as one
+        // does on Unix.
+        if handle.is_null() {
+            return Ok(());
+        }
+        let mut mode = 0;
+        // SAFETY: `mode` is writable. It fails on what isn't a console.
+        let console = unsafe { GetConsoleMode(handle, &mut mode) } != 0;
+        // A console shows the bytes `WriteFile` gives it in its code page,
+        // which often isn't UTF-8.
+        if console && let Ok(text) = std::str::from_utf8(bytes) {
+            return write_console(handle, text);
+        }
+        write_to(handle, bytes)
+    }
+
+    /// Writes every byte of `bytes` to `handle`.
+    pub(super) fn write_to(handle: *mut c_void, mut bytes: &[u8]) -> Result<(), String> {
+        while !bytes.is_empty() {
+            let count = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+            let mut written = 0;
+            // SAFETY: `bytes` holds at least `count` bytes.
+            let ok = unsafe {
+                WriteFile(
+                    handle,
+                    bytes.as_ptr().cast(),
+                    count,
+                    &mut written,
+                    null_mut(),
+                )
+            };
+            bytes = &bytes[advanced(ok, written)?..];
+        }
+        Ok(())
+    }
+
+    fn write_console(handle: *mut c_void, text: &str) -> Result<(), String> {
+        /// How many UTF-16 units a write gives the console at most.
+        const UNITS: usize = 4096;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut rest = units.as_slice();
+        while !rest.is_empty() {
+            let mut count = rest.len().min(UNITS);
+            // A pair of surrogates is one character: both go together.
+            if count > 1 && (0xD800..0xDC00).contains(&rest[count - 1]) {
+                count -= 1;
+            }
+            let mut written = 0;
+            // SAFETY: `rest` holds at least `count` units.
+            let ok = unsafe {
+                WriteConsoleW(
+                    handle,
+                    rest.as_ptr().cast(),
+                    count as u32,
+                    &mut written,
+                    null_mut(),
+                )
+            };
+            rest = &rest[advanced(ok, written)?..];
+        }
+        Ok(())
+    }
+
+    /// How much a write that gave `ok` wrote, or why it failed. A pipe
+    /// whose reader is gone gives either of two errors.
+    fn advanced(ok: i32, written: u32) -> Result<usize, String> {
+        const ERROR_BROKEN_PIPE: i32 = 109;
+        const ERROR_NO_DATA: i32 = 232;
+        if ok == 0 {
+            let error = Error::last_os_error();
+            return Err(match error.raw_os_error() {
+                Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA) => {
+                    failure(&Error::from(ErrorKind::BrokenPipe))
+                }
+                _ => failure(&error),
+            });
+        }
+        if written == 0 {
+            return Err("write zero".to_string());
+        }
+        Ok(written as usize)
+    }
+}
+
+/// The standard streams, where the system gives no calls to write them with.
+#[cfg(not(any(unix, windows)))]
+mod stdio {
+    use std::io::Write;
+
+    use super::failure;
+
+    pub(super) enum Stream {
+        Output,
+        Error,
+    }
+
+    pub(super) fn write(stream: Stream, bytes: &[u8]) -> Result<(), String> {
+        fn all(mut out: impl Write, bytes: &[u8]) -> std::io::Result<()> {
+            out.write_all(bytes)?;
+            out.flush()
+        }
+        match stream {
+            Stream::Output => all(std::io::stdout().lock(), bytes),
+            Stream::Error => all(std::io::stderr().lock(), bytes),
+        }
+        .map_err(|error| failure(&error))
+    }
 }
 
 /// The value of the environment variable `name`, `None` when it isn't set
@@ -159,19 +449,14 @@ pub fn next_chunk(input: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
 /// a read after the end, through any copy, finds the input ended still, as
 /// the TypeScript runtime does. A file not read to its end stays open
 /// until the function that opened it returns, since a copy of its `Chunks`
-/// may read on until then, and is closed with [`OpenFile::close`].
+/// may read on until then, and is closed when its `OpenFile`
+/// is dropped. Closing a file only read can't lose anything, so a failure
+/// to close it is ignored, as dropping a [`File`] ignores it.
 pub struct OpenFile(Option<File>);
 
 impl OpenFile {
     pub fn new(file: File) -> Self {
         OpenFile(Some(file))
-    }
-
-    /// Closes the file if it is still open; a read after gives `None`.
-    /// Closing a file only read can't lose anything, so a failure to close
-    /// it is ignored, as dropping a [`File`] ignores it.
-    pub fn close(&mut self) {
-        self.0 = None;
     }
 
     /// [`next_chunk`] of the file; `None` at its end and after.
@@ -303,6 +588,8 @@ fn report(program: &str, reason: &str) {
 /// process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32 {
+    #[cfg(unix)]
+    stdio::prepare();
     // SAFETY: the caller passes a NUL-terminated string that lives as long
     // as the process.
     let program = unsafe { CStr::from_ptr(program) }
@@ -471,13 +758,14 @@ pub extern "C" fn accord_files_mark() -> i64 {
     FILES.lock().unwrap_or_else(PoisonError::into_inner).len() as i64
 }
 
-/// Closes every file opened since `mark` that is still open: the function
-/// that opened them has returned, and no function gives an input back.
+/// Closes every file opened since `mark` that is still open and forgets
+/// them all: the function that opened them has returned, and no function
+/// gives an input back, so nothing names one any more.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_files_release(mark: i64) {
     let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    let start = usize::try_from(mark).unwrap_or(0).min(files.len());
-    files[start..].iter_mut().for_each(OpenFile::close);
+    // Dropping a file closes it.
+    files.truncate(usize::try_from(mark).unwrap_or(0));
 }
 
 /// [`file_size`] for compiled code: a regular file's size, -1 for
@@ -585,6 +873,10 @@ pub struct Splitting {
     pending: Vec<u8>,
     /// Where the bytes not yet given start in `pending`.
     start: usize,
+    /// Where the bytes not yet searched for a separator start in `pending`,
+    /// never before `start`: an item that spans many chunks is searched
+    /// once, not again with each chunk.
+    scanned: usize,
     ended: bool,
 }
 
@@ -594,6 +886,7 @@ impl Splitting {
             separator,
             pending: Vec::new(),
             start: 0,
+            scanned: 0,
             ended: false,
         }
     }
@@ -605,21 +898,26 @@ impl Splitting {
         mut chunk: impl FnMut() -> Result<Option<Vec<u8>>, String>,
     ) -> Result<Option<Vec<u8>>, String> {
         loop {
-            let rest = &self.pending[self.start..];
-            if let Some(end) = rest.iter().position(|b| *b == self.separator) {
-                let item = rest[..end].to_vec();
-                self.start += end + 1;
+            let unscanned = &self.pending[self.scanned..];
+            if let Some(at) = unscanned.iter().position(|b| *b == self.separator) {
+                let end = self.scanned + at;
+                let item = self.pending[self.start..end].to_vec();
+                self.start = end + 1;
+                self.scanned = self.start;
                 return Ok(Some(item));
             }
+            self.scanned = self.pending.len();
             if self.ended {
-                let item = rest.to_vec();
+                let item = self.pending[self.start..].to_vec();
                 self.pending.clear();
                 self.start = 0;
+                self.scanned = 0;
                 return Ok((!item.is_empty()).then_some(item));
             }
             match chunk()? {
                 Some(bytes) => {
                     self.pending.drain(..self.start);
+                    self.scanned -= self.start;
                     self.start = 0;
                     self.pending.extend(bytes);
                 }
@@ -652,6 +950,23 @@ pub extern "C" fn accord_items(chunks: i64, separator: u8) -> i64 {
     let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
     items.push((chunks, Splitting::new(separator)));
     items.len() as i64 - 1
+}
+
+/// Where the inputs split from now on start in [`ITEMS`]: compiled code
+/// takes it when a function that calls `items` starts, and gives it to
+/// [`accord_items_release`] when it returns.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_items_mark() -> i64 {
+    ITEMS.lock().unwrap_or_else(PoisonError::into_inner).len() as i64
+}
+
+/// Forgets every input split since `mark`, with the bytes it read ahead:
+/// the function that split them has returned, and no function gives an
+/// `Items` back.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_items_release(mark: i64) {
+    let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
+    items.truncate(usize::try_from(mark).unwrap_or(0));
 }
 
 /// The next item of `items`, as a new `Text`: item number `read` of the
@@ -947,9 +1262,11 @@ pub extern "C" fn accord_decimal(n: i64) -> *mut Header {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHUNK, Header, OpenFile, Splitting, accord_alloc, accord_decimal, accord_free,
-        accord_text_concat, accord_text_slice, accord_text_starts_with, decoded, elements,
-        exit_code, failure, holdable, item_text, next_chunk, text,
+        CHUNK, FILES, Header, ITEMS, OpenFile, Splitting, accord_alloc, accord_decimal,
+        accord_files_mark, accord_files_release, accord_free, accord_items, accord_items_mark,
+        accord_items_release, accord_open_file, accord_text_concat, accord_text_slice,
+        accord_text_starts_with, decoded, elements, exit_code, failure, holdable, item_text,
+        next_chunk, text,
     };
 
     fn read(value: *const Header) -> String {
@@ -1092,6 +1409,141 @@ mod tests {
             items.push(item);
         }
         assert_eq!(items, [&b""[..], b"ab", b"c", b"d"]);
+    }
+
+    #[test]
+    fn an_item_that_spans_chunks_is_searched_once() {
+        let mut split = Splitting::new(0);
+        let mut chunks = vec![b"a\0bc".to_vec(), b"de".to_vec()].into_iter();
+        let mut chunk = || chunks.next().map(Some).ok_or("no more yet".to_string());
+        assert_eq!(split.next(&mut chunk), Ok(Some(b"a".to_vec())));
+        assert_eq!(split.next(&mut chunk), Err("no more yet".to_string()));
+        assert_eq!(
+            (split.pending.as_slice(), split.start, split.scanned),
+            (&b"bcde"[..], 0, 4),
+            "what was given is dropped, the rest searched"
+        );
+        // A separator put where the search has been is never found: the
+        // next search starts at the new chunk.
+        split.pending[1] = 0;
+        let mut more = vec![b"f\0g".to_vec()].into_iter();
+        assert_eq!(split.next(|| Ok(more.next())), Ok(Some(b"b\0def".to_vec())));
+        assert_eq!(split.next(|| Ok(more.next())), Ok(Some(b"g".to_vec())));
+        assert_eq!(split.next(|| Ok(more.next())), Ok(None));
+        assert_eq!(split.next(|| Ok(more.next())), Ok(None));
+    }
+
+    // The only test that opens files through the table.
+    #[test]
+    fn releasing_files_closes_and_forgets_those_opened_since_the_mark() {
+        let path = std::env::temp_dir().join(format!("accord-table-{}", std::process::id()));
+        std::fs::write(&path, b"abc").expect("written");
+        let name = made(path.to_str().expect("a path in Unicode"));
+        let held = || FILES.lock().expect("held by no one").len() as i64;
+        let open = || {
+            let mut message = std::ptr::null_mut();
+            // SAFETY: `name` is a `Text`, `message` writable.
+            unsafe { accord_open_file(name, &mut message) }
+        };
+        let outer = accord_files_mark();
+        let kept = open();
+        for _ in 0..3 {
+            let inner = accord_files_mark();
+            assert_eq!((open(), open()), (kept + 1, kept + 2), "places are reused");
+            accord_files_release(inner);
+            assert_eq!(held(), inner);
+        }
+        assert!(
+            FILES.lock().expect("held by no one")[kept as usize - 1]
+                .0
+                .is_some(),
+            "a file opened before the mark stays open"
+        );
+        accord_files_release(outer);
+        assert_eq!(held(), outer);
+        accord_files_release(outer + 5);
+        assert_eq!(held(), outer, "a mark past the end releases nothing");
+        // SAFETY: the runtime allocated it.
+        unsafe { accord_free(name) };
+        std::fs::remove_file(path).expect("removed");
+    }
+
+    // The only test that splits inputs through the table.
+    #[test]
+    fn releasing_items_forgets_those_split_since_the_mark() {
+        let held = || ITEMS.lock().expect("held by no one").len() as i64;
+        let outer = accord_items_mark();
+        let kept = accord_items(0, 10);
+        for _ in 0..3 {
+            let inner = accord_items_mark();
+            assert_eq!(accord_items(0, 0), kept + 1, "places are reused");
+            accord_items_release(inner);
+            assert_eq!(held(), inner);
+        }
+        accord_items_release(outer);
+        assert_eq!(held(), outer);
+        accord_items_release(outer + 5);
+        assert_eq!(held(), outer, "a mark past the end releases nothing");
+    }
+
+    /// Writes `bytes` to `pipe` as the standard streams are written.
+    #[cfg(any(unix, windows))]
+    fn write_pipe(pipe: &std::io::PipeWriter, bytes: &[u8]) -> Result<(), String> {
+        #[cfg(unix)]
+        let raw = std::os::fd::AsRawFd::as_raw_fd(pipe);
+        #[cfg(windows)]
+        let raw = std::os::windows::io::AsRawHandle::as_raw_handle(pipe);
+        super::stdio::write_to(raw, bytes)
+    }
+
+    /// Reads as many bytes as a test sends, after `wait`, then closes.
+    #[cfg(any(unix, windows))]
+    fn reading(
+        mut pipe: std::io::PipeReader,
+        wait: std::time::Duration,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            let mut got = vec![0; 1_000_000];
+            std::io::Read::read_exact(&mut pipe, &mut got).expect("read");
+            got
+        })
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_write_gives_every_byte_or_fails_once_the_reader_is_gone() {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let sent: Vec<u8> = (0..1_000_000u32).map(|n| n as u8).collect();
+        let read = reading(reader, std::time::Duration::ZERO);
+        assert_eq!(write_pipe(&writer, &sent), Ok(()));
+        assert!(read.join().expect("read") == sent);
+        assert!(write_pipe(&writer, b"more").is_err());
+        assert_eq!(write_pipe(&writer, b""), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_waits_on_a_full_pipe_that_does_not_block_and_leaves_it_so() {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        const F_GETFL: i32 = 3;
+        const F_SETFL: i32 = 4;
+        const O_NONBLOCK: i32 = if cfg!(target_os = "macos") { 4 } else { 0x800 };
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let fd = writer.as_raw_fd();
+        // SAFETY: `fd` is open; only its flags are read and changed.
+        let flags = unsafe { fcntl(fd, F_GETFL) } | O_NONBLOCK;
+        // SAFETY: as above.
+        assert_eq!(unsafe { fcntl(fd, F_SETFL, flags) }, 0);
+        let read = reading(reader, std::time::Duration::from_millis(50));
+        let sent = vec![7u8; 1_000_000];
+        assert_eq!(write_pipe(&writer, &sent), Ok(()));
+        assert!(read.join().expect("read") == sent);
+        // SAFETY: as above.
+        assert_eq!(unsafe { fcntl(fd, F_GETFL) }, flags);
     }
 
     #[test]

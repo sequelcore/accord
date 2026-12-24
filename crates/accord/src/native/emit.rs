@@ -489,13 +489,16 @@ impl Writer<'_> {
             Op::Null => self
                 .out
                 .emit(format!("{out} = icmp eq ptr {}, null", names[0])),
-            Op::Mark => self
-                .out
-                .emit(format!("{out} = call i64 @accord_files_mark()")),
+            Op::Mark(handles) => self.out.emit(format!(
+                "{out} = call i64 @accord_{}_mark()",
+                handles.name()
+            )),
             // Its value, a `Bool` nothing reads, is never written.
-            Op::Close => self
-                .out
-                .emit(format!("call void @accord_files_release(i64 {})", names[0])),
+            Op::Close(handles) => self.out.emit(format!(
+                "call void @accord_{}_release(i64 {})",
+                handles.name(),
+                names[0]
+            )),
             Op::ListNewExact => {
                 let Ty::ListBuilder(of) = self.ty(value).clone() else {
                     unreachable!("`ListNewExact` returns a `ListBuilder`")

@@ -21,7 +21,8 @@ pub(super) const RUNTIME_MODULE: &str = "accord-runtime";
 pub(super) const ENTRY_MODULE: &str = "accord-main";
 
 /// What the runtime exports that a module may call, by the name a call
-/// spells: each runtime function, and the reason a failed read gives.
+/// spells: each runtime function, the reason a failed read gives, and
+/// whether an item was refused.
 pub(super) const RAT_EXPORTS: [&str; 10] = [
     "checkRat$",
     "rat$",
@@ -35,11 +36,12 @@ pub(super) const RAT_EXPORTS: [&str; 10] = [
     "formatRat$",
 ];
 
-pub(super) const EXPORTS: [&str; 17] = [
+pub(super) const EXPORTS: [&str; 18] = [
     "writeStdout$",
     "writeStderr$",
     "stdinChunks$",
     "items$",
+    "isBadItem$",
     "openFile$",
     "Files$",
     "fileSize$",
@@ -101,7 +103,8 @@ pub(super) fn traversal(function: &Function, traversal: &Traversal, program: &Pr
 /// A traversal that threads a state: reads each item, checks the step's
 /// `requires` of it as `accord run` does, and calls the step, until the
 /// input ends, a read fails or `until` holds of the state. An item that
-/// isn't UTF-8 stops the run, as the items' reader throws a `RangeError`.
+/// can't be a `Text` stops the run. The runtime's `isBadItem$` tells it from
+/// a failed read, whose error may be a `RangeError` too.
 fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) -> String {
     let step = program
         .functions
@@ -200,7 +203,7 @@ fn stepped_traversal(function: &Function, stepped: &Stepped, program: &Program) 
     try {{
       $item = await $items.next();
     }} catch (error) {{
-      if (error instanceof RangeError) {{
+      if (isBadItem$(error)) {{
         throw new RangeError(`item ${{$count}} ${{error.message}}`);
       }}
       return {{ $kind: {interrupted}, state: $state, message: reason$(error) }};

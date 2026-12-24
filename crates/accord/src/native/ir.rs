@@ -660,6 +660,8 @@ declare ptr @accord_utf8(ptr)
 declare ptr @accord_sha256(ptr)
 declare i32 @accord_run_process(ptr, ptr, ptr, i64, ptr, ptr, ptr)
 declare i64 @accord_items(i64, i8)
+declare i64 @accord_items_mark()
+declare void @accord_items_release(i64)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
 ",
         );

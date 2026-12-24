@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::machine::traverse;
 use super::value::insert;
 use super::{Host, Value, broken_requires, meets};
-use crate::check::owns_files;
 use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
     Arith, Body, Build, ClauseKind, ENDED, Expr, Form, Function, INTERRUPTED, ITEM, Keyed,
@@ -845,17 +844,18 @@ enum Tail {
 /// the body again with the call's arguments, in this same frame: such calls
 /// take no stack, however many there are.
 ///
-/// A function that may open files owns those it opens: the host closes
-/// them when it returns, however it returns, and when it calls itself in
-/// tail position if no parameter can carry them on.
+/// A function owns the files it opens and the inputs it splits into items:
+/// the host lets go of them when it returns, however it returns, and when
+/// it calls itself in tail position if no parameter can carry them on.
+/// `items` needs no effect, so any function may own some.
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
-    let Some(host) = env.host.filter(|_| owns_files(function)) else {
+    let Some(host) = env.host else {
         return frame(function, env, &mut || {});
     };
     let mut mark = host.mark();
-    let ends = !host.carries(&function.name);
+    let mut ends = None;
     let value = frame(function, env, &mut || {
-        if ends {
+        if *ends.get_or_insert_with(|| !host.carries(&function.name)) {
             host.release(mark);
             mark = host.mark();
         }

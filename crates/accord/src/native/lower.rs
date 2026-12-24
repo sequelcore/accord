@@ -22,9 +22,10 @@
 //! matches".
 //!
 //! A function that may open files takes where they start on entry and
-//! closes those still open before it returns. A call it makes to itself
-//! in tail position carries that mark on when a parameter can carry an
-//! open input on, and otherwise closes them and marks afresh. A call of
+//! closes those still open before it returns; one that calls `items` does
+//! the same with the inputs it splits. A call it makes to itself in tail
+//! position carries those marks on when a parameter can carry an open
+//! input on, and otherwise closes them and marks afresh. A call of
 //! the runtime borrows its arguments and counts no call. A `fold` is a
 //! call of its traversal, which counts no call either and is given the
 //! `fold` as written. A traversal is a loop: for a machine, the init on
@@ -56,7 +57,7 @@ use super::flow::{
 };
 use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
 use super::ownership::{Fault, FaultKind};
-use crate::check::holds_handle;
+use crate::check::{body_callees, holds_handle, owns_files};
 use crate::syntax::{
     Arith, Arm, Body, Build, ClauseKind, ENDED, Expr, Feed, Form, Function, INTERRUPTED, ITEM,
     Keyed, MAX_DEPTH, Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site,
@@ -200,10 +201,11 @@ pub(crate) enum Op {
     Failure,
     /// Whether a `Text` or `Bytes` a read gave is null.
     Null,
-    /// Where the files opened from now on start.
-    Mark,
-    /// Closes the files opened since the mark that are still open.
-    Close,
+    /// Where the files opened, or the inputs split, from now on start.
+    Mark(Handles),
+    /// Closes the files opened since the mark that are still open, or lets
+    /// go of the inputs split since.
+    Close(Handles),
     /// Allocates an exact-size linear list builder for `length` elements.
     ListNewExact,
     /// Writes an element at index `k` of a linear exact-size list builder.
@@ -246,6 +248,25 @@ pub(crate) enum Op {
     RatSumPush,
     /// Consumes a linear `RatSum` accumulator, producing the exact `Rat` total.
     RatSumFinish,
+}
+
+/// What the runtime holds for a function until it returns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Handles {
+    /// The files `open_file` opened.
+    Files,
+    /// The inputs `items` split.
+    Items,
+}
+
+impl Handles {
+    /// As the runtime's functions that mark and release them name them.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Handles::Files => "files",
+            Handles::Items => "items",
+        }
+    }
 }
 
 /// A function of the runtime's that native code calls, with where its
@@ -402,8 +423,8 @@ impl fmt::Display for Op {
             Op::Item => write!(f, "item"),
             Op::Failure => write!(f, "failure"),
             Op::Null => write!(f, "null"),
-            Op::Mark => write!(f, "mark"),
-            Op::Close => write!(f, "close"),
+            Op::Mark(handles) => write!(f, "mark {}", handles.name()),
+            Op::Close(handles) => write!(f, "close {}", handles.name()),
             Op::ListNewExact => write!(f, "list_new_exact"),
             Op::ListSetExact => write!(f, "list_set_exact"),
             Op::ListFreezeExact => write!(f, "list_freeze_exact"),
@@ -448,7 +469,7 @@ impl Operation for Op {
             | Op::Text(_)
             | Op::Enter
             | Op::Failure
-            | Op::Mark
+            | Op::Mark(_)
             | Op::VecNew
             | Op::PairsNew
             | Op::RatSumNew
@@ -461,7 +482,7 @@ impl Operation for Op {
             | Op::Leave
             | Op::Chunk
             | Op::Null
-            | Op::Close
+            | Op::Close(_)
             | Op::ListNewExact
             | Op::RatFromInt
             | Op::RatParse
@@ -668,7 +689,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
         at: ENTRY,
         names: Vec::new(),
         head: ENTRY,
-        files: None,
+        owned: None,
         calls: Vec::new(),
     };
     match build(&mut lowering, boundary) {
@@ -681,7 +702,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
 }
 
 /// The function's parameters, its `requires` when `boundary` holds, the
-/// files it owns and its body, lowered into `lowering`'s blocks.
+/// files and items it owns and its body, lowered into `lowering`'s blocks.
 fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     let (program, function) = (lowering.program, lowering.function);
     let mut params = Vec::new();
@@ -718,16 +739,22 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     // on entry, and closes those still open when it returns. A call it
     // makes to itself in tail position carries the mark on, after closing
     // them and marking afresh when no parameter can carry one of them on.
-    let owns = crate::check::owns_files(function);
-    if boundary || owns {
+    // A function that calls `items` owns the inputs it splits alike.
+    let mut owned = Vec::new();
+    if owns_files(function) {
+        owned.push(Handles::Files);
+    }
+    if splits(program, function) {
+        owned.push(Handles::Items);
+    }
+    if boundary || !owned.is_empty() {
         let mut types: Vec<Ty> = params
             .iter()
             .map(|p| lowering.values[p.0].ty.clone())
             .collect();
-        if owns {
-            let mark = lowering.define(Op::Mark, Vec::new(), Ty::Int(Width::I64));
+        for handles in &owned {
+            params.push(lowering.mark(*handles));
             types.push(Ty::Int(Width::I64));
-            params.push(mark);
         }
         let head = lowering.block(&types);
         lowering.end(Terminator::Jump {
@@ -740,13 +767,14 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
         for ((_, value), param) in lowering.names.iter_mut().zip(&fresh) {
             *value = *param;
         }
-        if owns {
+        if !owned.is_empty() {
             let carries = function
                 .params
                 .iter()
                 .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
-            lowering.files = Some(Files {
-                mark: *fresh.last().expect("the mark"),
+            let marks = fresh[function.params.len()..].iter().copied();
+            lowering.owned = Some(Owned {
+                marks: owned.into_iter().zip(marks).collect(),
                 closes: !carries,
             });
         }
@@ -790,6 +818,15 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     Ok(())
 }
 
+/// Whether `function`'s body calls the runtime's `items`.
+fn splits(program: &Program, function: &Function) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| f.name == "items" && matches!(f.body, Body::Runtime))
+        && body_callees(function).iter().any(|name| name == "items")
+}
+
 /// A block being written.
 #[derive(Default)]
 struct Draft {
@@ -811,19 +848,21 @@ struct Lowering<'a> {
     names: Vec<(String, Value)>,
     /// Where a call the function makes to itself in tail position jumps.
     head: Block,
-    /// For a function that may open files, where they start.
-    files: Option<Files>,
+    /// For a function that may open files or splits an input, where they
+    /// start.
+    owned: Option<Owned>,
     /// The functions it calls, each once, in the order evaluation reaches
     /// them: [`Declined::calls`].
     calls: Vec<Code>,
 }
 
-/// Where the files a function may open start, the value of its `mark`,
-/// and whether a call it makes to itself in tail position closes them,
-/// since no parameter can carry one of them on.
-#[derive(Clone, Copy)]
-struct Files {
-    mark: Value,
+/// Where the files a function may open and the inputs it splits start, the
+/// value of each `mark`, in the order the head takes them after the
+/// parameters, and whether a call it makes to itself in tail position
+/// closes them, since no parameter can carry one of them on.
+#[derive(Clone)]
+struct Owned {
+    marks: Vec<(Handles, Value)>,
     closes: bool,
 }
 
@@ -838,6 +877,11 @@ struct Outcomes {
 }
 
 impl<'a> Lowering<'a> {
+    /// Where the `handles` the runtime gives from now on start.
+    fn mark(&mut self, handles: Handles) -> Value {
+        self.define(Op::Mark(handles), Vec::new(), Ty::Int(Width::I64))
+    }
+
     fn finish(self) -> Flow<Op> {
         Flow {
             name: self.function.name.clone(),
@@ -1075,9 +1119,10 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .map(|p| self.ty(*p).clone())
                     .collect();
-                // The mark a function that may open files carries on.
-                if self.files.is_some() {
-                    types.pop();
+                // The marks the call carries on, or takes afresh.
+                let owned = self.owned.clone();
+                if let Some(owned) = &owned {
+                    types.truncate(types.len() - owned.marks.len());
                 }
                 if types.len() != args.len() {
                     self.fault("a call with a different number of arguments");
@@ -1086,14 +1131,15 @@ impl<'a> Lowering<'a> {
                 for ((_, arg), want) in args.iter().zip(types) {
                     values.push(self.value(arg, Some(want))?);
                 }
-                if let Some(files) = self.files {
-                    let mark = if files.closes {
-                        self.define(Op::Close, vec![files.mark], Ty::Bool);
-                        self.define(Op::Mark, Vec::new(), Ty::Int(Width::I64))
-                    } else {
-                        files.mark
-                    };
-                    values.push(mark);
+                if let Some(owned) = owned {
+                    for (handles, mark) in owned.marks {
+                        values.push(if owned.closes {
+                            self.define(Op::Close(handles), vec![mark], Ty::Bool);
+                            self.mark(handles)
+                        } else {
+                            mark
+                        });
+                    }
                 }
                 self.jump(self.head, values);
                 Ok(())
@@ -1103,8 +1149,10 @@ impl<'a> Lowering<'a> {
                 if *self.ty(value) != self.ret {
                     self.fault("a result of another type");
                 }
-                if let Some(files) = self.files {
-                    self.define(Op::Close, vec![files.mark], Ty::Bool);
+                if let Some(owned) = self.owned.clone() {
+                    for (handles, mark) in owned.marks {
+                        self.define(Op::Close(handles), vec![mark], Ty::Bool);
+                    }
                 }
                 self.end(Terminator::Return(value));
                 Ok(())
@@ -3127,7 +3175,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
         let flow = insert(function(&p, Code::Function(index(&p, "opened"))).expect("lowered"));
         verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
         let text = flow.to_string();
-        assert_eq!(text.matches("= mark\n").count(), 1, "{text}");
+        assert_eq!(text.matches("= mark files\n").count(), 1, "{text}");
         assert!(text.contains("= runtime open_file &%"), "{text}");
         let returns: Vec<_> = flow
             .blocks
@@ -3136,7 +3184,10 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             .collect();
         assert_eq!(returns.len(), 2, "{text}");
         for block in returns {
-            assert!(defines(block, &super::Op::Close), "{text}");
+            assert!(
+                defines(block, &super::Op::Close(super::Handles::Files)),
+                "{text}"
+            );
         }
     }
 
@@ -3161,8 +3212,36 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             let jumps = entering(&flow, head);
             assert_eq!(jumps.len(), 2, "{name}: {text}");
             let tail = flow.blocks[jumps[1]].clone();
-            assert_eq!(defines(&tail, &super::Op::Close), closes, "{name}: {text}");
-            assert_eq!(defines(&tail, &super::Op::Mark), closes, "{name}: {text}");
+            for op in [super::Op::Close, super::Op::Mark] {
+                let op = op(super::Handles::Files);
+                assert_eq!(defines(&tail, &op), closes, "{name}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_function_that_splits_an_input_lets_go_of_it_whatever_its_effects() {
+        let p = program(
+            "runtime type Chunks\n\
+             runtime type Items\n\
+             runtime fn items(chunks: Chunks, separator: u8) -> Items\n\
+             fn tally(reader: Items) -> i64 { 0 }\n\
+             fn split(chunks: Chunks, n: i64) -> i64 { if n == 0 { 0 } else { tally(reader: items(chunks: chunks, separator: 10)) } }",
+        );
+        for (name, marks, returns) in [("tally", 0, 0), ("split", 1, 2)] {
+            let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));
+            verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+            let text = flow.to_string();
+            let marked = text.matches("= mark items\n").count();
+            assert_eq!(marked, marks, "{name}: {text}");
+            let close = super::Op::Close(super::Handles::Items);
+            let closing = flow
+                .blocks
+                .iter()
+                .filter(|b| matches!(b.end, Terminator::Return(_)) && defines(b, &close))
+                .count();
+            assert_eq!(closing, returns, "{name}: {text}");
+            assert!(!text.contains("mark files"), "{name}: {text}");
         }
     }
 

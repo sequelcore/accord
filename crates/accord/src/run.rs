@@ -394,6 +394,9 @@ pub(crate) struct Std<S: Streams> {
     streams: Mutex<S>,
     files: Mutex<Vec<OpenFile>>,
     items: Mutex<Vec<(Value, Splitting)>>,
+    /// How many files and items there were at each mark not yet released,
+    /// the innermost call's last.
+    marks: Mutex<Vec<(usize, usize)>>,
     carriers: Vec<String>,
 }
 
@@ -413,12 +416,25 @@ impl<S: Streams> Std<S> {
             streams: Mutex::new(streams),
             files: Mutex::new(Vec::new()),
             items: Mutex::new(Vec::new()),
+            marks: Mutex::new(Vec::new()),
             carriers,
         }
     }
 
     fn files(&self) -> std::sync::MutexGuard<'_, Vec<OpenFile>> {
         self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn items(&self) -> std::sync::MutexGuard<'_, Vec<(Value, Splitting)>> {
+        self.items
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn marks(&self) -> std::sync::MutexGuard<'_, Vec<(usize, usize)>> {
+        self.marks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -470,10 +486,7 @@ impl<S: Streams> Host for Std<S> {
         let Value::Runtime(_, which) = items else {
             return Err("a `fold` was given something other than `Items`".to_string());
         };
-        let mut all = self
-            .items
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut all = self.items();
         let index = which
             .strip_prefix(ITEMS)
             .and_then(|n| n.parse::<usize>().ok());
@@ -493,10 +506,7 @@ impl<S: Streams> Host for Std<S> {
             };
             let separator = u8::try_from(*separator)
                 .map_err(|_| "`items` was given a separator that isn't a byte".to_string())?;
-            let mut all = self
-                .items
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut all = self.items();
             all.push((chunks.clone(), Splitting::new(separator)));
 
             return Ok(Value::Runtime(
@@ -580,14 +590,23 @@ impl<S: Streams> Host for Std<S> {
         Ok(Value::Bool(written))
     }
 
+    /// The place in `marks` of where the files and the items start.
     fn mark(&self) -> usize {
-        self.files().len()
+        let starts = (self.files().len(), self.items().len());
+        let mut marks = self.marks();
+        marks.push(starts);
+        marks.len() - 1
     }
 
     fn release(&self, mark: usize) {
-        let mut files = self.files();
-        let start = mark.min(files.len());
-        files[start..].iter_mut().for_each(OpenFile::close);
+        let mut marks = self.marks();
+        let Some(&(files, items)) = marks.get(mark) else {
+            return;
+        };
+        marks.truncate(mark);
+        // Dropping a file closes it.
+        self.files().truncate(files);
+        self.items().truncate(items);
     }
 
     fn carries(&self, function: &str) -> bool {
