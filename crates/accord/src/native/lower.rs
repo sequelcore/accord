@@ -508,7 +508,7 @@ impl Operation for Op {
             }
             Op::Index { .. } => (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0)),
             Op::Insert { value, .. } => {
-                let mut operands = vec![Use::Borrow, Use::Consume];
+                let mut operands = vec![Use::Consume, Use::Consume];
                 operands.extend(value.then_some(Use::Consume));
                 (operands, Gives::Owned)
             }
@@ -2699,7 +2699,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
         assert_eq!(
             counted(READS, "added"),
             "fn added -> Map<Text, Text> {\nb0(%0: Map<Text, Text>, %1: Text):\n  retain %1\n  \
-             %2: Map<Text, Text> = insert &%0, %1, %1\n  release %0\n  return %2\n}"
+             %2: Map<Text, Text> = insert %0, %1, %1\n  return %2\n}"
         );
         assert_eq!(
             counted(READS, "renamed"),

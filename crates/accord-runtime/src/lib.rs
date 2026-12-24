@@ -185,6 +185,78 @@ impl OpenFile {
         }
         chunk
     }
+
+    /// Reads up to `len` bytes directly into `dst` (which may be uninitialized),
+    /// returning `0` at EOF and closing the file handle.
+    ///
+    /// # Safety
+    ///
+    /// `dst` must be writable for `len` bytes.
+    #[cfg(any(unix, windows))]
+    unsafe fn read_raw(&mut self, dst: *mut c_void, len: usize) -> Result<usize, String> {
+        let Some(file) = &mut self.0 else {
+            return Ok(0);
+        };
+        let res = unsafe { raw_file_read(file, dst, len) };
+        if matches!(res, Ok(0)) {
+            self.0 = None;
+        }
+        res
+    }
+}
+
+#[cfg(unix)]
+unsafe fn raw_file_read(file: &mut File, dst: *mut c_void, len: usize) -> Result<usize, String> {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
+    }
+    let fd = file.as_raw_fd();
+    loop {
+        let n = unsafe { read(fd, dst, len) };
+        if n >= 0 {
+            return Ok(n as usize);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() == ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(failure(&err));
+    }
+}
+
+#[cfg(windows)]
+unsafe fn raw_file_read(file: &mut File, dst: *mut c_void, len: usize) -> Result<usize, String> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReadFile(
+            h_file: *mut c_void,
+            lp_buffer: *mut c_void,
+            n_number_of_bytes_to_read: u32,
+            lp_number_of_bytes_read: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+    }
+    const ERROR_BROKEN_PIPE: i32 = 109;
+    let mut read = 0u32;
+    let ok = unsafe {
+        ReadFile(
+            file.as_raw_handle(),
+            dst,
+            len.min(u32::MAX as usize) as u32,
+            &mut read,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok != 0 {
+        return Ok(read as usize);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(ERROR_BROKEN_PIPE) {
+        return Ok(0);
+    }
+    Err(failure(&err))
 }
 
 /// What `file_size` says of a path.
@@ -453,6 +525,39 @@ fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
 /// `message` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_chunk(chunks: i64, message: *mut *mut Header) -> *mut Header {
+    #[cfg(any(unix, windows))]
+    if chunks > 0 {
+        let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = usize::try_from(chunks - 1)
+            .ok()
+            .and_then(|k| files.get_mut(k));
+        let Some(file) = file else {
+            halt(&format!("no chunks {chunks}"));
+        };
+        if file.0.is_none() {
+            return std::ptr::null_mut();
+        }
+        let value = accord_alloc(CHUNK as i64, 1);
+        // SAFETY: `accord_alloc` allocated `CHUNK` writable bytes after `Header`.
+        let res = unsafe { file.read_raw(value.add(1).cast::<c_void>(), CHUNK) };
+        return match res {
+            Ok(0) => {
+                unsafe { accord_free(value) };
+                std::ptr::null_mut()
+            }
+            Ok(n) => {
+                unsafe { (*value).length = n as i64 };
+                value
+            }
+            Err(reason) => {
+                unsafe {
+                    accord_free(value);
+                    message.write(owned(&reason));
+                }
+                std::ptr::null_mut()
+            }
+        };
+    }
     match read_chunk(chunks) {
         Ok(Some(bytes)) => {
             let value = accord_alloc(bytes.len() as i64, 1);
