@@ -208,6 +208,7 @@ proved:
 | `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
 | `sha256` | A synchronous digest from `node:crypto` |
 | `utf8` | A synchronous `TextEncoder` encoding |
+| `runtime type Database`, `open_database`, `apply`, `select` | `node:sqlite`, through [`accord-db.ts`](#databases) |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a
@@ -230,9 +231,23 @@ node accord-main.ts -l notes.txt
 As under `accord run`, an argument, a chunk or an item `main`'s checks refuse, and a
 result that isn't an exit code, say why on standard error and exit 4. The
 module that declares `main` exports it, `pub` or not. A file can't be named
-`accord-runtime.accord`, `accord-main.accord` or `accord-serve.accord`. Value imports name the `.ts`
+`accord-runtime.accord`, `accord-main.accord`, `accord-serve.accord` or
+`accord-db.accord`. Value imports name the `.ts`
 file, `./accord-runtime.ts`, since Node resolves them as written; a project
 that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
+
+### Databases
+
+A program that declares a [database](database.md) gets `accord-db.ts` too,
+which runs it on Node's own SQLite, `node:sqlite`. It needs Node 24.16 or
+newer, and on an older one throws when it is imported, before anything runs.
+
+An operation on a database is synchronous in Node: while one runs, or waits up
+to 5 seconds for another connection's write, the process does nothing else.
+
+A caller outside Accord has no `Database` to pass, so `accord build` refuses a
+`pub` function that takes one, directly or inside a record or a variant.
+Export a function that opens the database itself instead.
 
 ### Serving a request
 

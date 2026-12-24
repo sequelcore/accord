@@ -25,7 +25,8 @@ a state through an input's `Items` or `Chunks`. Of `Text` it builds `==`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
 `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file`, `file_size`, `write_file`, `make_dir`, `remove_dir`,
-`temp_dir`, `list_dir`, `utf8`, `sha256` and `run_process`:
+`temp_dir`, `list_dir`, `utf8`, `sha256`, `run_process`, and the
+[database](database.md) functions `open_database`, `apply` and `select`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -146,10 +147,6 @@ evaluates a contract on unbounded integers.
 
 ## When it writes
 
-The native backend refuses `Rat`. Use the interpreter or TypeScript for
-[exact rational arithmetic](types.md#exact-rationals).
-
-
 It writes only when every obligation is proved and every example passes,
 and only a program native code can build; otherwise it writes nothing.
 
@@ -197,7 +194,7 @@ The executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
 it and links into each executable. `accord run` gives the interpreter the
 same library's functions, so both decode arguments, write, read the
-environment, open files and read input in chunks with one implementation;
+environment, open files, use databases and read input in chunks with one implementation;
 a `fold`'s loop is compiled code that asks the runtime for each chunk. `conformance/run`'s programs run
 through both and must give the same exit code, output and errors. When the runtime stops, it writes why to
 standard error and exits 4.

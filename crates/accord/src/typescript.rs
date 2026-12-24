@@ -105,6 +105,7 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
         runtime::RUNTIME_MODULE,
         runtime::ENTRY_MODULE,
         runtime::SERVER_MODULE,
+        runtime::DATABASE_MODULE,
     ];
     // An ordinary name, taken only from a program that is served.
     if handler(program).is_some() {
@@ -121,6 +122,24 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
             )
             .in_file(names.get(file).map_or("", String::as_str)));
         }
+    }
+    // A caller has no database to pass, and the check of a runtime type's
+    // value at the boundary is that of an input.
+    if let Some(function) = program.functions.iter().find(|f| {
+        let params: Vec<&Type> = f.params.iter().map(|(_, ty)| ty).collect();
+        let nested = reached(&params, program);
+        exports(program, f)
+            && params
+                .iter()
+                .copied()
+                .chain(nested.iter().flat_map(Structured::field_types))
+                .any(|ty| matches!(ty, Type::Runtime(name) if name == runtime::DATABASE_TYPE))
+    }) {
+        return refuse(
+            "a `pub` function that takes a `Database`",
+            function.line,
+            function.file,
+        );
     }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
@@ -365,7 +384,8 @@ fn calls_helper(source: &str, name: &str) -> bool {
 
 /// The modules for `program`'s files, named after `names`, in their order;
 /// then the runtime, when a module calls it or names a type of its, or the
-/// program has a `main`; then the entry point, which runs `main`; then the
+/// program has a `main`; then the database, when the program uses one; then
+/// the entry point, which runs `main`; then the
 /// server and the entry point that serves requests with `handle`.
 fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec<(String, String)> {
     let program = &names::spelled(program);
@@ -396,6 +416,12 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
             code.push_str(include_str!("typescript/rat.ts"));
         }
         out.push((format!("{}.ts", runtime::RUNTIME_MODULE), code));
+    }
+    if runtime::uses_database(program) {
+        out.push((
+            format!("{}.ts", runtime::DATABASE_MODULE),
+            runtime::DATABASE.to_string(),
+        ));
     }
     if let Some(main) = main {
         let file = &names[main.file];
@@ -593,27 +619,29 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     types.append(&mut items);
     items = types;
     // What the module takes from the runtime, first.
-    let mut used: Vec<&str> = runtime::EXPORTS
-        .iter()
-        .chain(&runtime::RAT_EXPORTS)
-        .filter(|name| items.iter().any(|item| calls_helper(item, name)))
-        .copied()
-        .collect();
-    used.sort_unstable();
+    let imported = |exports: &[&'static str]| -> Vec<&'static str> {
+        let mut used: Vec<&str> = exports
+            .iter()
+            .filter(|name| items.iter().any(|item| calls_helper(item, name)))
+            .copied()
+            .collect();
+        used.sort_unstable();
+        used
+    };
+    let used = imported(&[&runtime::EXPORTS[..], &runtime::RAT_EXPORTS].concat());
     let mut from_runtime = String::new();
     if items.iter().any(|s| s.contains("Rat$")) {
         from_runtime += "import type { Rat$ } from \"./accord-runtime.ts\";\n";
     }
-    if program
+    let (databases, mut types): (Vec<&str>, Vec<&str>) = program
         .runtime_types
         .iter()
-        .any(|t| items.iter().any(|item| item.contains(t.name.as_str())))
+        .map(|t| t.name.as_str())
+        .partition(|name| *name == runtime::DATABASE_TYPE);
+    if types
+        .iter()
+        .any(|name| items.iter().any(|item| item.contains(name)))
     {
-        let mut types: Vec<&str> = program
-            .runtime_types
-            .iter()
-            .map(|t| t.name.as_str())
-            .collect();
         types.sort_unstable();
         from_runtime += &format!(
             "import type {{ {} }} from \"./{}.ts\";\n",
@@ -626,6 +654,24 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
             "import {{ {} }} from \"./{}.ts\";\n",
             used.join(", "),
             runtime::RUNTIME_MODULE
+        );
+    }
+    if databases
+        .iter()
+        .any(|name| items.iter().any(|item| names_type(item, name)))
+    {
+        from_runtime += &format!(
+            "import type {{ {} }} from \"./{}.ts\";\n",
+            runtime::DATABASE_TYPE,
+            runtime::DATABASE_MODULE
+        );
+    }
+    let used = imported(&runtime::DATABASE_EXPORTS);
+    if !used.is_empty() {
+        from_runtime += &format!(
+            "import {{ {} }} from \"./{}.ts\";\n",
+            used.join(", "),
+            runtime::DATABASE_MODULE
         );
     }
     if !from_runtime.is_empty() {

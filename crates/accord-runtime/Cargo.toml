@@ -13,3 +13,8 @@ publish.workspace = true
 # format, lint and test the same source.
 [lib]
 path = "src/lib.rs"
+
+# Builds the SQLite library `src/db.rs` links to. Nothing uses the crate's own
+# declarations, which rustc couldn't find when `accord` runs it alone.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libsqlite3-sys = { version = "0.41.0", features = ["bundled"] }

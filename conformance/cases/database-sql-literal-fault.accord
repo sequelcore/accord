@@ -1,0 +1,25 @@
+// expect: error
+// A statement's SQL is a literal, so no value becomes part of it: values go
+// in `params`. This one is joined with a name a caller gives.
+runtime type Database
+
+enum Cell { Null, Integer(value: i64), Words(value: Text), Blob(value: Bytes) }
+
+record Statement { sql: Text, params: List<Cell> }
+
+enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }
+
+enum Selected { Rows(rows: List<List<Cell>>), TooMany, QueryFailed(error: DatabaseError) }
+
+runtime fn select(db: Database, query: Statement, limit: i64) -> Selected / { database_read }
+
+fn found(db: Database, condition: Text) -> i64 / { database_read }
+    requires length(condition) <= 1000
+{
+    let query = Statement { sql: "SELECT total FROM counts WHERE " + condition, params: [] }
+    match select(db: db, query: query, limit: 1) {
+        | Rows(rows)            => length(rows)
+        | TooMany               => -1
+        | QueryFailed(error: _) => -1
+    }
+}

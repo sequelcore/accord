@@ -80,6 +80,9 @@ included:
 | `runtime fn file_size(path: Text) -> FileSize / { files_read }` | Looks at `path` without reading it: `Regular(bytes)` for a regular file, its size in bytes; `Other` for a folder or a device; `Unknown` when nothing can be looked at there |
 | `runtime fn environment(name: Text) -> Variable / { env }` | The environment variable `name`: `Set(value)`, an empty value included, or `Unset`. An empty name, or one holding `=` or NUL, is `Unset`, since no variable can have it. A value that isn't UTF-8 has each invalid sequence replaced by U+FFFD |
 
+A program can also keep values in a [database](database.md), with
+`open_database`, `apply` and `select`.
+
 Whole-value operations use these declarations. Include the result enums
 for the operations you use.
 

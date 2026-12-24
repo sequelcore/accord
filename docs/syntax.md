@@ -74,7 +74,7 @@ block body, see [Count seats](run.md#count-seats).
 | `example call == value` | A concrete case, checked by running it |
 | `machine Name { … }` | A [machine](machines.md): a state, the events that change it and its invariants |
 | `runtime type`, `runtime fn` | An operation or a type the [runtime](effects.md#runtime-declarations) provides |
-| `/ { stdin, stdout }` after a function's result type | The [effects](effects.md#effects) it may have: `stdin`, `input`, `stdout`, `stderr`, `files_read`, `files_write`, `process`, `env` and `exit`. With no list it is pure |
+| `/ { stdin, stdout }` after a function's result type | The [effects](effects.md#effects) it may have: `stdin`, `input`, `stdout`, `stderr`, `files_read`, `files_write`, `database_read`, `database_write`, `process`, `env` and `exit`. With no list it is pure |
 | `pub` before a declaration | Reached from other [packages](packages.md), and a function or machine is exported from its file's [TypeScript module](typescript.md). Within a package every file sees every declaration either way |
 | `import name` | At the top of a file: reaches the `pub` declarations of a listed package or the bundled `std`, as `name.declaration` ([packages](packages.md#import)) |
 | `///` before a declaration | Documentation for people; never checked |

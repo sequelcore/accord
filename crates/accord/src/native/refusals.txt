@@ -46,6 +46,7 @@ build native/text-loop: built
 build native/variants: built
 build native/widths: built
 build native/zero: built
+build programs/db-counts: built
 build programs/e2-materials: built
 build programs/e2-scorer: built
 build programs/wc: built

@@ -10,7 +10,8 @@
 //! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, the
 //! runtime's `write_stdout`, `write_stderr`, `environment`, `stdin_chunks`,
-//! `items`, `open_file` and `file_size`, and both kinds of `fold` ([`ir`]).
+//! `items`, `open_file`, `file_size`, `open_database`, `apply` and `select`,
+//! and both kinds of `fold` ([`ir`]).
 //! Every function goes through the IR with explicit ownership (`flow`):
 //! lowered (`lower`), its reference counts inserted (`counts`) and checked
 //! (`ownership`) on every build, then written as LLVM (`emit`); no other

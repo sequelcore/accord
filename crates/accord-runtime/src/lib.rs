@@ -17,8 +17,8 @@
 //! most [`CHUNK`] bytes, as `accord run` reads them with [`next_chunk`].
 //! An `Items` is a number too, of the input [`accord_items`] split; both
 //! executors split it with [`Splitting`] and check each item with
-//! [`item_text`].
-
+//! [`item_text`]. A `Database` is a number too, of a connection [`db`]
+//! holds.
 //!
 //! A `Text`, `Bytes` or a list lives on the heap as a [`Header`] followed by
 //! its elements: a `Text`'s code points as `u32`, `Bytes` as `u8`, a list's
@@ -40,6 +40,11 @@ pub use collections::{
     CmpFn, MakeNodeFn, PairBuilder, TypeDesc, VecBuilder, accord_pairs_group, accord_pairs_new,
     accord_pairs_push, accord_pairs_sort_gather, accord_vec_freeze, accord_vec_new,
     accord_vec_push,
+};
+pub mod db;
+pub use db::{
+    accord_apply, accord_databases_mark, accord_databases_release, accord_open_database,
+    accord_select,
 };
 pub mod rat;
 pub use rat::{

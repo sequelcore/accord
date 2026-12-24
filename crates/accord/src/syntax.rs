@@ -164,19 +164,25 @@ pub(crate) enum Effect {
     FilesRead,
     /// Writing, making and deleting files and folders.
     FilesWrite,
+    /// Reading an open `Database` it was given: it opens none.
+    DatabaseRead,
+    /// Changing an open `Database` it was given.
+    DatabaseWrite,
     Process,
     Env,
     Exit,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 9] = [
+    pub const ALL: [Effect; 11] = [
         Effect::Stdin,
         Effect::Input,
         Effect::Stdout,
         Effect::Stderr,
         Effect::FilesRead,
         Effect::FilesWrite,
+        Effect::DatabaseRead,
+        Effect::DatabaseWrite,
         Effect::Process,
         Effect::Env,
         Effect::Exit,
@@ -191,6 +197,8 @@ impl Effect {
             Effect::Stderr => "stderr",
             Effect::FilesRead => "files_read",
             Effect::FilesWrite => "files_write",
+            Effect::DatabaseRead => "database_read",
+            Effect::DatabaseWrite => "database_write",
             Effect::Process => "process",
             Effect::Env => "env",
             Effect::Exit => "exit",

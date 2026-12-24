@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::sync::Mutex;
 
+use accord_runtime::db::{self, Database, DatabaseError};
 use accord_runtime::net::{Limits, Reply, Request, accept_once};
 use accord_runtime::{OpenFile, Splitting};
 
@@ -40,11 +41,11 @@ struct Provided {
 
 /// The runtime types `accord run` provides: the chunks of an input, which a
 /// `fold` over a machine or a state reads, and its items, which a `fold` that
-/// threads a state reads.
-const TYPES: [&str; 2] = ["Chunks", "Items"];
+/// threads a state reads; and open databases.
+const TYPES: [&str; 3] = ["Chunks", "Items", "Database"];
 
-/// An enum runtime functions give, which the program declares: its name,
-/// the functions, and each variant with its fields.
+/// An enum runtime functions give or take, which the program declares: its
+/// name, the functions, and each variant with its fields.
 struct Given {
     name: &'static str,
     by: &'static [&'static str],
@@ -57,8 +58,29 @@ const OPENED: &str = "Opened";
 const FILE_SIZE: &str = "FileSize";
 /// The enum `environment` gives.
 const VARIABLE: &str = "Variable";
+/// The value a [`STATEMENT`] is given and `select` reads.
+const CELL: &str = "Cell";
+/// The record `apply` and `select` take.
+const STATEMENT: &str = "Statement";
+/// Why an operation on a database failed.
+const DATABASE_ERROR: &str = "DatabaseError";
+/// The enum `open_database` gives.
+const OPENED_DATABASE: &str = "OpenedDatabase";
+/// The enum `apply` gives.
+const APPLIED: &str = "Applied";
+/// The enum `select` gives.
+const SELECTED: &str = "Selected";
 
-fn given() -> [Given; 9] {
+/// The fields of the record [`STATEMENT`].
+fn statement() -> [(&'static str, Type); 2] {
+    [
+        ("sql", Type::Text),
+        ("params", Type::List(Box::new(Type::Enum(CELL.into())))),
+    ]
+}
+
+fn given() -> [Given; 14] {
+    let error = || vec![("error", Type::Enum(DATABASE_ERROR.into()))];
     [
         Given {
             name: "WriteResult",
@@ -138,10 +160,71 @@ fn given() -> [Given; 9] {
             by: &["environment"],
             variants: vec![("Set", vec![("value", Type::Text)]), ("Unset", Vec::new())],
         },
+        Given {
+            name: CELL,
+            by: &["apply", "select"],
+            variants: vec![
+                ("Null", vec![]),
+                ("Integer", vec![("value", Type::Int(Width::I64))]),
+                ("Words", vec![("value", Type::Text)]),
+                ("Blob", vec![("value", Type::Bytes)]),
+            ],
+        },
+        Given {
+            name: DATABASE_ERROR,
+            by: &["open_database", "apply", "select"],
+            // Native code reads each by its place.
+            variants: [
+                DatabaseError::Duplicate,
+                DatabaseError::Constraint,
+                DatabaseError::Busy,
+                DatabaseError::Unavailable,
+                DatabaseError::Corrupt,
+                DatabaseError::Full,
+                DatabaseError::Mismatch,
+                DatabaseError::Failed,
+            ]
+            .map(|error| (error.name(), vec![]))
+            .into(),
+        },
+        Given {
+            name: OPENED_DATABASE,
+            by: &["open_database"],
+            variants: vec![
+                (
+                    "Connected",
+                    vec![("db", Type::Runtime(TYPES[2].to_string()))],
+                ),
+                ("NotOpened", error()),
+            ],
+        },
+        Given {
+            name: APPLIED,
+            by: &["apply"],
+            variants: vec![
+                ("Committed", vec![("changes", Type::Int(Width::I64))]),
+                ("RolledBack", error()),
+            ],
+        },
+        Given {
+            name: SELECTED,
+            by: &["select"],
+            variants: vec![
+                (
+                    "Rows",
+                    vec![(
+                        "rows",
+                        Type::List(Box::new(Type::List(Box::new(Type::Enum(CELL.into()))))),
+                    )],
+                ),
+                ("TooMany", vec![]),
+                ("QueryFailed", error()),
+            ],
+        },
     ]
 }
 
-fn provided() -> [Provided; 16] {
+fn provided() -> [Provided; 19] {
     [
         Provided {
             name: "write_file",
@@ -247,6 +330,34 @@ fn provided() -> [Provided; 16] {
             params: vec![("name", Type::Text)],
             ret: Type::Enum(VARIABLE.to_string()),
             effects: &[Effect::Env],
+        },
+        Provided {
+            name: "open_database",
+            params: vec![("path", Type::Text)],
+            ret: Type::Enum(OPENED_DATABASE.to_string()),
+            effects: &[Effect::FilesRead, Effect::FilesWrite],
+        },
+        Provided {
+            name: "apply",
+            params: vec![
+                ("db", Type::Runtime(TYPES[2].to_string())),
+                (
+                    "statements",
+                    Type::List(Box::new(Type::Record(STATEMENT.to_string()))),
+                ),
+            ],
+            ret: Type::Enum(APPLIED.to_string()),
+            effects: &[Effect::DatabaseWrite],
+        },
+        Provided {
+            name: "select",
+            params: vec![
+                ("db", Type::Runtime(TYPES[2].to_string())),
+                ("query", Type::Record(STATEMENT.to_string())),
+                ("limit", Type::Int(Width::I64)),
+            ],
+            ret: Type::Enum(SELECTED.to_string()),
+            effects: &[Effect::DatabaseRead],
         },
     ]
 }
@@ -442,17 +553,21 @@ impl Streams for Scripted {
     }
 }
 
+/// How many files, items and databases there were at a mark.
+type Starts = (usize, usize, usize);
+
 /// The runtime's functions, on `streams`. It also holds the files
 /// `open_file` opened, which a `Chunks` names by its index here, what
-/// each `Items` has read, and the functions of the program a parameter of
-/// which can hold an open input.
+/// each `Items` has read, the databases `open_database` opened, and the
+/// functions of the program a parameter of which can hold an open input or
+/// database.
 pub(crate) struct Std<S: Streams> {
     streams: Mutex<S>,
     files: Mutex<Vec<OpenFile>>,
     items: Mutex<Vec<(Value, Splitting)>>,
-    /// How many files and items there were at each mark not yet released,
-    /// the innermost call's last.
-    marks: Mutex<Vec<(usize, usize)>>,
+    databases: Mutex<Vec<Database>>,
+    /// The starts at each mark not yet released, the innermost call's last.
+    marks: Mutex<Vec<Starts>>,
     carriers: Vec<String>,
 }
 
@@ -472,6 +587,7 @@ impl<S: Streams> Std<S> {
             streams: Mutex::new(streams),
             files: Mutex::new(Vec::new()),
             items: Mutex::new(Vec::new()),
+            databases: Mutex::new(Vec::new()),
             marks: Mutex::new(Vec::new()),
             carriers,
         }
@@ -489,7 +605,84 @@ impl<S: Streams> Std<S> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn marks(&self) -> std::sync::MutexGuard<'_, Vec<(usize, usize)>> {
+    fn databases(&self) -> std::sync::MutexGuard<'_, Vec<Database>> {
+        self.databases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `open_database`, `apply` or `select`, if `name` is one of them.
+    fn database(&self, name: &str, args: &[(String, Value)]) -> Option<Result<Value, String>> {
+        let failed = |ty: &str, variant: &str, error: DatabaseError| {
+            let error = Value::Variant(DATABASE_ERROR.into(), error.name().into(), vec![]);
+            one(ty, variant, "error", error)
+        };
+        let on = |which: &str, run: &dyn Fn(&Database) -> Value| {
+            let databases = self.databases();
+            let index = which
+                .strip_prefix(DATABASE)
+                .and_then(|n| n.parse::<usize>().ok());
+            index
+                .and_then(|index| databases.get(index))
+                .map(run)
+                .ok_or_else(|| format!("`accord run` gave no database `{which}`"))
+        };
+        let wrong = || format!("`{name}` was given the wrong arguments");
+        Some(match (name, args) {
+            ("open_database", [(_, Value::Text(path))]) => Ok(match Database::open(path) {
+                Ok(database) => {
+                    let mut databases = self.databases();
+                    databases.push(database);
+                    let which = format!("{DATABASE}{}", databases.len() - 1);
+                    let db = Value::Runtime(TYPES[2].to_string(), which);
+                    one(OPENED_DATABASE, "Connected", "db", db)
+                }
+                Err(error) => failed(OPENED_DATABASE, "NotOpened", error),
+            }),
+            ("apply", [(_, Value::Runtime(_, which)), (_, Value::List(statements))]) => statements
+                .iter()
+                .map(to_statement)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(wrong)
+                .and_then(|statements| {
+                    on(which, &|database| match database.apply(&statements) {
+                        Ok(changes) => {
+                            let changes = Value::Int(i128::from(changes));
+                            one(APPLIED, "Committed", "changes", changes)
+                        }
+                        Err(error) => failed(APPLIED, "RolledBack", error),
+                    })
+                }),
+            (
+                "select",
+                [
+                    (_, Value::Runtime(_, which)),
+                    (_, query),
+                    (_, Value::Int(limit)),
+                ],
+            ) => to_statement(query)
+                .zip(i64::try_from(*limit).ok())
+                .ok_or_else(wrong)
+                .and_then(|(query, limit)| {
+                    on(which, &|database| match database.select(&query, limit) {
+                        Ok(db::Selected::Rows(rows)) => {
+                            let rows = rows
+                                .into_iter()
+                                .map(|row| Value::list(row.into_iter().map(from_cell).collect()));
+                            one(SELECTED, "Rows", "rows", Value::list(rows.collect()))
+                        }
+                        Ok(db::Selected::TooMany) => {
+                            Value::Variant(SELECTED.into(), "TooMany".into(), vec![])
+                        }
+                        Err(error) => failed(SELECTED, "QueryFailed", error),
+                    })
+                }),
+            ("open_database" | "apply" | "select", _) => Err(wrong()),
+            _ => return None,
+        })
+    }
+
+    fn marks(&self) -> std::sync::MutexGuard<'_, Vec<Starts>> {
         self.marks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -521,6 +714,55 @@ const FILE: &str = "file ";
 
 fn file_chunks(index: usize) -> String {
     format!("{FILE}{index}")
+}
+
+/// What a `Database` holds before its index in `Std`.
+const DATABASE: &str = "database ";
+
+/// The variant `variant` of the enum `ty`, with its one field.
+fn one(ty: &str, variant: &str, field: &str, value: Value) -> Value {
+    Value::Variant(ty.into(), variant.into(), vec![(field.into(), value)])
+}
+
+/// A `Statement` as the runtime takes it, or `None` for another value.
+fn to_statement(value: &Value) -> Option<db::Statement> {
+    let Value::Record(_, fields) = value else {
+        return None;
+    };
+    let [(_, Value::Text(sql)), (_, Value::List(params))] = fields.as_slice() else {
+        return None;
+    };
+    Some(db::Statement {
+        sql: sql.clone(),
+        params: params.iter().map(to_cell).collect::<Option<_>>()?,
+    })
+}
+
+/// A `Cell` as the runtime takes it, or `None` for another value.
+fn to_cell(value: &Value) -> Option<db::Cell> {
+    let Value::Variant(_, variant, fields) = value else {
+        return None;
+    };
+    Some(match (variant.as_str(), fields.as_slice()) {
+        ("Null", []) => db::Cell::Null,
+        ("Integer", [(_, Value::Int(value))]) => db::Cell::Integer(i64::try_from(*value).ok()?),
+        ("Words", [(_, Value::Text(value))]) => db::Cell::Words(value.clone()),
+        ("Blob", [(_, Value::List(value))]) => db::Cell::Blob(os::bytes(value)?),
+        _ => return None,
+    })
+}
+
+/// A `Cell` the runtime read.
+fn from_cell(cell: db::Cell) -> Value {
+    match cell {
+        db::Cell::Null => Value::Variant(CELL.into(), "Null".into(), vec![]),
+        db::Cell::Integer(value) => one(CELL, "Integer", "value", Value::Int(i128::from(value))),
+        db::Cell::Words(value) => one(CELL, "Words", "value", Value::Text(value)),
+        db::Cell::Blob(value) => {
+            let bytes = value.into_iter().map(|b| Value::Int(i128::from(b)));
+            one(CELL, "Blob", "value", Value::list(bytes.collect()))
+        }
+    }
 }
 
 impl<S: Streams> Host for Std<S> {
@@ -593,6 +835,9 @@ impl<S: Streams> Host for Std<S> {
         }
         if let Some(value) = os::call(name, args) {
             return Ok(value);
+        }
+        if let Some(value) = self.database(name, args) {
+            return value;
         }
         if name == "open_file" {
             let [(_, Value::Text(path))] = args else {
@@ -667,9 +912,13 @@ impl<S: Streams> Host for Std<S> {
         Ok(Value::Bool(written))
     }
 
-    /// The place in `marks` of where the files and the items start.
+    /// The place in `marks` of where the files, items and databases start.
     fn mark(&self) -> usize {
-        let starts = (self.files().len(), self.items().len());
+        let starts = (
+            self.files().len(),
+            self.items().len(),
+            self.databases().len(),
+        );
         let mut marks = self.marks();
         marks.push(starts);
         marks.len() - 1
@@ -677,13 +926,14 @@ impl<S: Streams> Host for Std<S> {
 
     fn release(&self, mark: usize) {
         let mut marks = self.marks();
-        let Some(&(files, items)) = marks.get(mark) else {
+        let Some(&(files, items, databases)) = marks.get(mark) else {
             return;
         };
         marks.truncate(mark);
         // Dropping a file closes it.
         self.files().truncate(files);
         self.items().truncate(items);
+        db::close_since(&mut self.databases(), databases);
     }
 
     fn carries(&self, function: &str) -> bool {
@@ -863,6 +1113,33 @@ pub(crate) fn check_provided(
             Some(_) => {}
         }
     }
+    // So must the record a database's functions take.
+    if let Some(by) = program
+        .functions
+        .iter()
+        .find(|f| f.is_runtime() && ["apply", "select"].contains(&f.name.as_str()))
+        && let Some(declared) = program.records.iter().find(|r| r.name == STATEMENT)
+    {
+        let fields = statement();
+        let matches = declared.fields.len() == fields.len()
+            && declared
+                .fields
+                .iter()
+                .zip(&fields)
+                .all(|((name, ty), (want, want_ty))| name == want && ty == want_ty);
+        if !matches {
+            let fields = fields.map(|(name, ty)| format!("{name}: {}", ty.name()));
+            return reject(
+                declared.line,
+                declared.file,
+                format!(
+                    "`{command}` provides `{}` with `record {STATEMENT} {{ {} }}`",
+                    by.name,
+                    fields.join(", ")
+                ),
+            );
+        }
+    }
     // An enum declared for a runtime result must match the provider exactly.
     for given in given() {
         let by = program
@@ -876,11 +1153,19 @@ pub(crate) fn check_provided(
             return reject(
                 declared.line,
                 declared.file,
-                format!(
-                    "`{command}` provides `{}`'s result as `{}`",
-                    by.name,
-                    given.declaration()
-                ),
+                if by.ret == Type::Enum(given.name.to_string()) {
+                    format!(
+                        "`{command}` provides `{}`'s result as `{}`",
+                        by.name,
+                        given.declaration()
+                    )
+                } else {
+                    format!(
+                        "`{command}` provides `{}` with `{}`",
+                        by.name,
+                        given.declaration()
+                    )
+                },
             );
         }
     }

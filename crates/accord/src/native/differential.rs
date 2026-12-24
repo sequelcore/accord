@@ -459,9 +459,16 @@ fn functions_and_machines_agree_with_the_interpreter() {
             Err(why) => {
                 let name = match checked {
                     Ok(checked) => {
+                        let only_external_effects = checked.program.machines.is_empty()
+                            && checked.program.functions.iter().all(|f| {
+                                f.spec
+                                    || f.is_runtime()
+                                    || f.effects.iter().any(|e| !STREAMS.contains(e))
+                            });
                         assert!(
                             !checked.native_matches_typescript()
-                                || checked.program.functions.iter().any(crate::run::is_main),
+                                || checked.program.functions.iter().any(crate::run::is_main)
+                                || only_external_effects,
                             "{}: no native comparison for a buildable library: {why}",
                             checked.name
                         );

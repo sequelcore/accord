@@ -1,0 +1,22 @@
+// expect: error
+// `database_read` permits `select` alone: writing a database needs
+// `database_write`.
+runtime type Database
+
+enum Cell { Null, Integer(value: i64), Words(value: Text), Blob(value: Bytes) }
+
+record Statement { sql: Text, params: List<Cell> }
+
+enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }
+
+enum Applied { Committed(changes: i64), RolledBack(error: DatabaseError) }
+
+runtime fn apply(db: Database, statements: List<Statement>) -> Applied / { database_write }
+
+fn clear(db: Database) -> Bool / { database_read }
+{
+    match apply(db: db, statements: [Statement { sql: "DELETE FROM counts", params: [] }]) {
+        | Committed(changes: _) => true
+        | RolledBack(error: _)  => false
+    }
+}

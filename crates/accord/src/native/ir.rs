@@ -12,8 +12,8 @@
 //! Native code builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables, calls, calls to
 //! the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
-//! `stdin_chunks`, `items`, `open_file` and `file_size`, and both kinds of
-//! `fold`. A machine's init and events are functions that give its state,
+//! `stdin_chunks`, `items`, `open_file`, `file_size`, `open_database`, `apply`
+//! and `select`, and both kinds of `fold`. A machine's init and events are functions that give its state,
 //! the record `check` declares for it; its observers are functions its
 //! members call. A `fold` is a call of its traversal, a function of its
 //! own.
@@ -86,6 +86,8 @@ pub(crate) enum Ty {
     Chunks,
     /// An input split into items, as the runtime numbers it.
     Items,
+    /// An open database, as the runtime numbers it.
+    Database,
     /// A linear exact-size list buffer being initialized before freezing.
     ListBuilder(Box<Ty>),
     /// A linear growable scratch buffer being populated before freezing.
@@ -104,7 +106,7 @@ impl Ty {
             Ty::Bool => "i1".to_string(),
             Ty::Int(Width::U8) => "i8".to_string(),
             Ty::Int(Width::I32) | Ty::Enum => "i32".to_string(),
-            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
+            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items | Ty::Database => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
             Ty::Text
@@ -169,6 +171,7 @@ impl Ty {
             Ty::Map(key, Some(value)) => format!("map.{}.{}", key.key(), value.key()),
             Ty::Chunks => "chunks".to_string(),
             Ty::Items => "items".to_string(),
+            Ty::Database => "database".to_string(),
             Ty::ListBuilder(element) => format!("list-builder.{}", element.key()),
             Ty::VecBuilder(element) => format!("vec-builder.{}", element.key()),
             Ty::PairBuilder(key) => format!("pair-builder.{}", key.key()),
@@ -290,6 +293,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
         Type::Apply(..) | Type::Parameter(_) => Err("an unspecialized type".into()),
         Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
         Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
+        Type::Runtime(name) if name == "Database" => Ok(Ty::Database),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
     }
 }
@@ -664,6 +668,11 @@ declare i64 @accord_items(i64, i8, i64)
 declare i64 @accord_items_mark()
 declare void @accord_items_release(i64)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
+declare i32 @accord_open_database(ptr, ptr)
+declare i64 @accord_databases_mark()
+declare void @accord_databases_release(i64)
+declare i32 @accord_apply(i64, ptr, ptr)
+declare i32 @accord_select(i64, ptr, ptr, i64, ptr)
 ",
         );
         for width in ["i8", "i32", "i64"] {

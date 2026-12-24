@@ -3,8 +3,9 @@
 //! with `if`, `let`, `match`, decision tables, quantifiers, `in`, calls to other
 //! Accord functions and calls a function makes to itself in tail position,
 //! calls of the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
-//! `stdin_chunks`, `items`, `open_file` and `file_size`, the files a
-//! function opens, and both kinds of `fold` with their traversals.
+//! `stdin_chunks`, `items`, `open_file`, `file_size`, `open_database`, `apply`
+//! and `select`, the files and databases a function opens, and both kinds of
+//! `fold` with their traversals.
 //! [`function`] declines any other function with the first reason it met,
 //! a construct native code doesn't build, and the line it is on.
 //!
@@ -22,8 +23,9 @@
 //! matches".
 //!
 //! A function that may open files takes where they start on entry and
-//! closes those still open before it returns; one that calls `items` does
-//! the same with the inputs it splits. A call it makes to itself in tail
+//! closes those still open before it returns; one that calls `items` or
+//! `open_database` does the same with the inputs it splits or the databases it
+//! opens. A call it makes to itself in tail
 //! position carries those marks on when a parameter can carry an open
 //! input on, and otherwise closes them and marks afresh. A call of
 //! the runtime borrows its arguments and counts no call. A `fold` is a
@@ -201,10 +203,11 @@ pub(crate) enum Op {
     Failure,
     /// Whether a `Text` or `Bytes` a read gave is null.
     Null,
-    /// Where the files opened, or the inputs split, from now on start.
+    /// Where the files or databases opened, or the inputs split, from now
+    /// on start.
     Mark(Handles),
-    /// Closes the files opened since the mark that are still open, or lets
-    /// go of the inputs split since.
+    /// Closes the files or databases opened since the mark that are still
+    /// open, or lets go of the inputs split since.
     Close(Handles),
     /// Allocates an exact-size linear list builder for `length` elements.
     ListNewExact,
@@ -257,6 +260,8 @@ pub(crate) enum Handles {
     Files,
     /// The inputs `items` split.
     Items,
+    /// The databases `open_database` opened.
+    Databases,
 }
 
 impl Handles {
@@ -265,6 +270,7 @@ impl Handles {
         match self {
             Handles::Files => "files",
             Handles::Items => "items",
+            Handles::Databases => "databases",
         }
     }
 }
@@ -345,6 +351,26 @@ pub(crate) enum Runtime {
         output: usize,
         errors: usize,
     },
+    /// `open_database(path)` -> `Connected(db)` | `NotOpened(error)`.
+    OpenDatabase(Answer),
+    /// `apply(db, statements)` -> `Committed(changes)` | `RolledBack(error)`.
+    Apply(Answer),
+    /// `select(db, query, limit)` -> `Rows(rows)` | `TooMany`, at `many` |
+    /// `QueryFailed(error)`.
+    Select {
+        answer: Answer,
+        many: usize,
+    },
+}
+
+/// Where the variants a database's operation gives, and their one field
+/// each, sit: the value it gives, or its `DatabaseError`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Answer {
+    pub(crate) given: usize,
+    pub(crate) value: usize,
+    pub(crate) failed: usize,
+    pub(crate) error: usize,
 }
 
 impl Runtime {
@@ -364,6 +390,9 @@ impl Runtime {
             Runtime::Utf8 => "utf8",
             Runtime::Sha256 => "sha256",
             Runtime::RunProcess { .. } => "run_process",
+            Runtime::OpenDatabase(_) => "open_database",
+            Runtime::Apply(_) => "apply",
+            Runtime::Select { .. } => "select",
         }
     }
 }
@@ -511,8 +540,11 @@ impl Operation for Op {
             Op::Runtime(Runtime::WriteBytes {
                 name: "write_file", ..
             })
+            | Op::Runtime(Runtime::Apply(_))
             | Op::Item => (vec![Use::Borrow, Use::Borrow], Gives::Owned),
-            Op::Runtime(Runtime::Items) => (vec![Use::Borrow; 3], Gives::Owned),
+            Op::Runtime(Runtime::Items | Runtime::Select { .. }) => {
+                (vec![Use::Borrow; 3], Gives::Owned)
+            }
             Op::Runtime(Runtime::RunProcess { .. }) => (vec![Use::Borrow; 4], Gives::Owned),
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
             Op::Fold { arity, .. } | Op::Run { arity, .. } => {
@@ -744,13 +776,17 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     // on entry, and closes those still open when it returns. A call it
     // makes to itself in tail position carries the mark on, after closing
     // them and marking afresh when no parameter can carry one of them on.
-    // A function that calls `items` owns the inputs it splits alike.
+    // A function that calls `items` owns the inputs it splits alike, and one
+    // that calls `open_database` the databases it opens.
     let mut owned = Vec::new();
     if owns_files(function) {
         owned.push(Handles::Files);
     }
-    if splits(program, function) {
+    if calls_runtime(program, function, "items") {
         owned.push(Handles::Items);
+    }
+    if calls_runtime(program, function, "open_database") {
+        owned.push(Handles::Databases);
     }
     if boundary || !owned.is_empty() {
         let mut types: Vec<Ty> = params
@@ -823,13 +859,13 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     Ok(())
 }
 
-/// Whether `function`'s body calls the runtime's `items`.
-fn splits(program: &Program, function: &Function) -> bool {
+/// Whether `function`'s body calls the runtime's function `name`.
+fn calls_runtime(program: &Program, function: &Function, name: &str) -> bool {
     program
         .functions
         .iter()
-        .any(|f| f.name == "items" && matches!(f.body, Body::Runtime))
-        && body_callees(function).iter().any(|name| name == "items")
+        .any(|f| f.name == name && matches!(f.body, Body::Runtime))
+        && body_callees(function).iter().any(|callee| callee == name)
 }
 
 /// A block being written.
@@ -853,8 +889,8 @@ struct Lowering<'a> {
     names: Vec<(String, Value)>,
     /// Where a call the function makes to itself in tail position jumps.
     head: Block,
-    /// For a function that may open files or splits an input, where they
-    /// start.
+    /// For a function that may open files or a database or splits an input,
+    /// where they start.
     owned: Option<Owned>,
     /// The functions it calls, each once, in the order evaluation reaches
     /// them: [`Declined::calls`].
@@ -2172,6 +2208,9 @@ impl<'a> Lowering<'a> {
                 });
                 return Ok(self.define(op, vec![program_val, args_val, cwd_val, timeout_val], ty));
             }
+            "open_database" | "apply" | "select" => {
+                return self.database(name, callee, args, line);
+            }
             "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size"
             | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" | "utf8" => {}
             _ => return declined(line, format!("the runtime's `{name}`")),
@@ -2295,6 +2334,53 @@ impl<'a> Lowering<'a> {
             }
         };
         Ok(self.define(Op::Runtime(runtime), vec![text], ty))
+    }
+
+    /// A call on `line` of the runtime's `open_database`, `apply` or
+    /// `select`, whose declarations were checked against the runtime's.
+    fn database(
+        &mut self,
+        name: &str,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<Value, Declined> {
+        let here = || declined(line, format!("`{name}` here"));
+        let values = self.arguments(callee, args, line)?;
+        let ty = typed(&callee.ret, self.program, line)?;
+        let Ty::Variant(e) = ty else {
+            return here();
+        };
+        let program = self.program;
+        let place = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (given, field, failed) = match name {
+            "open_database" => ("Connected", "db", "NotOpened"),
+            "apply" => ("Committed", "changes", "RolledBack"),
+            _ => ("Rows", "rows", "QueryFailed"),
+        };
+        let (Some(at_given), Some(value), Some(at_failed), Some(error)) = (
+            place(given),
+            offset(program, e, given, field),
+            place(failed),
+            offset(program, e, failed, "error"),
+        ) else {
+            return here();
+        };
+        let answer = Answer {
+            given: at_given,
+            value,
+            failed: at_failed,
+            error,
+        };
+        let runtime = match name {
+            "open_database" => Runtime::OpenDatabase(answer),
+            "apply" => Runtime::Apply(answer),
+            _ => match place("TooMany") {
+                Some(many) => Runtime::Select { answer, many },
+                None => return here(),
+            },
+        };
+        Ok(self.define(Op::Runtime(runtime), values, ty))
     }
 
     /// Where the variants this traversal gives sit, or a decline naming
@@ -3267,6 +3353,32 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
                 .count();
             assert_eq!(closing, returns, "{name}: {text}");
             assert!(!text.contains("mark files"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_function_that_opens_databases_closes_them_wherever_it_returns() {
+        let p = program(
+            "runtime type Database\n\
+             enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }\n\
+             enum OpenedDatabase { Connected(db: Database), NotOpened(error: DatabaseError) }\n\
+             runtime fn open_database(path: Text) -> OpenedDatabase / { files_read, files_write }\n\
+             fn used(db: Database) -> Bool { true }\n\
+             fn opened(path: Text) -> Bool / { files_read, files_write } { match open_database(path: path) { | Connected(db) => used(db: db) | NotOpened(error) => error == Busy } }",
+        );
+        for (name, marks, returns) in [("used", 0, 0), ("opened", 1, 2)] {
+            let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));
+            verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+            let text = flow.to_string();
+            let marked = text.matches("= mark databases\n").count();
+            assert_eq!(marked, marks, "{name}: {text}");
+            let close = super::Op::Close(super::Handles::Databases);
+            let closing = flow
+                .blocks
+                .iter()
+                .filter(|b| matches!(b.end, Terminator::Return(_)) && defines(b, &close))
+                .count();
+            assert_eq!(closing, returns, "{name}: {text}");
         }
     }
 

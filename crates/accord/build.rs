@@ -1,8 +1,9 @@
 //! Builds the native runtime (`crates/accord-runtime`) as a static library
 //! with `panic = "abort"`, for `accord` to embed and link into each native
-//! executable. rustc is run directly, not Cargo: the library has no
-//! dependencies, and Cargo can't give one package of a workspace its own
-//! panic strategy.
+//! executable. rustc is run directly, not Cargo: the library uses no other
+//! crate, and Cargo can't give one package of a workspace its own panic
+//! strategy. It holds SQLite, which `libsqlite3-sys` builds in the folder
+//! Cargo gives as `DEP_SQLITE3_LIB_DIR`, except in a browser, which has none.
 //!
 //! Sets `ACCORD_RUNTIME_LIBRARY` to the library's path and
 //! `ACCORD_RUNTIME_LINK` to the system libraries it needs, as rustc's
@@ -23,7 +24,15 @@ fn main() {
         "libaccord_runtime.a"
     });
     let rustc = std::env::var_os("RUSTC").expect("set by Cargo");
-    let built = Command::new(rustc)
+    let mut command = Command::new(rustc);
+    if !target.contains("wasm32") {
+        let folder = std::env::var("DEP_SQLITE3_LIB_DIR").expect("set by libsqlite3-sys");
+        command
+            .arg("-L")
+            .arg(format!("native={folder}"))
+            .args(["-l", "static=sqlite3"]);
+    }
+    let built = command
         .args([
             "--edition",
             "2024",

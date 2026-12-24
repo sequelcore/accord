@@ -22,7 +22,7 @@
 
 use super::flow::{Block, Function, Instruction, Terminator, Value};
 use super::ir::{Code, Helper, Lines, Module, Ty, Unsupported};
-use super::lower::{Op, Runtime};
+use super::lower::{Answer, Op, Runtime};
 use crate::obligation::MAX_LENGTH;
 use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
 
@@ -428,6 +428,21 @@ impl Writer<'_> {
                     .emit(format!("{one} = zext i1 {} to i64", names[1]));
                 self.out
                     .emit(format!("{out} = add i64 {}, {one}", names[0]));
+            }
+            Op::Runtime(Runtime::Select { answer, many }) => {
+                // A `Statement` is its two fields, which the runtime takes
+                // apart: a struct has no one calling convention.
+                let query = self.llvm(operands[1]);
+                let (sql, params) = (self.out.temp(), self.out.temp());
+                self.out
+                    .emit(format!("{sql} = extractvalue {query} {}, 0", names[1]));
+                self.out
+                    .emit(format!("{params} = extractvalue {query} {}, 1", names[1]));
+                let given = format!(
+                    "i64 {}, ptr {sql}, ptr {params}, i64 {}",
+                    names[0], names[2]
+                );
+                self.answer(&out, value, "select", &given, "ptr", answer, Some(*many));
             }
             Op::Runtime(runtime) => self.runtime(&out, value, runtime, &names),
             Op::Fold { code, text, .. } => {
@@ -975,6 +990,59 @@ impl Writer<'_> {
         }
     }
 
+    /// A call of the runtime's `accord_{name}` on `given`, named `out`, an
+    /// operation on a database. It gives 0 and writes the value, of type
+    /// `held`, to a slot; or -1 when there are too many rows, which `many`
+    /// is the variant for; or the place of its `DatabaseError` plus 1.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call of the runtime and the three variants of its result"
+    )]
+    fn answer(
+        &mut self,
+        out: &str,
+        value: Value,
+        name: &str,
+        given: &str,
+        held: &str,
+        answer: &Answer,
+        many: Option<usize>,
+    ) {
+        let slot = format!("%{name}.{}", out.trim_start_matches('%'));
+        let zero = if held == "ptr" { "null" } else { "0" };
+        self.allocas.push(format!("{slot} = alloca {held}"));
+        self.out.emit(format!("store {held} {zero}, ptr {slot}"));
+        let status = self.out.temp();
+        self.out.emit(format!(
+            "{status} = call i32 @accord_{name}({given}, ptr {slot})"
+        ));
+        let given = self.out.temp();
+        self.out.emit(format!("{given} = load {held}, ptr {slot}"));
+        let failed = self.out.temp();
+        self.out
+            .emit(format!("{failed} = icmp sgt i32 {status}, 0"));
+        let before = self.out.temp();
+        self.out.emit(format!("{before} = sub i32 {status}, 1"));
+        let error = self.out.temp();
+        self.out
+            .emit(format!("{error} = select i1 {failed}, i32 {before}, i32 0"));
+        let mut tag = self.out.temp();
+        self.out.emit(format!(
+            "{tag} = select i1 {failed}, i32 {}, i32 {}",
+            answer.failed, answer.given
+        ));
+        if let Some(many) = many {
+            let (over, chosen) = (self.out.temp(), self.out.temp());
+            self.out.emit(format!("{over} = icmp slt i32 {status}, 0"));
+            self.out.emit(format!(
+                "{chosen} = select i1 {over}, i32 {many}, i32 {tag}"
+            ));
+            tag = chosen;
+        }
+        let fields = [(answer.value, held, given), (answer.error, "i32", error)];
+        self.tagged(out, value, &tag, &fields);
+    }
+
     /// A call of the runtime's function, named `out`, which borrows its
     /// operands and counts no call.
     fn runtime(&mut self, out: &str, value: Value, runtime: &Runtime, names: &[String]) {
@@ -1160,6 +1228,15 @@ impl Writer<'_> {
                 ];
                 self.tagged(out, value, &tag, &fields);
             }
+            Runtime::OpenDatabase(answer) => {
+                let given = format!("ptr {}", names[0]);
+                self.answer(out, value, "open_database", &given, "i64", answer, None);
+            }
+            Runtime::Apply(answer) => {
+                let given = format!("i64 {}, ptr {}", names[0], names[1]);
+                self.answer(out, value, "apply", &given, "i64", answer, None);
+            }
+            Runtime::Select { .. } => unreachable!("written with its operands' types"),
             // `Set(value)` with the value the runtime gave, or `Unset` for
             // null.
             Runtime::Environment {

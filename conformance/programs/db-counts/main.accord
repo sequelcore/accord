@@ -1,0 +1,230 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed
+// The history of stage 14e.3: the newlines, words and bytes of an input, as
+// `wc -l -w -c` counts them in the C locale, stored in a SQLite database and
+// read back by a later run.
+//
+//     db-counts <database> add <name>...   counts standard input, and stores it under every name
+//     db-counts <database> show            lists what is stored, by name
+//
+// `add` stores under all of its names or none: one already used refuses the
+// others too.
+runtime type Chunks
+
+runtime type Database
+
+enum Cell { Null, Integer(value: i64), Words(value: Text), Blob(value: Bytes) }
+
+record Statement { sql: Text, params: List<Cell> }
+
+enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }
+
+enum OpenedDatabase { Connected(db: Database), NotOpened(error: DatabaseError) }
+
+enum Applied { Committed(changes: i64), RolledBack(error: DatabaseError) }
+
+enum Selected { Rows(rows: List<List<Cell>>), TooMany, QueryFailed(error: DatabaseError) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+runtime fn write_stderr(text: Text) -> Bool / { stderr }
+runtime fn open_database(path: Text) -> OpenedDatabase / { files_read, files_write }
+runtime fn apply(db: Database, statements: List<Statement>) -> Applied / { database_write }
+runtime fn select(db: Database, query: Statement, limit: i64) -> Selected / { database_read }
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout, stderr, files_read, files_write, database_read, database_write }
+{
+    if length(args) < 2 {
+        usage()
+    } else {
+        let names = for k in indices(args) where k >= 2: args[k]
+        if args[1] == "show" and length(args) == 2 {
+            opened(path: args[0], names: [])
+        } else if args[1] == "add" and length(args) > 2 { opened(path: args[0], names: names) } else { usage() }
+    }
+}
+
+fn usage() -> i32 / { stderr }
+{
+    if write_stderr(text: "usage: db-counts <database> add <name>... | show\n") { 2 } else { 2 }
+}
+
+/// Opens the database, makes its table on the first run, and stores a count
+/// under `names`, or lists the counts when there are none. The database closes
+/// when this returns.
+fn opened(path: Text, names: List<Text>) -> i32 / { stdin, stdout, stderr, files_read, files_write, database_read, database_write }
+{
+    match open_database(path: path) {
+        | NotOpened(error: e) => refused(what: "can't open the database: ", error: e)
+        | Connected(db)       => {
+            let table = Statement {
+                sql: "CREATE TABLE IF NOT EXISTS counts (name TEXT PRIMARY KEY, lines INTEGER NOT NULL CHECK (lines >= 0), words INTEGER NOT NULL CHECK (words >= 0), bytes INTEGER NOT NULL CHECK (bytes >= lines)) STRICT",
+                params: [],
+            }
+            match apply(db: db, statements: [table]) {
+                | RolledBack(error: e)  => refused(what: "can't make the table: ", error: e)
+                | Committed(changes: _) => if length(names) == 0 { show(db) } else { add(db: db, names: names) }
+            }
+        }
+    }
+}
+
+/// Counts standard input and stores it under every name, in one
+/// transaction. An input cut short is never stored.
+fn add(db: Database, names: List<Text>) -> i32 / { stdin, stderr, database_write }
+{
+    match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {
+        | Interrupted(state: _, message: m) => {
+            let said = write_stderr(text: "can't read the input: ") and write_stderr(text: m) and write_stderr(text: "\n")
+            if said { 1 } else { 1 }
+        }
+        | Ended(c)                          => {
+            let statements = for name in names: Statement {
+                sql: "INSERT INTO counts (name, lines, words, bytes) VALUES (?, ?, ?, ?)",
+                params: [Words(value: name), Integer(value: c.lines), Integer(value: c.words), Integer(value: c.bytes)],
+            }
+            match apply(db: db, statements: statements) {
+                | Committed(changes: _) => 0
+                | RolledBack(error: e)  => refused(what: "nothing stored: ", error: e)
+            }
+        }
+    }
+}
+
+/// Lists at most 1000 counts, one on a line: newlines, words, bytes and name.
+fn show(db: Database) -> i32 / { stdout, stderr, database_read }
+{
+    let query = Statement { sql: "SELECT lines, words, bytes, name FROM counts ORDER BY name", params: [] }
+    match select(db: db, query: query, limit: 1000) {
+        | Rows(rows)            => if listed(rows: rows, k: 0) { 0 } else { 1 }
+        | TooMany               => if write_stderr(text: "more than 1000 counts\n") { 1 } else { 1 }
+        | QueryFailed(error: e) => refused(what: "can't read the counts: ", error: e)
+    }
+}
+
+/// Writes the rows from index `k` on, and gives whether all were written.
+fn listed(rows: List<List<Cell>>, k: i64) -> Bool / { stdout }
+    requires 0 <= k and k <= length(rows)
+    decreases length(rows) - k
+{
+    if k == length(rows) {
+        true
+    } else if line(rows[k]) { listed(rows: rows, k: k + 1) } else { false }
+}
+
+fn line(row: List<Cell>) -> Bool / { stdout }
+{
+    if length(row) == 4 {
+        write_stdout(text: number(row[0]) + " " + number(row[1]) + " " + number(row[2]) + " ") and name(row[3]) and write_stdout(text: "\n")
+    } else { false }
+}
+
+/// An integer's digits. The table is `STRICT`, so its columns hold nothing
+/// else.
+fn number(cell: Cell) -> Text
+    ensures length(result) <= 20
+{
+    match cell {
+        | Integer(value: n) => decimal(n)
+        | Null              => "?"
+        | Words(value: _)   => "?"
+        | Blob(value: _)    => "?"
+    }
+}
+
+fn name(cell: Cell) -> Bool / { stdout }
+{
+    match cell {
+        | Words(value: t)   => write_stdout(text: t)
+        | Null              => false
+        | Integer(value: _) => false
+        | Blob(value: _)    => false
+    }
+}
+
+/// Says why on standard error, and gives the exit code: 1 for a name already
+/// stored, and otherwise 3.
+fn refused(what: Text, error: DatabaseError) -> i32 / { stderr }
+    ensures result == (if error == Duplicate { 1 } else { 3 })
+{
+    let said = write_stderr(text: what) and write_stderr(text: reason(error)) and write_stderr(text: "\n")
+    if error == Duplicate { 1 } else if said { 3 } else { 3 }
+}
+
+fn reason(error: DatabaseError) -> Text
+{
+    match error {
+        | Duplicate   => "a name is already stored"
+        | Constraint  => "a value breaks a constraint"
+        | Busy        => "the database is busy"
+        | Unavailable => "the file can't be opened"
+        | Corrupt     => "the file isn't a database, or is damaged"
+        | Full        => "the disk is full"
+        | Mismatch    => "a value doesn't fit the statement"
+        | Failed      => "the database failed"
+    }
+}
+
+/// How far a count has gone, and whether the last byte read was part of a
+/// word.
+record Partial {
+    lines: i64,
+    words: i64,
+    in_word: Bool,
+}
+
+/// Whether byte `b` is a space: a tab, a line feed, a vertical tab, a form
+/// feed, a carriage return or a space.
+fn space(b: u8) -> Bool
+    ensures result == (b == 32 or (9 <= b and b <= 13))
+{
+    b == 32 or (9 <= b and b <= 13)
+}
+
+/// `p` after the bytes of `chunk` from index `k` on.
+fn scan(chunk: Bytes, k: i64, p: Partial) -> Partial
+    requires 0 <= k and k <= length(chunk) and 0 <= p.lines and 0 <= p.words
+        and p.lines + (length(chunk) - k) <= 9223372036854775807
+        and p.words + (length(chunk) - k) <= 9223372036854775807
+    decreases length(chunk) - k
+    ensures 0 <= result.lines and result.lines <= p.lines + (length(chunk) - k)
+        and 0 <= result.words and result.words <= p.words + (length(chunk) - k)
+{
+    if k == length(chunk) {
+        p
+    } else {
+        let blank = space(chunk[k])
+        let after = Partial {
+            lines: if chunk[k] == 10 { p.lines + 1 } else { p.lines },
+            words: if blank or p.in_word { p.words } else { p.words + 1 },
+            in_word: not blank,
+        }
+        scan(chunk: chunk, k: k + 1, p: after)
+    }
+}
+
+machine Counter {
+    state {
+        lines: i64,
+        words: i64,
+        bytes: i64,
+        in_word: Bool,
+    }
+
+    init start() {
+        next { lines: 0, words: 0, bytes: 0, in_word: false }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1152921504606846975
+    {
+        let p = scan(chunk: chunk, k: 0, p: Partial { lines: lines, words: words, in_word: in_word })
+        next { lines: p.lines, words: p.words, bytes: bytes + length(chunk), in_word: p.in_word }
+    }
+
+    invariant lines_within_bytes: 0 <= lines and lines <= bytes
+    invariant words_within_bytes: 0 <= words and words <= bytes
+}
+
+example number(Integer(value: -7)) == "-7"
+example number(Null) == "?"
+example reason(Duplicate) == "a name is already stored"

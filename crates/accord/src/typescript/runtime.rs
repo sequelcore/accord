@@ -3,7 +3,7 @@
 //! traversal, written into the module that calls it; the entry point,
 //! `accord-main.ts`, which runs `main` as `accord run` does; and `serve.ts`,
 //! which serves one request with `handle` as `accord serve` does, through
-//! `accord-serve.ts`.
+//! `accord-serve.ts`. A program that uses a database gets `accord-db.ts` too.
 
 use super::boundary::escaped;
 use super::expr::{Context, Scope, camel, string};
@@ -21,12 +21,21 @@ pub(super) const RUNTIME: &str = include_str!("accord-runtime.ts");
 /// The server's module.
 pub(super) const SERVER: &str = include_str!("accord-serve.ts");
 
-/// The runtime module's name, the entry point's, the server's and that of
-/// the entry point that serves.
+/// The database's module.
+pub(super) const DATABASE: &str = include_str!("accord-db.ts");
+
+/// The runtime module's name, the entry point's, the server's, that of the
+/// entry point that serves and the database's.
 pub(super) const RUNTIME_MODULE: &str = "accord-runtime";
 pub(super) const ENTRY_MODULE: &str = "accord-main";
 pub(super) const SERVER_MODULE: &str = "accord-serve";
 pub(super) const SERVE_MODULE: &str = "serve";
+pub(super) const DATABASE_MODULE: &str = "accord-db";
+
+/// The runtime type `accord-db.ts` exports, and the functions, by the name a
+/// call spells.
+pub(super) const DATABASE_TYPE: &str = "Database";
+pub(super) const DATABASE_EXPORTS: [&str; 3] = ["apply$", "openDatabase$", "select$"];
 
 /// What the runtime exports that a module may call, by the name a call
 /// spells: each runtime function, the reason a failed read gives, and
@@ -65,6 +74,18 @@ pub(super) const EXPORTS: [&str; 19] = [
     "sha256$",
     "utf8$",
 ];
+
+/// Whether `program` declares a database or a function that works on one, so
+/// it needs `accord-db.ts`.
+pub(super) fn uses_database(program: &Program) -> bool {
+    program
+        .runtime_types
+        .iter()
+        .any(|t| t.name == DATABASE_TYPE)
+        || program.functions.iter().any(|f| {
+            f.is_runtime() && DATABASE_EXPORTS.contains(&format!("{}$", camel(&f.name)).as_str())
+        })
+}
 
 /// `accord-main.ts`: runs `main`, which `stem`'s module exports, with the
 /// command line's arguments, naming `file` when it stops.

@@ -14,8 +14,8 @@ fn status(ok: Bool) -> i32 / { stderr }
 ```
 
 - An effect is one of `stdin`, `input`, `stdout`, `stderr`, `files_read`,
-  `files_write`, `process`, `env` and `exit`, each listed once. Nothing is inferred,
-  and there are no handlers.
+  `files_write`, `database_read`, `database_write`, `process`, `env` and
+  `exit`, each listed once. Nothing is inferred, and there are no handlers.
 - `input` covers reading an open input the function was given, a `Chunks` or
   an `Items`. It opens none, so a function that lists only `input` can't
   reach standard input or a file by itself. A [request
@@ -23,6 +23,9 @@ fn status(ok: Bool) -> i32 / { stderr }
 - `files_read` covers opening, reading, listing and inspecting files and
   folders. `files_write` covers writing, making and deleting them. A
   function that does both lists both: one never permits the other.
+- `database_read` covers querying an open [database](database.md) the function
+  was given, and `database_write` changing it. Neither opens one: that reads
+  and writes files, so it needs `files_read` and `files_write`.
 - `process` permits launching a child program. The child runs outside
   Accord's effect restrictions with the host user's permissions. It can
   read and write files, inspect its environment and start other programs
@@ -329,7 +332,9 @@ syntax for it.
   open are closed: the ones it never read, the ones `until` stopped
   before their end and the ones whose read failed with `Interrupted`. A
   file already closed at its end isn't closed again, and standard input is
-  never closed. A request's body belongs to the server that gave it to
+  never closed. An open [`Database`](database.md#open-a-database) follows the
+  same rules: no function gives one back, and it closes when the function
+  that opened it returns. A request's body belongs to the server that gave it to
   `handle`, which closes the connection once it is answered.
 - The `Items` the function made are given up at the same moment, with the
   bytes they read ahead and hadn't given yet. Splitting standard input reads
@@ -351,9 +356,11 @@ syntax for it.
 
 ### Resources that write (proposal)
 
-No runtime type writes yet: `write_file` takes a whole value, and either
-replaces the file or leaves it as it was. A later stage may add an output the
-program writes piece by piece, such as a file or a database transaction.
+No runtime type holds an unfinished write yet. `write_file` takes a whole
+value, and either replaces the file or leaves it as it was, and each
+[`apply`](database.md#write-with-apply) to a database is a whole transaction.
+A later stage may add an output the program writes piece by piece, such as a
+file.
 Closing one can lose data, so ignoring the failure, as an input's close
 does, would be wrong there. Such a resource will follow this rule:
 
