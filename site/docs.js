@@ -56,6 +56,8 @@ const pages = {
     'Compare two versions of an Accord program with accord diff and see whether each contract became stronger or weaker.'],
   '/fmt': ['Format code', 'docs/fmt.md',
     'Format Accord files in one style with accord fmt: layout, --check, exit codes and what formatting does to proof hashes.'],
+  '/lsp': ['Editor support', 'docs/lsp.md',
+    'Use Accord in an editor with accord lsp: diagnostics, proofs on save, formatting, hover, navigation and setup for Neovim, Helix and VS Code.'],
   '/typescript': ['TypeScript', 'docs/typescript.md',
     'Build a checked Accord program as TypeScript modules that a project imports with no dependency.'],
   '/native': ['Native code', 'docs/native.md',

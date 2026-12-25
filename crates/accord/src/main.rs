@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -43,6 +43,8 @@ fn usage() -> String {
 /// folders hold no `.accord` file; 101 the formatter's own check of its output
 /// failed, with nothing written. 4, for a file that couldn't be parsed, read or
 /// written, comes before 1, and the other files are still formatted.
+/// `lsp`'s: 0 once the client asked it to shut down and exit, or its input
+/// ended; 1 for an exit without a shutdown, or input that isn't the protocol.
 /// For all, 2 is a usage error, a folder given to `diff` included,
 /// and `serve`'s `--db` for a `handle` that takes no database, or its absence,
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
@@ -111,6 +113,9 @@ fn run() -> ExitCode {
         [command, old, new] if command == "diff" => compare(old, new, false),
         [command, old, new, flag] if command == "diff" && flag == "--json" => {
             compare(old, new, true)
+        }
+        [command] if command == "lsp" => {
+            ExitCode::from(u8::try_from(accord::lsp::run_stdio()).unwrap_or(1))
         }
         [command, given @ ..] if command == "fmt" => match fmt_arguments(given) {
             Ok((paths, only_check)) if paths == ["-"] => fmt_stdin(only_check),

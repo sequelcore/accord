@@ -56,6 +56,8 @@ in the browser, or export the static site, see
 - [Compare contracts](docs/diff.md) to see what changed between revisions.
 - [Format code](docs/fmt.md) with `accord fmt <file or folder>`. Add `--check`
   to find unformatted files without writing them.
+- [Use it in your editor](docs/lsp.md) with `accord lsp`, a language server
+  for diagnostics, proofs on save, hover and navigation.
 
 To report a vulnerability, follow the [security policy](SECURITY.md).
 See the [roadmap](ROADMAP.md) for progress and planned work. The

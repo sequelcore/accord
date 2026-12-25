@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::syntax::tree::{
     NodeKind, SyntaxElement, SyntaxNode, SyntaxToken, SyntaxTree, TokenKind,
@@ -141,7 +142,7 @@ pub(crate) struct CompletionItem {
 #[derive(Debug)]
 pub(crate) struct IndexedFile {
     pub path: Option<PathBuf>,
-    pub tree: SyntaxTree,
+    pub tree: Arc<SyntaxTree>,
 }
 
 #[derive(Debug)]
@@ -308,6 +309,13 @@ fn name_of(node: SyntaxNode<'_>) -> Option<SyntaxToken<'_>> {
         NodeKind::Quantifier | NodeKind::Build => words(node).nth(1),
         _ => None,
     }
+}
+
+/// The declaration whose leading words, such as `pub fn`, hold `token`.
+fn introduced(at: At, token: SyntaxToken<'_>) -> Option<Def<'_>> {
+    let node = token.parent();
+    let kind = declaration_kind(node.kind()).or_else(|| member_kind(node.kind()))?;
+    Def::declaring(at, node, kind).filter(|d| token.range().end <= d.name.range().start)
 }
 
 /// The `label` of `label: value`.
@@ -872,7 +880,8 @@ impl WorkspaceIndex {
     fn resolve_at(&self, file: &Path, offset: usize) -> Option<(Def<'_>, SyntaxToken<'_>)> {
         let at = self.locate(file)?;
         let token = word_at(self.tree(at), offset)?;
-        Some((self.resolve(at, token)?, token))
+        let def = self.resolve(at, token).or_else(|| introduced(at, token))?;
+        Some((def, token))
     }
 
     fn location(&self, at: At, range: Range<usize>) -> Option<LocationSpan> {
@@ -1050,7 +1059,7 @@ fn qualifiers(before: &str) -> Vec<&str> {
 }
 
 /// Where `offset` of `new` is in `old`, the two differing by an edit.
-fn old_offset(old: &str, new: &str, offset: usize) -> usize {
+pub(crate) fn old_offset(old: &str, new: &str, offset: usize) -> usize {
     let same =
         |pairs: &mut dyn Iterator<Item = (u8, u8)>| pairs.take_while(|(a, b)| a == b).count();
     let prefix = same(&mut old.bytes().zip(new.bytes()));
@@ -1218,7 +1227,7 @@ machine Till {
     fn file(path: &str, source: &str) -> IndexedFile {
         IndexedFile {
             path: Some(PathBuf::from(path)),
-            tree: parse_tree(source).expect("parses"),
+            tree: Arc::new(parse_tree(source).expect("parses")),
         }
     }
 
@@ -1271,6 +1280,10 @@ machine Till {
         let item = offset(SHOP, "record Item", "Item");
         let info = hover(&workspace, shop, item, None).expect("hovers");
         assert!(info.contents.ends_with("An item."), "{}", info.contents);
+        let keyword = offset(SHOP, "pub record Item", "record");
+        let info = hover(&workspace, shop, keyword, None).expect("hovers");
+        assert!(info.contents.contains("record Item"), "{}", info.contents);
+        assert_eq!(&SHOP[info.range], "record");
         let outline = document_symbols(&parse_tree(APP).expect("parses"));
         let till: Vec<&str> = outline[2]
             .children
