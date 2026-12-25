@@ -62,6 +62,8 @@ const pages = {
     'Serve HTTP requests over loopback with a checked Accord program: write a handler, bound concurrency and queues, and shut down cleanly.'],
   '/database': ['Use a database', 'docs/database.md',
     'Store values in a SQLite file and read them back from a checked Accord program: transactions, parameters, limits and errors.'],
+  '/client': ['Browser client', 'docs/client.md',
+    'An accessible browser client driven by verified Accord machines: what is proved, what is trusted, keyboard and focus rules, and how to test it.'],
   '/receipt-json': ['Receipt JSON', 'docs/receipt-json.md',
     'The JSON receipt accord check --json writes: every field, obligation kinds and outcomes, typed witness values and stable diagnostic codes.'],
 }

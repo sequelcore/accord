@@ -1,0 +1,47 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, refuted, proved, failed
+// The submission machine of `programs/file-counter-ui`, except that `cancel`
+// leaves `active` at the job the page stopped waiting for.
+enum Phase { Empty, Ready, Loading, Cancelled }
+
+machine Submission {
+    state {
+        phase: Phase,
+        job: i64,
+        active: i64,
+    }
+
+    init initial() {
+        next { phase: Empty, job: 0, active: 0 }
+    }
+
+    event choose_file()
+        requires phase != Loading
+    {
+        next { phase: Ready, active: 0 }
+    }
+
+    event submit()
+        requires phase != Empty and phase != Loading and job < 3
+    {
+        next { phase: Loading, job: job + 1, active: job + 1 }
+    }
+
+    event cancel()
+        requires phase == Loading
+    {
+        next { phase: Cancelled }
+    }
+
+    invariant job_bounds: 0 <= job and job <= 3
+
+    invariant loading_active: phase == Loading implies (active == job and job >= 1)
+
+    invariant idle_active: phase != Loading implies active == 0
+}
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    cancel()
+    gives phase == Cancelled and active == 0

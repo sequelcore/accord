@@ -1,0 +1,37 @@
+// expect: proved, proved, proved, proved, proved, proved, refuted, proved, passed
+// The history machine of `programs/file-counter-ui`, except that `select_row`
+// also takes the index one past the last row.
+machine History {
+    state {
+        rows: i64,
+        selected: i64,
+    }
+
+    init initial_history(stored: i64)
+        requires 0 <= stored and stored <= 50
+    {
+        next { rows: stored, selected: if stored > 0 { 0 } else { -1 } }
+    }
+
+    event record_saved() {
+        next { rows: if rows < 50 { rows + 1 } else { 50 }, selected: 0 }
+    }
+
+    event select_row(index: i64)
+        requires 0 <= index and index <= 50
+        requires index <= rows
+    {
+        next { selected: index }
+    }
+
+    invariant count_bounds: 0 <= rows and rows <= 50
+
+    invariant empty_selection: rows == 0 implies selected == -1
+
+    invariant present_selection: rows > 0 implies (0 <= selected and selected < rows)
+}
+
+example History
+    initial_history(stored: 3)
+    select_row(index: 2)
+    gives rows == 3 and selected == 2
