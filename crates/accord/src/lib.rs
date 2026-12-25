@@ -9,6 +9,7 @@ pub mod diff;
 mod differential;
 mod evidence;
 mod explore;
+pub mod format;
 mod identity;
 mod interpret;
 mod ledger;

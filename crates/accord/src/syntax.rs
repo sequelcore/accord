@@ -12,21 +12,10 @@ mod machines;
 mod parser;
 mod text;
 mod token;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the formatter, its first reader, isn't written yet"
-    )
-)]
 pub(crate) mod tree;
 
 pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
-#[expect(
-    unused_imports,
-    reason = "the formatter, its first reader, isn't written yet"
-)]
 pub(crate) use tree::{
     NodeKind, SyntaxElement, SyntaxNode, SyntaxToken, SyntaxTree, TokenKind, parse_tree,
 };
@@ -491,6 +480,10 @@ pub(crate) struct Fold {
 
 /// What a `fold` hands each item to.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "each `Fold` holds one and is boxed, so no larger value carries its size"
+)]
 pub(crate) enum Start {
     /// `Machine.init(…): event(…)`: the machine, started with `init`, applies
     /// `event` to each chunk.

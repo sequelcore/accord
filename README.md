@@ -54,6 +54,8 @@ in the browser, or export the static site, see
   `accord build <file or folder> --out <folder>`. Add `--target native`
   to [build an executable](docs/native.md) for a program with a `main`.
 - [Compare contracts](docs/diff.md) to see what changed between revisions.
+- [Format code](docs/fmt.md) with `accord fmt <file or folder>`. Add `--check`
+  to find unformatted files without writing them.
 
 To report a vulnerability, follow the [security policy](SECURITY.md).
 See the [roadmap](ROADMAP.md) for progress and planned work. The

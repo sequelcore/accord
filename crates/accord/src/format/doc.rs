@@ -34,8 +34,10 @@ pub(crate) enum Doc {
     SoftLine,
     /// Always a line break: every group around it breaks.
     HardLine,
-    /// A [`Doc::HardLine`] whose next line starts at the first column.
-    LiteralLine,
+    /// A [`Doc::HardLine`], but nothing where the line is still empty. What
+    /// follows a comment starts with one, so that the comment never takes
+    /// the code after it, whatever break the layout chose before it.
+    FreshLine,
     /// One document or the other, as the innermost group around it is flat or
     /// broken. Outside every group, it is broken.
     IfBreak {
@@ -110,18 +112,6 @@ impl Doc {
             1 => parts.remove(0),
             _ => Doc::Concat(parts),
         }
-    }
-
-    /// The documents with `separator` between each two.
-    pub(crate) fn join(separator: &Doc, docs: impl IntoIterator<Item = Doc>) -> Doc {
-        let mut parts = Vec::new();
-        for (index, doc) in docs.into_iter().enumerate() {
-            if index > 0 {
-                parts.push(separator.clone());
-            }
-            parts.push(doc);
-        }
-        Doc::concat(parts)
     }
 
     pub(crate) fn group(doc: Doc) -> Doc {
@@ -353,7 +343,12 @@ impl<'a> Renderer<'a> {
             Doc::Line if mode == Mode::Flat => self.write(" "),
             Doc::SoftLine if mode == Mode::Flat => {}
             Doc::Line | Doc::SoftLine | Doc::HardLine => self.break_line(indent),
-            Doc::LiteralLine => self.break_line(0),
+            Doc::FreshLine => {
+                let written = !self.out[self.line_start..].trim().is_empty();
+                if written || !self.suffixes.is_empty() {
+                    self.break_line(indent);
+                }
+            }
             Doc::IfBreak { flat, broken } => {
                 let doc = match mode {
                     Mode::Flat => flat,
@@ -506,7 +501,7 @@ fn flat_width(doc: &Doc, available: usize) -> Option<usize> {
             Doc::Concat(inner) => docs.extend(inner.iter().rev()),
             Doc::Nest(_, inner) | Doc::Group(inner) => docs.push(inner),
             Doc::IfBreak { flat, .. } => docs.push(flat),
-            Doc::HardLine | Doc::LiteralLine | Doc::LineSuffix(_) | Doc::Table(_) => return None,
+            Doc::HardLine | Doc::FreshLine | Doc::LineSuffix(_) | Doc::Table(_) => return None,
         }
     }
     Some(available - left)
@@ -540,7 +535,7 @@ fn width_to_break(doc: &Doc, mode: Mode, available: usize) -> Ahead {
             }
             Doc::Line if mode == Mode::Flat => 1,
             Doc::SoftLine if mode == Mode::Flat => 0,
-            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::LiteralLine | Doc::Table(_) => {
+            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::FreshLine | Doc::Table(_) => {
                 return Ahead::Break;
             }
             Doc::IfBreak { flat, broken } => {
@@ -662,17 +657,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hard_or_literal_line_breaks_every_group_around_it() {
-        for (line, second) in [(Doc::HardLine, "    b"), (Doc::LiteralLine, "b")] {
-            let inner = Doc::group(Doc::concat([text("a"), line, text("b")]));
-            let doc = Doc::group(Doc::concat([
-                text("{"),
-                Doc::indent(Doc::concat([Doc::Line, inner])),
-                Doc::Line,
-                text("}"),
-            ]));
-            assert_eq!(lf(&doc), format!("{{\n    a\n{second}\n}}\n"));
-        }
+    fn a_hard_line_breaks_every_group_around_it() {
+        let inner = Doc::group(Doc::concat([text("a"), Doc::HardLine, text("b")]));
+        let doc = Doc::group(Doc::concat([
+            text("{"),
+            Doc::indent(Doc::concat([Doc::Line, inner])),
+            Doc::Line,
+            text("}"),
+        ]));
+        assert_eq!(lf(&doc), "{\n    a\n    b\n}\n");
     }
 
     #[test]
@@ -723,6 +716,24 @@ mod tests {
             text("}"),
         ]);
         assert_eq!(lf(&doc), "{\n    // alone\n    a\n}\n");
+    }
+
+    #[test]
+    fn a_fresh_line_breaks_only_a_line_that_holds_something() {
+        let doc = Doc::concat([
+            Doc::FreshLine,
+            text("a"),
+            Doc::line_suffix("// one"),
+            Doc::FreshLine,
+            Doc::line_suffix("// two"),
+            Doc::FreshLine,
+            Doc::FreshLine,
+            text("b"),
+            Doc::HardLine,
+            Doc::FreshLine,
+            text("c"),
+        ]);
+        assert_eq!(lf(&doc), "a // one\n// two\nb\nc\n");
     }
 
     #[test]
@@ -832,7 +843,7 @@ mod tests {
             Doc::HardLine,
             Doc::HardLine,
             text(" "),
-            Doc::LiteralLine,
+            Doc::HardLine,
             Doc::HardLine,
             text("b"),
         ]);
@@ -884,8 +895,6 @@ mod tests {
         ]);
         assert_eq!(nested, Doc::Concat(vec![text("a"), text("b"), Doc::Line]));
         assert_eq!(Doc::concat([Doc::Nil]), Doc::Nil);
-        let joined = Doc::join(&text(", "), [text("a"), text("b")]);
-        assert_eq!(lf(&joined), "a, b\n");
     }
 
     #[test]

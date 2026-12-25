@@ -54,6 +54,8 @@ const pages = {
     'What an Accord proof relies on: size limits, what the solvers assume, where an obligation can stay undecided, and nesting limits.'],
   '/diff': ['Compare contracts', 'docs/diff.md',
     'Compare two versions of an Accord program with accord diff and see whether each contract became stronger or weaker.'],
+  '/fmt': ['Format code', 'docs/fmt.md',
+    'Format Accord files in one style with accord fmt: layout, --check, exit codes and what formatting does to proof hashes.'],
   '/typescript': ['TypeScript', 'docs/typescript.md',
     'Build a checked Accord program as TypeScript modules that a project imports with no dependency.'],
   '/native': ['Native code', 'docs/native.md',

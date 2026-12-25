@@ -1,18 +1,21 @@
 //! The `accord` command.
 
+use std::collections::HashSet;
+use std::io::Write as _;
 use std::process::ExitCode;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use accord_runtime::net::{FLAGS, Options};
 
+use accord::format::{FormatError, format_source};
 use accord::{
     Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, native,
     receipt, verify, verify_program,
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -35,7 +38,12 @@ fn usage() -> String {
 /// once the server was told to stop.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
 /// function was removed; 3 nothing proved weaker, but something couldn't be
-/// compared. For all, 2 is a usage error, a folder given to `diff` included,
+/// compared.
+/// `fmt`'s: 0 every file is formatted; 1 `--check` found one that isn't; 3 the
+/// folders hold no `.accord` file; 101 the formatter's own check of its output
+/// failed, with nothing written. 4, for a file that couldn't be parsed, read or
+/// written, comes before 1, and the other files are still formatted.
+/// For all, 2 is a usage error, a folder given to `diff` included,
 /// and `serve`'s `--db` for a `handle` that takes no database, or its absence,
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
 /// be found.
@@ -104,6 +112,14 @@ fn run() -> ExitCode {
         [command, old, new, flag] if command == "diff" && flag == "--json" => {
             compare(old, new, true)
         }
+        [command, given @ ..] if command == "fmt" => match fmt_arguments(given) {
+            Ok((paths, only_check)) if paths == ["-"] => fmt_stdin(only_check),
+            Ok((paths, only_check)) => fmt(&paths, only_check),
+            Err(problem) => {
+                eprintln!("{problem}\n{}", usage());
+                ExitCode::from(2)
+            }
+        },
         _ => {
             eprintln!("{}", usage());
             ExitCode::from(2)
@@ -121,26 +137,22 @@ fn sources(target: &Path, named: bool) -> Result<Sources, Diagnostic> {
         Some(name) if named => name.to_string_lossy().into_owned(),
         _ => String::new(),
     };
-    let source = std::fs::read_to_string(target).map_err(|error| Diagnostic {
-        code: DiagnosticCode::InputUnavailable,
-        file: None,
-        line: 0,
-        message: error.to_string(),
-    })?;
+    let source = std::fs::read_to_string(target).map_err(|error| unavailable(&error))?;
     Ok(Sources::files(vec![(name, source)]))
 }
 
+/// A file or folder that couldn't be read or written, and why.
+fn unavailable(reason: &impl ToString) -> Diagnostic {
+    Diagnostic {
+        code: DiagnosticCode::InputUnavailable,
+        file: None,
+        line: 0,
+        message: reason.to_string(),
+    }
+}
+
 fn unwritable(path: &str, error: &std::io::Error) -> ExitCode {
-    check_error(
-        path,
-        false,
-        Diagnostic {
-            code: DiagnosticCode::InputUnavailable,
-            file: None,
-            line: 0,
-            message: error.to_string(),
-        },
-    )
+    check_error(path, false, unavailable(error))
 }
 
 /// What `accord build` writes.
@@ -596,4 +608,178 @@ fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
         diff::Verdict::Weakened => ExitCode::from(1),
         diff::Verdict::Undecided => ExitCode::from(3),
     }
+}
+
+/// `fmt`'s paths, or `-` alone, and whether `--check`, given at most once and
+/// anywhere, asks only whether they are formatted. Gives what is wrong, as a
+/// line to print before the usage, when they don't parse.
+fn fmt_arguments(given: &[String]) -> Result<(Vec<&str>, bool), String> {
+    let (mut paths, mut only_check) = (Vec::new(), false);
+    for argument in given {
+        match argument.as_str() {
+            "--check" if only_check => return Err("`--check` is given twice".to_string()),
+            "--check" => only_check = true,
+            flag if flag.starts_with('-') && flag != "-" => {
+                return Err(format!("`accord fmt` has no flag `{flag}`"));
+            }
+            path => paths.push(path),
+        }
+    }
+    if paths.is_empty() {
+        return Err("`accord fmt` needs a file, a folder or `-`".to_string());
+    }
+    if paths.len() > 1 && paths.contains(&"-") {
+        return Err("`-` can't be combined with other paths".to_string());
+    }
+    Ok((paths, only_check))
+}
+
+/// Reports why `path` wasn't formatted, and gives the exit code for it.
+fn unformatted(path: &str, error: FormatError) -> ExitCode {
+    match error {
+        FormatError::Parse(diagnostic) => check_error(path, false, diagnostic),
+        FormatError::Fault(message) => {
+            eprintln!("{path}: compiler fault, nothing written: {message}");
+            ExitCode::from(101)
+        }
+    }
+}
+
+/// Formats stdin to stdout, or only says through the exit code whether it is
+/// formatted.
+fn fmt_stdin(only_check: bool) -> ExitCode {
+    let source = match std::io::read_to_string(std::io::stdin()) {
+        Ok(source) => source,
+        Err(error) => return check_error("-", false, unavailable(&error)),
+    };
+    let formatted = match format_source(&source) {
+        Ok(formatted) => formatted,
+        Err(error) => return unformatted("-", error),
+    };
+    if only_check {
+        return ExitCode::from(u8::from(formatted != source));
+    }
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(formatted.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => unwritable("-", &error),
+    }
+}
+
+/// Formats files, and every `.accord` file in folders, in place, or only
+/// lists those that aren't formatted. Every file is formatted in memory
+/// before the first is written, so a compiler fault leaves all as they were.
+fn fmt(paths: &[&str], only_check: bool) -> ExitCode {
+    let (mut files, mut failed) = (Vec::new(), false);
+    for path in paths {
+        if Path::new(path).is_dir() {
+            failed |= !accord_files(Path::new(path), &mut files);
+        } else {
+            files.push(PathBuf::from(path));
+        }
+    }
+    if files.is_empty() && !failed {
+        eprintln!("{}: no `.accord` file found", paths.join(", "));
+        return ExitCode::from(3);
+    }
+
+    let (mut changed, mut fault, mut seen) = (Vec::new(), None, HashSet::new());
+    for file in files {
+        // A file given twice, or inside a folder also given, is one file.
+        if std::fs::canonicalize(&file).is_ok_and(|full| !seen.insert(full)) {
+            continue;
+        }
+        let shown = file.display().to_string();
+        let source = match std::fs::read_to_string(&file) {
+            Ok(source) => source,
+            Err(error) => {
+                check_error(&shown, false, unavailable(&error));
+                failed = true;
+                continue;
+            }
+        };
+        match format_source(&source) {
+            Ok(formatted) if formatted == source => {}
+            Ok(formatted) => changed.push((file, formatted)),
+            Err(error @ FormatError::Fault(_)) => fault = Some(unformatted(&shown, error)),
+            Err(error) => {
+                unformatted(&shown, error);
+                failed = true;
+            }
+        }
+    }
+    if let Some(code) = fault {
+        return code;
+    }
+
+    for (file, formatted) in &changed {
+        let shown = file.display();
+        if !only_check && let Err(reason) = replace(file, formatted) {
+            check_error(&shown.to_string(), false, unavailable(&reason));
+            failed = true;
+            continue;
+        }
+        println!("{shown}");
+    }
+    if failed {
+        ExitCode::from(4)
+    } else {
+        ExitCode::from(u8::from(only_check && !changed.is_empty()))
+    }
+}
+
+/// Adds the `.accord` files in `folder` and its subfolders to `files`, sorted,
+/// without hidden folders, `target`, `node_modules` and symlinks. Reports what
+/// can't be read, and gives whether everything could.
+fn accord_files(folder: &Path, files: &mut Vec<PathBuf>) -> bool {
+    let (mut found, mut pending, mut complete) = (Vec::new(), vec![folder.to_path_buf()], true);
+    while let Some(folder) = pending.pop() {
+        let read = std::fs::read_dir(&folder).and_then(|entries| {
+            for entry in entries {
+                let entry = entry?;
+                // The entry's own type: a symlink is neither file nor folder.
+                let (kind, path) = (entry.file_type()?, entry.path());
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if kind.is_dir() {
+                    if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                        pending.push(path);
+                    }
+                } else if kind.is_file() && path.extension().is_some_and(|e| e == "accord") {
+                    found.push(path);
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = read {
+            check_error(&folder.display().to_string(), false, unavailable(&error));
+            complete = false;
+        }
+    }
+    found.sort();
+    files.append(&mut found);
+    complete
+}
+
+/// Atomically replaces the content of `file`, or of the file it links to,
+/// unless that file can't be written: a rename alone would replace it.
+fn replace(file: &Path, content: &str) -> Result<(), String> {
+    let target = std::fs::canonicalize(file).map_err(|error| error.to_string())?;
+    let permissions = std::fs::metadata(&target)
+        .map_err(|error| error.to_string())?
+        .permissions();
+    if permissions.readonly() {
+        return Err("the file is read-only".to_string());
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .map_err(|error| error.to_string())?;
+    let target = target
+        .to_str()
+        .ok_or("the file's path isn't valid Unicode")?;
+    accord_runtime::os::write_file(target, content.as_bytes())
 }

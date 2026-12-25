@@ -85,4 +85,4 @@ block body, see [Count seats](run.md#count-seats).
   `PascalCase`.
 - One canonical layout, as above: four-space indentation, a parameter per
   line when they don't fit on one, aligned arrows in decision tables,
-  trailing commas in multi-line lists.
+  trailing commas in multi-line lists. [`accord fmt`](fmt.md) applies it.
