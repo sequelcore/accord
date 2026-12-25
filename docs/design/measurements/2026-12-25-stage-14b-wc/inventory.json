@@ -1,0 +1,128 @@
+{
+  "date": "2026-12-25",
+  "accord_commit": "26777f6",
+  "uutils_commit": "2a072db2938ee1b697459886ffd171a0f5fd064c",
+  "platforms": {
+    "windows": {
+      "os": "Windows 11 Pro x64, build 26300",
+      "cpu": "AMD Ryzen 5 5600X",
+      "clang": "23.1.3",
+      "rustc": "1.93.1",
+      "python": "3.11.9",
+      "variants": {
+        "native": "54ee9b3648ef556a80a1cff742fc3f0b8713543b1d118f6af84bedde3126b46f",
+        "rust-o2": "371a4dda2023aa46241d16fef9f60b494683666bee04d2725c8426f384d8d39b",
+        "rust-checked": "40414213fe86bfd4743e7b55f9d6db49fbeaf22243a6255640413cdcb2364a78",
+        "rust-stock": "d66848c9e6ca143aa6a988df52d1c4dcf7a4fff7f947156924d4660068320c90"
+      },
+      "read_only_ms": {
+        "lines.txt": [
+          33.1818,
+          32.8772,
+          32.8274,
+          32.5818,
+          31.1119,
+          30.3092,
+          29.7855,
+          30.1694,
+          29.1074,
+          28.9681
+        ],
+        "mixed.bin": [
+          9.2585,
+          8.1184,
+          7.9145,
+          7.8229,
+          7.795,
+          8.2889,
+          7.652,
+          7.4325,
+          7.4865,
+          7.415
+        ]
+      }
+    },
+    "linux-wsl": {
+      "os": "Ubuntu 24.04.3 LTS on WSL 2",
+      "cpu": "AMD Ryzen 5 5600X",
+      "clang": "23.1.7",
+      "rustc": "1.93.1",
+      "python": "3.12.3",
+      "variants": {
+        "native": "f316ecee27e02d36d02186520bce36976feeb5e71709d660ec00f2980dcc40d0",
+        "rust-o2": "ec0218206a8d568979b3fac37f2d9f1cf8ea66187a2302921575fa89571875b7",
+        "rust-checked": "aeb9dd0ba831c15da0775ba0383867e600c79a43b46eae7221c8be16fa3e9340",
+        "rust-stock": "bd3c8860a45c00a58161924be4e79ae40b917d453775b84bfefc0f0f67ba13ac"
+      },
+      "read_only_ms": {
+        "lines.txt": [
+          16.020649,
+          15.49584,
+          15.594339,
+          15.824184,
+          15.704688,
+          15.59242,
+          15.439427,
+          15.485192,
+          15.38608,
+          15.352437
+        ],
+        "mixed.bin": [
+          3.91182,
+          3.764207,
+          3.825888,
+          3.81237,
+          3.888344,
+          4.02355,
+          3.834021,
+          3.763604,
+          3.805667,
+          3.633863
+        ]
+      }
+    }
+  },
+  "fixtures": [
+    {
+      "file": "small.txt",
+      "lines": 51,
+      "size": 4096,
+      "sha256": "5e1198280d5202136479110832e61080e45a0831ac16e3a66d99fb8d9aef6bdd"
+    },
+    {
+      "file": "mixed.bin",
+      "lines": 263425,
+      "size": 67108872,
+      "sha256": "840e68d0da5435590d55c0e421d7bf44d992f089848c58e76bbc2eafb564c23c"
+    },
+    {
+      "file": "lines.txt",
+      "lines": 3355443,
+      "size": 268435459,
+      "sha256": "9d789980e23d551a8814537dbe02398195ec210e0832d34287af90a0131e7438"
+    },
+    {
+      "file": "empty.bin",
+      "lines": 0,
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "file": "edge.bin",
+      "lines": 3,
+      "size": 65541,
+      "sha256": "dddf9afa060d8e995ada69d3d31ee6e278343bfa729f3f5b8cc80a76776e583a"
+    },
+    {
+      "file": "long.bin",
+      "lines": 0,
+      "size": 131073,
+      "sha256": "0c5c5c759aa8164f9fb53c471ff060903c99edcb520fb7d9cb4bf7a45755f1c2"
+    }
+  ],
+  "dispatch": {
+    "rust-o2": "debug: hardware support disabled by GLIBC_TUNABLES (AVX2, SSE2)",
+    "rust-checked": "debug: hardware support disabled by GLIBC_TUNABLES (AVX2, SSE2)",
+    "rust-stock": "debug: using hardware support (features: AVX2, SSE2)"
+  }
+}
