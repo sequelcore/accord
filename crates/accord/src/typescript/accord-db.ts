@@ -2,6 +2,7 @@
 // The database a program opens with `open_database`, on Node's own SQLite, as
 // `accord run` provides it. Nothing here is proved.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as sqlite from "node:sqlite";
 import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -116,10 +117,34 @@ const BUSY_MS$ = 5000;
 // How long one try to open waits: SQLite's wait stops everything else the
 // process does, and on Windows it runs well over a long timeout.
 const TRY_MS$ = 100;
+// How long one try of a statement waits in a server: every other request,
+// and a shutdown, wait with it.
+const SERVED_MS$ = 50;
+
+// While a request is handled, how many milliseconds it has left.
+const remaining$ = new AsyncLocalStorage<() => number>();
+
+// Runs `handle` for a request that has `remaining` milliseconds left, which a
+// shutdown can shorten. What it does with a database waits no longer.
+export function within$<T>(remaining: () => number, handle: () => T): T {
+  return remaining$.run(remaining, handle);
+}
+
+// Opens the database a server gives every request, for the server that owns
+// `files`. Its statements run inside `within$`, which tries them again.
+export function serveDatabase$(path: string, files: Files$): Promise<OpenedDatabase$> {
+  return opened$(path, files, SERVED_MS$);
+}
 
 // Opens the database at `path`, made if there is none, for the call that owns
 // `files`, which closes it when it returns.
-export async function openDatabase$(path: string, files: Files$): Promise<OpenedDatabase$> {
+export function openDatabase$(path: string, files: Files$): Promise<OpenedDatabase$> {
+  return opened$(path, files, BUSY_MS$);
+}
+
+// `wait` is how many milliseconds SQLite waits for a lock before a statement
+// fails, once the database is open.
+async function opened$(path: string, files: Files$, wait: number): Promise<OpenedDatabase$> {
   // SQLite takes these for a database in memory, one that is gone once
   // closed, or a URI whose parameters change how it opens.
   if (path === "" || path === ":memory:" || /^file:/i.test(path) || path.includes("\0")) {
@@ -129,7 +154,7 @@ export async function openDatabase$(path: string, files: Files$): Promise<Opened
   // lock another needs. SQLite fails one at once then, whatever its timeout.
   const started = performance.now();
   for (;;) {
-    const opened = connected$(path);
+    const opened = connected$(path, wait);
     if (opened.$kind === "connected") {
       // First, so that the last database opened is the first closed.
       files.open$.unshift(async () => opened.db.close());
@@ -144,7 +169,7 @@ export async function openDatabase$(path: string, files: Files$): Promise<Opened
 }
 
 // Tries once to open the database at `path`.
-function connected$(path: string): OpenedDatabase$ {
+function connected$(path: string, wait: number): OpenedDatabase$ {
   let db: Database | undefined;
   try {
     db = new Connection$(path, {
@@ -170,7 +195,7 @@ function connected$(path: string): OpenedDatabase$ {
     db.exec("PRAGMA journal_size_limit = 67108864;");
     // Reads the schema, so a damaged file fails here.
     db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
-    db.exec(`PRAGMA busy_timeout = ${BUSY_MS$};`);
+    db.exec(`PRAGMA busy_timeout = ${wait};`);
   } catch (error) {
     if (db?.isOpen === true) {
       db.close();
@@ -273,6 +298,27 @@ function prepared$(db: Database, sql: string): StatementSync {
   return statement;
 }
 
+// Gives what `attempt` gives. While a request is handled, `attempt` runs again
+// for as long as another connection holds the lock it needs, up to the
+// request's end. Every other request goes on between two tries, so `attempt`
+// must leave no transaction open.
+async function patiently$<T>(attempt: () => T, busy: (given: T) => boolean): Promise<T> {
+  const remaining = remaining$.getStore();
+  const started = performance.now();
+  for (;;) {
+    const given = attempt();
+    if (remaining === undefined || !busy(given)) {
+      return given;
+    }
+    const left = Math.min(BUSY_MS$ - (performance.now() - started), remaining());
+    if (left <= 0) {
+      return given;
+    }
+    // Uneven, so that connections that met don't meet again.
+    await delay(Math.min(left, 5 + Math.random() * 20));
+  }
+}
+
 // Runs every statement in one transaction, or none of them.
 export async function apply$(db: Database, statements: readonly Statement$[]): Promise<Applied$> {
   const all: Bound$[] = [];
@@ -283,6 +329,14 @@ export async function apply$(db: Database, statements: readonly Statement$[]): P
     }
     all.push(bound);
   }
+  return patiently$(
+    () => transact$(db, all),
+    (applied) => applied.$kind === "rolled_back" && applied.error === "busy",
+  );
+}
+
+// Tries once to run every statement in one transaction.
+function transact$(db: Database, all: readonly Bound$[]): Applied$ {
   try {
     db.exec("BEGIN IMMEDIATE");
     const total = prepared$(db, "SELECT total_changes()");
@@ -341,6 +395,14 @@ export async function select$(db: Database, query: Statement$, limit: bigint): P
   if (bound === undefined || (bound.lead !== "SELECT" && bound.lead !== "WITH")) {
     return { $kind: "query_failed", error: "mismatch" };
   }
+  return patiently$(
+    () => read$(db, bound, limit),
+    (selected) => selected !== "too_many" && selected.$kind === "query_failed" && selected.error === "busy",
+  );
+}
+
+// Tries once to read the rows `bound` gives.
+function read$(db: Database, bound: Bound$, limit: bigint): Selected$ {
   try {
     // A `WITH` can start an `INSERT`, which this refuses.
     db.exec("PRAGMA query_only = ON");

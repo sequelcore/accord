@@ -21,6 +21,7 @@ mod tail;
 use std::collections::BTreeMap;
 
 use crate::openness::{Determinacy, Openness};
+use crate::run::HandlerSpec;
 use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Traversal, Type, Width,
 };
@@ -123,12 +124,13 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
             .in_file(names.get(file).map_or("", String::as_str)));
         }
     }
-    // A caller has no database to pass, and the check of a runtime type's
-    // value at the boundary is that of an input.
+    // A caller has no database to pass, but the server that calls `handle`.
+    let served = handler(program).map(|(handle, _)| handle);
     if let Some(function) = program.functions.iter().find(|f| {
         let params: Vec<&Type> = f.params.iter().map(|(_, ty)| ty).collect();
         let nested = reached(&params, program);
         exports(program, f)
+            && !served.is_some_and(|handle| std::ptr::eq(handle, *f))
             && params
                 .iter()
                 .copied()
@@ -364,14 +366,15 @@ pub(crate) fn exported(function: &Function) -> bool {
 /// Whether a module of `program` exports `function`: one [`exported`] is, or
 /// the `handle` that `serve.ts` calls.
 fn exports(program: &Program, function: &Function) -> bool {
-    exported(function) || handler(program).is_some_and(|handle| std::ptr::eq(handle, function))
+    exported(function) || handler(program).is_some_and(|(handle, _)| std::ptr::eq(handle, function))
 }
 
-/// The `handle` that serves requests, when the program has one `accord
-/// serve` would take. Any other function of that name is an ordinary one.
-fn handler(program: &Program) -> Option<&Function> {
-    let index = crate::run::handler(program, &[], "accord build").ok()?;
-    Some(&program.functions[index])
+/// The `handle` that serves requests, and what it takes, when the program
+/// has one `accord serve` would take. Any other function of that name is an
+/// ordinary one.
+fn handler(program: &Program) -> Option<(&Function, HandlerSpec)> {
+    let spec = crate::run::handler(program, &[], "accord build").ok()?;
+    Some((&program.functions[spec.index], spec))
 }
 
 /// Whether `source` calls the helper or import `name`: the whole name, so
@@ -431,7 +434,7 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
             runtime::entry(file, stem),
         ));
     }
-    if let Some(handle) = handler(program) {
+    if let Some((handle, spec)) = handler(program) {
         let file = &names[handle.file];
         let stem = file.strip_suffix(".accord").unwrap_or(file);
         out.push((
@@ -440,7 +443,7 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
         ));
         out.push((
             format!("{}.ts", runtime::SERVE_MODULE),
-            runtime::serve(file, stem),
+            runtime::serve(file, stem, &spec),
         ));
     }
     out

@@ -111,6 +111,14 @@ jobs:
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
+      # In the runner's Chrome, with the `accord` built above.
+      - name: Test the browser client, alone and with its service
+        if: matrix.shard == 'conformance'
+        run: |
+          npm ci --prefix site/wasm
+          node --test client/client.test.mjs client/e2e.test.mjs
+        env:
+          ACCORD_BROWSER: /usr/bin/google-chrome
       - name: Check E2 scoring and materials in the interpreter, Node and native
         if: matrix.shard == 'e2'
         run: |

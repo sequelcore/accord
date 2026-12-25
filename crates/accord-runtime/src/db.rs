@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
+use std::time::Instant;
 
 use crate::{Header, accord_alloc, borrowed, elements, halt, list, owned};
 
@@ -291,8 +292,17 @@ fn names_a_file(path: &str) -> bool {
     !path.is_empty() && path != ":memory:" && !uri && !path.contains('\0')
 }
 
+/// When a request must end, as things stand each time it is asked: a
+/// shutdown may bring it forward.
+type End = Box<dyn Fn() -> Instant + Send>;
+
 /// An open database, closed when dropped.
-pub struct Database(platform::Connection);
+pub struct Database {
+    connection: platform::Connection,
+    /// When the request it is lent to must end, and so any wait for a lock.
+    /// It goes with the database, which a request may use on another thread.
+    end: Option<End>,
+}
 
 impl Database {
     /// Opens the database in the file at `path`, making an empty one when
@@ -301,7 +311,10 @@ impl Database {
         if !names_a_file(path) {
             return Err(DatabaseError::Unavailable);
         }
-        platform::Connection::open(path).map(Database)
+        platform::Connection::open(path).map(|connection| Database {
+            connection,
+            end: None,
+        })
     }
 
     /// Runs `statements` in one transaction, and gives how many rows they
@@ -310,7 +323,7 @@ impl Database {
         for statement in statements {
             check(statement)?;
         }
-        self.0.apply(statements)
+        self.connection.apply(statements, self.end.as_ref())
     }
 
     /// The rows `query`, a `SELECT` or a `WITH` that only reads, gives, up
@@ -324,14 +337,20 @@ impl Database {
         {
             return Err(DatabaseError::Mismatch);
         }
-        self.0.select(query, limit)
+        self.connection.select(query, limit, self.end.as_ref())
+    }
+
+    /// Starts a write that never ends, as another process's might.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn hold(&self) {
+        self.connection.hold();
     }
 }
 
 /// Where there is no SQLite, no connection exists.
 #[cfg(target_arch = "wasm32")]
 mod platform {
-    use super::{DatabaseError, Selected, Statement};
+    use super::{DatabaseError, End, Selected, Statement};
 
     pub(super) enum Connection {}
 
@@ -340,7 +359,11 @@ mod platform {
             Err(DatabaseError::Unavailable)
         }
 
-        pub(super) fn apply(&self, _statements: &[Statement]) -> Result<i64, DatabaseError> {
+        pub(super) fn apply(
+            &self,
+            _statements: &[Statement],
+            _end: Option<&End>,
+        ) -> Result<i64, DatabaseError> {
             match *self {}
         }
 
@@ -348,6 +371,7 @@ mod platform {
             &self,
             _query: &Statement,
             _limit: usize,
+            _end: Option<&End>,
         ) -> Result<Selected, DatabaseError> {
             match *self {}
         }
@@ -360,7 +384,7 @@ mod platform {
     use std::ptr;
     use std::time::{Duration, Instant};
 
-    use super::{Cell, DatabaseError, Selected, Statement};
+    use super::{Cell, DatabaseError, End, Selected, Statement};
     use crate::holdable;
 
     #[repr(C)]
@@ -384,6 +408,12 @@ mod platform {
         ) -> c_int;
         fn sqlite3_close(db: *mut Sqlite) -> c_int;
         fn sqlite3_db_config(db: *mut Sqlite, option: c_int, ...) -> c_int;
+        fn sqlite3_busy_timeout(db: *mut Sqlite, ms: c_int) -> c_int;
+        fn sqlite3_busy_handler(
+            db: *mut Sqlite,
+            handler: extern "C" fn(*mut c_void, c_int) -> c_int,
+            given: *mut c_void,
+        ) -> c_int;
         fn sqlite3_get_autocommit(db: *mut Sqlite) -> c_int;
         fn sqlite3_changes64(db: *mut Sqlite) -> i64;
         fn sqlite3_total_changes64(db: *mut Sqlite) -> i64;
@@ -451,6 +481,12 @@ mod platform {
     /// wait, `busy_timeout`, doesn't cover it: changing a file to WAL gives
     /// `SQLITE_BUSY` at once when another connection is changing it too.
     const PATIENCE: Duration = Duration::from_secs(5);
+    /// [`PATIENCE`] in milliseconds, each connection's `busy_timeout`.
+    const BUSY_MS: c_int = 5000;
+    const _: () = assert!(PATIENCE.as_millis() == BUSY_MS as u128);
+    /// The longest a wait goes on without looking at the request's deadline,
+    /// which a shutdown brings forward.
+    const SLICE: Duration = Duration::from_millis(50);
 
     /// The statements each connection starts with, in order, and the first
     /// value the answer must hold, or else the error to give.
@@ -616,6 +652,66 @@ mod platform {
         }
     }
 
+    /// What [`wait_within_deadline`] is given.
+    struct Wait<'a> {
+        /// When the wait under way began.
+        started: Instant,
+        end: &'a End,
+    }
+
+    /// SQLite's busy handler while a request is handled: waits a little for
+    /// the lock another connection holds and gives 1 to try again, or 0 to
+    /// give `SQLITE_BUSY` once [`PATIENCE`] or the request's time is over.
+    /// A wait begins at 0 `tries`.
+    extern "C" fn wait_within_deadline(wait: *mut c_void, tries: c_int) -> c_int {
+        // SAFETY: `Bounded` passes a `Wait` that nothing else uses while the
+        // handler is in place.
+        let wait = unsafe { &mut *wait.cast::<Wait>() };
+        let now = Instant::now();
+        if tries == 0 {
+            wait.started = now;
+        }
+        let until = (wait.end)().min(wait.started + PATIENCE);
+        let left = until.saturating_duration_since(now);
+        if left.is_zero() {
+            return 0;
+        }
+        let pause = Duration::from_millis(1 << tries.clamp(0, 6)).min(SLICE);
+        std::thread::sleep(pause.min(left));
+        1
+    }
+
+    /// While it lives, the connection waits for a lock no longer than the
+    /// request it is lent to may take. `busy_timeout` alone would hold a
+    /// worker past its request's deadline, or past a shutdown's grace.
+    struct Bounded<'a> {
+        connection: &'a Connection,
+        /// What the handler is given, freed here.
+        wait: *mut Wait<'a>,
+    }
+
+    impl<'a> Bounded<'a> {
+        fn new(connection: &'a Connection, end: &'a End) -> Bounded<'a> {
+            let started = Instant::now();
+            let wait = Box::into_raw(Box::new(Wait { started, end }));
+            // SAFETY: the connection is open, and `wait` lives until the
+            // handler is replaced.
+            unsafe { sqlite3_busy_handler(connection.0, wait_within_deadline, wait.cast()) };
+            Bounded { connection, wait }
+        }
+    }
+
+    impl Drop for Bounded<'_> {
+        fn drop(&mut self) {
+            // SAFETY: the connection is open. The timeout replaces the
+            // handler, after which nothing uses `wait`, freed once.
+            unsafe {
+                sqlite3_busy_timeout(self.connection.0, BUSY_MS);
+                drop(Box::from_raw(self.wait));
+            }
+        }
+    }
+
     pub(super) struct Connection(*mut Sqlite);
 
     // SAFETY: the library is built with `SQLITE_THREADSAFE=1`, so a
@@ -671,7 +767,8 @@ mod platform {
             }
             // The first read of the file finds one that isn't a database.
             connection.patiently(c"SELECT 1 FROM sqlite_master LIMIT 1", until)?;
-            connection.first(c"PRAGMA busy_timeout = 5000")?;
+            // SAFETY: the connection is open.
+            succeeded(unsafe { sqlite3_busy_timeout(connection.0, BUSY_MS) })?;
             Ok(connection)
         }
 
@@ -751,7 +848,12 @@ mod platform {
             Ok(prepared)
         }
 
-        pub(super) fn apply(&self, statements: &[Statement]) -> Result<i64, DatabaseError> {
+        pub(super) fn apply(
+            &self,
+            statements: &[Statement],
+            end: Option<&End>,
+        ) -> Result<i64, DatabaseError> {
+            let _bounded = end.map(|end| Bounded::new(self, end));
             let applied = self.transact(statements);
             // SAFETY: the connection is open. Some errors roll back on
             // their own, after which there is no transaction to end.
@@ -793,7 +895,9 @@ mod platform {
             &self,
             query: &Statement,
             limit: usize,
+            end: Option<&End>,
         ) -> Result<Selected, DatabaseError> {
+            let _bounded = end.map(|end| Bounded::new(self, end));
             let prepared = self.bound(query)?;
             // SAFETY: the statement is live.
             if unsafe { sqlite3_stmt_readonly(prepared.0) } == 0 {
@@ -830,6 +934,64 @@ mod platform {
 thread_local! {
     /// The databases compiled code opened: a `Database` is a place here.
     pub(crate) static DATABASES: RefCell<Vec<Database>> = const { RefCell::new(Vec::new()) };
+    /// How many of [`DATABASES`], from the first, this thread's server keeps
+    /// from one request to the next: 1 when it was given `--db`, or else 0.
+    static KEPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The `Database` a server gives a compiled `handle`: where [`keep`] put it.
+pub(crate) const KEPT_DATABASE: i64 = 0;
+
+/// Makes `database` the one this thread's requests are given, until
+/// [`close_kept`]. It must be the thread's first.
+pub fn keep(database: Database) {
+    DATABASES.with_borrow_mut(|databases| {
+        if !databases.is_empty() {
+            halt("a server's database isn't its thread's first");
+        }
+        databases.push(database);
+    });
+    KEPT.set(1);
+}
+
+/// Where the databases a request opens start: after the one kept, if any.
+pub(crate) fn kept() -> usize {
+    KEPT.get()
+}
+
+/// Closes the database [`keep`] took, if any. Threads take turns: the last
+/// connection to close removes the `-wal` and `-shm` files, and of two that
+/// closed together each could take the other for one still open.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close_kept() {
+    static CLOSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _closing = CLOSING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    KEPT.set(0);
+    DATABASES.with_borrow_mut(|databases| close_since(databases, 0));
+}
+
+/// Lends the database [`keep`] took to the caller, who gives it back with
+/// [`keep`] before the request ends; `None` when there is none. Compiled code
+/// uses it where it is, but `accord serve` may run a request's calls on a
+/// thread of their own.
+pub fn lend() -> Option<Database> {
+    if KEPT.replace(0) == 0 {
+        return None;
+    }
+    DATABASES.with_borrow_mut(Vec::pop)
+}
+
+/// Has the database [`keep`] took, if any, wait for a lock only until `end`,
+/// or with `None` for as long as one a program opens does.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn bound_kept(end: Option<End>) {
+    DATABASES.with_borrow_mut(|databases| {
+        if let Some(database) = databases[..kept()].first_mut() {
+            database.end = end;
+        }
+    });
 }
 
 /// What `run` gives of the database compiled code holds as `db`.
@@ -1167,10 +1329,10 @@ mod tests {
             ("journal_size_limit", Cell::Integer(67_108_864)),
             ("busy_timeout", Cell::Integer(5000)),
         ] {
-            assert_eq!(db.0.pragma(setting), Some(want), "{setting}");
+            assert_eq!(db.connection.pragma(setting), Some(want), "{setting}");
         }
         assert!(matches!(
-            db.0.pragma("mmap_size"),
+            db.connection.pragma("mmap_size"),
             None | Some(Cell::Integer(0))
         ));
         // The functions that read a setting can't change one.
@@ -1382,7 +1544,7 @@ mod tests {
         let db = folder.open();
         for text in ["SELECT 1; SELECT 2", "SELECT 1; nonsense", ""] {
             assert_eq!(
-                db.0.select(&sql(text, vec![]), 9),
+                db.connection.select(&sql(text, vec![]), 9, None),
                 Err(DatabaseError::Mismatch),
                 "{text}"
             );
@@ -1524,12 +1686,42 @@ mod tests {
         }
     }
 
+    /// A request waits for a lock until its deadline, not for the 5 seconds
+    /// `accord run` does, and its connection works on after.
+    #[test]
+    fn a_wait_for_a_lock_ends_at_the_request_s_deadline() {
+        use std::time::{Duration, Instant};
+        let folder = Folder::new();
+        let (holder, mut waiter) = (folder.open(), folder.open());
+        apply(&holder, &["CREATE TABLE t (a)"]).expect("made");
+        holder.hold();
+        let started = Instant::now();
+        waiter.end = Some(Box::new(move || started + Duration::from_millis(200)));
+        let held = apply(&waiter, &["INSERT INTO t VALUES (1)"]);
+        let took = started.elapsed();
+        assert_eq!(held, Err(DatabaseError::Busy));
+        assert!(took >= Duration::from_millis(150), "{took:?}");
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+        assert_eq!(
+            waiter.connection.pragma("busy_timeout"),
+            Some(Cell::Integer(5000))
+        );
+        let frees = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(holder);
+        });
+        waiter.end = Some(Box::new(|| Instant::now() + Duration::from_secs(20)));
+        let waited = apply(&waiter, &["INSERT INTO t VALUES (1)"]);
+        assert_eq!(waited, Ok(1), "a lock let go in time is taken");
+        frees.join().expect("lets go");
+    }
+
     #[test]
     fn a_database_held_by_another_connection_is_busy() {
         let folder = Folder::new();
         let (holder, waiter) = (folder.open(), folder.open());
         apply(&holder, &["CREATE TABLE t (a)"]).expect("made");
-        holder.0.hold();
+        holder.hold();
         let started = std::time::Instant::now();
         assert_eq!(
             apply(&waiter, &["INSERT INTO t VALUES (1)"]),

@@ -5,9 +5,9 @@ answers HTTP requests from this machine until it is told to stop. There is no
 way yet to be reached from another machine.
 
 ```
-accord serve <file or folder> [--port <port>] [--max-active <n>] [--max-queue <n>]
+accord serve <file or folder> [--port <port>] [--db <path>] [--max-active <n>] [--max-queue <n>]
     [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]
-accord serve <file or folder> --once [--port <port>] [--max-body <bytes>] [--deadline <ms>]
+accord serve <file or folder> --once [--port <port>] [--db <path>] [--max-body <bytes>] [--deadline <ms>]
 ```
 
 `accord serve` checks a program as [`accord run`](run.md) does. Once every
@@ -76,7 +76,8 @@ The program is `fn handle(body: Chunks) -> Reply / { input }`, `pub` or not:
 - `Reply` is declared as above. `Answered` is a `200 OK` with `text` as its
   body, and `Refused` a `400 Bad Request` with `reason`.
 - Its one effect is [`input`](effects.md#effects): it reads the body and
-  touches nothing else. Any other effect is refused.
+  touches nothing else. Any other effect is refused, except in a handler that
+  [stores its results](#store-results).
 - It has no `requires`, since a client can send anything.
 - A body that stops short makes the `fold` give `Interrupted`, with
   `Connection closed early` when the client closed before sending every
@@ -87,11 +88,56 @@ larger handler: it counts a body as `wc` counts a file.
 [`conformance/programs/serve-items`](../conformance/programs/serve-items)
 counts a body's lines, and stops on one that isn't UTF-8.
 
+## Store results
+
+A handler can also take a [`Database`](database.md), after the body, and the
+values of request headers, before it:
+
+```accord excerpt
+pub fn handle(job_key: Text, filename: Text, body: Chunks, db: Database) -> Reply / { input, database_read, database_write }
+```
+
+Name the database's file with `--db`:
+
+```
+$ accord serve conformance/programs/file-counter-service --db jobs.db --port 8080
+listening on 127.0.0.1:8080
+$ curl --data-binary @notes.txt -H "Content-Type: application/octet-stream" \
+    -H "X-Accord-Job-Key: 7f3a" -H "X-Accord-Filename: notes.txt" http://127.0.0.1:8080/
+1	42	230	1204	1204	78	notes.txt
+```
+
+- **The database.** The server opens the file before it listens, makes it when
+  there is none, and closes it when it stops. `handle` calls
+  [`apply`](database.md#write-with-apply) and
+  [`select`](database.md#read-with-select) on it, and opens none itself.
+  `--db` is required when `handle` takes a `Database`, and a usage error when
+  it doesn't.
+- **The headers.** Each `Text` parameter is read from the header `X-Accord-`
+  and its name, with `-` for each `_`: `job_key` from `X-Accord-Job-Key`. Its
+  name is in `snake_case`, with ASCII letters and digits. Only a handler that
+  takes a `Database` can have them.
+- **Their values.** Each is UTF-8 with percent-encoding, as
+  `encodeURIComponent` in JavaScript writes it: `caf%C3%A9.txt` is `café.txt`.
+  Any other character stands for itself, `+` included. A header that is
+  missing, repeated or malformed gives a `400`, and `handle` doesn't run. An
+  empty value is a value, so refuse it in `handle` if you must.
+- **Lost answers.** A client whose connection breaks can't tell whether its job
+  was stored. Take a key the client chooses, make it `UNIQUE`, and answer a
+  repeat with the stored row.
+
+[`conformance/programs/file-counter-service`](../conformance/programs/file-counter-service)
+does all of this. It answers with the row's id, lines, words, bytes,
+characters, longest line and file name, with a tab between them.
+[What a whole application proves](application.md) follows it from a browser to
+the disk.
+
 ## Limits
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--port <port>` | 0 | The port to listen on, at most 65535. With 0 the system picks one |
+| `--db <path>` | none | The file of the database `handle` takes. [Required](#store-results) when it takes one, refused when it doesn't |
 | `--max-active <n>` | 4 | How many requests are handled at once, at least 1 |
 | `--max-queue <n>` | 16 | How many more connections wait for their turn. With 0 none does |
 | `--shutdown-grace <ms>` | 5000 | How long the requests under way may take to end once the server is told to stop, at least 1 |
@@ -100,7 +146,7 @@ counts a body's lines, and stops on one that isn't UTF-8.
 | `--shutdown-on-stdin-eof` | off | Stop when standard input ends, as well as on a signal |
 | `--once` | off | Take one connection, then end. It can't be combined with `--max-active`, `--max-queue`, `--shutdown-grace` or `--shutdown-on-stdin-eof` |
 
-Each flag comes at most once, in any order, with its number in decimal
+Each flag comes at most once, in any order, with any number in decimal
 digits. The deadline covers the time a request waits for its turn and the time
 `handle` takes. Bytes that keep arriving don't extend it, and a connection
 that passes it is closed with no answer. The deadline doesn't stop a `handle`
@@ -168,7 +214,8 @@ a second after its connection is closed ends the server with exit code 4.
 ## What it admits
 
 A request is `POST / HTTP/1.1` with these headers, in any order, and nothing
-else is served:
+else is served. A handler that [stores results](#store-results) can need
+`X-Accord-*` headers too:
 
 | Header | Value |
 | --- | --- |
@@ -197,6 +244,7 @@ body is the status's reason, and `handle` never runs:
 | No `Host`, more than one, or one that is malformed | 400 |
 | A `Host` other than the address printed, or any `Origin` or `Sec-Fetch-*` header | 403 |
 | A `Content-Type` other than `application/octet-stream`, or more than one | 415 |
+| An `X-Accord-*` header `handle` takes that is missing, repeated or malformed | 400 |
 
 The address is reachable from this machine alone, but a web page open in its
 browser can still send requests to it. The checks of `Host`, `Origin`,
@@ -228,8 +276,8 @@ it listens, and exits with one of these codes:
 | 0 | Told to stop, and every request ended. With `--once`, one connection taken and closed, whatever the answer |
 | 1 | `accord serve` only: an obligation refuted or an example failed; nothing served |
 | 3 | `accord serve` only: an obligation neither proved nor refuted; nothing served |
-| 2 | Usage error |
-| 4 | Source rejected, no `handle` to serve, unable to listen, or a `handle` still running after the shutdown's grace. With `--once`, also a `handle` that stopped, whose connection is closed with no answer |
+| 2 | Usage error, `--db` missing or not wanted included |
+| 4 | Source rejected, no `handle` to serve, unable to open the database or to listen, or a `handle` still running after the shutdown's grace. With `--once`, also a `handle` that stopped, whose connection is closed with no answer |
 
 ## What it trusts
 
@@ -242,4 +290,7 @@ share one server, written in Rust, and Node has its own.
 [`tests/network.rs`](../crates/accord/tests/network.rs) sends the same raw
 requests to all three and compares their answers, and
 [`tests/service.rs`](../crates/accord/tests/service.rs) does so with many
-clients at once.
+clients at once. [`tests/integrated.rs`](../crates/accord/tests/integrated.rs)
+adds a database, lost connections, failed transactions and restarts.
+[What a whole application proves](application.md) sums up what is proved, tested
+and trusted.

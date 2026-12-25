@@ -246,8 +246,9 @@ An operation on a database is synchronous in Node: while one runs, or waits up
 to 5 seconds for another connection's write, the process does nothing else.
 
 A caller outside Accord has no `Database` to pass, so `accord build` refuses a
-`pub` function that takes one, directly or inside a record or a variant.
-Export a function that opens the database itself instead.
+`pub` function that takes one, directly or inside a record or a variant, except
+for a served `handle` whose database `serve.ts` opens and passes in. For any
+other export, open the database inside the function instead.
 
 ### Serving a request
 

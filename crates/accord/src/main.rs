@@ -31,10 +31,12 @@ fn usage() -> String {
 /// `serve`'s: 0 once a server that takes one connection has closed it,
 /// whatever the answer, or one that goes on was told to stop and did;
 /// otherwise 1 and 3, as for `run`, and 4 when `handle` couldn't be served,
-/// stopped the only request, or never ended once the server was told to stop.
+/// its database opened included, stopped the only request, or never ended
+/// once the server was told to stop.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
 /// function was removed; 3 nothing proved weaker, but something couldn't be
-/// compared. For both, 2 is a usage error, a folder given to `diff` included,
+/// compared. For all, 2 is a usage error, a folder given to `diff` included,
+/// and `serve`'s `--db` for a `handle` that takes no database, or its absence,
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
 /// be found.
 fn main() -> ExitCode {
@@ -386,11 +388,8 @@ fn serve(path: &str, options: &Options) -> ExitCode {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let solvers = match solvers(path, false) {
-        Ok(solvers) => solvers.with_ledger(&ledger(target)),
-        Err(code) => return code,
-    };
-    finished(path, accord::serve(&sources, options, path, &solvers))
+    let solvers = || Ok(found_solvers()?.with_ledger(&ledger(target)));
+    finished(path, accord::serve(&sources, options, path, solvers))
 }
 
 /// The exit code of a run of `path` that ended so, once standard error says
@@ -411,6 +410,10 @@ fn finished(path: &str, ended: Result<Execution, Diagnostic>) -> ExitCode {
         Ok(Execution::Stopped(reason)) => {
             eprintln!("{path}: {reason}");
             ExitCode::from(4)
+        }
+        Ok(Execution::Misused(reason)) => {
+            eprintln!("{path}: {reason}\n{}", usage());
+            ExitCode::from(2)
         }
     }
 }
@@ -493,17 +496,16 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
 /// The solvers the environment names, or, once their absence is reported
 /// as a rejection of `path`, the exit code that ends the command.
 fn solvers(path: &str, as_json: bool) -> Result<Solvers, ExitCode> {
-    Solvers::from_env().map_err(|message| {
-        check_error(
-            path,
-            as_json,
-            Diagnostic {
-                code: DiagnosticCode::SolverUnavailable,
-                file: None,
-                line: 0,
-                message,
-            },
-        )
+    found_solvers().map_err(|diagnostic| check_error(path, as_json, diagnostic))
+}
+
+/// The solvers the environment names.
+fn found_solvers() -> Result<Solvers, Diagnostic> {
+    Solvers::from_env().map_err(|message| Diagnostic {
+        code: DiagnosticCode::SolverUnavailable,
+        file: None,
+        line: 0,
+        message,
     })
 }
 

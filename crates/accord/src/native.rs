@@ -129,6 +129,9 @@ pub struct Native {
     main: String,
     /// The runtime's function that takes it.
     start: &'static str,
+    /// What that takes between the symbol and the program's name, each a
+    /// type and a value.
+    given: Vec<(&'static str, String)>,
 }
 
 /// The runtime's function that runs a program's `main`.
@@ -184,6 +187,7 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
         functions,
         main,
         start: START,
+        given: Vec::new(),
     })
 }
 
@@ -192,19 +196,46 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
 pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     crate::run::check_provided(&program, &names, "accord build")?;
-    let index = crate::run::handler(&program, &names, "accord build")?;
-    let (mut functions, handle) = written(&program, &names, index)?;
-    let reply = ir::lower(&program.functions[index].ret, &program)
+    let spec = crate::run::handler(&program, &names, "accord build")?;
+    let (mut functions, handle) = written(&program, &names, spec.index)?;
+    let reply = ir::lower(&program.functions[spec.index].ret, &program)
         .expect("lowered with `handle`")
         .llvm();
+    // The names of the headers the runtime reads for `handle`, and each value
+    // it then gives, whose reference `handle` takes over.
+    let count = spec.headers.len();
+    let (mut names_of, mut loads, mut args) = (Vec::new(), String::new(), String::new());
+    for (at, header) in spec.headers.iter().enumerate() {
+        functions.push_str(&format!(
+            "\n@accord.header.{at} = private unnamed_addr constant [{} x i8] c\"{}\\00\"",
+            header.len() + 1,
+            ir::c_string(header)
+        ));
+        names_of.push(format!("ptr @accord.header.{at}"));
+        loads.push_str(&format!(
+            "  %at.{at} = getelementptr ptr, ptr %headers, i64 {at}
+  %header.{at} = load ptr, ptr %at.{at}
+"
+        ));
+        args.push_str(&format!("ptr %header.{at}, "));
+    }
+    functions.push_str(&format!(
+        "\n@accord.headers = private unnamed_addr constant [{count} x ptr] [{}]\n",
+        names_of.join(", ")
+    ));
+    args.push_str(if spec.has_db {
+        "i64 %body, i64 %db"
+    } else {
+        "i64 %body"
+    });
     // The runtime takes no struct: the variant's place is returned, and the
     // text it holds, its first field after the place or its second, stored.
     // A request that stopped leaves its thread's count of calls as it was.
     functions.push_str(&format!(
         "
-define internal i32 @accord.handle(i64 %body, ptr %text) {{
+define internal i32 @accord.handle(ptr %headers, i64 %body, i64 %db, ptr %text) {{
   store i64 0, ptr @accord.depth
-  %reply = call {reply} {handle}(i64 %body)
+{loads}  %reply = call {reply} {handle}({args})
   %place = extractvalue {reply} %reply, 0
   %answered = extractvalue {reply} %reply, 1
   %refused = extractvalue {reply} %reply, 2
@@ -221,6 +252,11 @@ define internal i32 @accord.handle(i64 %body, ptr %text) {{
         functions,
         main: "@accord.handle".to_string(),
         start: SERVE,
+        given: vec![
+            ("ptr", "@accord.headers".to_string()),
+            ("i64", count.to_string()),
+            ("i32", i32::from(spec.has_db).to_string()),
+        ],
     })
 }
 
@@ -248,23 +284,40 @@ fn written(
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
     let report = crate::report(&native.program, None, &native.names, solvers);
-    let ir = report
-        .permits_execution()
-        .then(|| module(name, &native.functions, native.start, &native.main));
+    let ir = report.permits_execution().then(|| {
+        module(
+            name,
+            &native.functions,
+            native.start,
+            &native.main,
+            &native.given,
+        )
+    });
     NativeBuild { report, ir }
 }
 
 /// [`module`] for a program's `main`, whose symbol is `main`.
 #[cfg(test)]
 fn ir(name: &str, functions: &str, main: &str) -> String {
-    module(name, functions, START, main)
+    module(name, functions, START, main, &[])
 }
 
 /// The module: the program's functions, and a C `main` that hands the
 /// program's entry, whose symbol is `entry`, to `start`, a function of the
-/// runtime, with the program's name.
-fn module(name: &str, functions: &str, start: &str, entry: &str) -> String {
+/// runtime, with what it is `given` and the program's name.
+fn module(
+    name: &str,
+    functions: &str,
+    start: &str,
+    entry: &str,
+    given: &[(&str, String)],
+) -> String {
     let length = name.len() + 1;
+    let types: String = given.iter().map(|(ty, _)| format!("{ty}, ")).collect();
+    let values: String = given
+        .iter()
+        .map(|(ty, value)| format!("{ty} {value}, "))
+        .collect();
     let name = ir::c_string(name);
     format!(
         "; Every obligation of this program is proved. This IR is not proved
@@ -273,10 +326,10 @@ fn module(name: &str, functions: &str, start: &str, entry: &str) -> String {
 
 @accord.program = private unnamed_addr constant [{length} x i8] c\"{name}\\00\"
 {functions}
-declare i32 @{start}(ptr, ptr)
+declare i32 @{start}(ptr, {types}ptr)
 
 define i32 @main(i32 %argc, ptr %argv) {{
-  %code = call i32 @{start}(ptr {entry}, ptr @accord.program)
+  %code = call i32 @{start}(ptr {entry}, {values}ptr @accord.program)
   ret i32 %code
 }}
 "
@@ -454,26 +507,33 @@ mod tests {
     fn a_handler_takes_a_body_and_may_only_use_input() {
         let handler = |reply: &str, signature: &str| {
             let source = format!(
-                "runtime type Chunks\nenum Reply {{ {reply} }}\n\
+                "runtime type Chunks\nruntime type Database\nenum Reply {{ {reply} }}\n\
                  fn handle({signature}\n{{ Answered(text: \"\") }}\n"
             );
             super::handler(&crate::Sources::files(vec![("main.accord".into(), source)]))
                 .map(|native| native.functions)
                 .map_err(|refused| refused.message)
         };
+        const HANDLE: &str =
+            "define internal i32 @accord.handle(ptr %headers, i64 %body, i64 %db, ptr %text) {\n";
         let reply = "Answered(text: Text), Refused(reason: Text)";
         for signature in [
             "body: Chunks) -> Reply / { input }",
             "body: Chunks) -> Reply",
         ] {
             let ir = handler(reply, signature).expect("builds");
-            let (_, handle) = ir
-                .split_once("define internal i32 @accord.handle(i64 %body, ptr %text) {\n")
-                .expect("what the runtime calls");
+            let (_, handle) = ir.split_once(HANDLE).expect("what the runtime calls");
             assert!(handle.starts_with("  store i64 0, ptr @accord.depth\n"));
             assert!(ir.contains("@accord.depth = internal thread_local global i64 0\n"));
             assert!(!ir.contains("nounwind"), "a stop unwinds through any of it");
+            assert!(ir.contains("@accord.headers = private unnamed_addr constant [0 x ptr] []\n"));
         }
+        let storing = "job_key: Text, name: Text, body: Chunks, db: Database) -> Reply / { input, database_write }";
+        let ir = handler(reply, storing).expect("builds");
+        let (_, handle) = ir.split_once(HANDLE).expect("what the runtime calls");
+        assert!(ir.contains("[17 x i8] c\"x-accord-job-key\\00\"\n"), "{ir}");
+        assert!(ir.contains("[2 x ptr] [ptr @accord.header.0, ptr @accord.header.1]\n"));
+        assert!(handle.contains("(ptr %header.0, ptr %header.1, i64 %body, i64 %db)\n"));
         for (reply, signature, why) in [
             (reply, "n: i64) -> Reply", "serves `fn handle("),
             (

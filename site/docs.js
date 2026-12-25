@@ -64,6 +64,8 @@ const pages = {
     'Store values in a SQLite file and read them back from a checked Accord program: transactions, parameters, limits and errors.'],
   '/client': ['Browser client', 'docs/client.md',
     'An accessible browser client driven by verified Accord machines: what is proved, what is trusted, keyboard and focus rules, and how to test it.'],
+  '/application': ['What an application proves', 'docs/application.md',
+    'What is proved, tested and trusted in a whole Accord application, from the browser to the database, and what its proofs do not guarantee.'],
   '/receipt-json': ['Receipt JSON', 'docs/receipt-json.md',
     'The JSON receipt accord check --json writes: every field, obligation kinds and outcomes, typed witness values and stable diagnostic codes.'],
 }

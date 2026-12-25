@@ -81,7 +81,9 @@ Declare the types and functions exactly as above. `open_database` needs
 `Database`, `OpenedDatabase` and `DatabaseError`. `apply` and `select` need
 `Statement` and `Cell`, and their own result.
 [`conformance/programs/db-counts`](../conformance/programs/db-counts) is a
-larger program: it keeps the line, word and byte counts of its inputs.
+larger program: it keeps the line, word and byte counts of its inputs. A
+program that [serves requests](serve.md#store-results) is given a database
+instead of opening one.
 
 ## Open a database
 
@@ -214,4 +216,6 @@ on every `Cell`. The runtime and SQLite are trusted, as the rest of the
 [runtime](effects.md#runtime-declarations) is.
 [`tests/database.rs`](../crates/accord/tests/database.rs) runs the same
 programs through all three executors, kills a process inside `apply` and
-compares what each one reads afterwards.
+compares what each one reads afterwards. [What a whole application
+proves](application.md) draws the same line through a service, its database and
+its page.

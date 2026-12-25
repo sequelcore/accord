@@ -29,6 +29,8 @@ pub enum Execution {
     /// `main` or `handle` didn't give its result, or the server couldn't
     /// serve on, for this reason.
     Stopped(String),
+    /// Not run: the options don't fit the program, for this reason.
+    Misused(String),
 }
 
 /// A runtime function `accord run` provides: its name, its parameters, its
@@ -631,10 +633,10 @@ impl<S: Streams> Std<S> {
         let wrong = || format!("`{name}` was given the wrong arguments");
         Some(match (name, args) {
             ("open_database", [(_, Value::Text(path))]) => Ok(match Database::open(path) {
-                Ok(database) => {
+                Ok(opened) => {
                     let mut databases = self.databases();
-                    databases.push(database);
-                    let which = format!("{DATABASE}{}", databases.len() - 1);
+                    databases.push(opened);
+                    let which = database(databases.len() - 1);
                     let db = Value::Runtime(TYPES[2].to_string(), which);
                     one(OPENED_DATABASE, "Connected", "db", db)
                 }
@@ -719,6 +721,10 @@ fn file_chunks(index: usize) -> String {
 
 /// What a `Database` holds before its index in `Std`.
 const DATABASE: &str = "database ";
+
+fn database(index: usize) -> String {
+    format!("{DATABASE}{index}")
+}
 
 /// The variant `variant` of the enum `ty`, with its one field.
 fn one(ty: &str, variant: &str, field: &str, value: Value) -> Value {
@@ -990,48 +996,110 @@ fn reply() -> Given {
     }
 }
 
-/// The place in `program.functions` of the `handle` that `command` serves
-/// requests with, or why there is none: it takes the request's body and
-/// gives a [`reply`], its one effect is `input`, and it has no `requires`,
-/// since a client can send anything.
+/// The `handle` a program serves requests with, and what it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HandlerSpec {
+    /// Its place in `program.functions`.
+    pub(crate) index: usize,
+    /// The HTTP header each leading `Text` parameter is read from, in order:
+    /// `x-accord-job-key` for `job_key`.
+    pub(crate) headers: Vec<String>,
+    /// Whether it takes the server's `Database`, last.
+    pub(crate) has_db: bool,
+}
+
+/// The HTTP header the parameter `param` is read from, or `None` when its
+/// name isn't words of ASCII lower-case letters and digits, each after one
+/// `_`: any other could share its header with another parameter, or have
+/// none HTTP can spell.
+fn header(param: &str) -> Option<String> {
+    let word = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    param
+        .split('_')
+        .all(word)
+        .then(|| format!("x-accord-{}", param.replace('_', "-")))
+}
+
+/// The `handle` that `command` serves requests with, or why there is none.
+/// It takes the request's body and gives a [`reply`], and its one effect is
+/// `input`. It may also take the server's `Database` after the body, which
+/// it may read and change, and then the values of headers before it. It has
+/// no `requires`, since a client can send anything.
 pub(crate) fn handler(
     program: &Program,
     names: &[String],
     command: &str,
-) -> Result<usize, Diagnostic> {
+) -> Result<HandlerSpec, Diagnostic> {
     const HANDLE: &str = "fn handle(body: Chunks) -> Reply / { input }";
+    const STORING: &str = "fn handle(<header>: Text, ..., body: Chunks, db: Database) -> Reply / { input, database_read, database_write }";
     let Some(index) = program.functions.iter().position(|f| f.name == "handle") else {
-        return Err(Diagnostic::new(0, format!("no `{HANDLE}` to serve")));
+        return Err(Diagnostic::new(
+            0,
+            format!("no `{HANDLE}` or `{STORING}` to serve"),
+        ));
     };
     let handle = &program.functions[index];
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
     let reply = reply();
-    let takes_body = matches!(
-        handle.params.as_slice(),
-        [(_, Type::Runtime(name))] if name == TYPES[0]
-    );
-    if !takes_body
-        || handle.ret != Type::Enum(reply.name.to_string())
-        || handle.spec
-        || handle.is_runtime()
-    {
+    let is = |ty: &Type, name: &str| matches!(ty, Type::Runtime(given) if given == name);
+    let taken = match handle.params.as_slice() {
+        [(_, body)] if is(body, TYPES[0]) => Some((&[][..], false)),
+        [texts @ .., (_, body), (_, db)]
+            if is(body, TYPES[0])
+                && is(db, TYPES[2])
+                && texts.iter().all(|(_, ty)| *ty == Type::Text) =>
+        {
+            Some((texts, true))
+        }
+        _ => None,
+    };
+    let Some((texts, has_db)) = taken.filter(|_| {
+        handle.ret == Type::Enum(reply.name.to_string()) && !handle.spec && !handle.is_runtime()
+    }) else {
         return reject(
             handle.line,
             handle.file,
-            format!("`{command}` serves `{HANDLE}`"),
+            format!("`{command}` serves `{HANDLE}` or `{STORING}`"),
         );
-    }
-    if let Some(effect) = handle.effects.iter().find(|e| **e != Effect::Input) {
+    };
+    let (allowed, may, form): (&[Effect], _, _) = if has_db {
+        (
+            &[Effect::Input, Effect::DatabaseRead, Effect::DatabaseWrite],
+            "`input`, `database_read` and `database_write`",
+            STORING,
+        )
+    } else {
+        (&[Effect::Input], "`input`", HANDLE)
+    };
+    if let Some(effect) = handle.effects.iter().find(|e| !allowed.contains(e)) {
         return reject(
             handle.line,
             handle.file,
             format!(
-                "`handle` may only use `input`, not `{}`: `{command}` serves `{HANDLE}`",
+                "`handle` may only use {may}, not `{}`: `{command}` serves `{form}`",
                 effect.name()
             ),
         );
+    }
+    let mut headers = Vec::new();
+    for (param, _) in texts {
+        let Some(header) = header(param) else {
+            return reject(
+                handle.line,
+                handle.file,
+                format!(
+                    "`{command}` reads `{param}` from an HTTP header, so its name must be in snake_case with ASCII letters, like `job_key`"
+                ),
+            );
+        };
+        headers.push(header);
     }
     if let Some(clause) = handle
         .clauses
@@ -1056,7 +1124,11 @@ pub(crate) fn handler(
             ),
         );
     }
-    Ok(index)
+    Ok(HandlerSpec {
+        index,
+        headers,
+        has_db,
+    })
 }
 
 /// Rejects a runtime declaration that the runtime `command` gives doesn't
@@ -1232,49 +1304,57 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
 /// been taken and closed, whatever the answer, or once a server that goes on
 /// was told to stop and did. When `handle` stops, a server that takes one
 /// connection closes it with no answer; one that goes on answers with a 500
-/// and says why on standard error after `name`.
+/// and says why on standard error after `name`. Options that name a database
+/// for a `handle` that takes none, or none for one that does, are `Misused`,
+/// found before `solvers` is called for the solvers.
 pub fn serve(
     sources: &Sources,
     options: &Options,
     name: &str,
-    solvers: &Solvers,
+    solvers: impl FnOnce() -> Result<Solvers, Diagnostic>,
 ) -> Result<Execution, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     check_provided(&program, &names, "accord serve")?;
-    let handle = handler(&program, &names, "accord serve")?;
-    let report = crate::report(&program, None, &names, solvers);
+    let spec = handler(&program, &names, "accord serve")?;
+    if let Some(misfit) = options.misfit(spec.has_db) {
+        return Ok(Execution::Misused(misfit.to_string()));
+    }
+    let report = crate::report(&program, None, &names, &solvers()?);
     if !report.permits_execution() {
         return Ok(Execution::NotRun(report));
     }
-    let ended = match &options.service {
-        Some(service) => net::serve(
-            options.port,
-            &options.limits,
-            service,
-            name,
-            move |request| replied(&program, handle, request),
-        ),
-        None => net::accept_once(options.port, &options.limits).and_then(|request| {
-            if let Some(request) = request {
-                let (request, reply) = replied(&program, handle, request);
-                request.reply(&reply?);
-            }
-            Ok(())
-        }),
-    };
+    let HandlerSpec { index, headers, .. } = spec;
+    let ended = net::serve(options, &headers, name, move |request| {
+        replied(&program, index, request)
+    });
     Ok(match ended {
         Ok(()) => Execution::Exited(0),
         Err(reason) => Execution::Stopped(reason),
     })
 }
 
-/// What `program.functions[handle]` gives of the body of `request`, or why it
-/// stopped, with the request.
-fn replied(program: &Program, handle: usize, request: Request) -> Handled {
+/// What `program.functions[handle]` gives of `request`: of its headers' values,
+/// its body and the server's database, as far as it takes each. Or why it
+/// stopped. With the request.
+fn replied(program: &Program, handle: usize, mut request: Request) -> Handled {
     let handle = &program.functions[handle];
-    let body = Value::Runtime(TYPES[0].to_string(), REQUEST.to_string());
-    let given = vec![(handle.params[0].0.clone(), body)];
+    let own = |ty: &str, which: &str| Value::Runtime(ty.to_string(), which.to_string());
+    let values = request
+        .take_headers()
+        .into_iter()
+        .map(Value::Text)
+        .chain([own(TYPES[0], REQUEST), own(TYPES[2], &database(0))]);
+    // A `handle` that takes no database has no parameter for the last.
+    let given: Vec<(String, Value)> = handle
+        .params
+        .iter()
+        .map(|(param, _)| param.clone())
+        .zip(values)
+        .collect();
     let host = Std::new(Serving(request), program);
+    // Lent to `host`, not left on this thread: a call may run on another.
+    // `handle` opens none, so it is the first, and none it calls closes it.
+    host.databases().extend(db::lend());
     let reply = launch(handle, &given, &program.functions, None, &host).and_then(|value| {
         if let Value::Variant(_, variant, fields) = &value {
             match (variant.as_str(), fields.as_slice()) {
@@ -1289,6 +1369,111 @@ fn replied(program: &Program, handle: usize, request: Request) -> Handled {
         }
         Err(format!("`handle` gave {}", value.source()))
     });
+    if let Some(database) = host.databases().pop() {
+        db::keep(database);
+    }
     let Serving(request) = host.into_streams();
     (request, reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HandlerSpec, handler};
+
+    /// What serves a program whose `handle` has this signature.
+    fn spec(signature: &str) -> Result<HandlerSpec, String> {
+        let source = format!(
+            "runtime type Chunks\nruntime type Database\n\
+             enum Reply {{ Answered(text: Text), Refused(reason: Text) }}\n\
+             fn handle({signature}\n{{ Answered(text: \"\") }}\n"
+        );
+        let sources = crate::Sources::files(vec![("main.accord".into(), source)]);
+        let (program, names) = crate::package::program_of(&sources).expect("checks");
+        handler(&program, &names, "accord serve").map_err(|refused| refused.message)
+    }
+
+    #[test]
+    fn a_handler_takes_headers_only_beside_a_database() {
+        let takes = |headers: &[&str], has_db| {
+            Ok(HandlerSpec {
+                index: 0,
+                headers: headers.iter().map(|h| h.to_string()).collect(),
+                has_db,
+            })
+        };
+        let all = "{ input, database_read, database_write }";
+        assert_eq!(
+            spec("body: Chunks) -> Reply / { input }"),
+            takes(&[], false)
+        );
+        assert_eq!(
+            spec(&format!("body: Chunks, db: Database) -> Reply / {all}")),
+            takes(&[], true)
+        );
+        assert_eq!(
+            spec(&format!(
+                "job_key: Text, filename: Text, sha256: Text, body: Chunks, db: Database) -> Reply / {all}"
+            )),
+            takes(
+                &["x-accord-job-key", "x-accord-filename", "x-accord-sha256"],
+                true
+            )
+        );
+        for (signature, why) in [
+            ("key: Text, body: Chunks) -> Reply", "serves `fn handle("),
+            ("db: Database, body: Chunks) -> Reply", "serves `fn handle("),
+            (
+                "body: Chunks, key: Text, db: Database) -> Reply",
+                "serves `fn handle(",
+            ),
+            (
+                "key: i64, body: Chunks, db: Database) -> Reply",
+                "serves `fn handle(",
+            ),
+            ("db: Database) -> Reply", "serves `fn handle("),
+            (
+                "body: Chunks) -> Reply / { database_read }",
+                "not `database_read`",
+            ),
+            (
+                "body: Chunks, db: Database) -> Reply / { files_read }",
+                "not `files_read`",
+            ),
+            (
+                "body: Chunks, db: Database) -> Reply / { files_write }",
+                "not `files_write`",
+            ),
+            (
+                "body: Chunks, db: Database) -> Reply / { stdout }",
+                "not `stdout`",
+            ),
+            (
+                "body: Chunks, db: Database) -> Reply / { process }",
+                "not `process`",
+            ),
+            (
+                "body: Chunks, db: Database) -> Reply\n    requires true",
+                "a `requires`",
+            ),
+            (
+                "jobKey: Text, body: Chunks, db: Database) -> Reply",
+                "snake_case",
+            ),
+            (
+                "a__b: Text, body: Chunks, db: Database) -> Reply",
+                "snake_case",
+            ),
+            (
+                "a_: Text, body: Chunks, db: Database) -> Reply",
+                "snake_case",
+            ),
+            (
+                "clé: Text, body: Chunks, db: Database) -> Reply",
+                "snake_case",
+            ),
+        ] {
+            let refused = spec(signature).expect_err(signature);
+            assert!(refused.contains(why), "{signature}: {refused}");
+        }
+    }
 }

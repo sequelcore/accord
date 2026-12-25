@@ -1277,18 +1277,21 @@ mod request {
         if alive != 0 {
             halt(&format!("values never freed: {alive}"));
         }
-        let open = FILES.with_borrow(Vec::len)
-            + ITEMS.with_borrow(Vec::len)
-            + db::DATABASES.with_borrow(Vec::len);
+        // The database a server keeps isn't the request's.
+        let Some(databases) = db::DATABASES.with_borrow(Vec::len).checked_sub(db::kept()) else {
+            halt("a request closed its server's database");
+        };
+        let open = FILES.with_borrow(Vec::len) + ITEMS.with_borrow(Vec::len) + databases;
         if open != 0 {
             halt(&format!("inputs or databases never closed: {open}"));
         }
         ended
     }
 
-    /// Lets go of everything the request that stopped still held.
+    /// Lets go of everything the request that stopped still held, which the
+    /// database its server keeps isn't among.
     fn release() {
-        db::DATABASES.with_borrow_mut(|databases| db::close_since(databases, 0));
+        db::DATABASES.with_borrow_mut(|databases| db::close_since(databases, db::kept()));
         ITEMS.take();
         FILES.take();
         WITHIN.set(None);
@@ -1388,6 +1391,30 @@ mod request {
                 let again = handled::<()>(|| stop("again"));
                 assert_eq!(again, Err("again".to_string()));
             }
+        }
+
+        #[test]
+        fn a_request_leaves_its_server_s_database_open() {
+            let (kept, own) = (Temporary::new("kept"), Temporary::new("opened"));
+            db::keep(db::Database::open(kept.text()).expect("opens"));
+            for _ in 0..3 {
+                let ended = handled::<()>(|| {
+                    let mut place = -1;
+                    // SAFETY: the path is a `Text`, `place` writable.
+                    unsafe { db::accord_open_database(owned(own.text()), &mut place) };
+                    assert_eq!(place, 1, "after the server's");
+                    stop("ends")
+                });
+                assert_eq!(ended, Err("ends".to_string()));
+                assert_eq!(handled(|| 7), Ok(7));
+                assert_eq!(db::DATABASES.with_borrow(Vec::len), 1);
+                let lent = db::lend().expect("kept still");
+                assert_eq!(lent.apply(&[]), Ok(0));
+                db::keep(lent);
+            }
+            db::close_kept();
+            nothing_held();
+            assert!(db::lend().is_none());
         }
 
         #[test]

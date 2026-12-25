@@ -11,6 +11,7 @@ use super::expr::{Context, Scope, camel, string, suspends};
 use super::inferred::Known;
 use super::keyed::comparator;
 use super::names::{body, bound, checked, declared, label, local, wrapper_name};
+use super::runtime::DATABASE_TYPE;
 use super::structured::{Structured, global, holds_i64, indent, outer};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
@@ -232,11 +233,17 @@ fn value_check(
             );
         }
         // The runtime's type is the shape of what it gives: an object a
-        // caller may also make, which is read through `next`.
+        // caller may also make, which is read through `next`; or a database,
+        // Node's own, which is worked on through `prepare`.
         Type::Runtime(name) => {
+            let method = if name == DATABASE_TYPE {
+                "prepare"
+            } else {
+                "next"
+            };
             out += &throw(
                 &format!(
-                    "typeof {p} !== \"object\" || {p} === null || typeof {p}.next !== \"function\""
+                    "typeof {p} !== \"object\" || {p} === null || typeof {p}.{method} !== \"function\""
                 ),
                 "TypeError",
                 &must(&format!("a {name}")),

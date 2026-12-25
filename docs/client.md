@@ -6,9 +6,12 @@ file, waits for its counts and shows the results saved so far. Two verified
 [machines](machines.md) decide what the page does. A thin script moves their
 decisions to and from the browser.
 
-The page can't talk to [`accord serve`](serve.md) yet, which refuses
-[every request a browser marks as a page's](serve.md#what-it-admits). It runs
-against a stub host, written in Node, that keeps its results in memory.
+[`accord serve`](serve.md) refuses
+[every request a browser marks as a page's](serve.md#what-it-admits), so the
+page talks to a host written in Node. There are two: a stub that keeps its
+results in memory, and a [gateway](#keep-the-results) to a service that stores
+them. [What a whole application proves](application.md) covers the page, the
+gateway and the service together.
 
 ## Try it
 
@@ -21,6 +24,26 @@ node client/stub-server.mjs
 
 It checks and builds the machines, then prints the address to open. An argument
 picks the port; otherwise the system does.
+
+## Keep the results
+
+[`client/server.mjs`](../client/server.mjs) passes each file on to a running
+[`file-counter-service`](../conformance/programs/file-counter-service) and reads
+the saved results from its database. It needs Node.js 24.16 or later:
+
+```sh
+accord serve conformance/programs/file-counter-service --db jobs.db
+node client/server.mjs --service-port <port> --db jobs.db
+```
+
+`<port>` is the one the first command prints. A job that fails keeps its key, so
+submitting it again
+[never stores it twice](application.md#one-row-for-each-job).
+
+The gateway opens the database only to read. SQLite can't remove `jobs.db-wal`
+and `jobs.db-shm` from such a connection, so loading the page while the service
+is stopped can leave both beside the file. The service removes them when it next
+stops.
 
 ## The machines
 
@@ -118,7 +141,8 @@ Everything works with a keyboard alone:
 ## Loopback security
 
 A page from any site can send requests to a server on this machine, and a name
-can be made to resolve to it. So the stub host accepts only its own page:
+can be made to resolve to it. So the stub and the gateway accept only their own
+page:
 
 | Request | Refused with |
 | --- | --- |
@@ -153,7 +177,11 @@ compare the two states, the page and the accessibility tree the browser gives
 to assistive technology. The host holds each answer until the test releases it,
 so no test depends on timing.
 
-They also cover late answers, held keys and double clicks, target sizes, a
+[The end-to-end tests](../client/e2e.test.mjs) use the gateway and the service in
+place of the stub, with a restart, a lost answer, a failed transaction and a
+shutdown.
+
+The first tests also cover late answers, held keys and double clicks, target sizes, a
 screen 320 CSS px wide, layout shift, reduced motion and the refusals above.
 They don't cover what a particular screen reader says, or browsers not built on
 Chromium.

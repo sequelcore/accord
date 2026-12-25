@@ -2,30 +2,32 @@
 //! executable built with `--entry handle`: both bind, parse, stream and
 //! answer with the functions here, so they can't drift apart.
 //!
-//! [`accept_once`] binds `127.0.0.1`, writes the address to standard output
-//! and takes one connection. It reads the request's head, a strict subset of
-//! HTTP/1.1, and answers one it refuses itself. One it admits is a
-//! [`Request`], whose body the program's `handle` reads as a `Chunks`, and
-//! which [`Request::reply`] answers. One deadline covers the whole request,
-//! from the connection to the last byte of the answer; a connection that
-//! passes it is closed with no answer.
+//! [`serve`] binds `127.0.0.1`, writes the address to standard output and
+//! takes one connection, or one after another, several at a time, until it is
+//! told to stop. It reads each request's head, a strict subset of HTTP/1.1,
+//! and answers one it refuses itself. One it admits is a [`Request`], whose
+//! body the program's `handle` reads as a `Chunks`, beside the headers it
+//! asks for. One deadline covers the whole request, from the connection to
+//! the last byte of the answer; a connection that passes it is closed with no
+//! answer.
 //!
-//! [`serve`] does so for one connection after another, several at a time,
-//! until it is told to stop.
+//! A `handle` that takes a `Database` gets the one `--db` names. Each thread
+//! that handles requests has a connection of its own to it ([`db::keep`]),
+//! opened before the address is written and closed when the server ends.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 
 use crate::{
-    Header, STOPPED, accord_free, balanced, begin, borrowed, decoded, halt, report, request,
-    write_stderr,
+    Header, STOPPED, accord_free, balanced, begin, borrowed, db, decoded, halt, owned, report,
+    request, write_stderr,
 };
 
 /// The flags [`Options::from_flags`] reads, as a usage line shows them:
 /// those of a server that goes on, and those of one that takes a connection.
 pub const FLAGS: [&str; 2] = [
-    "[--port <port>] [--max-active <n>] [--max-queue <n>] [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]",
-    "--once [--port <port>] [--max-body <bytes>] [--deadline <ms>]",
+    "[--port <port>] [--db <path>] [--max-active <n>] [--max-queue <n>] [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]",
+    "--once [--port <port>] [--db <path>] [--max-body <bytes>] [--deadline <ms>]",
 ];
 
 /// What bounds a request.
@@ -52,10 +54,12 @@ pub struct Service {
 }
 
 /// What the flags of a server say.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     /// The port to listen on, 0 for one the system picks.
     pub port: u16,
+    /// The file of the database `handle` is given.
+    pub db: Option<String>,
     pub limits: Limits,
     /// `None` for a server that takes one connection.
     pub service: Option<Service>,
@@ -71,7 +75,7 @@ impl Options {
             (!std::mem::replace(seen, true)).then_some(())
         }
         let (mut one, mut until_stdin_ends) = (false, false);
-        let (mut port, mut max_active, mut max_queue) = (None, None, None);
+        let (mut port, mut db, mut max_active, mut max_queue) = (None, None, None, None);
         let (mut grace_ms, mut max_body, mut deadline_ms) = (None, None, None);
         let mut given = flags.iter();
         while let Some(flag) = given.next() {
@@ -82,6 +86,12 @@ impl Options {
                 }
                 "--shutdown-on-stdin-eof" => {
                     once(&mut until_stdin_ends)?;
+                    continue;
+                }
+                "--db" => {
+                    if db.replace(given.next()?.clone()).is_some() {
+                        return None;
+                    }
                     continue;
                 }
                 "--port" => &mut port,
@@ -111,6 +121,7 @@ impl Options {
         let count = |n: Option<u64>, or| usize::try_from(n.unwrap_or(or)).ok();
         Some(Options {
             port: u16::try_from(port.unwrap_or(0)).ok()?,
+            db,
             limits: Limits {
                 max_body: max_body.unwrap_or(16 * 1024 * 1024),
                 deadline_ms: deadline_ms.unwrap_or(30_000),
@@ -126,6 +137,16 @@ impl Options {
                 })
             },
         })
+    }
+
+    /// Why these flags can't serve a `handle` that takes a `Database`, or one
+    /// that doesn't: a usage error.
+    pub fn misfit(&self, takes_database: bool) -> Option<&'static str> {
+        match (takes_database, &self.db) {
+            (true, None) => Some("`handle` takes a `Database`: name its file with `--db <path>`"),
+            (false, Some(_)) => Some("`handle` takes no `Database`, so there is no use for `--db`"),
+            _ => None,
+        }
     }
 }
 
@@ -143,9 +164,32 @@ pub enum Reply {
 pub type Handled = (Request, Result<Reply, String>);
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{Request, accept_once};
+pub use host::Request;
+
+/// Serves requests with `handler` as `options` say: one connection, or many
+/// until it is told to stop ([`Service`]). `headers` are the names, in lower
+/// case, of those each request must have, whose values
+/// [`Request::take_headers`] gives. `Err` says why it couldn't serve on.
+///
+/// `handler` gives the request back with its answer, or with why it stopped.
+/// A server that takes one connection then closes it with no answer and gives
+/// that reason; one that goes on answers with a 500 and writes the reason to
+/// standard error after `program`. A panic of its ends the process.
 #[cfg(not(target_arch = "wasm32"))]
-pub use service::serve;
+pub fn serve<H>(
+    options: &Options,
+    headers: &[String],
+    program: &str,
+    handler: H,
+) -> Result<(), String>
+where
+    H: Fn(Request) -> Handled + Send + Sync + 'static,
+{
+    match &options.service {
+        Some(service) => service::serve(options, service, headers, program, handler),
+        None => host::serve_once(options, headers, handler),
+    }
+}
 
 /// A request, which nothing makes where there is no network.
 #[cfg(target_arch = "wasm32")]
@@ -158,24 +202,17 @@ impl Request {
         match self.0 {}
     }
 
-    /// Answers the request.
-    pub fn reply(self, _reply: &Reply) {
+    /// The values of the headers `handle` takes.
+    pub fn take_headers(&mut self) -> Vec<String> {
         match self.0 {}
     }
 }
 
 /// Says that there is no network here.
 #[cfg(target_arch = "wasm32")]
-pub fn accept_once(_port: u16, _limits: &Limits) -> Result<Option<Request>, String> {
-    Err("this system has no network".to_string())
-}
-
-/// Says that there is no network here.
-#[cfg(target_arch = "wasm32")]
 pub fn serve<H>(
-    _port: u16,
-    _limits: &Limits,
-    _service: &Service,
+    _options: &Options,
+    _headers: &[String],
     _program: &str,
     _handler: H,
 ) -> Result<(), String>
@@ -216,16 +253,30 @@ pub(crate) fn abandon() {
     });
 }
 
-/// The compiled `handle`: it takes the request's body, a `Chunks`, writes
-/// the text of its `Reply`, whose reference it gives up, to `text`, and gives
-/// the variant's place: 0 for `Answered` and 1 for `Refused`. In a service it
-/// may unwind, as [`accord_stop`](crate::accord_stop) says.
-pub type Handle = extern "C-unwind" fn(body: i64, text: *mut *mut Header) -> i32;
+/// The compiled `handle`: it takes the values of the headers it asked
+/// [`accord_serve`] for, each a `Text` whose reference it is given; the
+/// request's body, a `Chunks`; and the server's `Database`, which means
+/// nothing to one that takes none. It writes the text of its `Reply`, whose
+/// reference it gives up, to `text`, and gives the variant's place: 0 for
+/// `Answered` and 1 for `Refused`. It may unwind, as
+/// [`accord_stop`](crate::accord_stop) says.
+pub type Handle = extern "C-unwind" fn(
+    headers: *const *mut Header,
+    body: i64,
+    db: i64,
+    text: *mut *mut Header,
+) -> i32;
 
-/// What `handle` gives of the request in [`REQUEST`].
-fn replied(handle: Handle) -> Reply {
+/// What `handle` gives of the request in [`REQUEST`], with these `headers`.
+fn replied(handle: Handle, headers: &[String]) -> Reply {
+    let headers: Vec<*mut Header> = headers.iter().map(|value| owned(value)).collect();
     let mut text = std::ptr::null_mut();
-    let place = handle(REQUEST_CHUNKS, &mut text);
+    let place = handle(
+        headers.as_ptr(),
+        REQUEST_CHUNKS,
+        db::KEPT_DATABASE,
+        &mut text,
+    );
     // SAFETY: `handle` wrote a `Text` and gave its reference up.
     let said = unsafe {
         let said = borrowed(text);
@@ -245,9 +296,10 @@ fn replied(handle: Handle) -> Reply {
 /// `handle` as [`serve`] takes it: a request that stops gives why, holding
 /// nothing any more.
 fn handled(handle: Handle) -> impl Fn(Request) -> Handled + Send + Sync + 'static {
-    move |given| {
+    move |mut given| {
+        let headers = given.take_headers();
         REQUEST.set(Some(given));
-        let reply = request::handled(|| replied(handle));
+        let reply = request::handled(|| replied(handle, &headers));
         match REQUEST.take() {
             Some(given) => (given, reply),
             None => halt("the request was lost"),
@@ -258,48 +310,50 @@ fn handled(handle: Handle) -> impl Fn(Request) -> Handled + Send + Sync + 'stati
 /// Serves requests with `handle` as the arguments say ([`FLAGS`]) and gives
 /// the process's exit code: 0 once a server that takes one connection has
 /// closed it, whatever the answer, or one that goes on was told to stop and
-/// did; 2 when the arguments aren't those flags; and 4 when the runtime can't
-/// listen or stops, or a request never ends, saying why on standard error
-/// after `program`.
+/// did; 2 when the arguments aren't those flags, or name a database when
+/// `has_db` is 0 or none when it isn't; and 4 when the runtime can't open the
+/// database, can't listen or stops, or a request never ends, saying why on
+/// standard error after `program`. `headers` are the names, in lower case, of
+/// the `header_count` headers whose values `handle` takes.
 ///
 /// # Safety
 ///
-/// `program` must point to a NUL-terminated string.
+/// `program` must point to a NUL-terminated string, and `headers` to
+/// `header_count` pointers to one each.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_serve(handle: Handle, program: *const c_char) -> i32 {
+pub unsafe extern "C" fn accord_serve(
+    handle: Handle,
+    headers: *const *const c_char,
+    header_count: i64,
+    has_db: i32,
+    program: *const c_char,
+) -> i32 {
     // SAFETY: the caller passes a NUL-terminated string.
     let program = begin(unsafe { CStr::from_ptr(program) });
+    let headers: Vec<String> = (0..usize::try_from(header_count).unwrap_or(0))
+        .map(|at| {
+            // SAFETY: the caller passes `header_count` pointers, each to a
+            // NUL-terminated string.
+            let name = unsafe { CStr::from_ptr(*headers.add(at)) };
+            name.to_string_lossy().into_owned()
+        })
+        .collect();
     let flags: Option<Vec<String>> = std::env::args_os()
         .skip(1)
         .enumerate()
         .map(|(index, given)| decoded(index, given).ok())
         .collect();
+    let [many, one] = FLAGS;
+    let usage = format!("usage: {program} {many}\n       {program} {one}\n");
     let Some(options) = flags.and_then(|flags| Options::from_flags(&flags)) else {
-        let [many, one] = FLAGS;
-        write_stderr(&format!(
-            "usage: {program} {many}\n       {program} {one}\n"
-        ));
+        write_stderr(&usage);
         return 2;
     };
-    let ended = match options.service {
-        Some(service) => serve(
-            options.port,
-            &options.limits,
-            &service,
-            &program,
-            handled(handle),
-        ),
-        None => accept_once(options.port, &options.limits).map(|request| {
-            if request.is_some() {
-                REQUEST.set(request);
-                let reply = replied(handle);
-                if let Some(request) = REQUEST.take() {
-                    request.reply(&reply);
-                }
-            }
-        }),
-    };
-    match ended {
+    if let Some(misfit) = options.misfit(has_db != 0) {
+        write_stderr(&format!("{program}: {misfit}\n{usage}"));
+        return 2;
+    }
+    match serve(&options, &headers, &program, handled(handle)) {
         Ok(()) if balanced(&program) => 0,
         Ok(()) => STOPPED,
         Err(reason) => {
@@ -316,8 +370,9 @@ mod host {
     use std::sync::{Arc, OnceLock};
     use std::time::{Duration, Instant};
 
-    use super::{Limits, Reply};
-    use crate::{CHUNK, failure, write_stdout};
+    use super::{Handled, Options, Reply};
+    use crate::db::{self, Database};
+    use crate::{CHUNK, failure, holdable, write_stdout};
 
     /// The most bytes a head holds, the empty line that ends it included.
     const MAX_HEADER_BYTES: usize = 8192;
@@ -414,12 +469,42 @@ mod host {
         }
     }
 
-    /// Listens on `port` of `127.0.0.1`, or on one the system picks when it is
-    /// 0, writes `listening on 127.0.0.1:<port>` to standard output and takes
-    /// one connection: its request, `None` when the runtime has answered or
-    /// closed it itself, or why it can't listen.
-    pub fn accept_once(port: u16, limits: &Limits) -> Result<Option<Request>, String> {
-        let (listener, port) = listen(port)?;
+    /// Runs `handler` on `request`, during which the database this thread
+    /// keeps waits for a lock no longer than the request may take.
+    pub(super) fn handled(request: Request, handler: impl Fn(Request) -> Handled) -> Handled {
+        let deadline = request.deadline.clone();
+        db::bound_kept(Some(Box::new(move || deadline.at())));
+        let ended = handler(request);
+        db::bound_kept(None);
+        ended
+    }
+
+    /// `count` connections to the database `options` name, none when they
+    /// name none.
+    pub(super) fn databases(options: &Options, count: usize) -> Result<Vec<Database>, String> {
+        let Some(path) = &options.db else {
+            return Ok(Vec::new());
+        };
+        (0..count)
+            .map(|_| {
+                Database::open(path)
+                    .map_err(|error| format!("can't open the database `{path}`: {}", error.name()))
+            })
+            .collect()
+    }
+
+    /// Listens on the port `options` name, or on one the system picks when it
+    /// is 0, and serves one connection: [`super::serve`] without a
+    /// [`super::Service`].
+    pub(super) fn serve_once(
+        options: &Options,
+        headers: &[String],
+        handler: impl Fn(Request) -> Handled,
+    ) -> Result<(), String> {
+        let (listener, port) = listen(options.port)?;
+        for database in databases(options, 1)? {
+            db::keep(database);
+        }
         announce(port)?;
         let stream = loop {
             match listener.accept() {
@@ -437,16 +522,28 @@ mod host {
         };
         // Any later client is refused rather than left waiting.
         drop(listener);
+        let limits = &options.limits;
         let deadline = Deadline::after(Instant::now(), limits.deadline_ms, &Arc::default())?;
-        Ok(admitted(Arc::new(stream), port, limits.max_body, deadline))
+        let stream = Arc::new(stream);
+        let ended = match admitted(stream, port, limits.max_body, headers, deadline) {
+            Some(request) => {
+                let (request, reply) = handled(request, handler);
+                reply.map(|reply| request.reply(&reply))
+            }
+            None => Ok(()),
+        };
+        db::close_kept();
+        ended
     }
 
     /// Reads a request's head from `stream`: the request, or `None` once one
-    /// that isn't admitted is answered, or closed when it timed out.
+    /// that isn't admitted is answered, or closed when it timed out. It must
+    /// have each of `headers`.
     pub(super) fn admitted(
         stream: Arc<TcpStream>,
         port: u16,
         max_body: u64,
+        headers: &[String],
         deadline: Deadline,
     ) -> Option<Request> {
         // It fails only on a connection the client has already reset, which
@@ -458,14 +555,15 @@ mod host {
         let mut framing = Framing::default();
         let refused = loop {
             match framing.end(&read) {
-                Ok(Some(end)) => match length(&read[..end], port, max_body) {
-                    Ok(left) => {
+                Ok(Some(end)) => match judged(&read[..end], port, max_body, headers) {
+                    Ok(Head { length, headers }) => {
                         return Some(Request {
                             stream: Some(stream),
                             deadline,
                             ahead: read.split_off(end),
-                            left,
+                            left: length,
                             failed: None,
+                            headers,
                         });
                     }
                     Err(status) => break status,
@@ -500,9 +598,17 @@ mod host {
         left: u64,
         /// Why the body can't be read, once it can't.
         failed: Option<&'static str>,
+        /// The values of the headers `handle` takes, in its order.
+        headers: Vec<String>,
     }
 
     impl Request {
+        /// The values of the headers [`super::serve`] was given the names
+        /// of, in that order. A later call gives none.
+        pub fn take_headers(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.headers)
+        }
+
         /// The next chunk of the body, of at most [`CHUNK`] bytes, `None`
         /// once every byte `Content-Length` counts is given, or why it can't
         /// be read, which each later call says too. The connection stays
@@ -545,7 +651,7 @@ mod host {
 
         /// Answers the request and closes its connection, which is already
         /// closed when the request timed out.
-        pub fn reply(self, reply: &Reply) {
+        pub(super) fn reply(self, reply: &Reply) {
             match reply {
                 Reply::Answered(text) => self.answer(OK, text),
                 Reply::Refused(reason) => self.answer(BAD_REQUEST, reason),
@@ -730,7 +836,12 @@ mod host {
 
     /// What a head's fields say, in whatever order they come.
     #[derive(Default)]
-    struct Fields {
+    struct Fields<'a> {
+        /// The names of the headers `handle` takes, in lower case.
+        wanted: &'a [String],
+        /// The value of each of `wanted` found, and whether one came twice.
+        given: Vec<Option<Vec<u8>>>,
+        repeated: bool,
         transfer_encoding: bool,
         expect: bool,
         /// `Origin` or any `Sec-Fetch-*`, which only a browser sends.
@@ -743,16 +854,28 @@ mod host {
         content_type: Vec<u8>,
     }
 
-    /// How many bytes the body of the request whose whole head is `head`
-    /// holds, or the status that refuses it: `port` is the one it must name,
-    /// and `max_body` the most its body may hold.
-    fn length(head: &[u8], port: u16, max_body: u64) -> Result<u64, Status> {
+    /// What an admitted head says.
+    struct Head {
+        /// How many bytes the body holds.
+        length: u64,
+        /// The values of the headers `handle` takes, in its order.
+        headers: Vec<String>,
+    }
+
+    /// What `head`, a request's whole head, says, or the status that refuses
+    /// it: `port` is the one it must name, `max_body` the most its body may
+    /// hold, and `wanted` the headers it must have, once each.
+    fn judged(head: &[u8], port: u16, max_body: u64, wanted: &[String]) -> Result<Head, Status> {
         // `Framing` admits CR and LF only together, at a line's end.
         let mut lines = head
             .split(|b| *b == b'\n')
             .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
         request_line(lines.next().unwrap_or_default())?;
-        let mut fields = Fields::default();
+        let mut fields = Fields {
+            wanted,
+            given: vec![None; wanted.len()],
+            ..Fields::default()
+        };
         for line in lines.take_while(|line| !line.is_empty()) {
             field(line, &mut fields)?;
         }
@@ -799,7 +922,39 @@ mod host {
         {
             return Err(UNSUPPORTED_MEDIA_TYPE);
         }
-        Ok(length)
+        if fields.repeated {
+            return Err(BAD_REQUEST);
+        }
+        let headers = fields
+            .given
+            .iter()
+            .map(|value| value.as_deref().and_then(unescaped).ok_or(BAD_REQUEST))
+            .collect::<Result<_, _>>()?;
+        Ok(Head { length, headers })
+    }
+
+    /// The text a header's value percent-encodes in UTF-8, or `None` when it
+    /// is no `Text` a program is given: a `%` without two hexadecimal digits
+    /// after it, bytes that aren't UTF-8, a NUL, or a character beyond
+    /// U+2FFFF. Every other character stands for itself, `+` included.
+    fn unescaped(value: &[u8]) -> Option<String> {
+        let digit = |b: &u8| char::from(*b).to_digit(16);
+        let mut bytes = Vec::with_capacity(value.len());
+        let mut rest = value;
+        while let Some((&first, after)) = rest.split_first() {
+            rest = after;
+            if first == b'%' {
+                let [high, low, after @ ..] = rest else {
+                    return None;
+                };
+                bytes.push((digit(high)? * 16 + digit(low)?) as u8);
+                rest = after;
+            } else {
+                bytes.push(first);
+            }
+        }
+        let text = String::from_utf8(bytes).ok()?;
+        (!text.contains('\0') && holdable(0, &text).is_ok()).then_some(text)
     }
 
     /// Admits `POST / HTTP/1.1` alone.
@@ -865,7 +1020,11 @@ mod host {
                 fields.types += 1;
                 fields.content_type = value;
             }
-            _ => {}
+            name => {
+                if let Some(at) = fields.wanted.iter().position(|w| w.as_bytes() == name) {
+                    fields.repeated |= fields.given[at].replace(value).is_some();
+                }
+            }
         }
         Ok(())
     }
@@ -879,7 +1038,7 @@ mod host {
 
         use super::{
             Broken, CHUNK, Deadline, FIELDS_TOO_LARGE, Framing, MAX_HEADER_BYTES, Reply, Request,
-            Status, admitted, left_until, length,
+            Status, admitted, judged, left_until, unescaped,
         };
 
         const PORT: u16 = 4000;
@@ -891,8 +1050,8 @@ mod host {
         /// must give too.
         fn parsed(head: &[u8]) -> Result<Option<u64>, u16> {
             let judge = |framed: Result<Option<usize>, Status>| match framed {
-                Ok(Some(end)) => length(&head[..end], PORT, 100)
-                    .map(Some)
+                Ok(Some(end)) => judged(&head[..end], PORT, 100, &[])
+                    .map(|head| Some(head.length))
                     .map_err(|status| status.0),
                 Ok(None) => Ok(None),
                 Err(status) => Err(status.0),
@@ -1022,6 +1181,58 @@ mod host {
             }
         }
 
+        /// What `handle` is given of a request with `headers`.
+        fn taken(headers: &[&str]) -> Result<Vec<String>, u16> {
+            let wanted = ["x-accord-job-key", "x-accord-name"].map(str::to_string);
+            let lines: String = headers.iter().map(|h| format!("{h}\r\n")).collect();
+            let head = format!("POST / HTTP/1.1\r\n{HOST}\r\n{TYPE}\r\n{FIVE}\r\n{lines}\r\n");
+            judged(head.as_bytes(), PORT, 100, &wanted)
+                .map(|head| head.headers)
+                .map_err(|status| status.0)
+        }
+
+        #[test]
+        fn each_header_handle_takes_comes_once() {
+            let (key, name) = ("X-Accord-Job-Key: a%20b", "x-ACCORD-name:\t%c3%B1+ c ");
+            let want = Ok(vec!["a b".to_string(), "ñ+ c".to_string()]);
+            assert_eq!(taken(&[key, name]), want);
+            assert_eq!(taken(&[name, "X-Accord-Other: %", key]), want);
+            for wrong in [
+                vec![],
+                vec![key],
+                vec![name],
+                vec![key, name, name],
+                vec![key, name, "X-Accord-Name: other"],
+                vec![key, "X-Accord-Name: %"],
+                vec![key, "X_Accord_Name: a"],
+            ] {
+                assert_eq!(taken(&wrong), Err(400), "{wrong:?}");
+            }
+            let empty = taken(&[key, "X-Accord-Name:"]);
+            assert_eq!(empty, Ok(vec!["a b".to_string(), String::new()]));
+        }
+
+        #[test]
+        fn a_header_s_value_is_percent_encoded_utf_8() {
+            for (value, text) in [
+                ("", Some("")),
+                ("a%41%2f%2F", Some("aA//")),
+                ("%25%0A", Some("%\n")),
+                ("%F0%AF%BF%BF", Some("\u{2FFFF}")),
+                ("%F0%B0%80%80", None),
+                ("%00", None),
+                ("%", None),
+                ("%4", None),
+                ("%4g", None),
+                ("%+4", None),
+                ("%C3", None),
+                ("%C0%80", None),
+                ("%ED%A0%80", None),
+            ] {
+                assert_eq!(unescaped(value.as_bytes()).as_deref(), text, "{value}");
+            }
+        }
+
         #[test]
         fn a_head_holds_32_headers() {
             let mut headers = vec![HOST, TYPE, FIVE];
@@ -1074,7 +1285,7 @@ mod host {
                     client.shutdown(Shutdown::Write).expect("half-closes");
                 })
             };
-            let mut request = admitted(server, PORT, 200_000, soon(20_000)).expect("admitted");
+            let mut request = admitted(server, PORT, 200_000, &[], soon(20_000)).expect("admitted");
             assert_eq!(body(&mut request), Ok(sent));
             assert_eq!(request.next_chunk(), Ok(None));
             writer.join().expect("writes");
@@ -1091,7 +1302,7 @@ mod host {
             client.write_all(head(10).as_bytes()).expect("head");
             client.write_all(b"abc").expect("part");
             client.shutdown(Shutdown::Write).expect("half-closes");
-            let mut request = admitted(server, PORT, 10, soon(20_000)).expect("admitted");
+            let mut request = admitted(server, PORT, 10, &[], soon(20_000)).expect("admitted");
             assert_eq!(request.next_chunk(), Ok(Some(b"abc".to_vec())));
             for _ in 0..2 {
                 let early = Err("Connection closed early".to_string());
@@ -1107,7 +1318,7 @@ mod host {
         fn a_request_that_times_out_is_closed_unanswered() {
             let (mut client, server) = connected();
             client.write_all(head(10).as_bytes()).expect("head");
-            let mut request = admitted(server, PORT, 10, soon(1000)).expect("admitted");
+            let mut request = admitted(server, PORT, 10, &[], soon(1000)).expect("admitted");
             for _ in 0..2 {
                 assert_eq!(request.next_chunk(), Err("Timed out".to_string()));
             }
@@ -1117,7 +1328,7 @@ mod host {
 
             let (mut client, server) = connected();
             client.write_all(b"POST / HT").expect("part of a head");
-            assert!(admitted(server, PORT, 10, soon(200)).is_none());
+            assert!(admitted(server, PORT, 10, &[], soon(200)).is_none());
             assert_eq!(heard(&mut client), "");
         }
 
@@ -1132,7 +1343,7 @@ mod host {
                 }
             });
             let started = Instant::now();
-            assert!(admitted(server, PORT, 10, soon(300)).is_none());
+            assert!(admitted(server, PORT, 10, &[], soon(300)).is_none());
             assert!(started.elapsed() < Duration::from_secs(10));
             writer.join().expect("is cut off");
         }
@@ -1148,7 +1359,7 @@ mod host {
                 let (mut client, server) = connected();
                 client.write_all(sent.as_bytes()).expect("sends");
                 client.shutdown(Shutdown::Write).expect("half-closes");
-                assert!(admitted(server, PORT, 10, soon(20_000)).is_none());
+                assert!(admitted(server, PORT, 10, &[], soon(20_000)).is_none());
                 let answer = heard(&mut client);
                 assert!(answer.starts_with(&format!("HTTP/1.1 {first}\r\n")));
                 assert!(answer.ends_with(&format!("\r\n\r\n{}", &first[4..])));
@@ -1168,7 +1379,7 @@ mod host {
                 let _ = upload.write_all(&vec![b'x'; 8 << 20]);
             });
             let refused = std::thread::spawn(move || {
-                assert!(admitted(server, PORT, 10, soon(20_000)).is_none());
+                assert!(admitted(server, PORT, 10, &[], soon(20_000)).is_none());
             });
             std::thread::sleep(Duration::from_millis(100));
             assert!(heard(&mut client).starts_with("HTTP/1.1 413 Content Too Large\r\n"));
@@ -1186,7 +1397,7 @@ mod host {
                 let (mut client, server) = connected();
                 client.write_all(sent.as_bytes()).expect("sends");
                 client.shutdown(Shutdown::Write).expect("half-closes");
-                let request = admitted(server, PORT, 10, soon(20_000));
+                let request = admitted(server, PORT, 10, &[], soon(20_000));
                 assert_eq!(request.is_some(), admits);
                 if !admits {
                     assert!(heard(&mut client).contains(FIELDS_TOO_LARGE.1));
@@ -1221,9 +1432,11 @@ mod service {
     use std::time::{Duration, Instant};
 
     use super::host::{
-        Deadline, LINGER, LINGER_BYTES, Request, Status, admitted, announce, listen, rendered,
+        Deadline, LINGER, LINGER_BYTES, Request, Status, admitted, announce, databases, handled,
+        listen, rendered,
     };
-    use super::{Handled, Limits, Service};
+    use super::{Handled, Limits, Options, Service};
+    use crate::db::{self, Database};
     use crate::{exit_stopped, failure, report};
 
     const UNAVAILABLE: Status = (503, "Service Unavailable");
@@ -1255,29 +1468,25 @@ mod service {
             .0
     }
 
-    /// Serves requests on `port` of `127.0.0.1`, 0 for one the system picks,
-    /// with `handler` until it is told to stop: by SIGINT or SIGTERM, by
-    /// Windows' console events, or by the end of standard input when
-    /// `service` says so. Then it takes no more, gives those begun the time
-    /// `service` allows, and returns; `Err` says why it couldn't serve on, or
+    /// [`super::serve`] with a [`Service`]: serves until it is told to stop,
+    /// by SIGINT or SIGTERM, by Windows' console events, or by the end of
+    /// standard input when `service` says so. Then it takes no more, gives
+    /// those begun the time `service` allows, and returns; `Err` also says
     /// that a request never ended, whose thread runs still.
-    ///
-    /// `handler` gives the request back with its answer, or with why it
-    /// stopped, which is written to standard error after `program` and
-    /// answered with a 500. A panic of its ends the process.
-    pub fn serve<H>(
-        port: u16,
-        limits: &Limits,
+    pub(super) fn serve<H>(
+        options: &Options,
         service: &Service,
+        headers: &[String],
         program: &str,
         handler: H,
     ) -> Result<(), String>
     where
         H: Fn(Request) -> Handled + Send + Sync + 'static,
     {
-        let (listener, port) = listen(port)?;
-        let host = Host::new(port, *limits, *service, program)?;
-        let staff = host.staff(handler)?;
+        let (listener, port) = listen(options.port)?;
+        let databases = databases(options, service.max_active)?;
+        let host = Host::new(port, options.limits, *service, headers, program)?;
+        let staff = host.staff(databases, handler)?;
         signals::watch(&host)?;
         announce(port)?;
         if service.until_stdin_ends {
@@ -1330,8 +1539,16 @@ mod service {
         /// The connection each worker is handling, so that it can be closed
         /// under it. The worker alone keeps it open.
         handling: Vec<Weak<TcpStream>>,
-        /// Whether no worker takes another connection.
+        /// Whether no worker takes another connection, once the queue is
+        /// empty.
         closing: bool,
+    }
+
+    impl State {
+        /// Whether a request is under way, or about to be.
+        fn busy(&self) -> bool {
+            self.active > 0 || !self.queue.is_empty()
+        }
     }
 
     /// The threads a service runs.
@@ -1345,6 +1562,8 @@ mod service {
         port: u16,
         limits: Limits,
         service: Service,
+        /// The names of the headers each request must have.
+        headers: Vec<String>,
         state: Mutex<State>,
         /// `queue`, `active` or `closing` changed.
         changed: Condvar,
@@ -1360,6 +1579,7 @@ mod service {
             port: u16,
             limits: Limits,
             service: Service,
+            headers: &[String],
             program: &str,
         ) -> Result<Arc<Host>, String> {
             for ms in [limits.deadline_ms, service.grace_ms] {
@@ -1370,6 +1590,7 @@ mod service {
                 port,
                 limits,
                 service,
+                headers: headers.to_vec(),
                 state: Mutex::default(),
                 changed: Condvar::new(),
                 cutoff: Arc::default(),
@@ -1379,17 +1600,30 @@ mod service {
         }
 
         /// Starts the workers, which handle connections with `handler`, and
-        /// the closer.
-        pub(super) fn staff<H>(self: &Arc<Self>, handler: H) -> Result<Staff, String>
+        /// the closer. Each worker keeps one of `databases`, if there are
+        /// any, until it ends.
+        pub(super) fn staff<H>(
+            self: &Arc<Self>,
+            databases: Vec<Database>,
+            handler: H,
+        ) -> Result<Staff, String>
         where
             H: Fn(Request) -> Handled + Send + Sync + 'static,
         {
             let handler = Arc::new(handler);
+            let mut databases = databases.into_iter();
             let mut workers = Vec::new();
             for place in 0..self.service.max_active {
                 let (host, handler) = (Arc::clone(self), Arc::clone(&handler));
+                let database = databases.next();
                 let work = move || {
-                    let worked = catch_unwind(AssertUnwindSafe(|| host.work(place, &*handler)));
+                    let worked = catch_unwind(AssertUnwindSafe(|| {
+                        if let Some(database) = database {
+                            db::keep(database);
+                        }
+                        host.work(place, &*handler);
+                        db::close_kept();
+                    }));
                     if worked.is_err() {
                         report(&host.program, "the runtime stopped: a worker panicked");
                         exit_stopped();
@@ -1516,10 +1750,11 @@ mod service {
                 return;
             }
             let max_body = self.limits.max_body;
-            let Some(request) = admitted(stream, self.port, max_body, deadline) else {
+            let Some(request) = admitted(stream, self.port, max_body, &self.headers, deadline)
+            else {
                 return;
             };
-            let (request, reply) = handler(request);
+            let (request, reply) = handled(request, handler);
             match reply {
                 Ok(reply) => request.reply(&reply),
                 Err(reason) => {
@@ -1561,12 +1796,16 @@ mod service {
             let cutoff = *self.cutoff.get().expect("the shutdown started");
             let mut state = locked(&self.state);
             state.closing = true;
-            let waiting = std::mem::take(&mut state.queue);
+            // Those a free worker is about to wake for aren't waiting: their
+            // turn has come.
+            let free = self.service.max_active - state.active;
+            let taken = free.min(state.queue.len());
+            let waiting = state.queue.split_off(taken);
             self.changed.notify_all();
             for Waiting { stream, .. } in waiting {
                 self.closer.refuse(stream, true);
             }
-            while state.active > 0 {
+            while state.busy() {
                 let left = cutoff.saturating_duration_since(Instant::now());
                 if left.is_zero() {
                     break;
@@ -1574,7 +1813,7 @@ mod service {
                 state = waited(&self.changed, state, left);
             }
             let last = Instant::now() + MARGIN;
-            while state.active > 0 {
+            while state.busy() {
                 if Instant::now() >= last {
                     return Err("`handle` still runs after the shutdown's grace".to_string());
                 }
@@ -1895,6 +2134,7 @@ mod service {
         use std::time::{Duration, Instant};
 
         use super::{Handled, Host, REFUSED, Request, close_under};
+        use crate::db::{self, Database, DatabaseError, Statement};
         use crate::net::host::listen;
         use crate::net::{Limits, Reply, Service};
 
@@ -1911,9 +2151,22 @@ mod service {
         where
             H: Fn(Request) -> Handled + Send + Sync + 'static,
         {
+            start_with(Vec::new(), limits, service, handler)
+        }
+
+        /// [`start`], each worker keeping one of `databases`.
+        fn start_with<H>(
+            databases: Vec<Database>,
+            limits: Limits,
+            service: Service,
+            handler: H,
+        ) -> Running
+        where
+            H: Fn(Request) -> Handled + Send + Sync + 'static,
+        {
             let (listener, port) = listen(0).expect("listens");
-            let host = Host::new(port, limits, service, "test").expect("a host");
-            let staff = host.staff(handler).expect("threads");
+            let host = Host::new(port, limits, service, &[], "test").expect("a host");
+            let staff = host.staff(databases, handler).expect("threads");
             let (tell, ended) = channel();
             let running = Arc::clone(&host);
             std::thread::spawn(move || tell.send(running.run(listener, staff)));
@@ -2143,6 +2396,32 @@ mod service {
             assert_eq!(running.ends(), Ok(()));
         }
 
+        /// One connection's turn has come though the worker hasn't woken for
+        /// it, since none has started.
+        #[test]
+        fn a_shutdown_refuses_none_that_a_free_worker_is_to_take() {
+            let (listener, port) = listen(0).expect("listens");
+            let host = Host::new(port, limits(20_000), service(1, 1, 10_000), &[], "test")
+                .expect("a host");
+            let (_tell, ended) = channel();
+            let running = Running {
+                host: Arc::clone(&host),
+                ended: Mutex::new(ended),
+            };
+            let clients = [(); 2].map(|()| {
+                let client = running.ask(1, b"x");
+                let taken = listener.accept().expect("accepts").0;
+                host.admit(taken, Instant::now()).expect("admitted");
+                client
+            });
+            assert!(host.begin_shutdown(None));
+            let staff = host.staff(Vec::new(), count).expect("threads");
+            assert_eq!(host.drain(staff), Ok(()));
+            let [first, second] = clients.map(heard);
+            assert!(first.ends_with("\r\n1"), "{first}");
+            assert_eq!(second, BUSY);
+        }
+
         #[test]
         fn a_read_that_waits_is_cut_at_the_end_of_the_grace() {
             let (tell, told) = channel();
@@ -2211,7 +2490,12 @@ mod service {
         fn a_stop_in_compiled_code_ends_its_request_alone() {
             use crate::{Header, accord_alloc, accord_chunk, accord_free, accord_stop, owned};
 
-            extern "C-unwind" fn handle(body: i64, text: *mut *mut Header) -> i32 {
+            extern "C-unwind" fn handle(
+                _headers: *const *mut Header,
+                body: i64,
+                _db: i64,
+                text: *mut *mut Header,
+            ) -> i32 {
                 let kept = accord_alloc(100, 8);
                 let mut message = std::ptr::null_mut();
                 // SAFETY: each value is the runtime's own, and freed once.
@@ -2253,6 +2537,87 @@ mod service {
             assert_eq!(running.ends(), Ok(()));
         }
 
+        fn change(db: &Database, sql: &str) -> Result<i64, DatabaseError> {
+            db.apply(&[Statement {
+                sql: sql.to_string(),
+                params: Vec::new(),
+            }])
+        }
+
+        /// Changes the worker's database once, on another thread as `accord
+        /// serve` may, and says what that gave.
+        fn store(request: Request) -> Handled {
+            let lent = db::lend().expect("a database");
+            let (lent, stored) = std::thread::spawn(|| {
+                let stored = change(&lent, "INSERT INTO t VALUES (1)");
+                (lent, stored)
+            })
+            .join()
+            .expect("stores");
+            db::keep(lent);
+            (request, Ok(Reply::Answered(format!("{stored:?}"))))
+        }
+
+        /// Each worker keeps its connection from one request to the next, and
+        /// closes it as the service ends, the last removing the log.
+        #[test]
+        fn each_worker_keeps_its_database_until_the_service_ends() {
+            for round in 0..10 {
+                let folder =
+                    std::env::temp_dir().join(format!("accord-net-{}-{round}", std::process::id()));
+                std::fs::create_dir(&folder).expect("a new folder");
+                let path = folder.join("a.db");
+                let path = path.to_str().expect("Unicode");
+                let open = || Database::open(path).expect("opens");
+                change(&open(), "CREATE TABLE t (a)").expect("made");
+                let databases = (0..8).map(|_| open()).collect();
+                let running = start_with(databases, limits(20_000), service(8, 100, 5000), store);
+                std::thread::scope(|scope| {
+                    for _ in 0..24 {
+                        scope.spawn(|| {
+                            let answer = heard(running.ask(0, b""));
+                            assert!(answer.ends_with("\r\nOk(1)"), "{answer}");
+                        });
+                    }
+                });
+                running.host.shut_down(None);
+                assert_eq!(running.ends(), Ok(()));
+                let left = std::fs::read_dir(&folder).expect("reads");
+                let left: Vec<_> = left.map(|file| file.expect("one").file_name()).collect();
+                assert_eq!(left, ["a.db"], "round {round}");
+                std::fs::remove_dir_all(&folder).expect("no handle holds it");
+            }
+        }
+
+        #[test]
+        fn a_wait_for_a_locked_database_ends_with_the_grace() {
+            let path = std::env::temp_dir().join(format!("accord-net-held-{}", std::process::id()));
+            let open = || Database::open(path.to_str().expect("Unicode")).expect("opens");
+            let holder = open();
+            change(&holder, "CREATE TABLE t (a)").expect("made");
+            holder.hold();
+            let (tell, told) = channel();
+            let handler = move |request| {
+                let (request, reply) = store(request);
+                tell.send(reply.clone()).expect("told");
+                (request, reply)
+            };
+            let running = start_with(vec![open()], limits(20_000), service(1, 0, 200), handler);
+            let client = running.ask(0, b"");
+            running.waits_for(1, 0);
+            std::thread::sleep(Duration::from_millis(100));
+            let started = Instant::now();
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+            let took = started.elapsed();
+            assert!(took < Duration::from_millis(690), "{took:?}");
+            let busy = Ok(Reply::Answered("Err(Busy)".to_string()));
+            assert_eq!(told.recv_timeout(SLOW), Ok(busy));
+            assert!(unanswered(client));
+            drop(holder);
+            std::fs::remove_file(&path).expect("no handle holds it");
+        }
+
         #[test]
         fn a_client_that_ends_its_side_hears_there_is_no_room() {
             let (go, handler) = held();
@@ -2282,6 +2647,7 @@ mod tests {
         let options = |port, (max_body, deadline_ms), service| {
             Some(Options {
                 port,
+                db: None,
                 limits: Limits {
                     max_body,
                     deadline_ms,
@@ -2315,7 +2681,19 @@ mod tests {
             ),
             options(65535, usual, Some(service))
         );
+        for flags in ["--db a.db", "--once --db a.db", "--db --once --max-body 1"] {
+            let db = flags.split_whitespace().skip_while(|f| *f != "--db").nth(1);
+            let read = read(flags).expect(flags);
+            assert_eq!(read.db.as_deref(), db);
+            assert_eq!(read.misfit(true), None);
+            assert!(read.misfit(false).is_some());
+        }
+        let none = read("").expect("no flags");
+        assert_eq!(none.misfit(false), None);
+        assert!(none.misfit(true).is_some());
         for wrong in [
+            "--db",
+            "--db a --db a",
             "--once --once",
             "--once --max-body",
             "--once --max-body 5 --max-body 5",

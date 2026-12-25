@@ -335,7 +335,17 @@ results.
 
 ### 14e. Applications that interact with other systems
 
-The proposed example is a file-counting service with a graphical client.
+**14e is complete (14e.1–14e.6).** The
+[file-counting service](conformance/programs/file-counter-service) answers
+requests, stores its results in SQLite and has a [browser client](docs/client.md).
+[Tests of the whole application](crates/accord/tests/integrated.rs) run it in the
+interpreter, Node and native code through lost connections, a failed
+transaction, a shutdown with work pending and a restart, and
+[others](client/e2e.test.mjs) add a real browser.
+[What a whole application proves](docs/application.md) lists what is proved,
+tested and trusted.
+
+The example is a file-counting service with a graphical client.
 It accepts bytes, computes the same counts as the [uutils port](conformance/programs/wc),
 stores completed jobs and displays their history. Replay existing files
 through each new boundary so that a result can be checked independently
@@ -345,8 +355,8 @@ Keep a terminating handler separate from the runtime that waits for
 events. Decide the interface, permission, failure and ownership rules for
 each new operation before adding it. Compare a host providing the operation
 with direct native support. Record which side owns each guarantee.
-The steps below propose tests without choosing a public API, wire format,
-database engine or graphical toolkit.
+The steps below set the tests. They chose no public API, wire format, database
+engine or graphical toolkit in advance.
 
 | Step | Capability | Check before moving on |
 | --- | --- | --- |
@@ -379,7 +389,7 @@ database engine or graphical toolkit.
 | 14b. Measurement | A published measurement against uutils' Rust `wc` | The measurement is published, with the same algorithm on both sides and each side's safety checks stated | [Local Windows trial](docs/design/measurements/2026-12-17-stage-14b-wc/README.md) of the matched byte and newline scan and [follow-up on Windows and WSL](docs/design/measurements/2026-12-17-stage-14b-wc/indexing.md). Publication remains open. |
 | 14c. Native coverage | Stage 13's two E2 applications as native executables | [14c.0–6](#14c-native-coverage) pass with matching results across the interpreter, TypeScript and native code | Done (map layout provisional until 14d.3). |
 | 14d. Performance | Measured compiler and runtime improvements across `wc` and both E2 applications | [14d.1–5](#14d-compiler-and-runtime-performance) compare results, safety checks and costs against reproducible baselines | Done ([measurement record](docs/design/measurements/2026-12-23-stage-14d1-baseline/README.md)) |
-| 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Planned |
+| 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Done ([what it proves, tests and trusts](docs/application.md)) |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | |
 
 **Public phase**, after stage 14: what needs people outside the project.

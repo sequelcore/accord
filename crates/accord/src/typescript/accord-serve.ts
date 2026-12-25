@@ -6,7 +6,7 @@
 
 import { createServer } from "node:net";
 import type { AddressInfo, Server, Socket } from "node:net";
-import { reason$, writeStderr$, writeStdout$ } from "./accord-runtime.ts";
+import { Files$, reason$, writeStderr$, writeStdout$ } from "./accord-runtime.ts";
 import type { Chunks } from "./accord-runtime.ts";
 
 /** What `handle` gives: `Answered` is a 200, and `Refused` a 400. */
@@ -14,9 +14,33 @@ export type Reply$ =
   | { readonly $kind: "answered"; readonly text: string }
   | { readonly $kind: "refused"; readonly reason: string };
 
-type Handle$ = (body: Chunks) => Reply$ | Promise<Reply$>;
+// What a program's `handle` takes: the values of its headers, in order, the
+// request's body, and the server's database when it has one.
+type Program$ = (...given: never[]) => Reply$ | Promise<Reply$>;
+
+/** What `handle` takes beside the body: the names of the headers whose values
+ * come before it, in lower case, and whether a `Database` comes after it. */
+export type Takes$ = { readonly headers: readonly string[]; readonly hasDb: boolean };
+
+// One request, and how many milliseconds it has left, which a shutdown can
+// shorten.
+type Handle$ = (values: readonly string[], body: Chunks, remaining: () => number) => Promise<Reply$>;
+
+// What this uses of `accord-db.ts`, which is written only beside a program
+// that uses a database.
+type DatabaseModule$ = {
+  serveDatabase$(
+    path: string,
+    files: Files$,
+  ): Promise<
+    { readonly $kind: "connected"; readonly db: unknown } | { readonly $kind: "not_opened"; readonly error: string }
+  >;
+  within$<T>(remaining: () => number, handle: () => T): T;
+};
 
 type Limits$ = {
+  // The file of the database `handle` is given.
+  readonly db: string | undefined;
   readonly once: boolean;
   // 0 for one the system picks.
   readonly port: number;
@@ -143,16 +167,53 @@ function requestLine$(line: string): void {
 // before, has no name.
 const FIELD$ = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):([\t\x20-\x7e]*)$/;
 
-// How many bytes the body of the request with this whole head holds, or the
-// refusal of it, whatever order its fields come in: `port` is the one it must
-// name, and `maxBody` the most its body may hold.
-function length$(head: Uint8Array, port: number, maxBody: bigint): number {
+// The text a header's value percent-encodes in UTF-8. Every other character
+// stands for itself, `+` included. Refuses what no `Text` of a program holds:
+// NUL and characters beyond U+2FFFF.
+function unescaped$(value: string): string {
+  const bytes: number[] = [];
+  for (let k = 0; k < value.length; k += 1) {
+    if (value[k] !== "%") {
+      bytes.push(value.charCodeAt(k));
+      continue;
+    }
+    const digits = value.slice(k + 1, k + 3);
+    if (!/^[0-9A-Fa-f]{2}$/.test(digits)) {
+      throw new Refusal$(BAD_REQUEST$);
+    }
+    bytes.push(Number.parseInt(digits, 16));
+    k += 2;
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes));
+  } catch {
+    throw new Refusal$(BAD_REQUEST$);
+  }
+  if (/[\0\u{30000}-\u{10FFFF}]/u.test(text)) {
+    throw new Refusal$(BAD_REQUEST$);
+  }
+  return text;
+}
+
+type Head$ = {
+  // How many bytes the body holds.
+  readonly length: number;
+  // The values of the headers `handle` takes, in its order.
+  readonly values: readonly string[];
+};
+
+// What this whole head says, or the refusal of it, whatever order its fields
+// come in: `port` is the one it must name, `maxBody` the most its body may
+// hold, and `wanted` the headers it must have, once each.
+function judged$(head: Uint8Array, port: number, maxBody: bigint, wanted: readonly string[]): Head$ {
   // One character for each byte; the last two lines are empty.
   const [request = "", ...lines] = Buffer.from(head).toString("latin1").split("\r\n").slice(0, -2);
   requestLine$(request);
   const lengths: string[] = [];
   const hosts: string[] = [];
   const types: string[] = [];
+  const given = new Map<string, string[]>(wanted.map((name) => [name, []]));
   let transferEncoding = false;
   let expect = false;
   // `Origin` or any `Sec-Fetch-*`, which only a browser sends.
@@ -175,6 +236,9 @@ function length$(head: Uint8Array, port: number, maxBody: bigint): number {
       expect = true;
     } else if (lower === "origin" || lower.startsWith("sec-fetch-")) {
       browser = true;
+    } else {
+      // Blanks at either end are no part of a value.
+      given.get(lower)?.push(value.trim());
     }
   }
   if (transferEncoding) {
@@ -206,7 +270,14 @@ function length$(head: Uint8Array, port: number, maxBody: bigint): number {
   if (types.length !== 1 || types[0]?.toLowerCase() !== "application/octet-stream") {
     throw new Refusal$(UNSUPPORTED_MEDIA_TYPE$);
   }
-  return Number(bytes);
+  const values = wanted.map((name) => {
+    const [value, ...repeated] = given.get(name) ?? [];
+    if (value === undefined || repeated.length > 0) {
+      throw new Refusal$(BAD_REQUEST$);
+    }
+    return unescaped$(value);
+  });
+  return { length: Number(bytes), values };
 }
 
 // The bytes of an answer, the only one its connection gets.
@@ -252,6 +323,7 @@ function exchange$(
   socket: Socket,
   port: number,
   maxBody: bigint,
+  headers: readonly string[],
   until: number,
   handle: Handle$,
   failure?: (error: unknown) => Promise<void>,
@@ -363,10 +435,10 @@ function exchange$(
       },
     };
 
-    const respond = async (): Promise<void> => {
+    const respond = async (values: readonly string[]): Promise<void> => {
       handling = true;
       try {
-        const reply = await handle(chunks);
+        const reply = await handle(values, chunks, () => until - performance.now());
         if (reply.$kind === "answered") {
           answer(OK$, reply.text);
         } else {
@@ -397,11 +469,12 @@ function exchange$(
         }
         return;
       }
-      left = length$(head.subarray(0, end), port, maxBody);
+      const { length, values } = judged$(head.subarray(0, end), port, maxBody, headers);
+      left = length;
       phase = "body";
       take(head.subarray(end, size));
       take(bytes.subarray(taken.length));
-      void respond();
+      void respond(values);
     };
 
     // Without a listener, a connection the client resets would end the
@@ -454,8 +527,9 @@ function exchange$(
   return { done, shorten };
 }
 
-// The flags that take a value, and those that take none.
-const VALUED$: ReadonlySet<string> = new Set([
+// The flags that take a number, and those that take no value. `--db` takes a
+// path.
+const NUMBERS$: ReadonlySet<string> = new Set([
   "--port",
   "--max-active",
   "--max-queue",
@@ -467,8 +541,8 @@ const BARE$: ReadonlySet<string> = new Set(["--once", "--shutdown-on-stdin-eof"]
 // Those that mean nothing to a server that takes one connection.
 const MANY$ = ["--max-active", "--max-queue", "--shutdown-grace", "--shutdown-on-stdin-eof"];
 
-const USAGE$ = `usage: node serve.ts [--port <port>] [--max-active <n>] [--max-queue <n>] [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]
-       node serve.ts --once [--port <port>] [--max-body <bytes>] [--deadline <ms>]
+const USAGE$ = `usage: node serve.ts [--port <port>] [--db <path>] [--max-active <n>] [--max-queue <n>] [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]
+       node serve.ts --once [--port <port>] [--db <path>] [--max-body <bytes>] [--deadline <ms>]
 `;
 
 // The limits `flags` give, each flag at most once and in any order. A value is
@@ -476,6 +550,7 @@ const USAGE$ = `usage: node serve.ts [--port <port>] [--max-active <n>] [--max-q
 // `--max-active` at least 1. `undefined` when they don't parse.
 function limits$(flags: readonly string[]): Limits$ | undefined {
   const given = new Map<string, bigint>();
+  let db: string | undefined;
   for (let k = 0; k < flags.length; k += 1) {
     const flag = flags[k]!;
     if (given.has(flag)) {
@@ -486,8 +561,15 @@ function limits$(flags: readonly string[]): Limits$ | undefined {
       continue;
     }
     k += 1;
+    if (flag === "--db") {
+      if (db !== undefined || flags[k] === undefined) {
+        return undefined;
+      }
+      db = flags[k];
+      continue;
+    }
     const value = flags[k] ?? "";
-    if (!VALUED$.has(flag) || !/^[0-9]+$/.test(value) || BigInt(value) > U64_MAX$) {
+    if (!NUMBERS$.has(flag) || !/^[0-9]+$/.test(value) || BigInt(value) > U64_MAX$) {
       return undefined;
     }
     given.set(flag, BigInt(value));
@@ -504,6 +586,7 @@ function limits$(flags: readonly string[]): Limits$ | undefined {
     return undefined;
   }
   return {
+    db,
     once,
     port: Number(port),
     maxActive: Number(maxActive),
@@ -551,7 +634,7 @@ async function announced$(server: Server, file: string, port: number): Promise<b
 
 // Serves one connection and exits 0 once it is closed, whatever the answer,
 // or 4 when `handle` stops.
-async function serveOnce$(file: string, limits: Limits$, handle: Handle$): Promise<void> {
+async function serveOnce$(file: string, limits: Limits$, headers: readonly string[], handle: Handle$): Promise<void> {
   let taken = false;
   const server = createServer({ allowHalfOpen: true, pauseOnConnect: false });
   const served = new Promise<void>((resolve, reject) => {
@@ -566,7 +649,7 @@ async function serveOnce$(file: string, limits: Limits$, handle: Handle$): Promi
       const { port } = server.address() as AddressInfo;
       server.close();
       const until = performance.now() + limits.deadlineMs;
-      exchange$(socket, port, limits.maxBody, until, handle).done.then(resolve, reject);
+      exchange$(socket, port, limits.maxBody, headers, until, handle).done.then(resolve, reject);
     });
   });
   // It may stop before it is awaited below.
@@ -593,7 +676,7 @@ type Waiting$ = { readonly socket: Socket; readonly until: number; readonly leav
 // ends its own request alone. SIGINT, SIGTERM or, when asked for, the end of
 // standard input stops the server, which gives the requests it has begun
 // `graceMs` to end and exits 0, or 4 when a `handle` still runs after that.
-async function serveMany$(file: string, limits: Limits$, handle: Handle$): Promise<void> {
+async function serveMany$(file: string, limits: Limits$, headers: readonly string[], handle: Handle$): Promise<void> {
   const active = new Set<Exchange$>();
   // In the order they came.
   const waiting = new Set<Waiting$>();
@@ -626,7 +709,7 @@ async function serveMany$(file: string, limits: Limits$, handle: Handle$): Promi
 
   const start = (socket: Socket, until: number): void => {
     const { port } = server.address() as AddressInfo;
-    const exchange = exchange$(socket, port, limits.maxBody, until, handle, failure);
+    const exchange = exchange$(socket, port, limits.maxBody, headers, until, handle, failure);
     active.add(exchange);
     void exchange.done.then(() => {
       active.delete(exchange);
@@ -757,15 +840,51 @@ async function serveMany$(file: string, limits: Limits$, handle: Handle$): Promi
   process.off("SIGTERM", signal);
 }
 
-// Serves with `handle`, which `file` declares: one connection with `--once`,
-// and otherwise until it is told to stop. Exits 2 when the arguments aren't
-// its flags, and 4 when it can't listen.
-export async function serve$(file: string, handle: Handle$): Promise<void> {
+// Serves with `handle`, which `file` declares and which takes what `takes`
+// says: one connection with `--once`, and otherwise until it is told to stop.
+// Exits 2 when the arguments aren't its flags, or name a database `handle`
+// doesn't take or none when it does, and 4 when it can't open the database or
+// can't listen.
+export async function serve$(file: string, handle: Program$, takes: Takes$): Promise<void> {
   const limits = limits$(process.argv.slice(2));
   if (limits === undefined) {
     await writeStderr$(USAGE$);
     process.exitCode = 2;
     return;
   }
-  await (limits.once ? serveOnce$ : serveMany$)(file, limits, handle);
+  if (takes.hasDb !== (limits.db !== undefined)) {
+    const misfit = takes.hasDb
+      ? "`handle` takes a `Database`: name its file with `--db <path>`"
+      : "`handle` takes no `Database`, so there is no use for `--db`";
+    await writeStderr$(`${file}: ${misfit}\n${USAGE$}`);
+    process.exitCode = 2;
+    return;
+  }
+  // `accord build` writes this call beside the program it checked.
+  const program = handle as (...given: unknown[]) => Reply$ | Promise<Reply$>;
+  const serve = limits.once ? serveOnce$ : serveMany$;
+  if (limits.db === undefined) {
+    await serve(file, limits, takes.headers, async (values, body) => program(...values, body));
+    return;
+  }
+  // Named by a variable so that a program without the module still typechecks.
+  const module: string = "./accord-db.ts";
+  const { serveDatabase$, within$ } = (await import(module)) as DatabaseModule$;
+  const files = new Files$();
+  const opened = await serveDatabase$(limits.db, files);
+  if (opened.$kind === "not_opened") {
+    // As the language names it, `Unavailable` say.
+    const error = opened.error.charAt(0).toUpperCase() + opened.error.slice(1);
+    await stop$(file, `can't open the database \`${limits.db}\`: ${error}`);
+    return;
+  }
+  const { db } = opened;
+  try {
+    await serve(file, limits, takes.headers, async (values, body, remaining) =>
+      within$(remaining, () => program(...values, body, db)),
+    );
+  } finally {
+    // Every request has ended: none still uses it.
+    await files.close();
+  }
 }

@@ -33,6 +33,10 @@ let rows = []
 let revision = 0
 /** The file the next job sends. */
 let chosen
+/** Names the job to the server, which stores one result for each key. A job
+ * that failed keeps its key: its result may be saved and only the answer lost,
+ * and submitting it again then gets that result rather than a second one. */
+let pendingJobKey
 /** Ends the request of the job the page waits for. */
 let controller
 const buttons = new Map()
@@ -179,19 +183,21 @@ async function api(options = {}) {
 }
 
 /** Replaces the history with the server's. The selected result stays selected
- * when a newer one has moved its row. */
-async function loadHistory() {
+ * when a newer one has moved its row. After a failure this only looks for a
+ * result saved without its answer: it says nothing when there is none. */
+async function loadHistory({ afterFailure = false } = {}) {
   const asked = revision
   let loaded
   try {
     loaded = (await api())?.rows
     if (!Array.isArray(loaded) || !loaded.every(isRow)) throw new Error('The server sent an invalid list.')
   } catch (error) {
-    if (!errorLive.textContent) errorLive.textContent = `Saved results could not be loaded. ${error.message}`
+    if (!afterFailure && !errorLive.textContent) errorLive.textContent = `Saved results could not be loaded. ${error.message}`
     return
   }
   // A result was saved while the list was on its way, so it may lack it.
-  if (asked !== revision) return loadHistory()
+  if (asked !== revision) return loadHistory({ afterFailure })
+  if (afterFailure && loaded.length === rows.length && loaded.every(({ id }, index) => id === rows[index].id)) return
   const selected = rows[history.selected]?.id
   rows = loaded.slice(0, MAX_ROWS)
   revision++
@@ -205,6 +211,7 @@ function choose() {
   const [file] = fileInput.files
   if (!file) return
   chosen = file
+  pendingJobKey = undefined
   // A job under way already has its file; this one is for the next.
   if (isBusy(submission)) return
   submissionEvent(chooseFile)
@@ -214,6 +221,7 @@ function choose() {
 async function submitJob() {
   if (!canSubmit(submission) || !chosen) return
   submissionEvent(submit)
+  pendingJobKey ??= crypto.randomUUID()
   const { job } = submission
   const { signal } = controller = new AbortController()
   renderRunner(jobMessage(statusSummary(submission.phase)))
@@ -222,7 +230,7 @@ async function submitJob() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
-        'X-Accord-Job-Key': crypto.randomUUID(),
+        'X-Accord-Job-Key': pendingJobKey,
         'X-Accord-Filename': encodeURIComponent(chosen.name.toWellFormed()),
       },
       body: chosen,
@@ -239,6 +247,7 @@ function succeed(job, row) {
   if (!isCurrent(submission, job)) return
   const target = focusAfter('succeeded', focusInRunner())
   submissionEvent(finishSuccess, job)
+  pendingJobKey = undefined
   rows = [row, ...rows.filter(({ id }) => id !== row.id)].slice(0, MAX_ROWS)
   revision++
   historyEvent(recordSaved)
@@ -258,12 +267,14 @@ function fail(job, reason) {
   submissionEvent(finishFailure, job)
   renderRunner('', jobMessage(`Count failed — ${reason}`))
   moveFocus(target)
+  loadHistory({ afterFailure: true })
 }
 
 function cancelJob() {
   if (!canCancel(submission)) return
   const target = focusAfter('cancelled', focusInRunner())
   submissionEvent(cancel)
+  pendingJobKey = undefined
   controller.abort()
   renderRunner(jobMessage(statusSummary(submission.phase)))
   moveFocus(target)
