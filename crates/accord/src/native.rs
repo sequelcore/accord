@@ -377,13 +377,21 @@ impl Drop for Scratch {
 fn link_arguments() -> Vec<String> {
     RUNTIME_LINK
         .split_whitespace()
-        .map(|library| match library {
-            "/defaultlib:msvcrt" => "-fms-runtime-lib=dll".to_string(),
-            other if other.starts_with('/') => format!("-Wl,{other}"),
-            other => match other.strip_suffix(".lib") {
+        .flat_map(|library| match library {
+            "/defaultlib:msvcrt" => vec![
+                "-fms-runtime-lib=dll".to_string(),
+                "-Wl,/nodefaultlib:libcmt".to_string(),
+                "-Wl,/nodefaultlib:libucrt".to_string(),
+                "-Wl,/nodefaultlib:libvcruntime".to_string(),
+                "-lmsvcrt".to_string(),
+                "-lucrt".to_string(),
+                "-lvcruntime".to_string(),
+            ],
+            other if other.starts_with('/') => vec![format!("-Wl,{other}")],
+            other => vec![match other.strip_suffix(".lib") {
                 Some(name) => format!("-l{name}"),
                 None => other.to_string(),
-            },
+            }],
         })
         .collect()
 }
