@@ -517,8 +517,16 @@ fn uploads_refused_a_place_hear_why_and_delay_no_one() {
             })
             .collect();
 
-        // Three held clients end, and another takes the place they leave.
+        // Wait until every upload has been accepted and refused before
+        // freeing any held place, so none can take a place that opens up.
         let started = Instant::now();
+        for upload in &uploads {
+            let mut byte = [0u8; 1];
+            let n = upload.peek(&mut byte).expect("refusal begins");
+            assert_eq!(n, 1, "{}: closed without refusing", host.name);
+        }
+
+        // Three held clients end, and another takes the place they leave.
         for client in held.drain(..3) {
             assert_answered(&client.finish(), "1 2 8 8 7\n", host.name);
         }
