@@ -2059,7 +2059,9 @@ mod tests {
         assert_eq!(write_pipe(&writer, &sent), Ok(()));
         assert!(read.join().expect("read") == sent);
         // SAFETY: as above.
-        assert_eq!(unsafe { fcntl(fd, F_GETFL) }, flags);
+        // macOS sets kernel-internal bits (such as `FWASWRITTEN`) in `F_GETFL`
+        // after the first write, so check `O_NONBLOCK` directly.
+        assert_eq!(unsafe { fcntl(fd, F_GETFL) } & O_NONBLOCK, O_NONBLOCK);
     }
 
     #[test]
