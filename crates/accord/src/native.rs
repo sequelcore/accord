@@ -420,7 +420,19 @@ fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Resul
     if compiled.status.success() {
         Ok(())
     } else {
-        Err(String::from_utf8_lossy(&compiled.stderr).trim().to_string())
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        let stdout = String::from_utf8_lossy(&compiled.stdout);
+        let mut combined = String::new();
+        if !stdout.trim().is_empty() {
+            combined.push_str(stdout.trim());
+        }
+        if !stderr.trim().is_empty() {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.push_str(stderr.trim());
+        }
+        Err(combined)
     }
 }
 
