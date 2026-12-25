@@ -1,0 +1,1161 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// A guard for coding agents: Claude Code's PreToolUse hook, which reads one
+// tool call from standard input and denies a shell command that would destroy
+// work with Git or `rm`. A port of those rules of cc-safety-net
+// (https://github.com/kenryu42/claude-code-safety-net at a4abd5c9, MIT; see
+// NOTICE). What it can't read, it denies.
+//
+// Paths are judged as written. A `cd` adds a folder that later relative
+// targets may start from, and a target must be safe from each of them, since
+// the parser doesn't say whether the `cd` ran. A loop or a function that
+// changes folder after its `rm` is judged only in the order it is written.
+import delete
+import git
+import hook
+import json
+import shell
+import texts
+import verdict
+
+runtime type Chunks
+
+enum Variable { Set(value: Text), Unset }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn environment(name: Text) -> Variable / { env }
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+// Reading the input.
+//
+// The runtime's `items` stops the run on a byte that isn't UTF-8, and Claude
+// Code would then let the call through, so the bytes are checked here. A
+// character outside ASCII becomes its JSON escape, which means the same in a
+// JSON string and is malformed anywhere else, as the character is.
+
+/// The input so far. `start`, `middle` and `recent` are its text, in pieces so
+/// that a byte doesn't copy the whole. `missing` counts the bytes the current
+/// character still needs, `value` holds its bits so far, and its next byte must
+/// be between `low` and `high`.
+record Reader {
+    size: i64,
+    start: Text,
+    middle: Text,
+    recent: Text,
+    value: i64,
+    missing: i64,
+    low: u8,
+    high: u8,
+    escaped: Bool,
+    bad: Bool,
+}
+
+fn new_reader(size: i64, bad: Bool) -> Reader
+    ensures result.size == size
+    open when true
+{
+    Reader {
+        size: size,
+        start: "",
+        middle: "",
+        recent: "",
+        value: 0,
+        missing: 0,
+        low: 128,
+        high: 191,
+        escaped: false,
+        bad: bad,
+    }
+}
+
+fn joined(a: Text, b: Text) -> Text
+{
+    if length(a) + length(b) > 9007199254740991 { a } else { a + b }
+}
+
+/// `r` with `added` after its text and no character begun.
+fn append(r: Reader, added: Text, escaped: Bool) -> Reader
+{
+    let full = length(r.recent) >= 256
+    let middle = if full { joined(a: r.middle, b: r.recent) } else { r.middle }
+    let long = length(middle) >= 65536
+    Reader {
+        size: r.size,
+        start: if long { joined(a: r.start, b: middle) } else { r.start },
+        middle: if long { "" } else { middle },
+        recent: if full { added } else { joined(a: r.recent, b: added) },
+        value: 0,
+        missing: 0,
+        low: 128,
+        high: 191,
+        escaped: escaped,
+        bad: r.bad,
+    }
+}
+
+/// `r` waiting for `missing` more bytes, the next between `low` and `high`.
+fn waiting(r: Reader, value: i64, missing: i64, low: u8, high: u8) -> Reader
+{
+    Reader {
+        size: r.size,
+        start: r.start,
+        middle: r.middle,
+        recent: r.recent,
+        value: value,
+        missing: missing,
+        low: low,
+        high: high,
+        escaped: false,
+        bad: r.bad,
+    }
+}
+
+/// `worth` when `set`, or nothing.
+fn bit(set: Bool, worth: i64) -> i64
+    ensures set implies result == worth
+    ensures not set implies result == 0
+{
+    if set { worth } else { 0 }
+}
+
+/// The low 7 bits of a byte, as an `i64`.
+fn low_bits(byte: u8) -> i64
+    ensures 0 <= result and result <= 127
+    open when true
+{
+    let a = if byte >= 128 { byte - 128 } else { byte }
+    let b = if a >= 64 { a - 64 } else { a }
+    let c = if b >= 32 { b - 32 } else { b }
+    let d = if c >= 16 { c - 16 } else { c }
+    let e = if d >= 8 { d - 8 } else { d }
+    let f = if e >= 4 { e - 4 } else { e }
+    let g = if f >= 2 { f - 2 } else { f }
+    bit(set: a >= 64, worth: 64)
+        + bit(set: b >= 32, worth: 32)
+        + bit(set: c >= 16, worth: 16)
+        + bit(set: d >= 8, worth: 8)
+        + bit(set: e >= 4, worth: 4)
+        + bit(set: f >= 2, worth: 2)
+        + bit(set: g >= 1, worth: 1)
+}
+
+/// The character of a byte below 128 that a JSON text may hold, or nothing.
+fn ascii(byte: u8) -> Text
+{
+    let shown =
+        " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u{7F}"
+    let n = low_bits(byte)
+    if byte >= 128 {
+        ""
+    } else if n >= 32 and n - 32 < length(shown) {
+        shown[n - 32]
+    } else if byte == 9 {
+        "\t"
+    } else if byte == 10 {
+        "\n"
+    } else if byte == 13 {
+        "\r"
+    } else {
+        ""
+    }
+}
+
+/// `out` and the four hexadecimal digits of `n`, from the one worth `place`.
+fn hex4(n: i64, place: i64, digit: i64, out: Text) -> Text
+    requires 0 <= n and n <= 65535
+    requires place == 4096 or place == 256 or place == 16 or place == 1
+    requires 0 <= digit and digit <= 15
+    decreases n + place
+{
+    if n >= place and digit < 15 {
+        hex4(n: n - place, place: place, digit: digit + 1, out: out)
+    } else {
+        let digits = "0123456789abcdef"
+        let next = joined(a: out, b: if digit < length(digits) { digits[digit] } else { "" })
+        if place == 4096 {
+            hex4(n: n, place: 256, digit: 0, out: next)
+        } else if place == 256 {
+            hex4(n: n, place: 16, digit: 0, out: next)
+        } else if place == 16 {
+            hex4(n: n, place: 1, digit: 0, out: next)
+        } else {
+            next
+        }
+    }
+}
+
+/// The surrogate pair of the character `high * 1024 + rest` past U+FFFF.
+fn pair_of(rest: i64, high: i64) -> Text
+    requires 0 <= rest and rest <= 1048575
+    requires 0 <= high and high <= 1023
+    decreases rest
+{
+    if rest >= 1024 and high < 1023 {
+        pair_of(rest: rest - 1024, high: high + 1)
+    } else if rest >= 1024 {
+        ""
+    } else {
+        let first = hex4(n: 55296 + high, place: 4096, digit: 0, out: "\\u")
+        hex4(n: 56320 + rest, place: 4096, digit: 0, out: joined(a: first, b: "\\u"))
+    }
+}
+
+/// The JSON escape of a character, a surrogate pair beyond U+FFFF.
+fn escape_of(n: i64) -> Text
+{
+    if n < 0 or n > 1114111 {
+        ""
+    } else if n <= 65535 {
+        hex4(n: n, place: 4096, digit: 0, out: "\\u")
+    } else {
+        pair_of(rest: n - 65536, high: 0)
+    }
+}
+
+/// `r` after one more byte of UTF-8.
+fn next_byte(r: Reader, byte: u8) -> Reader
+{
+    let bits = low_bits(byte)
+    let bad = new_reader(size: r.size, bad: true)
+    if r.bad {
+        r
+    } else if r.missing > 0 {
+        if byte < r.low or byte > r.high or r.value < 0 or r.value > 17407 {
+            bad
+        } else {
+            let value = r.value * 64 + bits
+            if r.missing > 1 {
+                waiting(r: r, value: value, missing: r.missing - 1, low: 128, high: 191)
+            } else {
+                append(r: r, added: escape_of(value), escaped: false)
+            }
+        }
+    } else if byte < 128 {
+        let c = ascii(byte)
+        if c == "" { bad } else { append(r: r, added: c, escaped: c == "\\" and not r.escaped) }
+    } else if r.escaped or byte < 194 or byte > 244 {
+        bad
+    } else if byte < 224 {
+        waiting(r: r, value: bits - 64, missing: 1, low: 128, high: 191)
+    } else if byte < 240 {
+        waiting(
+            r: r,
+            value: bits - 96,
+            missing: 2,
+            low: if byte == 224 { 160 } else { 128 },
+            high: if byte == 237 { 159 } else { 191 },
+        )
+    } else {
+        waiting(
+            r: r,
+            value: bits - 112,
+            missing: 3,
+            low: if byte == 240 { 144 } else { 128 },
+            high: if byte == 244 { 143 } else { 191 },
+        )
+    }
+}
+
+fn read_bytes(r: Reader, chunk: Bytes, k: i64) -> Reader
+    requires 0 <= k and k <= length(chunk)
+    decreases length(chunk) - k
+{
+    if k == length(chunk) {
+        r
+    } else {
+        read_bytes(r: next_byte(r: r, byte: chunk[k]), chunk: chunk, k: k + 1)
+    }
+}
+
+/// `r` after one more chunk; an input longer than 8 MiB is bad.
+fn take(r: Reader, chunk: Bytes) -> Reader / { input }
+    requires 0 <= r.size and r.size <= 8388608
+    ensures 0 <= result.size and result.size <= 8388608
+{
+    if length(chunk) > 8388608 - r.size {
+        new_reader(size: r.size, bad: true)
+    } else {
+        let read = read_bytes(r: r, chunk: chunk, k: 0)
+        Reader {
+            size: r.size + length(chunk),
+            start: read.start,
+            middle: read.middle,
+            recent: read.recent,
+            value: read.value,
+            missing: read.missing,
+            low: read.low,
+            high: read.high,
+            escaped: read.escaped,
+            bad: read.bad,
+        }
+    }
+}
+
+/// What standard input holds, or an empty text, which is no JSON, when it
+/// can't be read, isn't UTF-8 or is longer than 8 MiB.
+fn read_input() -> Text / { stdin, input }
+{
+    let first = new_reader(size: 0, bad: false)
+    match fold chunk in stdin_chunks() from r = first: take(r: r, chunk: chunk) until r.bad {
+        | Ended(last) => if last.bad or last.missing != 0 {
+            ""
+        } else {
+            joined(a: last.start, b: joined(a: last.middle, b: last.recent))
+        }
+        | Interrupted(state: _, message: _) => ""
+    }
+}
+
+// Reading a command's words.
+
+fn lower(t: Text, i: i64, out: Text) -> Text
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        out
+    } else {
+        let small = "abcdefghijklmnopqrstuvwxyz"
+        let at = texts.find_from(t: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", pattern: t[i], from: 0)
+        let c = if at >= 0 and at < length(small) { small[at] } else { t[i] }
+        lower(t: t, i: i + 1, out: joined(a: out, b: c))
+    }
+}
+
+/// The program a command's name runs: `/usr/bin/git` and `git.exe` run `git`.
+/// Letter case is ignored, as Windows and macOS ignore it.
+fn program_name(word: Text) -> Text
+{
+    let parts = texts.split_char(t: word, c: "/")
+    let last = length(parts) - 1
+    let name = if last < 0 { word } else { parts[last] }
+    // No name the guard knows is longer.
+    let known = if length(name) > 16 { "" } else { lower(t: name, i: 0, out: "") }
+    if length(known) > 4 and texts.ends_with(t: known, suffix: ".exe") {
+        slice(known, 0, length(known) - 4)
+    } else {
+        known
+    }
+}
+
+/// Whether the shell can turn a path into others that its text doesn't show.
+/// Only `$HOME` and `$PWD` at its start are known.
+fn is_expanded(path: Text) -> Bool
+{
+    let known = if starts_with(path, "${HOME}") {
+        "${HOME}"
+    } else if starts_with(path, "${PWD}") {
+        "${PWD}"
+    } else if path == "$HOME" or starts_with(path, "$HOME/") {
+        "$HOME"
+    } else if path == "$PWD" or starts_with(path, "$PWD/") {
+        "$PWD"
+    } else {
+        ""
+    }
+    let rest = if length(known) <= length(path) {
+        slice(path, length(known), length(path))
+    } else {
+        path
+    }
+    texts.contains(t: rest, pattern: "$")
+        or texts.contains(t: rest, pattern: "`")
+        or texts.contains(t: rest, pattern: "{")
+        or (known != "" and rest != "" and not starts_with(rest, "/"))
+}
+
+/// Whether a word begins with an expansion that isn't known, so that it could
+/// stand for any option, subcommand or name.
+fn begins_unknown(word: Text) -> Bool
+{
+    (starts_with(word, "$") or starts_with(word, "`")) and is_expanded(word)
+}
+
+/// What a shell's arguments make it run.
+enum ShellCall {
+    /// This text.
+    Script(source: Text),
+    /// A file, or nothing: outside the guard.
+    Elsewhere,
+    /// Its input.
+    Input,
+    /// Something that can't be told.
+    Hidden,
+}
+
+/// What a shell runs when its first operand is `args[i]`.
+fn operand(args: List<Text>, i: i64, command: Bool, input: Bool) -> ShellCall
+{
+    if i < 0 or i >= length(args) {
+        if command { Hidden } else { Input }
+    } else if command {
+        if args[i] == "" { Hidden } else { Script(source: args[i]) }
+    } else if input or args[i] in ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"] {
+        Input
+    } else if starts_with(args[i], "<(") or begins_unknown(args[i]) {
+        Hidden
+    } else {
+        Elsewhere
+    }
+}
+
+/// How many arguments a shell's option takes up: `-o` and `-O` take the next
+/// one, also in `-eo pipefail`.
+fn option_width(w: Text) -> i64
+    ensures 1 <= result and result <= 3
+    open when true
+{
+    let one = texts.contains(t: w, pattern: "o")
+    let two = texts.contains(t: w, pattern: "O")
+    if starts_with(w, "--") {
+        if w == "--rcfile" or w == "--init-file" { 2 } else { 1 }
+    } else if one and two {
+        3
+    } else if one or two {
+        2
+    } else {
+        1
+    }
+}
+
+/// The position `width` after `i`, or the end when that is nearer.
+fn past(args: List<Text>, i: i64, width: i64) -> i64
+    requires 0 <= i and i < length(args) and 1 <= width and width <= 3
+    ensures i < result and result <= length(args)
+    open when true
+{
+    if width >= length(args) - i { length(args) } else { i + width }
+}
+
+/// The shell's arguments from the `i`th on, `command` once `-c` was read and
+/// `input` once `-s` was.
+fn shell_call(args: List<Text>, i: i64, command: Bool, input: Bool) -> ShellCall
+    decreases length(args) - i
+{
+    if i < 0 or i >= length(args) {
+        operand(args: args, i: i, command: command, input: input)
+    } else {
+        let w = args[i]
+        let flag = starts_with(w, "-")
+        let next = past(args: args, i: i, width: option_width(w))
+        if w in ["-", "--"] {
+            operand(args: args, i: i + 1, command: command, input: input)
+        } else if w in ["--version", "--help"] {
+            Elsewhere
+        } else if starts_with(w, "--command") {
+            Hidden
+        } else if starts_with(w, "--") {
+            shell_call(args: args, i: next, command: command, input: input)
+        } else if flag or starts_with(w, "+") {
+            shell_call(
+                args: args,
+                i: next,
+                command: command or texts.contains(t: w, pattern: "c"),
+                input: input or (flag and texts.contains(t: w, pattern: "s")),
+            )
+        } else {
+            operand(args: args, i: i, command: command, input: input)
+        }
+    }
+}
+
+fn spaced(words: List<Text>, i: i64, out: Text) -> Text
+    decreases length(words) - i
+{
+    if i < 0 or i >= length(words) {
+        out
+    } else {
+        spaced(words: words, i: i + 1, out: joined(a: out, b: joined(a: " ", b: words[i])))
+    }
+}
+
+/// What the program `name` runs from its arguments. `fed` when it is given its
+/// input too, which is then judged on its own.
+fn call_of(name: Text, args: List<Text>, fed: Bool) -> ShellCall
+{
+    if name == "eval" {
+        Script(
+            source: spaced(
+                words: for k in indices(args) where k > 0 or args[k] != "--": args[k],
+                i: 0,
+                out: "",
+            ),
+        )
+    } else if name in ["sh", "bash", "dash", "zsh", "ksh", "ash", "fish", "csh", "tcsh"] {
+        let call = shell_call(args: args, i: 0, command: false, input: false)
+        if call == Input and fed { Elsewhere } else { call }
+    } else {
+        Elsewhere
+    }
+}
+
+// Reading a path.
+
+fn has_glob(t: Text) -> Bool
+{
+    texts.contains(t: t, pattern: "*")
+        or texts.contains(t: t, pattern: "?")
+        or texts.contains(t: t, pattern: "[")
+}
+
+/// Whether a folder in the path is a pattern that can match `..`, as `.*` can.
+fn may_climb(path: Text) -> Bool
+{
+    let parts = texts.split_char(t: path, c: "/")
+    let climbing = for k in indices(parts) where k < length(parts) - 1:
+        starts_with(parts[k], ".") and has_glob(parts[k])
+    true in climbing
+}
+
+/// Whether Windows can read the path another way: a drive, or a backslash.
+fn is_windows(path: Text) -> Bool
+{
+    let drive = if length(path) < 2 {
+        false
+    } else {
+        path[1] == ":" and texts.is_ident_start(path[0])
+    }
+    drive or texts.contains(t: path, pattern: "\\")
+}
+
+/// The segments of a path from the folder `base`. A path that can't be told
+/// is `..`, which no rule allows and no name after it makes safe.
+fn resolved(path: Text, base: List<Text>, home: List<Text>) -> List<Text>
+{
+    if is_expanded(path) or may_climb(path) or is_windows(path) {
+        [".."]
+    } else {
+        texts.normalize_path_segments(path: path, cwd: base, home: home)
+    }
+}
+
+// The folders a command may run in, each once.
+
+fn folder(folders: Map<i64, List<Text>>, k: i64) -> List<Text>
+{
+    if k in folders { folders[k] } else { [".."] }
+}
+
+fn listed(folders: Map<i64, List<Text>>) -> List<List<Text>>
+{
+    for k in keys(folders): folder(folders: folders, k: k)
+}
+
+fn with_folders(
+    folders: Map<i64, List<Text>>,
+    more: List<List<Text>>,
+    i: i64,
+) -> Map<i64, List<Text>>
+    decreases length(more) - i
+{
+    if i < 0 or i >= length(more) or length(folders) >= 4294967295 {
+        folders
+    } else {
+        with_folders(
+            folders: if more[i] in listed(folders) {
+                folders
+            } else {
+                insert(folders, length(folders), more[i])
+            },
+            more: more,
+            i: i + 1,
+        )
+    }
+}
+
+fn unknown_folder() -> Map<i64, List<Text>>
+{
+    insert(Map.empty, 0, [".."])
+}
+
+fn end_of_options(args: List<Text>, i: i64) -> i64
+    decreases length(args) - i
+{
+    if i < 0 or i >= length(args) {
+        length(args)
+    } else if args[i] == "--" {
+        i
+    } else {
+        end_of_options(args: args, i: i + 1)
+    }
+}
+
+/// The arguments of `rm` or `cd` that name paths.
+fn operands(args: List<Text>) -> List<Text>
+{
+    let end = end_of_options(args: args, i: 0)
+    for k in indices(args) where k > end or (k < end and not starts_with(args[k], "-")): args[k]
+}
+
+/// The folders after `cd` with these arguments: those before, which stay if it
+/// fails, and where it leads from each. Beyond 32 they aren't followed.
+fn after_cd(
+    args: List<Text>,
+    folders: Map<i64, List<Text>>,
+    home: List<Text>,
+) -> Map<i64, List<Text>>
+{
+    let named = operands(args)
+    let target = if length(named) == 1 { named[0] } else { "~" }
+    if "-" in args or length(named) > 1 or length(folders) > 32 or has_glob(target) {
+        unknown_folder()
+    } else {
+        let before = listed(folders)
+        let after = for base in before: resolved(path: target, base: base, home: home)
+        with_folders(folders: folders, more: after, i: 0)
+    }
+}
+
+// Judging one command.
+
+/// The folders the user works in: where the call runs, home and temporary.
+record Folders { cwd: List<Text>, home: List<Text>, temp: List<Text> }
+
+/// The verdict on `rm` when it runs in the folder `base`.
+fn rm_from(args: List<Text>, paths: List<Text>, base: List<Text>, own: Folders) -> verdict.Verdict
+{
+    delete.analyze_rm(
+        args: args,
+        targets: for p in paths: resolved(path: p, base: base, home: own.home),
+        cwd: own.cwd,
+        home: own.home,
+        temp: own.temp,
+    )
+}
+
+fn rm_verdict(args: List<Text>, folders: Map<i64, List<Text>>, own: Folders) -> verdict.Verdict
+{
+    if delete.has_recursive_flag(args) {
+        // `rm` deletes nothing for an empty name.
+        let named = operands(args)
+        let paths = for p in named where p != "": p
+        let bases = listed(folders)
+        verdict.combine_verdicts(
+            for base in bases: rm_from(args: args, paths: paths, base: base, own: own),
+        )
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+/// Whether a wrapper before the command, such as `env -C`, changes its folder.
+fn moves(words: List<Text>, head: i64) -> Bool
+{
+    let moving = for k in indices(words) where k < head:
+        starts_with(words[k], "-C") or starts_with(words[k], "-D") or starts_with(words[k], "--ch")
+    true in moving
+}
+
+/// A script a command runs, and the folders it may start in.
+record Inner { source: Text, folders: Map<i64, List<Text>> }
+
+/// What was read of a list of commands: the verdicts on those it judged, the
+/// scripts they run, and the folders the next may run in.
+record Survey {
+    verdicts: Map<i64, verdict.Verdict>,
+    scripts: Map<i64, Inner>,
+    folders: Map<i64, List<Text>>,
+}
+
+/// `s` with one more verdict, `folders` being where the next command may run.
+fn with_verdict(s: Survey, v: verdict.Verdict) -> Survey
+{
+    // Past what a map holds, the last verdict is replaced by a block.
+    let full = length(s.verdicts) >= 4294967295
+    Survey {
+        verdicts: if full {
+            insert(Map.empty, 0, verdict.Verdict.OpaqueOrTooDeep)
+        } else {
+            insert(s.verdicts, length(s.verdicts), v)
+        },
+        scripts: s.scripts,
+        folders: s.folders,
+    }
+}
+
+fn with_scripts(s: Survey, sources: List<Text>, folders: Map<i64, List<Text>>, i: i64) -> Survey
+    decreases length(sources) - i
+{
+    if i < 0 or i >= length(sources) {
+        s
+    } else if length(s.scripts) >= 4294967295 {
+        with_verdict(s: s, v: verdict.Verdict.OpaqueOrTooDeep)
+    } else {
+        let inner = Inner { source: sources[i], folders: folders }
+        let next = Survey {
+            verdicts: s.verdicts,
+            scripts: insert(s.scripts, length(s.scripts), inner),
+            folders: s.folders,
+        }
+        with_scripts(s: next, sources: sources, folders: folders, i: i + 1)
+    }
+}
+
+fn with_folder(s: Survey, folders: Map<i64, List<Text>>) -> Survey
+{
+    Survey { verdicts: s.verdicts, scripts: s.scripts, folders: folders }
+}
+
+/// Whether `eval` may change the folder of the commands after it.
+fn may_move(source: Text) -> Bool
+{
+    texts.contains(t: source, pattern: "cd")
+        or texts.contains(t: source, pattern: "pushd")
+        or texts.contains(t: source, pattern: "popd")
+}
+
+fn survey_command(before: Survey, c: shell.ShellCommand, own: Folders) -> Survey
+{
+    let s = with_scripts(s: before, sources: c.subshells, folders: before.folders, i: 0)
+    let head = shell.head_index(c.words)
+    if head < 0 {
+        with_verdict(s: s, v: verdict.Verdict.OpaqueOrTooDeep)
+    } else if head >= length(c.words) {
+        s
+    } else {
+        let name = program_name(c.words[head])
+        let args = for k in indices(c.words) where k > head: c.words[k]
+        let folders = if moves(words: c.words, head: head) { unknown_folder() } else { s.folders }
+        if name == "git" {
+            with_verdict(
+                s: s,
+                v: if length(args) == 0 {
+                    verdict.Verdict.Allow
+                } else if begins_unknown(args[0]) {
+                    verdict.Verdict.OpaqueOrTooDeep
+                } else {
+                    git.analyze_git(args)
+                },
+            )
+        } else if name == "rm" {
+            with_verdict(s: s, v: rm_verdict(args: args, folders: folders, own: own))
+        } else if name == "cd" {
+            with_folder(s: s, folders: after_cd(args: args, folders: s.folders, home: own.home))
+        } else if name == "pushd" or name == "popd" {
+            with_folder(s: s, folders: unknown_folder())
+        } else {
+            match call_of(name: name, args: args, fed: c.fed) {
+                | Elsewhere => s
+                | Input => with_verdict(s: s, v: verdict.Verdict.OpaqueOrTooDeep)
+                | Hidden => with_verdict(s: s, v: verdict.Verdict.OpaqueOrTooDeep)
+                | Script(source) => {
+                    let next = if name == "eval" and may_move(source) {
+                        with_folder(s: s, folders: unknown_folder())
+                    } else {
+                        s
+                    }
+                    with_scripts(s: next, sources: [source], folders: folders, i: 0)
+                }
+            }
+        }
+    }
+}
+
+fn survey(commands: List<shell.ShellCommand>, k: i64, s: Survey, own: Folders) -> Survey
+    decreases length(commands) - k
+{
+    if k < 0 or k >= length(commands) {
+        s
+    } else {
+        survey(
+            commands: commands,
+            k: k + 1,
+            s: survey_command(before: s, c: commands[k], own: own),
+            own: own,
+        )
+    }
+}
+
+fn verdict_at(verdicts: Map<i64, verdict.Verdict>, k: i64) -> verdict.Verdict
+{
+    if k in verdicts { verdicts[k] } else { verdict.Verdict.OpaqueOrTooDeep }
+}
+
+fn script_at(scripts: Map<i64, Inner>, k: i64) -> Inner
+{
+    if k in scripts { scripts[k] } else { Inner { source: "(", folders: Map.empty } }
+}
+
+/// The verdict on commands that may start in any folder of `folders`, and on
+/// the scripts they run, nested at most `depth` deep.
+fn judged(
+    commands: List<shell.ShellCommand>,
+    depth: i64,
+    folders: Map<i64, List<Text>>,
+    own: Folders,
+) -> verdict.Verdict
+    intent "Block when a command, or a script one runs, is blocked, can't be read or nests too deep."
+    requires 0 <= depth and depth <= 10
+    decreases depth
+    ensures length(commands) == 0 implies result == verdict.Verdict.Allow
+    ensures length(commands) > 0 and depth == 0 implies result == verdict.Verdict.OpaqueOrTooDeep
+    open when true
+{
+    if length(commands) == 0 {
+        verdict.Verdict.Allow
+    } else if depth == 0 {
+        verdict.Verdict.OpaqueOrTooDeep
+    } else {
+        let first = Survey { verdicts: Map.empty, scripts: Map.empty, folders: folders }
+        let s = survey(commands: commands, k: 0, s: first, own: own)
+        let judged_here = for k in keys(s.verdicts): verdict_at(verdicts: s.verdicts, k: k)
+        let judged_inside = for k in keys(s.scripts): {
+            let script = script_at(scripts: s.scripts, k: k)
+            match shell.parse_posix(script.source) {
+                | Opaque(reason: _) => verdict.Verdict.OpaqueOrTooDeep
+                | Parsed(found) =>
+                    judged(commands: found, depth: depth - 1, folders: script.folders, own: own)
+            }
+        }
+        verdict.combine_verdicts([
+            verdict.combine_verdicts(judged_here),
+            verdict.combine_verdicts(judged_inside),
+        ])
+    }
+}
+
+// Reading the call.
+
+/// The folders the environment names.
+record Places { pwd: Text, home: Text, temp: Text }
+
+/// The segments of a folder's name, whose `~` and `$` stand for themselves.
+fn segments(path: Text) -> List<Text>
+{
+    texts.normalize_path_segments(path: joined(a: "/", b: path), cwd: [], home: [])
+}
+
+/// The verdict on one command line, as an agent sends it.
+fn judge(script: Text, cwd: Text, places: Places) -> verdict.Verdict
+{
+    let own = Folders {
+        cwd: segments(cwd),
+        home: segments(places.home),
+        temp: segments(places.temp),
+    }
+    match shell.parse_posix(script) {
+        | Opaque(reason: _) => verdict.Verdict.OpaqueOrTooDeep
+        | Parsed(commands) =>
+            judged(commands: commands, depth: 10, folders: insert(Map.empty, 0, own.cwd), own: own)
+    }
+}
+
+/// A member of a JSON object that should hold a text.
+enum Field { Absent, Written(text: Text), Other }
+
+/// Where the value of `key` is in the object at `at`, or -1.
+fn member(nodes: Map<i64, json.Node>, at: i64, key: Text) -> i64
+{
+    if at in nodes {
+        match nodes[at].value {
+            | Null                => -1
+            | Boolean(flag: _)    => -1
+            | Number(raw: _)      => -1
+            | Str(text: _)        => -1
+            | Array(items: _)     => -1
+            | Object(members: ms) => if key in ms { ms[key] } else { -1 }
+        }
+    } else {
+        -1
+    }
+}
+
+fn field(nodes: Map<i64, json.Node>, at: i64, key: Text) -> Field
+{
+    let found = member(nodes: nodes, at: at, key: key)
+    if found in nodes {
+        match nodes[found].value {
+            | Null               => Other
+            | Boolean(flag: _)   => Other
+            | Number(raw: _)     => Other
+            | Str(text: t)       => Written(text: t)
+            | Array(items: _)    => Other
+            | Object(members: _) => Other
+        }
+    } else {
+        Absent
+    }
+}
+
+/// What a `Bash` call asks to run.
+fn read_command(nodes: Map<i64, json.Node>, root: i64, places: Places) -> hook.HookInput
+{
+    let input = member(nodes: nodes, at: root, key: "tool_input")
+    match field(nodes: nodes, at: input, key: "command") {
+        | Absent => hook.HookInput.Malformed
+        | Other => hook.HookInput.Malformed
+        | Written(command) => match field(nodes: nodes, at: root, key: "cwd") {
+            | Other => hook.HookInput.Malformed
+            | Absent =>
+                hook.HookInput.Command(
+                    outcome: judge(script: command, cwd: places.pwd, places: places),
+                )
+            | Written(cwd) =>
+                hook.HookInput.Command(outcome: judge(script: command, cwd: cwd, places: places))
+        }
+    }
+}
+
+/// What the hook was asked, from the JSON it was sent.
+fn read_call(input: Text, places: Places) -> hook.HookInput
+{
+    match json.parse_json(input) {
+        | Invalid => hook.HookInput.Malformed
+        | Tree(root: root, nodes: nodes) => match field(
+            nodes: nodes,
+            at: root,
+            key: "hook_event_name",
+        ) {
+            | Absent => hook.HookInput.Malformed
+            | Other => hook.HookInput.Malformed
+            | Written(event) => if event != "PreToolUse" {
+                hook.HookInput.OtherEvent
+            } else {
+                match field(nodes: nodes, at: root, key: "tool_name") {
+                    | Absent => hook.HookInput.Malformed
+                    | Other => hook.HookInput.Malformed
+                    | Written(tool) => if tool != "Bash" {
+                        hook.HookInput.OtherTool
+                    } else {
+                        read_command(nodes: nodes, root: root, places: places)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An environment variable; an empty one counts as unset.
+fn variable(name: Text, fallback: Text) -> Text / { env }
+    ensures fallback != "" implies result != ""
+    open when true
+{
+    match environment(name: name) {
+        | Set(value) => if value == "" { fallback } else { value }
+        | Unset      => fallback
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, input, env, stdout }
+    intent "Exit with 0, or with 2, which blocks the call too, when the denial can't be written."
+    ensures result == 0 or result == 2
+    open when true
+{
+    let places = Places {
+        pwd: variable(name: "PWD", fallback: "/"),
+        home: variable(name: "HOME", fallback: "/"),
+        temp: variable(name: "TMPDIR", fallback: "/tmp"),
+    }
+    let input = read_input()
+    match hook.decide_hook(read_call(input: input, places: places)) {
+        | Silent => hook.exit_code(wrote_ok: true, blocked: false)
+        | Deny(reason) =>
+            hook.exit_code(
+                wrote_ok: write_stdout(text: hook.format_deny_json(reason)),
+                blocked: true,
+            )
+    }
+}
+
+example low_bits(127) == 127
+example low_bits(170) == 42
+example new_reader(size: 0, bad: true) == Reader {
+    size: 0,
+    start: "",
+    middle: "",
+    recent: "",
+    value: 0,
+    missing: 0,
+    low: 128,
+    high: 191,
+    escaped: false,
+    bad: true,
+}
+example append(
+    r: Reader {
+        size: 0,
+        start: "",
+        middle: "",
+        recent: "",
+        value: 0,
+        missing: 0,
+        low: 128,
+        high: 191,
+        escaped: false,
+        bad: false,
+    },
+    added: "a",
+    escaped: false,
+) == Reader {
+    size: 0,
+    start: "",
+    middle: "",
+    recent: "a",
+    value: 0,
+    missing: 0,
+    low: 128,
+    high: 191,
+    escaped: false,
+    bad: false,
+}
+example waiting(
+    r: Reader {
+        size: 0,
+        start: "",
+        middle: "",
+        recent: "",
+        value: 0,
+        missing: 0,
+        low: 128,
+        high: 191,
+        escaped: false,
+        bad: false,
+    },
+    value: 3,
+    missing: 1,
+    low: 128,
+    high: 191,
+) == Reader {
+    size: 0,
+    start: "",
+    middle: "",
+    recent: "",
+    value: 3,
+    missing: 1,
+    low: 128,
+    high: 191,
+    escaped: false,
+    bad: false,
+}
+example next_byte(
+    r: Reader {
+        size: 0,
+        start: "",
+        middle: "",
+        recent: "",
+        value: 3,
+        missing: 1,
+        low: 128,
+        high: 191,
+        escaped: false,
+        bad: false,
+    },
+    byte: 169,
+) == Reader {
+    size: 0,
+    start: "",
+    middle: "",
+    recent: "\\u00e9",
+    value: 0,
+    missing: 0,
+    low: 128,
+    high: 191,
+    escaped: false,
+    bad: false,
+}
+example next_byte(
+    r: Reader {
+        size: 0,
+        start: "",
+        middle: "",
+        recent: "",
+        value: 0,
+        missing: 0,
+        low: 128,
+        high: 191,
+        escaped: false,
+        bad: false,
+    },
+    byte: 192,
+) == Reader {
+    size: 0,
+    start: "",
+    middle: "",
+    recent: "",
+    value: 0,
+    missing: 0,
+    low: 128,
+    high: 191,
+    escaped: false,
+    bad: true,
+}
+example escape_of(128512) == "\\ud83d\\ude00"
+example program_name("/usr/bin/GIT.exe") == "git"
+example begins_unknown("$x") == true
+example begins_unknown("$HOME/x") == false
+example option_width("-eo") == 2
+example option_width("--rcfile") == 2
+example past(args: ["-o"], i: 0, width: 2) == 1
+example shell_call(
+    args: ["-eo", "pipefail", "-c", "ls"],
+    i: 0,
+    command: false,
+    input: false,
+) == Script(source: "ls")
+example shell_call(args: ["x.sh", "-c"], i: 0, command: false, input: false) == Elsewhere
+example call_of(name: "bash", args: [], fed: false) == Input
+example has_glob("a[b") == true
+example has_glob("a") == false
+example may_climb(".*/x") == true
+example may_climb(".*") == false
+example resolved(path: "$x/a", base: ["w"], home: ["h"]) == [".."]
+example resolved(path: "C:/a", base: ["w"], home: ["h"]) == [".."]
+example resolved(path: "$PWD/a", base: ["w"], home: ["h"]) == ["w", "a"]
+example listed(insert(Map.empty, 0, ["w"])) == [["w"]]
+example after_cd(args: ["/"], folders: insert(Map.empty, 0, ["w"]), home: ["h"]) == insert(
+    insert(Map.empty, 0, ["w"]),
+    1,
+    [],
+)
+example after_cd(args: ["-"], folders: insert(Map.empty, 0, ["w"]), home: ["h"]) == insert(
+    Map.empty,
+    0,
+    [".."],
+)
+example rm_from(
+    args: ["-r", "a"],
+    paths: ["a"],
+    base: ["w"],
+    own: Folders { cwd: ["w"], home: ["h"], temp: ["tmp"] },
+) == verdict.Verdict.Allow
+example rm_verdict(
+    args: ["-r", "a"],
+    folders: insert(insert(Map.empty, 0, ["w"]), 1, []),
+    own: Folders { cwd: ["w"], home: ["h"], temp: ["tmp"] },
+) == verdict.Verdict.RmOutsideSafe
+example with_folder(
+    s: Survey { verdicts: Map.empty, scripts: Map.empty, folders: Map.empty },
+    folders: insert(Map.empty, 0, ["w"]),
+) == Survey { verdicts: Map.empty, scripts: Map.empty, folders: insert(Map.empty, 0, ["w"]) }
+example may_move("cd /") == true
+example may_move("ls") == false
+example segments("/a/~/$b") == ["a", "~", "$b"]
+example judge(
+    script: "cd / && rm -rf usr",
+    cwd: "/w",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == verdict.Verdict.RmOutsideSafe
+example judge(
+    script: "sudo sh -c 'git reset --hard'",
+    cwd: "/w",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == verdict.Verdict.ResetHard
+example read_command(
+    nodes: Map.empty,
+    root: 0,
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == hook.HookInput.Malformed
+example read_call(
+    input: "",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == hook.HookInput.Malformed
+example read_call(
+    input: "{\"hook_event_name\":\"Stop\"}",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == hook.HookInput.OtherEvent
+example read_call(
+    input: "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf /\"}}",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == hook.HookInput.Command(outcome: verdict.Verdict.RmRootOrHome)
+example read_call(
+    input: "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}",
+    places: Places { pwd: "/w", home: "/h", temp: "/tmp" },
+) == hook.HookInput.Command(outcome: verdict.Verdict.Allow)

@@ -1,0 +1,104 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// Claude Code's PreToolUse hook: what the guard answers for one tool call, after
+// cc-safety-net's pre-tool-use.ts at a4abd5c9.
+import json
+import verdict
+
+/// One hook call, once read. An event or a tool the guard doesn't cover isn't
+/// its concern; input it can't read is.
+pub enum HookInput { OtherEvent, OtherTool, Malformed, Command(outcome: verdict.Verdict) }
+
+/// What the hook writes. Silence leaves the decision to Claude Code.
+pub enum HookOutput { Silent, Deny(reason: Text) }
+
+pub fn decide_hook(input: HookInput) -> HookOutput
+    intent "Stay silent only for calls outside the guard and for allowed commands; deny malformed input."
+    ensures (result == HookOutput.Silent)
+        == (input == HookInput.OtherEvent
+            or input == HookInput.OtherTool
+            or input == HookInput.Command(outcome: verdict.Verdict.Allow))
+    ensures result != HookOutput.Deny(reason: "")
+    open when input != HookInput.OtherEvent
+        and input != HookInput.OtherTool
+        and input != HookInput.Command(outcome: verdict.Verdict.Allow)
+{
+    match input {
+        | OtherEvent => HookOutput.Silent
+        | OtherTool => HookOutput.Silent
+        | Malformed => HookOutput.Deny(reason: verdict.reason(verdict.Verdict.MalformedInput))
+        | Command(outcome: v) => if verdict.is_blocked(v) {
+            HookOutput.Deny(reason: verdict.reason(v))
+        } else {
+            HookOutput.Silent
+        }
+    }
+}
+
+/// The reason as a JSON string literal, or no value when it is too long to write.
+fn quote(reason: Text) -> List<Text>
+    ensures length(result) <= 1
+    ensures all q in result: length(q) <= 1000000
+    open when true
+{
+    let node = json.Node { value: json.JsonValue.Str(text: reason), indent: "" }
+    let lines = json.format_json(json.Document.Tree(root: 0, nodes: insert(Map.empty, 0, node)))
+    if length(lines) != 1 {
+        []
+    } else {
+        let line = lines[0]
+        // `format_json` ends its document with a line feed.
+        if length(line) < 1 or length(line) > 1000000 {
+            []
+        } else {
+            [slice(line, 0, length(line) - 1)]
+        }
+    }
+}
+
+/// The one line that tells Claude Code to deny the call. A reason too long to
+/// write is replaced, never the denial.
+pub fn format_deny_json(reason: Text) -> Text
+    intent "Whatever the reason, the output denies the call."
+    ensures starts_with(
+        result,
+        "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":"
+    )
+    open when true
+{
+    let quoted = quote(reason)
+    let shown = if length(quoted) == 1 { quoted[0] } else { "\"The command was blocked.\"" }
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":"
+        + shown
+        + "}}"
+}
+
+/// Exit code 2 also blocks the call in Claude Code, so a denial that couldn't be
+/// written still blocks.
+pub fn exit_code(wrote_ok: Bool, blocked: Bool) -> i32
+    intent "Block by exit code when the denial couldn't be written."
+    ensures blocked and not wrote_ok implies result == 2
+    ensures not (blocked and not wrote_ok) implies result == 0
+{
+    if blocked and not wrote_ok { 2 } else { 0 }
+}
+
+example decide_hook(HookInput.OtherEvent) == HookOutput.Silent
+example decide_hook(HookInput.OtherTool) == HookOutput.Silent
+example decide_hook(HookInput.Command(outcome: verdict.Verdict.Allow)) == HookOutput.Silent
+example decide_hook(
+    HookInput.Command(outcome: verdict.Verdict.BranchDeleteForce),
+) == HookOutput.Deny(
+    reason: "git branch -D force-deletes without merge check. Use -d for safe delete.",
+)
+example decide_hook(HookInput.Malformed) == HookOutput.Deny(
+    reason: "The tool call could not be checked because its input is malformed. Send it again with its tool name and complete arguments.",
+)
+example format_deny_json(
+    "no",
+) == "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no\"}}"
+example format_deny_json(
+    "a \"b\"\\\n\u{e9}",
+) == "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"a \\\"b\\\"\\\\\\n\\u00e9\"}}"
+example exit_code(wrote_ok: true, blocked: true) == 0
+example exit_code(wrote_ok: false, blocked: true) == 2
+example exit_code(wrote_ok: false, blocked: false) == 0

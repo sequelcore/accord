@@ -70,6 +70,8 @@ const pages = {
     'An accessible browser client driven by verified Accord machines: what is proved, what is trusted, keyboard and focus rules, and how to test it.'],
   '/application': ['What an application proves', 'docs/application.md',
     'What is proved, tested and trusted in a whole Accord application, from the browser to the database, and what its proofs do not guarantee.'],
+  '/safety-net': ['Command guard', 'docs/safety-net.md',
+    'A verified coding-agent command guard ported from cc-safety-net: what is proved, what is tested, how to wire it into Claude Code and where it fails closed.'],
   '/receipt-json': ['Receipt JSON', 'docs/receipt-json.md',
     'The JSON receipt accord check --json writes: every field, obligation kinds and outcomes, typed witness values and stable diagnostic codes.'],
 }

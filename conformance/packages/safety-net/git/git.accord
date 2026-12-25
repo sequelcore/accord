@@ -1,0 +1,1490 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// Which `git` commands lose work, after cc-safety-net's git/parse.ts and
+// git/rules.ts at a4abd5c9. Upstream lets an operand after `--` pass for an
+// option, so `git clean -f -- -n` and `git checkout -- . -b` run there; here
+// options end at the first `--`.
+//
+// Each rule is a `spec fn` that says what the rule covers, and a function
+// proved to decide exactly that. Rules read `args` from an index, so that
+// `analyze_git` states its contract over the command it was given.
+import verdict
+
+// Reading options
+
+/// The index of the first `--` at or after `k`, or the number of arguments.
+pub spec fn options_end(args: List<Text>, k: i64) -> i64
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        length(args)
+    } else if args[k] == "--" {
+        k
+    } else {
+        options_end(args: args, k: k + 1)
+    }
+}
+
+fn find_options_end(args: List<Text>, k: i64) -> i64
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures k <= result and result <= length(args)
+    ensures result == options_end(args: args, k: k)
+{
+    if k == length(args) {
+        k
+    } else if args[k] == "--" {
+        k
+    } else {
+        find_options_end(args: args, k: k + 1)
+    }
+}
+
+/// Whether one of `wanted` comes, from `k`, before any of `stops`.
+pub spec fn char_before(t: Text, wanted: List<Text>, stops: List<Text>, k: i64) -> Bool
+    decreases length(t) - k
+{
+    if k < 0 or k >= length(t) {
+        false
+    } else if t[k] in wanted {
+        true
+    } else if t[k] in stops {
+        false
+    } else {
+        char_before(t: t, wanted: wanted, stops: stops, k: k + 1)
+    }
+}
+
+fn has_char_before(t: Text, wanted: List<Text>, stops: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(t)
+    decreases length(t) - k
+    ensures result == char_before(t: t, wanted: wanted, stops: stops, k: k)
+{
+    if k == length(t) {
+        false
+    } else if t[k] in wanted {
+        true
+    } else if t[k] in stops {
+        false
+    } else {
+        has_char_before(t: t, wanted: wanted, stops: stops, k: k + 1)
+    }
+}
+
+/// Whether `t` is a cluster of short options holding one of `letters`. What
+/// follows a letter in `valued` is that option's value.
+pub spec fn short_flag(t: Text, letters: List<Text>, valued: List<Text>) -> Bool
+{
+    starts_with(t, "-")
+        and not starts_with(t, "--")
+        and char_before(t: t, wanted: letters, stops: valued, k: 1)
+}
+
+fn is_short_flag(t: Text, letters: List<Text>, valued: List<Text>) -> Bool
+    ensures result == short_flag(t: t, letters: letters, valued: valued)
+{
+    if starts_with(t, "-") and not starts_with(t, "--") {
+        has_char_before(t: t, wanted: letters, stops: valued, k: 1)
+    } else {
+        false
+    }
+}
+
+/// Whether `t` is `option` or an abbreviation of it, even one git finds ambiguous.
+pub spec fn long_flag(t: Text, option: Text) -> Bool
+{
+    length(t) > 2 and starts_with(option, t)
+}
+
+fn is_long_flag(t: Text, option: Text) -> Bool
+    ensures result == long_flag(t: t, option: option)
+{
+    length(t) > 2 and starts_with(option, t)
+}
+
+/// Whether `t` is one of `options` from `k`, or an abbreviation of one.
+pub spec fn abbreviates(t: Text, options: List<Text>, k: i64) -> Bool
+    decreases length(options) - k
+{
+    if k < 0 or k >= length(options) {
+        false
+    } else if long_flag(t: t, option: options[k]) {
+        true
+    } else {
+        abbreviates(t: t, options: options, k: k + 1)
+    }
+}
+
+fn does_abbreviate(t: Text, options: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(options)
+    decreases length(options) - k
+    ensures result == abbreviates(t: t, options: options, k: k)
+{
+    if k == length(options) {
+        false
+    } else if is_long_flag(t: t, option: options[k]) {
+        true
+    } else {
+        does_abbreviate(t: t, options: options, k: k + 1)
+    }
+}
+
+/// Whether the argument before `k` may take the one at `k` as its value, so
+/// that the one at `k` can't be trusted to be an option.
+pub spec fn may_be_value(args: List<Text>, k: i64, letters: List<Text>, options: List<Text>) -> Bool
+{
+    if k > 0 and k <= length(args) {
+        short_flag(t: args[k - 1], letters: letters, valued: [])
+            or abbreviates(t: args[k - 1], options: options, k: 0)
+    } else {
+        false
+    }
+}
+
+fn could_be_value(args: List<Text>, k: i64, letters: List<Text>, options: List<Text>) -> Bool
+    ensures result == may_be_value(args: args, k: k, letters: letters, options: options)
+{
+    if k > 0 and k <= length(args) {
+        is_short_flag(t: args[k - 1], letters: letters, valued: [])
+            or does_abbreviate(t: args[k - 1], options: options, k: 0)
+    } else {
+        false
+    }
+}
+
+// git push
+
+/// `-f`, `--force` or an abbreviation. `--force-with-lease` and
+/// `--force-if-includes` are neither, and don't undo a `--force` beside them.
+pub spec fn push_force_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--force") or short_flag(t: t, letters: ["f"], valued: ["o"])
+}
+
+fn is_push_force_flag(t: Text) -> Bool
+    ensures result == push_force_flag(t)
+{
+    is_long_flag(t: t, option: "--force") or is_short_flag(t: t, letters: ["f"], valued: ["o"])
+}
+
+pub spec fn push_delete_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--delete") or short_flag(t: t, letters: ["d"], valued: ["o"])
+}
+
+fn is_push_delete_flag(t: Text) -> Bool
+    ensures result == push_delete_flag(t)
+{
+    is_long_flag(t: t, option: "--delete") or is_short_flag(t: t, letters: ["d"], valued: ["o"])
+}
+
+/// Whether `:+` comes in `t` at `k` or later. Git takes `+` only at the front of
+/// a refspec, but upstream reads one after the colon as force too.
+pub spec fn colon_plus(t: Text, k: i64) -> Bool
+    decreases length(t) - k
+{
+    if k < 0 or k >= length(t) - 1 {
+        false
+    } else if t[k] == ":" and t[k + 1] == "+" {
+        true
+    } else {
+        colon_plus(t: t, k: k + 1)
+    }
+}
+
+fn has_colon_plus(t: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(t)
+    decreases length(t) - k
+    ensures result == colon_plus(t: t, k: k)
+{
+    if k >= length(t) - 1 {
+        false
+    } else if t[k] == ":" and t[k + 1] == "+" {
+        true
+    } else {
+        has_colon_plus(t: t, k: k + 1)
+    }
+}
+
+pub spec fn force_refspec(t: Text) -> Bool
+{
+    starts_with(t, "+") or (not starts_with(t, "-") and colon_plus(t: t, k: 0))
+}
+
+fn is_force_refspec(t: Text) -> Bool
+    ensures result == force_refspec(t)
+{
+    starts_with(t, "+") or (not starts_with(t, "-") and has_colon_plus(t: t, k: 0))
+}
+
+/// Whether a force option comes from `k`, before `--`.
+pub spec fn force_option_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if push_force_flag(args[k]) {
+        true
+    } else {
+        force_option_from(args: args, k: k + 1)
+    }
+}
+
+fn has_force_option(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == force_option_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_push_force_flag(args[k]) {
+        true
+    } else {
+        has_force_option(args: args, k: k + 1)
+    }
+}
+
+/// Whether a force refspec comes from `k`, on either side of `--`.
+pub spec fn force_refspec_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if force_refspec(args[k]) {
+        true
+    } else {
+        force_refspec_from(args: args, k: k + 1)
+    }
+}
+
+fn has_force_refspec(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == force_refspec_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if is_force_refspec(args[k]) {
+        true
+    } else {
+        has_force_refspec(args: args, k: k + 1)
+    }
+}
+
+/// Whether `--mirror` comes from `k`, before `--`.
+pub spec fn mirror_option_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if long_flag(t: args[k], option: "--mirror") {
+        true
+    } else {
+        mirror_option_from(args: args, k: k + 1)
+    }
+}
+
+fn has_mirror_option(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == mirror_option_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_long_flag(t: args[k], option: "--mirror") {
+        true
+    } else {
+        has_mirror_option(args: args, k: k + 1)
+    }
+}
+
+/// Whether a delete option comes from `k`, before `--`.
+pub spec fn delete_option_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if push_delete_flag(args[k]) {
+        true
+    } else {
+        delete_option_from(args: args, k: k + 1)
+    }
+}
+
+fn has_delete_option(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == delete_option_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_push_delete_flag(args[k]) {
+        true
+    } else {
+        has_delete_option(args: args, k: k + 1)
+    }
+}
+
+/// Whether a `:ref` refspec, which deletes `ref`, comes from `k`, on either
+/// side of `--`.
+pub spec fn delete_refspec_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if starts_with(args[k], ":") and length(args[k]) > 1 {
+        true
+    } else {
+        delete_refspec_from(args: args, k: k + 1)
+    }
+}
+
+fn has_delete_refspec(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == delete_refspec_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if starts_with(args[k], ":") and length(args[k]) > 1 {
+        true
+    } else {
+        has_delete_refspec(args: args, k: k + 1)
+    }
+}
+
+pub spec fn forces_push(args: List<Text>, from: i64) -> Bool
+{
+    force_option_from(args: args, k: from) or force_refspec_from(args: args, k: from)
+}
+
+pub spec fn mirrors_push(args: List<Text>, from: i64) -> Bool
+{
+    mirror_option_from(args: args, k: from)
+}
+
+pub spec fn deletes_push(args: List<Text>, from: i64) -> Bool
+{
+    delete_option_from(args: args, k: from) or delete_refspec_from(args: args, k: from)
+}
+
+pub spec fn push_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if forces_push(args: args, from: from) {
+        verdict.Verdict.PushForce
+    } else if mirrors_push(args: args, from: from) {
+        verdict.Verdict.PushMirror
+    } else if deletes_push(args: args, from: from) {
+        verdict.Verdict.PushDelete
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn push_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == push_rule(args: args, from: from)
+{
+    if has_force_option(args: args, k: from) or has_force_refspec(args: args, k: from) {
+        verdict.Verdict.PushForce
+    } else if has_mirror_option(args: args, k: from) {
+        verdict.Verdict.PushMirror
+    } else if has_delete_option(args: args, k: from) or has_delete_refspec(args: args, k: from) {
+        verdict.Verdict.PushDelete
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn push_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A push that can rewrite or delete remote history never runs."
+    ensures (result == verdict.Verdict.PushForce) == forces_push(args: args, from: 0)
+    ensures result == push_rule(args: args, from: 0)
+{
+    push_from(args: args, from: 0)
+}
+
+// git reset
+
+/// Whether `--hard` or `--merge` comes from `k`, before `--`.
+pub spec fn hard_option_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if long_flag(t: args[k], option: "--hard") or long_flag(t: args[k], option: "--merge") {
+        true
+    } else {
+        hard_option_from(args: args, k: k + 1)
+    }
+}
+
+fn has_hard_option(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == hard_option_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_long_flag(t: args[k], option: "--hard")
+        or is_long_flag(t: args[k], option: "--merge") {
+        true
+    } else {
+        has_hard_option(args: args, k: k + 1)
+    }
+}
+
+pub spec fn resets_hard(args: List<Text>, from: i64) -> Bool
+{
+    hard_option_from(args: args, k: from)
+}
+
+pub spec fn reset_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if resets_hard(args: args, from: from) {
+        verdict.Verdict.ResetHard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn reset_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == reset_rule(args: args, from: from)
+{
+    if has_hard_option(args: args, k: from) {
+        verdict.Verdict.ResetHard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn reset_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A reset that overwrites the working tree never runs."
+    ensures result == reset_rule(args: args, from: 0)
+{
+    reset_from(args: args, from: 0)
+}
+
+// git clean
+
+pub spec fn clean_force_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--force") or short_flag(t: t, letters: ["f"], valued: ["e"])
+}
+
+fn is_clean_force_flag(t: Text) -> Bool
+    ensures result == clean_force_flag(t)
+{
+    is_long_flag(t: t, option: "--force") or is_short_flag(t: t, letters: ["f"], valued: ["e"])
+}
+
+/// `-n` alone, `--dry-run` or an abbreviation of two letters or more.
+pub spec fn dry_run_flag(t: Text) -> Bool
+{
+    t == "-n" or (length(t) > 3 and starts_with("--dry-run", t))
+}
+
+fn is_dry_run_flag(t: Text) -> Bool
+    ensures result == dry_run_flag(t)
+{
+    t == "-n" or (length(t) > 3 and starts_with("--dry-run", t))
+}
+
+/// Whether the clean only previews: a dry run option comes from `k`, before
+/// `--`. The pattern of `--exclude` isn't an option.
+pub spec fn dry_run_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if dry_run_flag(args[k])
+        and not may_be_value(args: args, k: k, letters: ["e"], options: ["--exclude"]) {
+        true
+    } else {
+        dry_run_from(args: args, k: k + 1)
+    }
+}
+
+fn has_dry_run(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == dry_run_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_dry_run_flag(args[k])
+        and not could_be_value(args: args, k: k, letters: ["e"], options: ["--exclude"]) {
+        true
+    } else {
+        has_dry_run(args: args, k: k + 1)
+    }
+}
+
+/// Whether a force option comes from `k`, before `--`.
+pub spec fn clean_force_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if clean_force_flag(args[k]) {
+        true
+    } else {
+        clean_force_from(args: args, k: k + 1)
+    }
+}
+
+fn has_clean_force(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == clean_force_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_clean_force_flag(args[k]) {
+        true
+    } else {
+        has_clean_force(args: args, k: k + 1)
+    }
+}
+
+pub spec fn previews_clean(args: List<Text>, from: i64) -> Bool
+{
+    dry_run_from(args: args, k: from)
+}
+
+pub spec fn forces_clean(args: List<Text>, from: i64) -> Bool
+{
+    clean_force_from(args: args, k: from)
+}
+
+pub spec fn clean_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if forces_clean(args: args, from: from) and not previews_clean(args: args, from: from) {
+        verdict.Verdict.CleanForce
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn clean_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == clean_rule(args: args, from: from)
+{
+    if has_clean_force(args: args, k: from) and not has_dry_run(args: args, k: from) {
+        verdict.Verdict.CleanForce
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn clean_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A forced clean runs only as a preview."
+    ensures result == clean_rule(args: args, from: 0)
+{
+    clean_from(args: args, from: 0)
+}
+
+// git checkout
+
+pub spec fn checkout_force_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--force") or short_flag(t: t, letters: ["f"], valued: ["b", "B", "U"])
+}
+
+fn is_checkout_force_flag(t: Text) -> Bool
+    ensures result == checkout_force_flag(t)
+{
+    is_long_flag(t: t, option: "--force")
+        or is_short_flag(t: t, letters: ["f"], valued: ["b", "B", "U"])
+}
+
+/// Whether an operand can only be a path, never a branch: `.`, `..`, a path
+/// from either, an absolute one, a folder, a pathspec with magic or a glob.
+pub spec fn path_shaped(t: Text) -> Bool
+{
+    t in [".", ".."]
+        or starts_with(t, "./")
+        or starts_with(t, "../")
+        or starts_with(t, ".\\")
+        or starts_with(t, "..\\")
+        or starts_with(t, "/")
+        or starts_with(t, "\\")
+        or starts_with(t, ":")
+        or (if length(t) > 2 { t[1] == ":" and t[2] in ["/", "\\"] } else { false })
+        or (if length(t) > 0 { t[length(t) - 1] == "/" } else { false })
+        or char_before(t: t, wanted: ["*", "?", "["], stops: [], k: 0)
+}
+
+fn is_path_shaped(t: Text) -> Bool
+    ensures result == path_shaped(t)
+{
+    let drive = if length(t) > 2 { t[1] == ":" and t[2] in ["/", "\\"] } else { false }
+    let folder = if length(t) > 0 { t[length(t) - 1] == "/" } else { false }
+    t in [".", ".."]
+        or starts_with(t, "./")
+        or starts_with(t, "../")
+        or starts_with(t, ".\\")
+        or starts_with(t, "..\\")
+        or starts_with(t, "/")
+        or starts_with(t, "\\")
+        or starts_with(t, ":")
+        or drive
+        or folder
+        or has_char_before(t: t, wanted: ["*", "?", "["], stops: [], k: 0)
+}
+
+/// How many arguments an option of `git checkout` and its value take.
+pub spec fn checkout_step(args: List<Text>, k: i64) -> i64
+{
+    if k < 0 or k >= length(args) {
+        1
+    } else if args[k] in ["--conflict", "--inter-hunk-context", "--unified"] {
+        2
+    } else if k + 1 >= length(args) {
+        1
+    } else if args[k] == "--recurse-submodules" and args[k + 1] in ["checkout", "on-demand"] {
+        2
+    } else if args[k] in ["-t", "--track"] and args[k + 1] in ["direct", "inherit"] {
+        2
+    } else {
+        1
+    }
+}
+
+fn checkout_width(args: List<Text>, k: i64) -> i64
+    ensures 1 <= result and result <= 2
+    ensures result == checkout_step(args: args, k: k)
+{
+    if k < 0 or k >= length(args) {
+        1
+    } else if args[k] in ["--conflict", "--inter-hunk-context", "--unified"] {
+        2
+    } else if k >= length(args) - 1 {
+        1
+    } else if args[k] == "--recurse-submodules" and args[k + 1] in ["checkout", "on-demand"] {
+        2
+    } else if args[k] in ["-t", "--track"] and args[k + 1] in ["direct", "inherit"] {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether the operands before `end` can name a path: one shaped like a path, or
+/// two, since the second of `git checkout main file` is a path. `seen` says
+/// whether one came before `k`.
+pub spec fn names_path(args: List<Text>, k: i64, end: i64, seen: Bool) -> Bool
+    decreases end - k
+{
+    if k < 0 or k >= end or k >= length(args) {
+        false
+    } else if args[k] == "-" or not starts_with(args[k], "-") {
+        seen or path_shaped(args[k]) or names_path(args: args, k: k + 1, end: end, seen: true)
+    } else if k + checkout_step(args: args, k: k) >= end {
+        false
+    } else {
+        names_path(args: args, k: k + checkout_step(args: args, k: k), end: end, seen: seen)
+    }
+}
+
+fn find_path(args: List<Text>, k: i64, end: i64, seen: Bool) -> Bool
+    requires 0 <= k and k <= end and end <= length(args)
+    decreases end - k
+    ensures result == names_path(args: args, k: k, end: end, seen: seen)
+{
+    if k == end {
+        false
+    } else if args[k] == "-" or not starts_with(args[k], "-") {
+        if seen or is_path_shaped(args[k]) {
+            true
+        } else {
+            find_path(args: args, k: k + 1, end: end, seen: true)
+        }
+    } else {
+        let next = k + checkout_width(args: args, k: k)
+        if next >= end { false } else { find_path(args: args, k: next, end: end, seen: seen) }
+    }
+}
+
+/// Whether `--force`, or a list of paths read from a file, comes from `k`,
+/// before `--`: either overwrites files whatever else is given.
+pub spec fn overwrite_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if checkout_force_flag(args[k]) or starts_with(args[k], "--pathspec-f") {
+        true
+    } else {
+        overwrite_from(args: args, k: k + 1)
+    }
+}
+
+fn has_overwrite(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == overwrite_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_checkout_force_flag(args[k]) or starts_with(args[k], "--pathspec-f") {
+        true
+    } else {
+        has_overwrite(args: args, k: k + 1)
+    }
+}
+
+/// Whether an option that creates a branch comes from `k`, before `--`.
+pub spec fn new_branch_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if args[k] in ["-b", "-B", "--orphan"] {
+        true
+    } else {
+        new_branch_from(args: args, k: k + 1)
+    }
+}
+
+fn has_new_branch(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == new_branch_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if args[k] in ["-b", "-B", "--orphan"] {
+        true
+    } else {
+        has_new_branch(args: args, k: k + 1)
+    }
+}
+
+pub spec fn checkout_overwrites(args: List<Text>, from: i64) -> Bool
+{
+    overwrite_from(args: args, k: from)
+}
+
+pub spec fn creates_branch(args: List<Text>, from: i64) -> Bool
+{
+    new_branch_from(args: args, k: from)
+}
+
+/// Whether a path is given, after `--` or without it.
+pub spec fn checks_out_path(args: List<Text>, from: i64) -> Bool
+{
+    options_end(args: args, k: from) < length(args)
+        or names_path(args: args, k: from, end: options_end(args: args, k: from), seen: false)
+}
+
+pub spec fn discards_by_checkout(args: List<Text>, from: i64) -> Bool
+{
+    checkout_overwrites(args: args, from: from)
+        or (not creates_branch(args: args, from: from) and checks_out_path(args: args, from: from))
+}
+
+pub spec fn checkout_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if discards_by_checkout(args: args, from: from) {
+        verdict.Verdict.CheckoutDiscard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn checkout_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == checkout_rule(args: args, from: from)
+{
+    let end = find_options_end(args: args, k: from)
+    let path = end < length(args) or find_path(args: args, k: from, end: end, seen: false)
+    if has_overwrite(args: args, k: from) or (not has_new_branch(args: args, k: from) and path) {
+        verdict.Verdict.CheckoutDiscard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+/// `git checkout name` alone is allowed: whether `name` is a file rather than a
+/// branch is for a caller that can read the folder.
+pub fn checkout_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A checkout that can overwrite files never runs; one that switches or creates a branch does."
+    ensures result == checkout_rule(args: args, from: 0)
+{
+    checkout_from(args: args, from: 0)
+}
+
+// git branch
+
+pub spec fn branch_delete_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--delete") or short_flag(t: t, letters: ["d", "D"], valued: ["u"])
+}
+
+fn is_branch_delete_flag(t: Text) -> Bool
+    ensures result == branch_delete_flag(t)
+{
+    is_long_flag(t: t, option: "--delete")
+        or is_short_flag(t: t, letters: ["d", "D"], valued: ["u"])
+}
+
+pub spec fn branch_force_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--force") or short_flag(t: t, letters: ["f", "D"], valued: ["u"])
+}
+
+fn is_branch_force_flag(t: Text) -> Bool
+    ensures result == branch_force_flag(t)
+{
+    is_long_flag(t: t, option: "--force") or is_short_flag(t: t, letters: ["f", "D"], valued: ["u"])
+}
+
+/// Whether a delete option comes from `k`, before `--`.
+pub spec fn branch_delete_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if branch_delete_flag(args[k]) {
+        true
+    } else {
+        branch_delete_from(args: args, k: k + 1)
+    }
+}
+
+fn has_branch_delete(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == branch_delete_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_branch_delete_flag(args[k]) {
+        true
+    } else {
+        has_branch_delete(args: args, k: k + 1)
+    }
+}
+
+/// Whether a force option comes from `k`, before `--`.
+pub spec fn branch_force_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if branch_force_flag(args[k]) {
+        true
+    } else {
+        branch_force_from(args: args, k: k + 1)
+    }
+}
+
+fn has_branch_force(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == branch_force_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_branch_force_flag(args[k]) {
+        true
+    } else {
+        has_branch_force(args: args, k: k + 1)
+    }
+}
+
+/// `-D`, or a delete and a force option together.
+pub spec fn force_deletes_branch(args: List<Text>, from: i64) -> Bool
+{
+    branch_delete_from(args: args, k: from) and branch_force_from(args: args, k: from)
+}
+
+pub spec fn branch_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if force_deletes_branch(args: args, from: from) {
+        verdict.Verdict.BranchDeleteForce
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn branch_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == branch_rule(args: args, from: from)
+{
+    if has_branch_delete(args: args, k: from) and has_branch_force(args: args, k: from) {
+        verdict.Verdict.BranchDeleteForce
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn branch_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A branch is deleted only with git's own merge check."
+    ensures result == branch_rule(args: args, from: 0)
+{
+    branch_from(args: args, from: 0)
+}
+
+// git stash
+
+/// Whether `drop` or `clear` comes from `k`. Upstream blocks either word
+/// anywhere, and so does this.
+pub spec fn drop_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] in ["drop", "clear"] {
+        true
+    } else {
+        drop_from(args: args, k: k + 1)
+    }
+}
+
+fn has_drop(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == drop_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] in ["drop", "clear"] {
+        true
+    } else {
+        has_drop(args: args, k: k + 1)
+    }
+}
+
+pub spec fn drops_stash(args: List<Text>, from: i64) -> Bool
+{
+    drop_from(args: args, k: from)
+}
+
+pub spec fn stash_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if drops_stash(args: args, from: from) {
+        verdict.Verdict.StashDestructive
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn stash_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == stash_rule(args: args, from: from)
+{
+    if has_drop(args: args, k: from) {
+        verdict.Verdict.StashDestructive
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn stash_verdict(args: List<Text>) -> verdict.Verdict
+    intent "Stashed work is never deleted."
+    ensures result == stash_rule(args: args, from: 0)
+{
+    stash_from(args: args, from: 0)
+}
+
+// git restore
+
+pub spec fn worktree_flag(t: Text) -> Bool
+{
+    long_flag(t: t, option: "--worktree") or short_flag(t: t, letters: ["W"], valued: ["s", "U"])
+}
+
+fn is_worktree_flag(t: Text) -> Bool
+    ensures result == worktree_flag(t)
+{
+    is_long_flag(t: t, option: "--worktree")
+        or is_short_flag(t: t, letters: ["W"], valued: ["s", "U"])
+}
+
+pub spec fn staged_flag(t: Text) -> Bool
+{
+    (length(t) > 3 and starts_with("--staged", t))
+        or short_flag(t: t, letters: ["S"], valued: ["s", "U"])
+}
+
+fn is_staged_flag(t: Text) -> Bool
+    ensures result == staged_flag(t)
+{
+    (length(t) > 3 and starts_with("--staged", t))
+        or is_short_flag(t: t, letters: ["S"], valued: ["s", "U"])
+}
+
+/// Whether an argument before `--` gives something to restore: an operand, a
+/// file of paths or `--patch`.
+pub spec fn restore_operand(t: Text) -> Bool
+{
+    t == "-"
+        or not starts_with(t, "-")
+        or starts_with(t, "--pathspec-f")
+        or long_flag(t: t, option: "--patch")
+        or short_flag(t: t, letters: ["p"], valued: ["s", "U"])
+}
+
+fn is_restore_operand(t: Text) -> Bool
+    ensures result == restore_operand(t)
+{
+    t == "-"
+        or not starts_with(t, "-")
+        or starts_with(t, "--pathspec-f")
+        or is_long_flag(t: t, option: "--patch")
+        or is_short_flag(t: t, letters: ["p"], valued: ["s", "U"])
+}
+
+/// Whether an option at `k` isn't the value of the one before, as `--staged` is
+/// in `git restore --source --staged file`.
+pub spec fn restore_option(args: List<Text>, k: i64) -> Bool
+{
+    not may_be_value(
+        args: args,
+        k: k,
+        letters: ["s", "U"],
+        options: ["--source", "--conflict", "--unified", "--inter-hunk-context"],
+    )
+}
+
+fn is_restore_option(args: List<Text>, k: i64) -> Bool
+    ensures result == restore_option(args: args, k: k)
+{
+    not could_be_value(
+        args: args,
+        k: k,
+        letters: ["s", "U"],
+        options: ["--source", "--conflict", "--unified", "--inter-hunk-context"],
+    )
+}
+
+/// Whether `--worktree` comes from `k`, before `--`.
+pub spec fn worktree_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if worktree_flag(args[k]) {
+        true
+    } else {
+        worktree_from(args: args, k: k + 1)
+    }
+}
+
+fn has_worktree(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == worktree_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_worktree_flag(args[k]) {
+        true
+    } else {
+        has_worktree(args: args, k: k + 1)
+    }
+}
+
+/// Whether `--staged` comes from `k`, before `--`. Alone, it leaves the working
+/// tree as it is.
+pub spec fn staged_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if staged_flag(args[k]) and restore_option(args: args, k: k) {
+        true
+    } else {
+        staged_from(args: args, k: k + 1)
+    }
+}
+
+fn has_staged(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == staged_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_staged_flag(args[k]) and is_restore_option(args: args, k: k) {
+        true
+    } else {
+        has_staged(args: args, k: k + 1)
+    }
+}
+
+/// Whether something to restore comes from `k`, before `--`.
+pub spec fn operand_from(args: List<Text>, k: i64) -> Bool
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if restore_operand(args[k]) {
+        true
+    } else {
+        operand_from(args: args, k: k + 1)
+    }
+}
+
+fn has_operand(args: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == operand_from(args: args, k: k)
+{
+    if k == length(args) {
+        false
+    } else if args[k] == "--" {
+        false
+    } else if is_restore_operand(args[k]) {
+        true
+    } else {
+        has_operand(args: args, k: k + 1)
+    }
+}
+
+pub spec fn restores_something(args: List<Text>, from: i64) -> Bool
+{
+    options_end(args: args, k: from) + 1 < length(args) or operand_from(args: args, k: from)
+}
+
+pub spec fn discards_by_restore(args: List<Text>, from: i64) -> Bool
+{
+    (worktree_from(args: args, k: from) or not staged_from(args: args, k: from))
+        and restores_something(args: args, from: from)
+}
+
+pub spec fn restore_rule(args: List<Text>, from: i64) -> verdict.Verdict
+{
+    if discards_by_restore(args: args, from: from) {
+        verdict.Verdict.RestoreDiscard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn restore_from(args: List<Text>, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == restore_rule(args: args, from: from)
+{
+    let given = find_options_end(args: args, k: from) + 1 < length(args)
+        or has_operand(args: args, k: from)
+    if (has_worktree(args: args, k: from) or not has_staged(args: args, k: from)) and given {
+        verdict.Verdict.RestoreDiscard
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+pub fn restore_verdict(args: List<Text>) -> verdict.Verdict
+    intent "A restore runs only when it leaves the working tree alone."
+    ensures result == restore_rule(args: args, from: 0)
+{
+    restore_from(args: args, from: 0)
+}
+
+// git
+
+/// Whether each character of `t` from `k` is the one of `lower` or of `upper` there.
+pub spec fn same_letters(t: Text, lower: Text, upper: Text, k: i64) -> Bool
+    decreases length(t) - k
+{
+    if k < 0 or k >= length(t) or k >= length(lower) or k >= length(upper) {
+        true
+    } else {
+        (t[k] == lower[k] or t[k] == upper[k])
+            and same_letters(t: t, lower: lower, upper: upper, k: k + 1)
+    }
+}
+
+fn has_same_letters(t: Text, lower: Text, upper: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(t) and length(t) == length(lower) and length(t) == length(upper)
+    decreases length(t) - k
+    ensures result == same_letters(t: t, lower: lower, upper: upper, k: k)
+{
+    if k == length(t) {
+        true
+    } else if t[k] == lower[k] or t[k] == upper[k] {
+        has_same_letters(t: t, lower: lower, upper: upper, k: k + 1)
+    } else {
+        false
+    }
+}
+
+/// Whether `t` is a word in any case, given in lower and in upper case. A
+/// file system that ignores case runs `git PUSH`.
+pub spec fn same_word(t: Text, lower: Text, upper: Text) -> Bool
+{
+    length(t) == length(lower)
+        and length(t) == length(upper)
+        and same_letters(t: t, lower: lower, upper: upper, k: 0)
+}
+
+fn is_word(t: Text, lower: Text, upper: Text) -> Bool
+    ensures result == same_word(t: t, lower: lower, upper: upper)
+{
+    if length(t) == length(lower) and length(t) == length(upper) {
+        has_same_letters(t: t, lower: lower, upper: upper, k: 0)
+    } else {
+        false
+    }
+}
+
+/// The rule of the subcommand `name`, applied to its arguments from `from`.
+pub spec fn subcommand_rule(args: List<Text>, name: Text, from: i64) -> verdict.Verdict
+{
+    if same_word(t: name, lower: "push", upper: "PUSH") {
+        push_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "reset", upper: "RESET") {
+        reset_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "clean", upper: "CLEAN") {
+        clean_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "checkout", upper: "CHECKOUT") {
+        checkout_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "branch", upper: "BRANCH") {
+        branch_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "stash", upper: "STASH") {
+        stash_rule(args: args, from: from)
+    } else if same_word(t: name, lower: "restore", upper: "RESTORE") {
+        restore_rule(args: args, from: from)
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+fn apply_rule(args: List<Text>, name: Text, from: i64) -> verdict.Verdict
+    requires 0 <= from and from <= length(args)
+    ensures result == subcommand_rule(args: args, name: name, from: from)
+{
+    if is_word(t: name, lower: "push", upper: "PUSH") {
+        push_from(args: args, from: from)
+    } else if is_word(t: name, lower: "reset", upper: "RESET") {
+        reset_from(args: args, from: from)
+    } else if is_word(t: name, lower: "clean", upper: "CLEAN") {
+        clean_from(args: args, from: from)
+    } else if is_word(t: name, lower: "checkout", upper: "CHECKOUT") {
+        checkout_from(args: args, from: from)
+    } else if is_word(t: name, lower: "branch", upper: "BRANCH") {
+        branch_from(args: args, from: from)
+    } else if is_word(t: name, lower: "stash", upper: "STASH") {
+        stash_from(args: args, from: from)
+    } else if is_word(t: name, lower: "restore", upper: "RESTORE") {
+        restore_from(args: args, from: from)
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+/// The rule of the subcommand: the first argument from `k` that is neither one
+/// of git's own options nor the value of one.
+pub spec fn git_rule(args: List<Text>, k: i64) -> verdict.Verdict
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        verdict.Verdict.Allow
+    } else if not starts_with(args[k], "-") {
+        subcommand_rule(args: args, name: args[k], from: k + 1)
+    } else if not args[k] in [
+        "-c",
+        "-C",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--super-prefix",
+        "--config-env",
+        "--attr-source",
+    ] {
+        git_rule(args: args, k: k + 1)
+    } else if k >= length(args) - 2 {
+        verdict.Verdict.Allow
+    } else {
+        git_rule(args: args, k: k + 2)
+    }
+}
+
+fn analyze_from(args: List<Text>, k: i64) -> verdict.Verdict
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures result == git_rule(args: args, k: k)
+{
+    if k == length(args) {
+        verdict.Verdict.Allow
+    } else if not starts_with(args[k], "-") {
+        apply_rule(args: args, name: args[k], from: k + 1)
+    } else if not args[k] in [
+        "-c",
+        "-C",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+        "--super-prefix",
+        "--config-env",
+        "--attr-source",
+    ] {
+        analyze_from(args: args, k: k + 1)
+    } else if k >= length(args) - 2 {
+        verdict.Verdict.Allow
+    } else {
+        analyze_from(args: args, k: k + 2)
+    }
+}
+
+/// `args` are the arguments of `git`, without the command word.
+pub fn analyze_git(args: List<Text>) -> verdict.Verdict
+    intent "Find the subcommand past git's own options and apply its rule to what follows it."
+    ensures result == git_rule(args: args, k: 0)
+{
+    analyze_from(args: args, k: 0)
+}
+
+example push_verdict(["origin", "main"]) == verdict.Verdict.Allow
+example push_verdict(["-f"]) == verdict.Verdict.PushForce
+example push_verdict(["-uf", "origin"]) == verdict.Verdict.PushForce
+example push_verdict(["-4f", "origin"]) == verdict.Verdict.PushForce
+example push_verdict(["--fo", "origin"]) == verdict.Verdict.PushForce
+example push_verdict(["--force-with-lease", "origin"]) == verdict.Verdict.Allow
+example push_verdict(["--force-if-includes", "--force-with-lease"]) == verdict.Verdict.Allow
+example push_verdict(["--force", "--force-with-lease"]) == verdict.Verdict.PushForce
+example push_verdict(["--follow-tags"]) == verdict.Verdict.Allow
+example push_verdict(["origin", "+main"]) == verdict.Verdict.PushForce
+example push_verdict(["--", "origin", "+main"]) == verdict.Verdict.PushForce
+example push_verdict(["origin", "main:+main"]) == verdict.Verdict.PushForce
+example push_verdict(["origin", "--", "-f"]) == verdict.Verdict.Allow
+example push_verdict(["--mirror", "origin"]) == verdict.Verdict.PushMirror
+example push_verdict(["origin", ":main"]) == verdict.Verdict.PushDelete
+example push_verdict(["origin", ":"]) == verdict.Verdict.Allow
+
+example reset_verdict(["--hard"]) == verdict.Verdict.ResetHard
+example reset_verdict(["--har", "HEAD~1"]) == verdict.Verdict.ResetHard
+example reset_verdict(["--merge"]) == verdict.Verdict.ResetHard
+example reset_verdict(["--soft", "HEAD~1"]) == verdict.Verdict.Allow
+example reset_verdict(["--", "--hard"]) == verdict.Verdict.Allow
+
+example clean_verdict(["-fd"]) == verdict.Verdict.CleanForce
+example clean_verdict(["--f"]) == verdict.Verdict.CleanForce
+example clean_verdict(["-n", "-fd"]) == verdict.Verdict.Allow
+example clean_verdict(["-f", "--dr"]) == verdict.Verdict.Allow
+example clean_verdict(["-f", "-e", "--d"]) == verdict.Verdict.CleanForce
+example clean_verdict(["-f", "--", "-n"]) == verdict.Verdict.CleanForce
+example clean_verdict(["-f", "-e", "-n"]) == verdict.Verdict.CleanForce
+example clean_verdict(["-d"]) == verdict.Verdict.Allow
+
+example checkout_verdict(["main"]) == verdict.Verdict.Allow
+example checkout_verdict(["--", "."]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["HEAD", "--", "src/app.ts"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["--", ".", "-b"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["-b", "feature"]) == verdict.Verdict.Allow
+example checkout_verdict(["-b", "feature", "origin/main"]) == verdict.Verdict.Allow
+example checkout_verdict(["-bf", "feature"]) == verdict.Verdict.Allow
+example checkout_verdict(["--orphan", "fresh"]) == verdict.Verdict.Allow
+example checkout_verdict(["-f", "main"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["-f", "-B", "main", "origin/main"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["--pathspec-from-file=list"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["main", "other"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["."]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict([".\\src"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["C:/repo/src"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["src/*.ts"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["src/"]) == verdict.Verdict.CheckoutDiscard
+example checkout_verdict(["release/v1.2"]) == verdict.Verdict.Allow
+example checkout_verdict(["--recurse-submodules", "on-demand", "one"]) == verdict.Verdict.Allow
+example checkout_verdict([
+    "--recurse-submodules",
+    "bogus",
+    "one",
+]) == verdict.Verdict.CheckoutDiscard
+
+example branch_verdict(["-D", "feature"]) == verdict.Verdict.BranchDeleteForce
+example branch_verdict(["-d", "-f", "feature"]) == verdict.Verdict.BranchDeleteForce
+example branch_verdict(["-d", "feature"]) == verdict.Verdict.Allow
+example branch_verdict(["--", "-D"]) == verdict.Verdict.Allow
+
+example stash_verdict(["drop"]) == verdict.Verdict.StashDestructive
+example stash_verdict(["clear"]) == verdict.Verdict.StashDestructive
+example stash_verdict(["list"]) == verdict.Verdict.Allow
+
+example restore_verdict(["."]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["--staged", "."]) == verdict.Verdict.Allow
+example restore_verdict(["-S", "."]) == verdict.Verdict.Allow
+example restore_verdict(["-SW", "."]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["--staged", "--work", "."]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["--source", "--staged", "file"]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["--", "--staged"]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["-p"]) == verdict.Verdict.RestoreDiscard
+example restore_verdict(["--patch", "--staged"]) == verdict.Verdict.Allow
+example restore_verdict(["--staged"]) == verdict.Verdict.Allow
+
+example analyze_git([]) == verdict.Verdict.Allow
+example analyze_git(["status"]) == verdict.Verdict.Allow
+example analyze_git(["push", "--force"]) == verdict.Verdict.PushForce
+example analyze_git([
+    "-C",
+    "repo",
+    "-c",
+    "a.b=c",
+    "--no-pager",
+    "--git-dir",
+    "x",
+    "push",
+    "-f",
+]) == verdict.Verdict.PushForce
+example analyze_git(["-C", "push", "status", "-f"]) == verdict.Verdict.Allow
+example analyze_git(["--git-dir=.git", "RESET", "--hard"]) == verdict.Verdict.ResetHard
+example analyze_git(["clean", "-f", "--", "-n"]) == verdict.Verdict.CleanForce
+example analyze_git(["checkout", "--", ".", "-b"]) == verdict.Verdict.CheckoutDiscard
+example analyze_git(["branch", "-D", "x"]) == verdict.Verdict.BranchDeleteForce
+example analyze_git(["stash", "clear"]) == verdict.Verdict.StashDestructive
+example analyze_git(["restore", "file"]) == verdict.Verdict.RestoreDiscard
+example analyze_git(["--", "push", "-f"]) == verdict.Verdict.PushForce
+example analyze_git(["-C"]) == verdict.Verdict.Allow

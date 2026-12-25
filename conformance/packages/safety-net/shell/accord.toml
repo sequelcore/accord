@@ -1,0 +1,5 @@
+[package]
+name = "shell"
+
+[dependencies]
+texts = { path = "../text" }

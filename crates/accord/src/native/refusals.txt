@@ -50,6 +50,7 @@ build native/zero: built
 build programs/db-counts: built
 build programs/e2-materials: built
 build programs/e2-scorer: built
+build programs/safety-net: built
 build programs/wc: built
 build typescript/wc: built
 effects-files.accord present: effects-files.accord:10: the runtime's `file_exists`
@@ -66,8 +67,10 @@ generic-find.accord find: generic-find.accord:4: an unspecialized type
 generic-record.accord pair: generic-record.accord:3: an unspecialized type
 generic-scope.accord same: generic-scope.accord:3: an unspecialized type
 native/ownership-maps put: main.accord:14: an unspecialized type
-programs/e2-materials json.member: json/json.accord:342: an unspecialized type
-programs/e2-scorer json.member: json/json.accord:342: an unspecialized type
+programs/e2-materials json.member: json/json.accord:366: an unspecialized type
+programs/e2-scorer json.member: json/json.accord:366: an unspecialized type
+programs/safety-net json.member: json/json.accord:366: an unspecialized type
+programs/safety-net shell.added: shell/shell.accord:100: an unspecialized type
 runtime-fresh-fault.accord same: runtime-fresh-fault.accord:9: the runtime's `read_byte`
 runtime-indirect-fault.accord one: runtime-indirect-fault.accord:4: the runtime's `sample`
 runtime-iteration-fault.accord toss: runtime-iteration-fault.accord:3: the runtime's `coin`

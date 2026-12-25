@@ -1,4 +1,4 @@
-// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
 record Token { next: i64, value: Text }
 
 fn at(t: Text, i: i64) -> Text {
@@ -91,18 +91,39 @@ fn escape(t: Text, i: i64) -> Token {
     }
 }
 
-fn string_token(t: Text, i: i64, out: Text) -> Token
+// Where the run of characters from `i` that stand for themselves ends.
+fn plain_end(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) { i }
+    else if t[i] == "\"" or t[i] == "\\" or t[i] < " " { i }
+    else { plain_end(t: t, i: i + 1) }
+}
+
+fn string_token(t: Text, i: i64, out: Text) -> Token {
+    string_from(t: t, i: i, out: out, tail: "")
+}
+
+// `tail` is the end of the text read so far. It joins `out` only once it is
+// long, so that an escape doesn't copy the whole text.
+fn string_from(t: Text, i: i64, out: Text, tail: Text) -> Token
     decreases length(t) - i
 {
     let bad = Token { next: -1, value: "" }
     if i < 0 or i >= length(t) { bad }
-    else if t[i] == "\"" { Token { next: i + 1, value: out } }
+    else if length(out) + length(tail) > 9007199254740991 { bad }
+    else if t[i] == "\"" { Token { next: i + 1, value: out + tail } }
     else if t[i] < " " { bad }
     else {
         let piece = if t[i] == "\\" { escape(t: t, i: i + 1) }
-                    else { Token { next: i + 1, value: t[i] } }
-        if piece.next <= i or piece.next > length(t) or piece.value == "" or length(out) + length(piece.value) > 9007199254740991 { bad }
-        else { string_token(t: t, i: piece.next, out: out + piece.value) }
+                    else {
+                        let end = plain_end(t: t, i: i + 1)
+                        if end <= i or end > length(t) { bad }
+                        else { Token { next: end, value: slice(t, i, end) } }
+                    }
+        if piece.next <= i or piece.next > length(t) or piece.value == "" or length(tail) + length(piece.value) > 9007199254740991 { bad }
+        else if length(tail) > 1024 { string_from(t: t, i: piece.next, out: out + tail, tail: piece.value) }
+        else { string_from(t: t, i: piece.next, out: out, tail: tail + piece.value) }
     }
 }
 
@@ -147,7 +168,7 @@ fn atom(t: Text, i: i64) -> Atom {
         let s = string_token(t: t, i: i + 1, out: "")
         Atom { next: s.next, value: Str(text: s.value) }
     } else {
-        let rest = slice(t, i, length(t))
+        let rest = slice(t, i, if length(t) - i > 5 { i + 5 } else { length(t) })
         if starts_with(rest, "null") { Atom { next: i + 4, value: Null } }
         else if starts_with(rest, "true") { Atom { next: i + 4, value: Boolean(flag: true) } }
         else if starts_with(rest, "false") { Atom { next: i + 5, value: Boolean(flag: false) } }
@@ -222,6 +243,9 @@ pub fn parse_json(t: Text) -> Document {
 }
 
 example fresh(kind: Root, indent: "") == Frame { kind: Root, phase: First, key: "", indent: "", items: Map.empty, members: Map.empty }
+example plain_end(t: "ab\\n", i: 0) == 2
+example string_token(t: "ab\\ncd\\\\\"x", i: 0, out: "") == Token { next: 9, value: "ab\ncd\\" }
+example string_token(t: "ab\tc\"", i: 0, out: "") == Token { next: -1, value: "" }
 example parse_json("null") == Tree(root: 0, nodes: insert(Map.empty, 0, Node { value: Null, indent: "" }))
 example parse_json("") == Invalid
 example parse_json("[1,]") == Invalid
