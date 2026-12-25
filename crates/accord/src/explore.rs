@@ -26,6 +26,7 @@ use crate::Stopped;
 use crate::identity::Unit;
 use crate::interpret::{self, Budget, Value};
 use crate::obligation::{Claim, Obligation, Polarity};
+use crate::solver::checkpoint;
 use crate::syntax::{ClauseKind, Expr, Function, Op, Role, Type, Width};
 
 /// The most states the explorer keeps.
@@ -387,7 +388,8 @@ impl Questions {
 
 /// Explores the states `members` reach, its inits then its events and
 /// observers, breadth first, until every question has a run, no state is
-/// left, or a limit is reached. One budget of calls covers every run.
+/// left, or a limit is reached. One budget of calls covers every run. It
+/// unwinds once the check it is for is cancelled.
 pub(crate) fn explore(members: &[Member], questions: &Questions) -> Exploration {
     let domains: Vec<Option<Vec<Vec<Value>>>> = members.iter().map(instances).collect();
     let enumerated = members
@@ -434,6 +436,7 @@ pub(crate) fn explore(members: &[Member], questions: &Questions) -> Exploration 
                 continue;
             };
             for args in instances {
+                checkpoint();
                 if let Ok(state) = member.run(None, args, Some(&budget)) {
                     add(&mut nodes, state, (None, m, args.clone()));
                 }
@@ -462,6 +465,7 @@ pub(crate) fn explore(members: &[Member], questions: &Questions) -> Exploration 
                         Ok(None)
                     );
                 for args in instances {
+                    checkpoint();
                     let names = member.names(Some(&state), args);
                     if !admits(member, &names) {
                         continue;

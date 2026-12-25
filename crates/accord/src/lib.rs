@@ -31,9 +31,11 @@ use evidence::report;
 pub use diagnostic::DiagnosticCode;
 pub use mutation::{Strength, Survivor};
 pub use openness::{Determinacy, Openness};
-pub use package::{MANIFEST, Package, Sources, load};
+pub use package::{
+    FastCheck, Loaded, MANIFEST, Overlay, Package, Sources, fast_check, load, load_with_overlay,
+};
 pub use run::{Execution, run, serve};
-pub use solver::Solvers;
+pub use solver::{CancelToken, Cancelled, Solvers};
 pub use syntax::{Binder, Bound, Type, Width};
 pub use typescript::{Build, Module, build};
 
@@ -467,6 +469,21 @@ pub fn verify_program(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(report(&program, target, &names, solvers))
+}
+
+/// As [`verify_program`], until `cancel` is cancelled from another thread:
+/// then it ends with [`Cancelled`] rather than a report, its solver processes
+/// killed. What it left unsettled is neither reported nor stored as evidence,
+/// and other checks that share `solvers` aren't disturbed.
+pub fn verify_program_cancellable(
+    sources: &Sources,
+    only: Option<&str>,
+    solvers: &Solvers,
+    cancel: &CancelToken,
+) -> Result<Result<Report, Diagnostic>, Cancelled> {
+    solver::cancellable(solvers, cancel, |solvers| {
+        verify_program(sources, only, solvers)
+    })
 }
 
 /// The functions among those [`verify_program`] decides whose `requires`,
