@@ -190,6 +190,18 @@ than a proof: the runtime's Rust type for it never returns, and a runtime
 that broke this would be a fault in the runtime, as any other is. It is not
 proved equivalent to the program.
 
+## Performance
+
+The [Stage 14b measurement](design/measurements/2026-12-25-stage-14b-wc/README.md)
+compares native Accord's `wc -lc` against uutils' Rust `wc` using the same
+64 KiB byte-by-byte newline scan at `-O2`, with every safety check on each
+side stated. On a cached 256 MiB file, native Accord runs in 118.6 ms on
+Windows 11 and 89.9 ms on Ubuntu (WSL 2): 1.09×–1.12× matched Rust without
+release overflow checks (108.9 ms / 80.5 ms), and 12%–15% faster than
+matched Rust with `overflow-checks = true` (134.7 ms / 106.2 ms), while
+retaining overflow, bounds, call-depth and allocation checks. Stock uutils
+Rust (`-O3` with runtime AVX2/SSE2 SIMD dispatch) runs in 44.0 ms / 17.3 ms.
+
 The tests compare the native executable with `accord run` and Node on
 the [`wc` cases](../conformance/README.md#wc). They also compare function
 results and machine states with the interpreter. Public functions and
