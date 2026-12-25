@@ -14,8 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 accord-runtime = { path = "../accord-runtime" }
-serde_json = "1"
-sha2 = "0.10"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 
 # A direct dependency only so that Cargo tells `build.rs` where the SQLite
