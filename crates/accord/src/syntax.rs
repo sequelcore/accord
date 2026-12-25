@@ -12,9 +12,24 @@ mod machines;
 mod parser;
 mod text;
 mod token;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the formatter, its first reader, isn't written yet"
+    )
+)]
+pub(crate) mod tree;
 
 pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
+#[expect(
+    unused_imports,
+    reason = "the formatter, its first reader, isn't written yet"
+)]
+pub(crate) use tree::{
+    NodeKind, SyntaxElement, SyntaxNode, SyntaxToken, SyntaxTree, TokenKind, parse_tree,
+};
 
 /// The closed comparison capabilities of a type parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,6 +254,19 @@ pub(crate) struct Site {
     /// The call's place among potentially effectful calls, assigned before
     /// normalization so copies of a `let` binding keep the same number.
     pub call: Option<usize>,
+    /// The token the operation starts at, so a copy of a `let`'s value is
+    /// told from the same operation written again, on its line or another;
+    /// 0 for one the checker writes.
+    pub origin: usize,
+}
+
+impl Site {
+    /// Forgets where the operation is and how it is written.
+    fn unplace(&mut self) {
+        self.line = 0;
+        self.text.clear();
+        self.origin = 0;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -482,7 +510,8 @@ pub(crate) enum Start {
         step: String,
         step_args: Vec<(Option<String>, Expr)>,
         until: Option<Expr>,
-        /// The text of `until` as written.
+        /// The text of `until` in one spacing, whatever the source's: it is
+        /// part of the traversal's name, which hashes read.
         until_text: String,
     },
 }
@@ -636,6 +665,59 @@ impl Expr {
             }
             Expr::Bool(_) => 0,
         }
+    }
+
+    /// Whether `self` and `other` are the same expression, wherever and
+    /// however each is written.
+    pub fn same(&self, other: &Expr) -> bool {
+        self.unplaced() == other.unplaced()
+    }
+
+    /// The expression without its positions and its text as written.
+    fn unplaced(&self) -> Expr {
+        fn clear(expr: &mut Expr) {
+            match expr {
+                Expr::Name(_, line)
+                | Expr::Variant(_, _, line)
+                | Expr::Int(_, line)
+                | Expr::Text(_, line)
+                | Expr::List(_, _, line)
+                | Expr::Quantified(.., line)
+                | Expr::Next(_, line)
+                | Expr::Construct(.., line)
+                | Expr::Record(_, _, line)
+                | Expr::Field(.., line)
+                | Expr::Let(.., line)
+                | Expr::Length(_, line)
+                | Expr::StartsWith(.., line)
+                | Expr::TextLength(_, line) => *line = 0,
+                Expr::Match(_, arms, line) => {
+                    *line = 0;
+                    arms.iter_mut().for_each(|arm| arm.line = 0);
+                }
+                Expr::Arith(.., site)
+                | Expr::Concat(.., site)
+                | Expr::Rational(.., site)
+                | Expr::Decimal(_, site)
+                | Expr::Slice(.., site)
+                | Expr::Neg(_, site)
+                | Expr::Call(.., site)
+                | Expr::Keyed(.., site)
+                | Expr::Index(.., site) => site.unplace(),
+                Expr::Fold(fold) => fold.site.unplace(),
+                Expr::Build(build) => build.site.unplace(),
+                Expr::Not(_)
+                | Expr::Is(..)
+                | Expr::Binary(..)
+                | Expr::Order(..)
+                | Expr::If(..)
+                | Expr::Bool(_) => {}
+            }
+            expr.children_mut().into_iter().for_each(clear);
+        }
+        let mut out = self.clone();
+        clear(&mut out);
+        out
     }
 
     /// The expressions directly inside this one.

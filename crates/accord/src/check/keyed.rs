@@ -48,6 +48,7 @@ impl Scope<'_> {
             text: format!("{owner}.empty"),
             line,
             call: None,
+            origin: 0,
         };
         Ok((
             Expr::Keyed(

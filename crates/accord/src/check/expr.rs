@@ -328,6 +328,7 @@ impl Scope<'_> {
                         text: String::new(),
                         line: left.line(),
                         call: None,
+                        origin: 0,
                     };
                     let operands = vec![
                         *std::mem::replace(right, blank()),
@@ -456,6 +457,7 @@ impl Scope<'_> {
                             text: String::new(),
                             line,
                             call: None,
+                            origin: 0,
                         };
                         Expr::Keyed(Keyed::Size, vec![*list], Box::new(self.ordered(ty)), site)
                     }
