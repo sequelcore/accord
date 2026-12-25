@@ -1,5 +1,5 @@
 //! The runtime linked into every native Accord executable, as one static
-//! library built with `panic = "abort"`, and the runtime `accord run` gives
+//! library built with `panic = "unwind"`, and the runtime `accord run` gives
 //! the interpreter: both call the same functions here, such as
 //! [`write_stdout`] and [`environment`], so the two executors can't drift
 //! apart. The executable's C `main` calls [`accord_start`] with the
@@ -9,9 +9,15 @@
 //! the code `accord run` gives a run it can't finish, as does a check the
 //! compiled code makes that fails, through [`accord_stop`].
 //!
+//! A service ([`net::serve`]) runs `handle` on several threads at once, and a
+//! check that fails there ends that request alone: [`accord_stop`] unwinds
+//! through the compiled code to the worker, which lets go of what the request
+//! still held ([`request`]). So everything a run opens and allocates belongs
+//! to its thread. A fault of the runtime itself still ends the process.
+//!
 //! A `fold`'s input is a `Chunks`, which compiled code holds as a number:
 //! 0 for standard input, then each file [`accord_open_file`] opened; the
-//! body of the request [`accord_serve_once`] hands to a compiled `handle`
+//! body of the request [`accord_serve`] hands to a compiled `handle`
 //! has a number of its own ([`net`]). Its
 //! loop is compiled code that asks [`accord_chunk`] for each chunk, of at
 //! most [`CHUNK`] bytes, as `accord run` reads them with [`next_chunk`].
@@ -29,10 +35,11 @@
 //! any still allocated, or frees more than it allocated, stops, so a fault
 //! in the counts the compiler inserts can't pass unseen.
 
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, OsString, c_char, c_void};
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::io::{ErrorKind, Read};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod collections;
@@ -53,7 +60,7 @@ pub use rat::{
     accord_rat_sub, accord_rat_sum_finish, accord_rat_sum_new, accord_rat_sum_push,
 };
 pub mod net;
-pub use net::accord_serve_once;
+pub use net::accord_serve;
 pub mod os;
 pub use os::{
     accord_list_dir, accord_make_dir, accord_remove_dir, accord_run_process, accord_sha256,
@@ -104,7 +111,10 @@ pub fn write_stdout_bytes(bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Writes `text` to standard error before returning: whether it was written.
+/// Each call's text stays whole, whatever other threads write.
 pub fn write_stderr(text: &str) -> bool {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     stdio::write(stdio::Stream::Error, text.as_bytes()).is_ok()
 }
 
@@ -594,7 +604,7 @@ pub fn exit_code(result: i32) -> Result<u8, String> {
 /// Writes `program: reason` to standard error. A write that fails can't be
 /// reported anywhere else, and the exit code already says the run stopped.
 fn report(program: &str, reason: &str) {
-    let _ = writeln!(std::io::stderr().lock(), "{program}: {reason}");
+    write_stderr(&format!("{program}: {reason}\n"));
 }
 
 /// Prepares the process to run the compiled program `program`, whose name
@@ -612,10 +622,10 @@ fn begin(program: &CStr) -> String {
     program
 }
 
-/// Whether the compiled code, once it has run, freed every value it
+/// Whether the compiled code, once it has run on this thread, freed every value it
 /// allocated; it says so on standard error when it didn't.
 fn balanced(program: &str) -> bool {
-    let alive = ALIVE.load(Ordering::Relaxed);
+    let alive = ALIVE.load();
     if alive != 0 {
         report(
             program,
@@ -667,7 +677,8 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
     }
 }
 
-/// Stops the run: writes `program: message` to standard error and exits 4.
+/// Stops the run: writes `program: message` to standard error and exits 4,
+/// or, while a service's worker handles a request, ends that request alone.
 /// The compiled code calls it when a check fails, such as an operation
 /// that overflows, with the interpreter's words for it. It never returns,
 /// which the IR declares (`noreturn`) and this type checks.
@@ -676,7 +687,7 @@ pub unsafe extern "C" fn accord_start(main: Main, program: *const c_char) -> i32
 ///
 /// `message` must point to `length` bytes of UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) -> ! {
+pub unsafe extern "C-unwind" fn accord_stop(message: *const u8, length: usize) -> ! {
     // SAFETY: the caller passes `length` bytes of UTF-8 at `message`.
     let message = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(message, length) });
     stop_within(&message);
@@ -685,18 +696,27 @@ pub unsafe extern "C" fn accord_stop(message: *const u8, length: usize) -> ! {
 /// Stops the run with `message`, after the `fold` running, if one is, as
 /// the interpreter names it.
 fn stop_within(message: &str) -> ! {
-    let program = PROGRAM.get().map_or("", String::as_str);
-    let within = WITHIN.lock().unwrap_or_else(PoisonError::into_inner);
-    match within.as_deref() {
-        Some(fold) => report(program, &format!("`{fold}`: {message}")),
-        None => report(program, message),
+    stop(match WITHIN.take() {
+        Some(fold) => format!("`{fold}`: {message}"),
+        None => message.to_string(),
+    })
+}
+
+/// Stops what the program runs for `reason`: the request a service's worker
+/// handles, or else the process.
+fn stop(reason: String) -> ! {
+    if request::handling() {
+        request::stop(reason);
     }
+    report(PROGRAM.get().map_or("", String::as_str), &reason);
     exit_stopped();
 }
 
-/// The `fold` whose machine is running, as written, if one is: a stop
-/// inside its init or its events names it, as the interpreter's does.
-static WITHIN: Mutex<Option<String>> = Mutex::new(None);
+thread_local! {
+    /// The `fold` whose machine is running, as written, if one is: a stop
+    /// inside its init or its events names it, as the interpreter's does.
+    static WITHIN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
 
 /// Records that the `fold` written as the `length` bytes at `fold` runs its
 /// machine from here on, or, for a null `fold`, that none does.
@@ -710,7 +730,7 @@ pub unsafe extern "C" fn accord_within(fold: *const u8, length: usize) {
         // SAFETY: the caller passes `length` bytes of UTF-8 at `fold`.
         String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(fold, length) }).into_owned()
     });
-    *WITHIN.lock().unwrap_or_else(PoisonError::into_inner) = fold;
+    WITHIN.set(fold);
 }
 
 /// The `length` bytes of UTF-8 at `text`.
@@ -732,7 +752,7 @@ unsafe fn utf8<'a>(text: *const u8, length: usize) -> std::borrow::Cow<'a, str> 
 /// Each of `fold`, `noun` and `rest` must point to as many bytes of UTF-8
 /// as the length after it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_refused(
+pub unsafe extern "C-unwind" fn accord_refused(
     fold: *const u8,
     fold_length: usize,
     noun: *const u8,
@@ -749,14 +769,14 @@ pub unsafe extern "C" fn accord_refused(
             utf8(rest, rest_length),
         )
     };
-    let program = PROGRAM.get().map_or("", String::as_str);
-    report(program, &format!("`{fold}`: {noun} {read}{rest}"));
-    exit_stopped();
+    stop(format!("`{fold}`: {noun} {read}{rest}"));
 }
 
-/// The files `open_file` opened, whose chunks a `fold` reads: `Chunks` `k`
-/// is the file at `k - 1` here, and `Chunks` 0 standard input.
-static FILES: Mutex<Vec<OpenFile>> = Mutex::new(Vec::new());
+thread_local! {
+    /// The files `open_file` opened, whose chunks a `fold` reads: `Chunks`
+    /// `k` is the file at `k - 1` here, and `Chunks` 0 standard input.
+    static FILES: RefCell<Vec<OpenFile>> = const { RefCell::new(Vec::new()) };
+}
 
 /// The chunks of standard input.
 #[unsafe(no_mangle)]
@@ -775,11 +795,10 @@ pub extern "C" fn accord_stdin_chunks() -> i64 {
 pub unsafe extern "C" fn accord_open_file(path: *const Header, message: *mut *mut Header) -> i64 {
     // SAFETY: the caller passes a `Text`.
     match File::open(unsafe { borrowed(path) }) {
-        Ok(file) => {
-            let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(file) => FILES.with_borrow_mut(|files| {
             files.push(OpenFile::new(file));
             files.len() as i64
-        }
+        }),
         Err(error) => {
             // SAFETY: the caller passes somewhere to write.
             unsafe { message.write(owned(&failure(&error))) };
@@ -793,7 +812,7 @@ pub unsafe extern "C" fn accord_open_file(path: *const Header, message: *mut *mu
 /// [`accord_files_release`] when it returns.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_files_mark() -> i64 {
-    FILES.lock().unwrap_or_else(PoisonError::into_inner).len() as i64
+    FILES.with_borrow(Vec::len) as i64
 }
 
 /// Closes every file opened since `mark` that is still open and forgets
@@ -801,9 +820,8 @@ pub extern "C" fn accord_files_mark() -> i64 {
 /// gives an input back, so nothing names one any more.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_files_release(mark: i64) {
-    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
     // Dropping a file closes it.
-    files.truncate(usize::try_from(mark).unwrap_or(0));
+    FILES.with_borrow_mut(|files| files.truncate(usize::try_from(mark).unwrap_or(0)));
 }
 
 /// [`file_size`] for compiled code: a regular file's size, -1 for
@@ -836,14 +854,20 @@ fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
     if chunks == net::REQUEST_CHUNKS {
         return net::request_chunk();
     }
-    let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    let file = usize::try_from(chunks - 1)
-        .ok()
-        .and_then(|k| files.get_mut(k));
-    match file {
-        Some(file) => file.next_chunk(),
-        None => halt(&format!("no chunks {chunks}")),
-    }
+    with_file(chunks, OpenFile::next_chunk)
+}
+
+/// What `run` gives of the file whose `Chunks` is `chunks`.
+fn with_file<T>(chunks: i64, run: impl FnOnce(&mut OpenFile) -> T) -> T {
+    FILES.with_borrow_mut(|files| {
+        let file = usize::try_from(chunks - 1)
+            .ok()
+            .and_then(|k| files.get_mut(k));
+        match file {
+            Some(file) => run(file),
+            None => halt(&format!("no chunks {chunks}")),
+        }
+    })
 }
 
 /// The next chunk of `chunks`, as new `Bytes`; null at the input's end, or
@@ -856,19 +880,15 @@ fn read_chunk(chunks: i64) -> Result<Option<Vec<u8>>, String> {
 pub unsafe extern "C" fn accord_chunk(chunks: i64, message: *mut *mut Header) -> *mut Header {
     #[cfg(any(unix, windows))]
     if chunks > 0 {
-        let mut files = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-        let file = usize::try_from(chunks - 1)
-            .ok()
-            .and_then(|k| files.get_mut(k));
-        let Some(file) = file else {
-            halt(&format!("no chunks {chunks}"));
-        };
-        if file.0.is_none() {
+        if with_file(chunks, |file| file.0.is_none()) {
             return std::ptr::null_mut();
         }
         let value = accord_alloc(CHUNK as i64, 1);
-        // SAFETY: `accord_alloc` allocated `CHUNK` writable bytes after `Header`.
-        let res = unsafe { file.read_raw(value.add(1).cast::<c_void>(), CHUNK) };
+        let res = with_file(chunks, |file| {
+            // SAFETY: `accord_alloc` allocated `CHUNK` writable bytes after
+            // `Header`.
+            unsafe { file.read_raw(value.add(1).cast::<c_void>(), CHUNK) }
+        });
         return match res {
             Ok(0) => {
                 unsafe { accord_free(value) };
@@ -999,17 +1019,20 @@ pub fn item_text(read: i64, bytes: Vec<u8>) -> Result<String, String> {
     }
 }
 
-/// The inputs `items` split: `Items` `k` is the one at `k` here, with the
-/// `Chunks` it reads.
-static ITEMS: Mutex<Vec<(i64, Splitting)>> = Mutex::new(Vec::new());
+thread_local! {
+    /// The inputs `items` split: `Items` `k` is the one at `k` here, with
+    /// the `Chunks` it reads.
+    static ITEMS: RefCell<Vec<(i64, Splitting)>> = const { RefCell::new(Vec::new()) };
+}
 
 /// The items of `chunks`, split at each `separator` byte, each of at most
 /// `limit` bytes.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_items(chunks: i64, separator: u8, limit: i64) -> i64 {
-    let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
-    items.push((chunks, Splitting::new(separator, limit)));
-    items.len() as i64 - 1
+    ITEMS.with_borrow_mut(|items| {
+        items.push((chunks, Splitting::new(separator, limit)));
+        items.len() as i64 - 1
+    })
 }
 
 /// Where the inputs split from now on start in [`ITEMS`]: compiled code
@@ -1017,7 +1040,7 @@ pub extern "C" fn accord_items(chunks: i64, separator: u8, limit: i64) -> i64 {
 /// [`accord_items_release`] when it returns.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_items_mark() -> i64 {
-    ITEMS.lock().unwrap_or_else(PoisonError::into_inner).len() as i64
+    ITEMS.with_borrow(Vec::len) as i64
 }
 
 /// Forgets every input split since `mark`, with the bytes it read ahead:
@@ -1025,8 +1048,7 @@ pub extern "C" fn accord_items_mark() -> i64 {
 /// `Items` back.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_items_release(mark: i64) {
-    let mut items = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
-    items.truncate(usize::try_from(mark).unwrap_or(0));
+    ITEMS.with_borrow_mut(|items| items.truncate(usize::try_from(mark).unwrap_or(0)));
 }
 
 /// The next item of `items`, as a new `Text`: item number `read` of the
@@ -1040,30 +1062,27 @@ pub extern "C" fn accord_items_release(mark: i64) {
 /// `fold` must point to `fold_length` bytes of UTF-8, and `message` be
 /// writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_item(
+pub unsafe extern "C-unwind" fn accord_item(
     items: i64,
     read: i64,
     fold: *const u8,
     fold_length: usize,
     message: *mut *mut Header,
 ) -> *mut Header {
-    let next = {
-        let mut all = ITEMS.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = ITEMS.with_borrow_mut(|all| {
         let Some((chunks, split)) = usize::try_from(items).ok().and_then(|k| all.get_mut(k)) else {
             halt(&format!("no items {items}"));
         };
         let chunks = *chunks;
         split.next(|| read_chunk(chunks))
-    };
+    });
     match next {
         Ok(Some(bytes)) => match item_text(read, bytes) {
             Ok(item) => owned(&item),
             Err(reason) => {
                 // SAFETY: the caller passes the `fold`.
                 let fold = unsafe { utf8(fold, fold_length) };
-                let program = PROGRAM.get().map_or("", String::as_str);
-                report(program, &format!("`{fold}`: {reason}"));
-                exit_stopped();
+                stop(format!("`{fold}`: {reason}"));
             }
         },
         Ok(None) => std::ptr::null_mut(),
@@ -1075,7 +1094,8 @@ pub unsafe extern "C" fn accord_item(
     }
 }
 
-/// Stops the run because the runtime itself can't go on.
+/// Ends the process because the runtime itself can't go on, even while a
+/// service handles other requests: what it holds may be wrong from here on.
 fn halt(reason: &str) -> ! {
     let program = PROGRAM.get().map_or("", String::as_str);
     report(program, &format!("the native runtime stopped: {reason}"));
@@ -1090,15 +1110,356 @@ pub struct Header {
     pub length: i64,
 }
 
-/// The values allocated and not yet freed.
-static ALIVE: AtomicI64 = AtomicI64::new(0);
+/// The values this thread allocated and hasn't freed yet, counted as an
+/// atomic would be, though no other thread sees the count.
+struct Alive;
+
+static ALIVE: Alive = Alive;
+
+impl Alive {
+    fn load(&self) -> i64 {
+        COUNT.get()
+    }
+
+    /// Adds `n` and gives the count before.
+    fn fetch_add(&self, n: i64, _: Ordering) -> i64 {
+        COUNT.replace(COUNT.get() + n)
+    }
+
+    /// Takes `n` away and gives the count before.
+    fn fetch_sub(&self, n: i64, order: Ordering) -> i64 {
+        self.fetch_add(-n, order)
+    }
+}
+
+thread_local! {
+    static COUNT: Cell<i64> = const { Cell::new(0) };
+}
 
 /// The most code points a `Text` holds, as `accord run` counts them.
 const MAX_TEXT_LENGTH: i64 = 9_007_199_254_740_991;
 
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(pointer: *mut c_void);
+/// C's allocator, whose memory compiled code and the runtime share.
+mod heap {
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        pub(crate) fn malloc(size: usize) -> *mut c_void;
+        pub(crate) fn free(pointer: *mut c_void);
+    }
+}
+
+/// C's `malloc`, for one of the runtime's builders, recorded while a
+/// service's worker handles a request.
+///
+/// # Safety
+///
+/// The builder written there must be one [`request`] knows by its size.
+unsafe fn malloc(size: usize) -> *mut c_void {
+    // SAFETY: `malloc` takes any size.
+    let builder = unsafe { heap::malloc(size) };
+    if !builder.is_null() {
+        request::allocated(builder, Some(size));
+    }
+    builder
+}
+
+/// C's `free`, for a builder or the buffer it grew.
+///
+/// # Safety
+///
+/// `pointer` must be memory `malloc` or `realloc` gave, freed once.
+unsafe fn free(pointer: *mut c_void) {
+    request::freed(pointer);
+    // SAFETY: the caller passes memory `malloc` gave, freed once.
+    unsafe { heap::free(pointer) };
+}
+
+/// What a service's worker keeps of the request it handles, so that one that
+/// stops lets go of all it held and the worker goes on to the next.
+mod request {
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::hash::{BuildHasherDefault, Hasher};
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+    use std::sync::atomic::Ordering;
+
+    use super::{ALIVE, FILES, ITEMS, WITHIN, db, halt, heap};
+    use crate::collections::{PairBuilder, VecBuilder};
+    use crate::rat::RatSum;
+
+    /// Hashes an address, which no client chooses: an odd multiplier spreads
+    /// it over the high bits, which the map reads too.
+    #[derive(Default)]
+    struct Address(u64);
+
+    impl Hasher for Address {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            for byte in bytes {
+                self.write_usize(usize::from(*byte));
+            }
+        }
+
+        fn write_usize(&mut self, address: usize) {
+            let spread = (self.0 ^ address as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            self.0 = spread ^ (spread >> 32);
+        }
+    }
+
+    /// All the memory allocated and not freed: `None` for a value, or a
+    /// builder's size, which tells the builders apart.
+    type Live = HashMap<*mut c_void, Option<usize>, BuildHasherDefault<Address>>;
+
+    thread_local! {
+        /// Whether this thread is handling a service's request.
+        static HANDLING: Cell<bool> = const { Cell::new(false) };
+        /// What the request allocated and hasn't freed.
+        static LIVE: RefCell<Live> = RefCell::new(Live::default());
+    }
+
+    /// The sizes that tell the builders apart in [`release`].
+    const VEC: usize = size_of::<VecBuilder>();
+    const PAIRS: usize = size_of::<PairBuilder>();
+    const SUM: usize = size_of::<RatSum>();
+    const _: () = assert!(VEC != PAIRS && PAIRS != SUM && VEC != SUM);
+
+    /// Why a request stopped, as [`stop`] unwinds with it.
+    struct Stopped(String);
+
+    pub(super) fn handling() -> bool {
+        HANDLING.get()
+    }
+
+    /// Records memory allocated for a value, or for a builder of a size.
+    pub(super) fn allocated(pointer: *mut c_void, builder: Option<usize>) {
+        if HANDLING.get() {
+            LIVE.with_borrow_mut(|live| live.insert(pointer, builder));
+        }
+    }
+
+    /// Forgets memory about to be freed: whether it may be, which it may not
+    /// when the request handled never allocated it or freed it already.
+    pub(super) fn freed(pointer: *mut c_void) -> bool {
+        !HANDLING.get() || LIVE.with_borrow_mut(|live| live.remove(&pointer).is_some())
+    }
+
+    /// Ends the request handled, through the compiled code, to [`handled`].
+    /// No panic hook runs: nothing is wrong with the runtime.
+    pub(super) fn stop(reason: String) -> ! {
+        resume_unwind(Box::new(Stopped(reason)))
+    }
+
+    /// Runs the compiled `handle` on a request, as `run`, and gives what it
+    /// gives or why it stopped. Either way the request holds nothing after:
+    /// one left holding something is a fault of the runtime or the compiler,
+    /// which ends the process.
+    pub(crate) fn handled<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+        WITHIN.set(None);
+        HANDLING.set(true);
+        let ran = catch_unwind(AssertUnwindSafe(run));
+        HANDLING.set(false);
+        let ended = match ran {
+            Ok(given) => Ok(given),
+            Err(payload) => match payload.downcast::<Stopped>() {
+                Ok(stopped) => {
+                    release();
+                    Err(stopped.0)
+                }
+                Err(fault) => resume_unwind(fault),
+            },
+        };
+        let alive = ALIVE.load();
+        if alive != 0 {
+            halt(&format!("values never freed: {alive}"));
+        }
+        let open = FILES.with_borrow(Vec::len)
+            + ITEMS.with_borrow(Vec::len)
+            + db::DATABASES.with_borrow(Vec::len);
+        if open != 0 {
+            halt(&format!("inputs or databases never closed: {open}"));
+        }
+        ended
+    }
+
+    /// Lets go of everything the request that stopped still held.
+    fn release() {
+        db::DATABASES.with_borrow_mut(|databases| db::close_since(databases, 0));
+        ITEMS.take();
+        FILES.take();
+        WITHIN.set(None);
+        for (pointer, builder) in LIVE.take() {
+            // SAFETY: the request allocated it and never freed it, and the
+            // compiled code that held it is gone. A builder that isn't a sum
+            // starts with the buffer it grew, null at first, and each was
+            // written as soon as it was allocated.
+            unsafe {
+                match builder {
+                    Some(VEC | PAIRS) => heap::free(pointer.cast::<*mut c_void>().read()),
+                    Some(SUM) => pointer.cast::<RatSum>().drop_in_place(),
+                    Some(size) => halt(&format!("no builder holds {size} bytes")),
+                    None => {}
+                }
+                heap::free(pointer);
+            }
+            ALIVE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::Barrier;
+
+        use super::{allocated, handled};
+        use crate::collections::{accord_pairs_new, accord_pairs_push, accord_vec_new};
+        use crate::collections::{accord_vec_freeze, accord_vec_push};
+        use crate::rat::{accord_rat_sum_new, accord_rat_sum_push};
+        use crate::{
+            ALIVE, FILES, ITEMS, accord_alloc, accord_free, accord_items, accord_open_file,
+            accord_stop, accord_within, db, owned,
+        };
+
+        fn stop(message: &str) -> ! {
+            // SAFETY: the message is UTF-8.
+            unsafe { accord_stop(message.as_ptr(), message.len()) }
+        }
+
+        fn nothing_held() {
+            assert_eq!(ALIVE.load(), 0);
+            assert_eq!(FILES.with_borrow(Vec::len), 0);
+            assert_eq!(ITEMS.with_borrow(Vec::len), 0);
+            assert_eq!(db::DATABASES.with_borrow(Vec::len), 0);
+        }
+
+        /// A new file, removed when dropped.
+        struct Temporary(std::path::PathBuf);
+
+        impl Temporary {
+            fn new(name: &str) -> Temporary {
+                let name = format!("accord-request-{name}-{}", std::process::id());
+                Temporary(std::env::temp_dir().join(name))
+            }
+
+            fn text(&self) -> &str {
+                self.0.to_str().expect("a path in Unicode")
+            }
+        }
+
+        impl Drop for Temporary {
+            fn drop(&mut self) {
+                std::fs::remove_file(&self.0).expect("no handle holds it");
+            }
+        }
+
+        #[test]
+        fn a_request_that_stops_lets_go_of_all_it_held() {
+            let (file, base) = (Temporary::new("file"), Temporary::new("base"));
+            std::fs::write(&file.0, b"abc").expect("written");
+            for _ in 0..3 {
+                let ended = handled::<()>(|| {
+                    // SAFETY: every value and builder is the runtime's own,
+                    // and each place written to is writable.
+                    unsafe {
+                        let mut message = std::ptr::null_mut();
+                        assert_eq!(accord_open_file(owned(file.text()), &mut message), 1);
+                        assert_eq!(accord_items(1, 10, 64), 0);
+                        let mut place = -1;
+                        db::accord_open_database(owned(base.text()), &mut place);
+                        assert_eq!(place, 0);
+                        let (vec, pairs) = (accord_vec_new(8), accord_pairs_new(8));
+                        let sum = accord_rat_sum_new();
+                        for at in 0..100_i64 {
+                            accord_vec_push(vec, (&raw const at).cast());
+                            accord_pairs_push(pairs, (&raw const at).cast(), at);
+                            accord_rat_sum_push(sum, 1, at as u64 + 1);
+                        }
+                        accord_vec_new(8);
+                        accord_within(b"fold".as_ptr(), 4);
+                    }
+                    stop("too large")
+                });
+                assert_eq!(ended, Err("`fold`: too large".to_string()));
+                nothing_held();
+                // The next isn't said to be inside the last one's `fold`.
+                let again = handled::<()>(|| stop("again"));
+                assert_eq!(again, Err("again".to_string()));
+            }
+        }
+
+        #[test]
+        fn a_request_that_ends_frees_as_it_goes() {
+            let ended = handled(|| {
+                let mut vec = accord_vec_new(8);
+                for at in 0..100_i64 {
+                    // SAFETY: the builder is new, and takes 8 bytes.
+                    vec = unsafe { accord_vec_push(vec, (&raw const at).cast()) };
+                }
+                // SAFETY: each is freed once.
+                unsafe { accord_free(accord_vec_freeze(vec)) };
+                7
+            });
+            assert_eq!(ended, Ok(7));
+            nothing_held();
+        }
+
+        #[test]
+        fn each_thread_holds_its_own() {
+            let together = Barrier::new(8);
+            std::thread::scope(|scope| {
+                for thread in 0..8 {
+                    let together = &together;
+                    scope.spawn(move || {
+                        let file = Temporary::new(&format!("own-{thread}"));
+                        std::fs::write(&file.0, [thread; 10]).expect("written");
+                        let base = Temporary::new(&format!("base-{thread}"));
+                        for _ in 0..20 {
+                            together.wait();
+                            let ended = handled::<()>(|| {
+                                let mut message = std::ptr::null_mut();
+                                let mut place = -1;
+                                // SAFETY: as above.
+                                unsafe {
+                                    let name = owned(file.text());
+                                    assert_eq!(accord_open_file(name, &mut message), 1);
+                                    accord_free(name);
+                                    let name = owned(base.text());
+                                    assert_eq!(db::accord_open_database(name, &mut place), 0);
+                                    accord_free(name);
+                                    accord_within(format!("fold {thread}").as_ptr(), 6);
+                                }
+                                assert_eq!((place, accord_items(1, 10, 64)), (0, 0));
+                                for _ in 0..=thread {
+                                    accord_alloc(4, 4);
+                                }
+                                assert_eq!(ALIVE.load(), i64::from(thread) + 1);
+                                // SAFETY: the message is writable.
+                                let chunk = unsafe { crate::accord_chunk(1, &mut message) };
+                                // SAFETY: the chunk is a `Bytes`.
+                                let read = unsafe { crate::elements::<u8>(chunk) };
+                                assert_eq!(read, [thread; 10]);
+                                stop("ends")
+                            });
+                            assert_eq!(ended, Err(format!("`fold {thread}`: ends")));
+                            nothing_held();
+                        }
+                    });
+                }
+            });
+        }
+
+        #[test]
+        fn nothing_is_recorded_outside_a_request() {
+            let value = accord_alloc(1, 1);
+            allocated(value.cast(), None);
+            // SAFETY: freed once.
+            unsafe { accord_free(value) };
+            assert!(super::LIVE.with_borrow(|live| live.is_empty()));
+        }
+    }
 }
 
 /// A value of `length` elements of `size` bytes each, counted once, its
@@ -1117,12 +1478,13 @@ pub extern "C" fn accord_alloc(length: i64, size: i64) -> *mut Header {
     };
     // SAFETY: `malloc` takes any size and gives null or memory of that size,
     // aligned for any type.
-    let header = unsafe { malloc(bytes) }.cast::<Header>();
+    let header = unsafe { heap::malloc(bytes) }.cast::<Header>();
     if header.is_null() {
         halt(&format!("out of memory allocating {bytes} bytes"));
     }
     // SAFETY: `header` points to at least `size_of::<Header>()` bytes.
     unsafe { header.write(Header { count: 1, length }) };
+    request::allocated(header.cast(), None);
     ALIVE.fetch_add(1, Ordering::Relaxed);
     header
 }
@@ -1134,11 +1496,12 @@ pub extern "C" fn accord_alloc(length: i64, size: i64) -> *mut Header {
 /// `value` must come from [`accord_alloc`] and not have been freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_free(value: *mut Header) {
-    if ALIVE.fetch_sub(1, Ordering::Relaxed) <= 0 {
+    let known = request::freed(value.cast());
+    if ALIVE.fetch_sub(1, Ordering::Relaxed) <= 0 || !known {
         halt("a value was freed more often than allocated");
     }
     // SAFETY: the caller passes memory `malloc` gave, freed once.
-    unsafe { free(value.cast()) };
+    unsafe { heap::free(value.cast()) };
 }
 
 /// The elements after `value`'s header.
@@ -1280,7 +1643,7 @@ pub unsafe extern "C" fn accord_environment(name: *const Header) -> *mut Header 
 /// `a` and `b` must be `Text`s, and `message` point to `length` bytes of
 /// UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_text_concat(
+pub unsafe extern "C-unwind" fn accord_text_concat(
     a: *const Header,
     b: *const Header,
     message: *const u8,
@@ -1303,7 +1666,7 @@ pub unsafe extern "C" fn accord_text_concat(
 ///
 /// `t` must be a `Text`, and `message` point to `length` bytes of UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_text_slice(
+pub unsafe extern "C-unwind" fn accord_text_slice(
     t: *const Header,
     from: i64,
     to: i64,
@@ -1563,13 +1926,12 @@ mod tests {
         assert_eq!(split.next(|| Ok(more.next())), Ok(None));
     }
 
-    // The only test that opens files through the table.
     #[test]
     fn releasing_files_closes_and_forgets_those_opened_since_the_mark() {
         let path = std::env::temp_dir().join(format!("accord-table-{}", std::process::id()));
         std::fs::write(&path, b"abc").expect("written");
         let name = made(path.to_str().expect("a path in Unicode"));
-        let held = || FILES.lock().expect("held by no one").len() as i64;
+        let held = || FILES.with_borrow(Vec::len) as i64;
         let open = || {
             let mut message = std::ptr::null_mut();
             // SAFETY: `name` is a `Text`, `message` writable.
@@ -1584,9 +1946,7 @@ mod tests {
             assert_eq!(held(), inner);
         }
         assert!(
-            FILES.lock().expect("held by no one")[kept as usize - 1]
-                .0
-                .is_some(),
+            FILES.with_borrow(|files| files[kept as usize - 1].0.is_some()),
             "a file opened before the mark stays open"
         );
         accord_files_release(outer);
@@ -1598,10 +1958,9 @@ mod tests {
         std::fs::remove_file(path).expect("removed");
     }
 
-    // The only test that splits inputs through the table.
     #[test]
     fn releasing_items_forgets_those_split_since_the_mark() {
-        let held = || ITEMS.lock().expect("held by no one").len() as i64;
+        let held = || ITEMS.with_borrow(Vec::len) as i64;
         let outer = accord_items_mark();
         let kept = accord_items(0, 10, 64);
         for _ in 0..3 {

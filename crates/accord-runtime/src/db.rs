@@ -11,8 +11,8 @@
 //! with rustc alone; that package only builds the library they link to. A
 //! browser has no SQLite, so there every database is `Unavailable`.
 
+use std::cell::RefCell;
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
 
 use crate::{Header, accord_alloc, borrowed, elements, halt, list, owned};
 
@@ -358,6 +358,7 @@ mod platform {
 mod platform {
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     use std::ptr;
+    use std::time::{Duration, Instant};
 
     use super::{Cell, DatabaseError, Selected, Statement};
     use crate::holdable;
@@ -446,10 +447,14 @@ mod platform {
     const CONFIGURATION: [(c_int, c_int); 5] =
         [(1010, 1), (1014, 0), (1013, 0), (1017, 0), (1005, 0)];
 
+    /// How long opening a database waits for other connections. SQLite's own
+    /// wait, `busy_timeout`, doesn't cover it: changing a file to WAL gives
+    /// `SQLITE_BUSY` at once when another connection is changing it too.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
     /// The statements each connection starts with, in order, and the first
     /// value the answer must hold, or else the error to give.
-    const BOOTSTRAP: [(&CStr, Option<(Expected, DatabaseError)>); 8] = [
-        (c"PRAGMA busy_timeout = 5000", None),
+    const BOOTSTRAP: [(&CStr, Option<(Expected, DatabaseError)>); 7] = [
         (
             c"PRAGMA journal_mode = WAL",
             Some((Expected::Words("wal"), DatabaseError::Unavailable)),
@@ -655,8 +660,9 @@ mod platform {
                     sqlite3_db_config(connection.0, option, value, ptr::null_mut::<c_int>())
                 })?;
             }
+            let until = Instant::now() + PATIENCE;
             for (sql, expected) in &BOOTSTRAP {
-                let first = connection.first(sql)?;
+                let first = connection.patiently(sql, until)?;
                 if let Some((expected, error)) = expected
                     && !first.is_some_and(|cell| expected.matches(&cell))
                 {
@@ -664,8 +670,25 @@ mod platform {
                 }
             }
             // The first read of the file finds one that isn't a database.
-            connection.first(c"SELECT 1 FROM sqlite_master LIMIT 1")?;
+            connection.patiently(c"SELECT 1 FROM sqlite_master LIMIT 1", until)?;
+            connection.first(c"PRAGMA busy_timeout = 5000")?;
             Ok(connection)
+        }
+
+        /// [`Self::first`], again while another connection holds the
+        /// database, until `until`. The connection has no `busy_timeout`
+        /// yet, so each try gives its answer at once.
+        fn patiently(&self, sql: &CStr, until: Instant) -> Result<Option<Cell>, DatabaseError> {
+            let mut wait = Duration::from_millis(1);
+            loop {
+                match self.first(sql) {
+                    Err(DatabaseError::Busy) if Instant::now() < until => {
+                        std::thread::sleep(wait);
+                        wait = (wait * 2).min(Duration::from_millis(50));
+                    }
+                    answer => return answer,
+                }
+            }
         }
 
         /// The one statement `sql` holds.
@@ -804,20 +827,19 @@ mod platform {
     }
 }
 
-/// The databases compiled code opened: a `Database` is a place here.
-static DATABASES: Mutex<Vec<Database>> = Mutex::new(Vec::new());
-
-fn databases() -> std::sync::MutexGuard<'static, Vec<Database>> {
-    DATABASES.lock().unwrap_or_else(PoisonError::into_inner)
+thread_local! {
+    /// The databases compiled code opened: a `Database` is a place here.
+    pub(crate) static DATABASES: RefCell<Vec<Database>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What `run` gives of the database compiled code holds as `db`.
 fn with_database<T>(db: i64, run: impl FnOnce(&Database) -> T) -> T {
-    let databases = databases();
-    match usize::try_from(db).ok().and_then(|at| databases.get(at)) {
-        Some(database) => run(database),
-        None => halt(&format!("no database {db}")),
-    }
+    DATABASES.with_borrow(|databases| {
+        match usize::try_from(db).ok().and_then(|at| databases.get(at)) {
+            Some(database) => run(database),
+            None => halt(&format!("no database {db}")),
+        }
+    })
 }
 
 /// An error as compiled code reads it: its place in `DatabaseError` plus 1.
@@ -914,10 +936,12 @@ pub unsafe extern "C" fn accord_open_database(path: *const Header, db: *mut i64)
     // SAFETY: the caller passes a `Text`.
     match Database::open(&unsafe { borrowed(path) }) {
         Ok(database) => {
-            let mut databases = databases();
-            databases.push(database);
+            let place = DATABASES.with_borrow_mut(|databases| {
+                databases.push(database);
+                databases.len() as i64 - 1
+            });
             // SAFETY: the caller passes somewhere to write.
-            unsafe { db.write(databases.len() as i64 - 1) };
+            unsafe { db.write(place) };
             0
         }
         Err(error) => status(error),
@@ -987,7 +1011,7 @@ pub unsafe extern "C" fn accord_select(
 /// [`accord_databases_release`] when it returns.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_databases_mark() -> i64 {
-    databases().len() as i64
+    DATABASES.with_borrow(Vec::len) as i64
 }
 
 /// Closes every database opened since `mark`, the last opened first: the
@@ -995,7 +1019,8 @@ pub extern "C" fn accord_databases_mark() -> i64 {
 /// `Database` back.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_databases_release(mark: i64) {
-    close_since(&mut databases(), usize::try_from(mark).unwrap_or(0));
+    let mark = usize::try_from(mark).unwrap_or(0);
+    DATABASES.with_borrow_mut(|databases| close_since(databases, mark));
 }
 
 /// Closes those of `databases` from the place `mark` on, the last first.
@@ -1402,12 +1427,11 @@ mod tests {
         }
     }
 
-    // The only test that opens databases through the table.
     #[test]
     fn compiled_code_reads_what_it_applied_and_closes_what_it_opened() {
         let folder = Folder::new();
         let path = owned(&folder.file("a.db"));
-        let held = || DATABASES.lock().expect("held by no one").len() as i64;
+        let held = || DATABASES.with_borrow(Vec::len) as i64;
         let open = || {
             let mut db = -1;
             // SAFETY: `path` is a `Text`, `db` writable.
@@ -1478,6 +1502,26 @@ mod tests {
         std::fs::remove_file(folder.0.join("a.db")).expect("no handle holds it");
         accord_databases_release(outer + 5);
         assert_eq!(held(), outer, "a mark past the end releases nothing");
+    }
+
+    /// Each changes the new file to WAL, which SQLite refuses at once while
+    /// another does.
+    #[test]
+    fn a_new_database_opens_from_eight_threads_at_once() {
+        for round in 0..20 {
+            let folder = Folder::new();
+            let path = folder.file("new.db");
+            let together = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        together.wait();
+                        let opened = Database::open(&path);
+                        assert_eq!(opened.err(), None, "round {round}");
+                    });
+                }
+            });
+        }
     }
 
     #[test]

@@ -4,14 +4,21 @@ use std::process::ExitCode;
 
 use std::path::Path;
 
-use accord_runtime::net::Limits;
+use accord_runtime::net::{FLAGS, Options};
 
 use accord::{
     Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, native,
     receipt, verify, verify_program,
 };
 
-const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord serve <file or folder> --once [--max-body <bytes>] [--deadline <ms>]\n       accord --version";
+/// The usage of every command but `serve`, whose flags the runtime names.
+const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+
+/// How each command is used.
+fn usage() -> String {
+    let serve = FLAGS.map(|flags| format!("\n       accord serve <file or folder> {flags}"));
+    USAGE.to_string() + &serve.concat()
+}
 
 /// `check`'s exit code follows the file's standing: 0 verified; 1 failed (an
 /// obligation refuted or an example failed); 3 incomplete or unverified
@@ -21,9 +28,10 @@ const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-chec
 /// `run`'s: the exit code `main` gives, once every obligation is proved and
 /// every example passes; otherwise 1 and 3, as for `build`, with nothing
 /// run, and 4 when `main` couldn't be run or gave no exit code.
-/// `serve`'s: 0 once a connection has been taken and closed, whatever the
-/// answer; otherwise 1 and 3, as for `run`, and 4 when `handle` couldn't be
-/// served or stopped.
+/// `serve`'s: 0 once a server that takes one connection has closed it,
+/// whatever the answer, or one that goes on was told to stop and did;
+/// otherwise 1 and 3, as for `run`, and 4 when `handle` couldn't be served,
+/// stopped the only request, or never ended once the server was told to stop.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
 /// function was removed; 3 nothing proved weaker, but something couldn't be
 /// compared. For both, 2 is a usage error, a folder given to `diff` included,
@@ -50,7 +58,7 @@ fn run() -> ExitCode {
         return match given.next() {
             Some(path) => run_main(&path.to_string_lossy(), given),
             None => {
-                eprintln!("{USAGE}");
+                eprintln!("{}", usage());
                 ExitCode::from(2)
             }
         };
@@ -60,7 +68,7 @@ fn run() -> ExitCode {
         .map(|arg| arg.into_string().ok())
         .collect::<Option<Vec<String>>>()
     else {
-        eprintln!("accord: an argument isn't valid Unicode\n{USAGE}");
+        eprintln!("accord: an argument isn't valid Unicode\n{}", usage());
         return ExitCode::from(2);
     };
     match args.as_slice() {
@@ -71,7 +79,7 @@ fn run() -> ExitCode {
         [command, path, flags @ ..] if command == "check" => match check_flags(flags) {
             Some((as_json, cross_check)) => check(path, as_json, cross_check),
             None => {
-                eprintln!("{USAGE}");
+                eprintln!("{}", usage());
                 ExitCode::from(2)
             }
         },
@@ -79,14 +87,14 @@ fn run() -> ExitCode {
             Ok((Target::TypeScript, out)) => build_modules(path, out),
             Ok((Target::Native(entry), out)) => build_native(path, out, entry),
             Err(problem) => {
-                eprintln!("{problem}{USAGE}");
+                eprintln!("{problem}{}", usage());
                 ExitCode::from(2)
             }
         },
-        [command, path, flags @ ..] if command == "serve" => match Limits::from_flags(flags) {
-            Some(limits) => serve(path, &limits),
+        [command, path, flags @ ..] if command == "serve" => match Options::from_flags(flags) {
+            Some(options) => serve(path, &options),
             None => {
-                eprintln!("{USAGE}");
+                eprintln!("{}", usage());
                 ExitCode::from(2)
             }
         },
@@ -95,7 +103,7 @@ fn run() -> ExitCode {
             compare(old, new, true)
         }
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             ExitCode::from(2)
         }
     }
@@ -144,7 +152,7 @@ enum Target {
 enum Entry {
     /// `main`, on its arguments.
     Main,
-    /// `handle`, on one request.
+    /// `handle`, on requests.
     Handle,
 }
 
@@ -370,9 +378,9 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
     finished(path, accord::run(&sources, &texts, &solvers))
 }
 
-/// Serves one request with a file's, or a folder's as one program, `handle`,
+/// Serves requests with a file's, or a folder's as one program, `handle`,
 /// once every obligation is proved and every example passes.
-fn serve(path: &str, limits: &Limits) -> ExitCode {
+fn serve(path: &str, options: &Options) -> ExitCode {
     let target = Path::new(path);
     let sources = match sources(target, true) {
         Ok(sources) => sources,
@@ -382,7 +390,7 @@ fn serve(path: &str, limits: &Limits) -> ExitCode {
         Ok(solvers) => solvers.with_ledger(&ledger(target)),
         Err(code) => return code,
     };
-    finished(path, accord::serve(&sources, limits, &solvers))
+    finished(path, accord::serve(&sources, options, path, &solvers))
 }
 
 /// The exit code of a run of `path` that ended so, once standard error says
@@ -532,7 +540,10 @@ fn check_error(path: &str, as_json: bool, diagnostic: Diagnostic) -> ExitCode {
 /// A file's text, or stdin's for `-`.
 fn read(path: &str) -> Result<String, ExitCode> {
     if Path::new(path).is_dir() {
-        eprintln!("{path}: is a folder; `accord diff` compares two files\n{USAGE}");
+        eprintln!(
+            "{path}: is a folder; `accord diff` compares two files\n{}",
+            usage()
+        );
         return Err(ExitCode::from(2));
     }
     let read = if path == "-" {
@@ -548,7 +559,7 @@ fn read(path: &str) -> Result<String, ExitCode> {
 
 fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
     if old_path == "-" && new_path == "-" {
-        eprintln!("only one side can be read from stdin\n{USAGE}");
+        eprintln!("only one side can be read from stdin\n{}", usage());
         return ExitCode::from(2);
     }
     let (old, new) = match read(old_path).and_then(|old| Ok((old, read(new_path)?))) {

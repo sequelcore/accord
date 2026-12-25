@@ -686,7 +686,13 @@ impl Writer<'_> {
                     "{out} = phi {{ i64, i64 }} [ {small_res}, %{small} ], [ {big_res}, %{big} ]"
                 ));
             }
+            // This and the two checks like it stop here, not in the runtime,
+            // whose functions on rationals can't be unwound through.
             Op::RatRatio => {
+                let zero = self.out.temp();
+                self.out
+                    .emit(format!("{zero} = icmp eq i64 {}, 0", names[1]));
+                self.check(module, &zero, "division by zero");
                 let slot = format!("%slot.{}", self.allocas.len());
                 self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
                 self.out.emit(format!(
@@ -703,6 +709,11 @@ impl Writer<'_> {
                 ));
             }
             Op::RatFormat => {
+                // A negative number is a large one without its sign.
+                let outside = self.out.temp();
+                self.out
+                    .emit(format!("{outside} = icmp ugt i64 {}, 1000", names[1]));
+                self.check(module, &outside, "places must be between 0 and 1000");
                 let a = self.out.temp();
                 let b = self.out.temp();
                 self.out
@@ -852,6 +863,14 @@ impl Writer<'_> {
                         "{out} = phi {{ i64, i64 }} [ {fast_res}, %{ok} ], [ {slow_res}, %{slow} ]"
                     ));
                 } else {
+                    // Zero is always 0 over 1; a second half of 0 marks a
+                    // numerator that is an address.
+                    let zero = self.out.temp();
+                    let (none, inline) = (self.out.temp(), self.out.temp());
+                    self.out.emit(format!("{none} = icmp eq i64 {a2}, 0"));
+                    self.out.emit(format!("{inline} = icmp ne i64 {b2}, 0"));
+                    self.out.emit(format!("{zero} = and i1 {none}, {inline}"));
+                    self.check(module, &zero, "division by zero");
                     let slot = format!("%slot.{}", self.allocas.len());
                     self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
                     self.out.emit(format!(

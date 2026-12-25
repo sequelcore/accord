@@ -1,24 +1,32 @@
-//! One HTTP request over loopback, for `accord serve` and for a native
+//! HTTP requests over loopback, for `accord serve` and for a native
 //! executable built with `--entry handle`: both bind, parse, stream and
 //! answer with the functions here, so they can't drift apart.
 //!
-//! [`accept_once`] binds `127.0.0.1` on a free port, writes the address to
-//! standard output and takes one connection. It reads the request's head,
-//! a strict subset of HTTP/1.1, and answers one it refuses itself. One it
-//! admits is a [`Request`], whose body the program's `handle` reads as a
-//! `Chunks`, and which [`Request::reply`] answers. One deadline covers the
-//! whole request, from the connection to the last byte of the answer; a
-//! connection that passes it is closed with no answer.
+//! [`accept_once`] binds `127.0.0.1`, writes the address to standard output
+//! and takes one connection. It reads the request's head, a strict subset of
+//! HTTP/1.1, and answers one it refuses itself. One it admits is a
+//! [`Request`], whose body the program's `handle` reads as a `Chunks`, and
+//! which [`Request::reply`] answers. One deadline covers the whole request,
+//! from the connection to the last byte of the answer; a connection that
+//! passes it is closed with no answer.
+//!
+//! [`serve`] does so for one connection after another, several at a time,
+//! until it is told to stop.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
-use std::sync::{Mutex, PoisonError};
 
 use crate::{
-    Header, STOPPED, accord_free, balanced, begin, borrowed, decoded, halt, report, write_stderr,
+    Header, STOPPED, accord_free, balanced, begin, borrowed, decoded, halt, report, request,
+    write_stderr,
 };
 
-/// The flags [`Limits::from_flags`] reads, as a usage line shows them.
-pub const FLAGS: &str = "--once [--max-body <bytes>] [--deadline <ms>]";
+/// The flags [`Options::from_flags`] reads, as a usage line shows them:
+/// those of a server that goes on, and those of one that takes a connection.
+pub const FLAGS: [&str; 2] = [
+    "[--port <port>] [--max-active <n>] [--max-queue <n>] [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]",
+    "--once [--port <port>] [--max-body <bytes>] [--deadline <ms>]",
+];
 
 /// What bounds a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,20 +37,57 @@ pub struct Limits {
     pub deadline_ms: u64,
 }
 
-impl Limits {
-    /// The limits `flags` give, each flag at most once and in any order:
-    /// `--once`, required while a server takes one connection, `--max-body`,
-    /// in bytes, and `--deadline`, in milliseconds and at least 1. `None`
-    /// when they don't parse. A number is written in decimal digits alone.
-    pub fn from_flags(flags: &[String]) -> Option<Limits> {
-        let (mut once, mut max_body, mut deadline_ms) = (false, None, None);
+/// How a server that goes on after a request does so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Service {
+    /// How many connections are handled at once, at least 1.
+    pub max_active: usize,
+    /// How many more wait for their turn. Any other is answered with a 503.
+    pub max_queue: usize,
+    /// How long the requests begun may take once the server is told to stop,
+    /// in milliseconds.
+    pub grace_ms: u64,
+    /// Whether the end of standard input tells it to.
+    pub until_stdin_ends: bool,
+}
+
+/// What the flags of a server say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// The port to listen on, 0 for one the system picks.
+    pub port: u16,
+    pub limits: Limits,
+    /// `None` for a server that takes one connection.
+    pub service: Option<Service>,
+}
+
+impl Options {
+    /// What `flags` give, each flag at most once and in any order. A number
+    /// is written in decimal digits alone; `--max-active` and each time are at
+    /// least 1. `--once` goes with none of [`Service`]'s flags. `None` when
+    /// they don't parse.
+    pub fn from_flags(flags: &[String]) -> Option<Options> {
+        fn once(seen: &mut bool) -> Option<()> {
+            (!std::mem::replace(seen, true)).then_some(())
+        }
+        let (mut one, mut until_stdin_ends) = (false, false);
+        let (mut port, mut max_active, mut max_queue) = (None, None, None);
+        let (mut grace_ms, mut max_body, mut deadline_ms) = (None, None, None);
         let mut given = flags.iter();
         while let Some(flag) = given.next() {
             let slot = match flag.as_str() {
-                "--once" if !once => {
-                    once = true;
+                "--once" => {
+                    once(&mut one)?;
                     continue;
                 }
+                "--shutdown-on-stdin-eof" => {
+                    once(&mut until_stdin_ends)?;
+                    continue;
+                }
+                "--port" => &mut port,
+                "--max-active" => &mut max_active,
+                "--max-queue" => &mut max_queue,
+                "--shutdown-grace" => &mut grace_ms,
                 "--max-body" => &mut max_body,
                 "--deadline" => &mut deadline_ms,
                 _ => return None,
@@ -56,11 +101,31 @@ impl Limits {
                 return None;
             }
         }
-        let limits = Limits {
-            max_body: max_body.unwrap_or(16 * 1024 * 1024),
-            deadline_ms: deadline_ms.unwrap_or(30_000),
-        };
-        (once && limits.deadline_ms > 0).then_some(limits)
+        let many = until_stdin_ends
+            || [max_active, max_queue, grace_ms]
+                .iter()
+                .any(Option::is_some);
+        if one && many || [max_active, grace_ms, deadline_ms].contains(&Some(0)) {
+            return None;
+        }
+        let count = |n: Option<u64>, or| usize::try_from(n.unwrap_or(or)).ok();
+        Some(Options {
+            port: u16::try_from(port.unwrap_or(0)).ok()?,
+            limits: Limits {
+                max_body: max_body.unwrap_or(16 * 1024 * 1024),
+                deadline_ms: deadline_ms.unwrap_or(30_000),
+            },
+            service: if one {
+                None
+            } else {
+                Some(Service {
+                    max_active: count(max_active, 4)?,
+                    max_queue: count(max_queue, 16)?,
+                    grace_ms: grace_ms.unwrap_or(5000),
+                    until_stdin_ends,
+                })
+            },
+        })
     }
 }
 
@@ -74,8 +139,13 @@ pub enum Reply {
     Refused(String),
 }
 
+/// A request that was handled, with its answer or why handling it stopped.
+pub type Handled = (Request, Result<Reply, String>);
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::{Request, accept_once};
+#[cfg(not(target_arch = "wasm32"))]
+pub use service::serve;
 
 /// A request, which nothing makes where there is no network.
 #[cfg(target_arch = "wasm32")]
@@ -96,7 +166,22 @@ impl Request {
 
 /// Says that there is no network here.
 #[cfg(target_arch = "wasm32")]
-pub fn accept_once(_limits: &Limits) -> Result<Option<Request>, String> {
+pub fn accept_once(_port: u16, _limits: &Limits) -> Result<Option<Request>, String> {
+    Err("this system has no network".to_string())
+}
+
+/// Says that there is no network here.
+#[cfg(target_arch = "wasm32")]
+pub fn serve<H>(
+    _port: u16,
+    _limits: &Limits,
+    _service: &Service,
+    _program: &str,
+    _handler: H,
+) -> Result<(), String>
+where
+    H: Fn(Request) -> Handled + Send + Sync + 'static,
+{
     Err("this system has no network".to_string())
 }
 
@@ -104,65 +189,41 @@ pub fn accept_once(_limits: &Limits) -> Result<Option<Request>, String> {
 /// which count from 1, nor standard input's, 0.
 pub(crate) const REQUEST_CHUNKS: i64 = i64::MIN;
 
-/// The request compiled code is handling. It isn't among the files, which
-/// close at their end: its connection stays open for the answer.
-static REQUEST: Mutex<Option<Request>> = Mutex::new(None);
+thread_local! {
+    /// The request compiled code is handling on this thread. It isn't among
+    /// the files, which close at their end: its connection stays open for the
+    /// answer.
+    static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) };
+}
 
 /// The next chunk of the body of the request compiled code is handling.
 pub(crate) fn request_chunk() -> Result<Option<Vec<u8>>, String> {
-    let mut request = REQUEST.lock().unwrap_or_else(PoisonError::into_inner);
-    match request.as_mut() {
+    REQUEST.with_borrow_mut(|request| match request {
         Some(request) => request.next_chunk(),
         None => halt("no request to read"),
-    }
+    })
 }
 
-/// Closes the connection of the request compiled code is handling, if any,
-/// with no answer: the run stops. Windows would reset one still open when the
-/// process ends, where `accord serve` closes it. One being read stays open,
-/// since a stop in the middle of a read holds it.
+/// Closes the connection of the request compiled code is handling on this
+/// thread, if any, with no answer: the run stops. Windows would reset one
+/// still open when the process ends, where `accord serve` closes it. One being
+/// read stays open, since a stop in the middle of a read holds it.
 pub(crate) fn abandon() {
-    if let Ok(mut request) = REQUEST.try_lock() {
-        *request = None;
-    }
+    let _ = REQUEST.try_with(|request| {
+        if let Ok(mut request) = request.try_borrow_mut() {
+            *request = None;
+        }
+    });
 }
 
 /// The compiled `handle`: it takes the request's body, a `Chunks`, writes
 /// the text of its `Reply`, whose reference it gives up, to `text`, and gives
-/// the variant's place: 0 for `Answered` and 1 for `Refused`.
-pub type Handle = extern "C" fn(body: i64, text: *mut *mut Header) -> i32;
+/// the variant's place: 0 for `Answered` and 1 for `Refused`. In a service it
+/// may unwind, as [`accord_stop`](crate::accord_stop) says.
+pub type Handle = extern "C-unwind" fn(body: i64, text: *mut *mut Header) -> i32;
 
-/// Serves one request with `handle` and gives the process's exit code: 0
-/// once a connection has been taken and closed, whatever the answer; 2 when
-/// the arguments aren't [`FLAGS`]; and 4 when the runtime can't listen or
-/// stops, saying why on standard error after `program`.
-///
-/// # Safety
-///
-/// `program` must point to a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_serve_once(handle: Handle, program: *const c_char) -> i32 {
-    // SAFETY: the caller passes a NUL-terminated string.
-    let program = begin(unsafe { CStr::from_ptr(program) });
-    let flags: Option<Vec<String>> = std::env::args_os()
-        .skip(1)
-        .enumerate()
-        .map(|(index, given)| decoded(index, given).ok())
-        .collect();
-    let Some(limits) = flags.and_then(|flags| Limits::from_flags(&flags)) else {
-        write_stderr(&format!("usage: {program} {FLAGS}\n"));
-        return 2;
-    };
-    let request = match accept_once(&limits) {
-        Ok(Some(request)) => request,
-        Ok(None) => return 0,
-        Err(reason) => {
-            report(&program, &reason);
-            return STOPPED;
-        }
-    };
-    let slot = || REQUEST.lock().unwrap_or_else(PoisonError::into_inner);
-    *slot() = Some(request);
+/// What `handle` gives of the request in [`REQUEST`].
+fn replied(handle: Handle) -> Reply {
     let mut text = std::ptr::null_mut();
     let place = handle(REQUEST_CHUNKS, &mut text);
     // SAFETY: `handle` wrote a `Text` and gave its reference up.
@@ -175,20 +236,84 @@ pub unsafe extern "C" fn accord_serve_once(handle: Handle, program: *const c_cha
         }
         said
     };
-    let request = slot().take();
-    if let Some(request) = request {
-        request.reply(&match place {
-            0 => Reply::Answered(said),
-            _ => Reply::Refused(said),
-        });
+    match place {
+        0 => Reply::Answered(said),
+        _ => Reply::Refused(said),
     }
-    if balanced(&program) { 0 } else { STOPPED }
+}
+
+/// `handle` as [`serve`] takes it: a request that stops gives why, holding
+/// nothing any more.
+fn handled(handle: Handle) -> impl Fn(Request) -> Handled + Send + Sync + 'static {
+    move |given| {
+        REQUEST.set(Some(given));
+        let reply = request::handled(|| replied(handle));
+        match REQUEST.take() {
+            Some(given) => (given, reply),
+            None => halt("the request was lost"),
+        }
+    }
+}
+
+/// Serves requests with `handle` as the arguments say ([`FLAGS`]) and gives
+/// the process's exit code: 0 once a server that takes one connection has
+/// closed it, whatever the answer, or one that goes on was told to stop and
+/// did; 2 when the arguments aren't those flags; and 4 when the runtime can't
+/// listen or stops, or a request never ends, saying why on standard error
+/// after `program`.
+///
+/// # Safety
+///
+/// `program` must point to a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_serve(handle: Handle, program: *const c_char) -> i32 {
+    // SAFETY: the caller passes a NUL-terminated string.
+    let program = begin(unsafe { CStr::from_ptr(program) });
+    let flags: Option<Vec<String>> = std::env::args_os()
+        .skip(1)
+        .enumerate()
+        .map(|(index, given)| decoded(index, given).ok())
+        .collect();
+    let Some(options) = flags.and_then(|flags| Options::from_flags(&flags)) else {
+        let [many, one] = FLAGS;
+        write_stderr(&format!(
+            "usage: {program} {many}\n       {program} {one}\n"
+        ));
+        return 2;
+    };
+    let ended = match options.service {
+        Some(service) => serve(
+            options.port,
+            &options.limits,
+            &service,
+            &program,
+            handled(handle),
+        ),
+        None => accept_once(options.port, &options.limits).map(|request| {
+            if request.is_some() {
+                REQUEST.set(request);
+                let reply = replied(handle);
+                if let Some(request) = REQUEST.take() {
+                    request.reply(&reply);
+                }
+            }
+        }),
+    };
+    match ended {
+        Ok(()) if balanced(&program) => 0,
+        Ok(()) => STOPPED,
+        Err(reason) => {
+            report(&program, &reason);
+            STOPPED
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod host {
     use std::io::{ErrorKind, Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::sync::{Arc, OnceLock};
     use std::time::{Duration, Instant};
 
     use super::{Limits, Reply};
@@ -203,8 +328,8 @@ mod host {
     /// How long, and how much of, what a client still sends is read once it
     /// is answered: closing with bytes unread resets the connection, which can
     /// take the answer from a client that hasn't read it yet.
-    const LINGER: Duration = Duration::from_millis(500);
-    const LINGER_BYTES: usize = 256 * 1024;
+    pub(super) const LINGER: Duration = Duration::from_millis(500);
+    pub(super) const LINGER_BYTES: usize = 256 * 1024;
 
     /// Why the body can't be read on, as `Interrupted` says it.
     const TIMED_OUT: &str = "Timed out";
@@ -212,7 +337,7 @@ mod host {
 
     /// An answer's status code and reason phrase, which is also the body of
     /// an answer the runtime gives itself.
-    type Status = (u16, &'static str);
+    pub(super) type Status = (u16, &'static str);
 
     const OK: Status = (200, "OK");
     const BAD_REQUEST: Status = (400, "Bad Request");
@@ -224,20 +349,78 @@ mod host {
     const UNSUPPORTED_MEDIA_TYPE: Status = (415, "Unsupported Media Type");
     const EXPECTATION_FAILED: Status = (417, "Expectation Failed");
     const FIELDS_TOO_LARGE: Status = (431, "Request Header Fields Too Large");
+    const INTERNAL_SERVER_ERROR: Status = (500, "Internal Server Error");
     const NOT_IMPLEMENTED: Status = (501, "Not Implemented");
     const VERSION_NOT_SUPPORTED: Status = (505, "HTTP Version Not Supported");
 
-    /// Listens on `127.0.0.1`, on a port the system picks, writes `listening
-    /// on 127.0.0.1:<port>` to standard output and takes one connection: its
-    /// request, `None` when the runtime has answered or closed it itself, or
-    /// why it can't listen.
-    pub fn accept_once(limits: &Limits) -> Result<Option<Request>, String> {
-        let unheard = |error| format!("can't listen on 127.0.0.1: {}", failure(&error));
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(unheard)?;
-        let port = listener.local_addr().map_err(unheard)?.port();
-        if !write_stdout(&format!("listening on 127.0.0.1:{port}\n")) {
-            return Err("can't write the address to standard output".to_string());
+    /// Why the runtime can't listen, as the words it writes say it.
+    fn unheard(error: &std::io::Error) -> String {
+        format!("can't listen on 127.0.0.1: {}", failure(error))
+    }
+
+    /// Listens on `port` of `127.0.0.1`, or on one the system picks when it is
+    /// 0, and gives which.
+    pub(super) fn listen(port: u16) -> Result<(TcpListener, u16), String> {
+        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| unheard(&e))?;
+        let port = listener.local_addr().map_err(|e| unheard(&e))?.port();
+        Ok((listener, port))
+    }
+
+    /// Writes `listening on 127.0.0.1:<port>` to standard output.
+    pub(super) fn announce(port: u16) -> Result<(), String> {
+        if write_stdout(&format!("listening on 127.0.0.1:{port}\n")) {
+            Ok(())
+        } else {
+            Err("can't write the address to standard output".to_string())
         }
+    }
+
+    /// When a request must end: at a time of its own or, once a service is
+    /// told to stop, at the end of its grace when that comes first.
+    #[derive(Clone)]
+    pub(super) struct Deadline {
+        own: Instant,
+        cutoff: Arc<OnceLock<Instant>>,
+    }
+
+    impl Deadline {
+        /// `ms` milliseconds after `start`, or at `cutoff`.
+        pub(super) fn after(
+            start: Instant,
+            ms: u64,
+            cutoff: &Arc<OnceLock<Instant>>,
+        ) -> Result<Deadline, String> {
+            let own = start
+                .checked_add(Duration::from_millis(ms))
+                .ok_or("the deadline is later than the system's clock can tell")?;
+            Ok(Deadline {
+                own,
+                cutoff: Arc::clone(cutoff),
+            })
+        }
+
+        fn at(&self) -> Instant {
+            self.cutoff.get().map_or(self.own, |end| self.own.min(*end))
+        }
+
+        pub(super) fn passed(&self) -> bool {
+            left_until(self.at()).is_err()
+        }
+
+        /// Whether a service's grace is over, when it closes the connections
+        /// still open.
+        fn cut(&self) -> bool {
+            self.cutoff.get().is_some_and(|end| *end <= Instant::now())
+        }
+    }
+
+    /// Listens on `port` of `127.0.0.1`, or on one the system picks when it is
+    /// 0, writes `listening on 127.0.0.1:<port>` to standard output and takes
+    /// one connection: its request, `None` when the runtime has answered or
+    /// closed it itself, or why it can't listen.
+    pub fn accept_once(port: u16, limits: &Limits) -> Result<Option<Request>, String> {
+        let (listener, port) = listen(port)?;
+        announce(port)?;
         let stream = loop {
             match listener.accept() {
                 Ok((stream, _)) => break stream,
@@ -254,20 +437,23 @@ mod host {
         };
         // Any later client is refused rather than left waiting.
         drop(listener);
-        let deadline = Instant::now()
-            .checked_add(Duration::from_millis(limits.deadline_ms))
-            .ok_or("the deadline is later than the system's clock can tell")?;
+        let deadline = Deadline::after(Instant::now(), limits.deadline_ms, &Arc::default())?;
+        Ok(admitted(Arc::new(stream), port, limits.max_body, deadline))
+    }
+
+    /// Reads a request's head from `stream`: the request, or `None` once one
+    /// that isn't admitted is answered, or closed when it timed out.
+    pub(super) fn admitted(
+        stream: Arc<TcpStream>,
+        port: u16,
+        max_body: u64,
+        deadline: Deadline,
+    ) -> Option<Request> {
         // It fails only on a connection the client has already reset, which
         // the first read finds.
         let _ = stream
             .set_nonblocking(false)
             .and_then(|()| stream.set_nodelay(true));
-        Ok(admitted(stream, port, limits.max_body, deadline))
-    }
-
-    /// Reads a request's head from `stream`: the request, or `None` once one
-    /// that isn't admitted is answered, or closed when it timed out.
-    fn admitted(stream: TcpStream, port: u16, max_body: u64, deadline: Instant) -> Option<Request> {
         let mut read = Vec::new();
         let mut framing = Framing::default();
         let refused = loop {
@@ -290,7 +476,7 @@ mod host {
             }
             let mut buffer = [0; 2048];
             let room = buffer.len().min(MAX_HEADER_BYTES - read.len());
-            match timed_read(&stream, deadline, &mut buffer[..room]) {
+            match timed_read(&stream, &deadline, &mut buffer[..room]) {
                 // A client may close only its own side, so it still hears
                 // that its head never ended.
                 Ok(0) => break BAD_REQUEST,
@@ -298,7 +484,7 @@ mod host {
                 Err(_) => return None,
             }
         };
-        answer(stream, deadline, refused, refused.1);
+        answer(&stream, &deadline, refused, refused.1);
         None
     }
 
@@ -306,8 +492,8 @@ mod host {
     pub struct Request {
         /// `None` once it timed out: a socket whose read timed out is in no
         /// state Windows defines, so it is closed there and then.
-        stream: Option<TcpStream>,
-        deadline: Instant,
+        stream: Option<Arc<TcpStream>>,
+        deadline: Deadline,
         /// What was read after the head and not given yet.
         ahead: Vec<u8>,
         /// How many bytes of the body are still to give.
@@ -336,7 +522,7 @@ mod host {
             if chunk.is_empty() {
                 chunk = vec![0; room];
                 let read = match &self.stream {
-                    Some(stream) => timed_read(stream, self.deadline, &mut chunk),
+                    Some(stream) => timed_read(stream, &self.deadline, &mut chunk),
                     None => Err(Broken::TimedOut),
                 };
                 match read {
@@ -360,12 +546,20 @@ mod host {
         /// Answers the request and closes its connection, which is already
         /// closed when the request timed out.
         pub fn reply(self, reply: &Reply) {
-            let Some(stream) = self.stream else {
-                return;
-            };
             match reply {
-                Reply::Answered(text) => answer(stream, self.deadline, OK, text),
-                Reply::Refused(reason) => answer(stream, self.deadline, BAD_REQUEST, reason),
+                Reply::Answered(text) => self.answer(OK, text),
+                Reply::Refused(reason) => self.answer(BAD_REQUEST, reason),
+            }
+        }
+
+        /// Answers the request with a 500, as [`Self::reply`] does.
+        pub(super) fn reply_stopped(self) {
+            self.answer(INTERNAL_SERVER_ERROR, INTERNAL_SERVER_ERROR.1);
+        }
+
+        fn answer(self, status: Status, body: &str) {
+            if let Some(stream) = self.stream {
+                answer(&stream, &self.deadline, status, body);
             }
         }
     }
@@ -387,15 +581,18 @@ mod host {
     }
 
     /// Runs `call`, one read or write that `arm` gives the time left until
-    /// `deadline`, again when a signal interrupts it.
+    /// `deadline`, again when a signal interrupts it. One that a service cut
+    /// short, by closing the connection under it, timed out.
     fn timed(
-        deadline: Instant,
+        deadline: &Deadline,
         arm: impl Fn(Duration) -> std::io::Result<()>,
         mut call: impl FnMut() -> std::io::Result<usize>,
     ) -> Result<usize, Broken> {
         loop {
-            arm(left_until(deadline)?).map_err(|_| Broken::Closed)?;
+            arm(left_until(deadline.at())?).map_err(|_| Broken::Closed)?;
             match call() {
+                Ok(count) if count > 0 => return Ok(count),
+                _ if deadline.cut() => return Err(Broken::TimedOut),
                 Ok(count) => return Ok(count),
                 Err(error) => match error.kind() {
                     ErrorKind::Interrupted => {}
@@ -410,7 +607,7 @@ mod host {
     /// One read into `buffer` by `deadline`: how many bytes, 0 at the end.
     fn timed_read(
         mut stream: &TcpStream,
-        deadline: Instant,
+        deadline: &Deadline,
         buffer: &mut [u8],
     ) -> Result<usize, Broken> {
         let socket = stream;
@@ -424,7 +621,7 @@ mod host {
     /// Writes all of `bytes` by `deadline`.
     fn timed_write(
         mut stream: &TcpStream,
-        deadline: Instant,
+        deadline: &Deadline,
         mut bytes: &[u8],
     ) -> Result<(), Broken> {
         let socket = stream;
@@ -446,18 +643,8 @@ mod host {
     /// its own side first and reads on for a while, within [`LINGER`] and
     /// [`LINGER_BYTES`], so the client can read the answer. A connection
     /// that can't take the answer is closed at once: nobody is left to tell.
-    fn answer(stream: TcpStream, deadline: Instant, status: Status, body: &str) {
-        let (code, reason) = status;
-        let allow = if status == METHOD_NOT_ALLOWED {
-            "Allow: POST\r\n"
-        } else {
-            ""
-        };
-        let answer = format!(
-            "HTTP/1.1 {code} {reason}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{allow}\r\n{body}",
-            body.len()
-        );
-        if timed_write(&stream, deadline, answer.as_bytes()).is_err() {
+    fn answer(stream: &TcpStream, deadline: &Deadline, status: Status, body: &str) {
+        if timed_write(stream, deadline, rendered(status, body).as_bytes()).is_err() {
             return;
         }
         match stream.shutdown(Shutdown::Write) {
@@ -465,17 +652,37 @@ mod host {
             Err(error) if error.kind() != ErrorKind::NotConnected => return,
             _ => {}
         }
-        let until = Instant::now() + LINGER;
+        let until = Deadline {
+            own: Instant::now() + LINGER,
+            cutoff: Arc::clone(&deadline.cutoff),
+        };
         let (mut buffer, mut drained) = ([0; 8192], 0);
         while drained < LINGER_BYTES {
-            match timed_read(&stream, until, &mut buffer) {
+            match timed_read(stream, &until, &mut buffer) {
                 Ok(count) if count > 0 => drained += count,
                 _ => return,
             }
         }
         // More is still coming, and closing now would reset the connection:
         // the client gets the rest of the time to read the answer.
-        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        while !until.passed() {
+            let left = until.at().saturating_duration_since(Instant::now());
+            std::thread::sleep(left.min(Duration::from_millis(10)));
+        }
+    }
+
+    /// The answer's bytes: its head, then `body`.
+    pub(super) fn rendered(status: Status, body: &str) -> String {
+        let (code, reason) = status;
+        let allow = if status == METHOD_NOT_ALLOWED {
+            "Allow: POST\r\n"
+        } else {
+            ""
+        };
+        format!(
+            "HTTP/1.1 {code} {reason}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{allow}\r\n{body}",
+            body.len()
+        )
     }
 
     /// Finds a head's end in bytes that arrive a few at a time, looking at
@@ -667,11 +874,12 @@ mod host {
     mod tests {
         use std::io::{Read, Write};
         use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::sync::Arc;
         use std::time::{Duration, Instant};
 
         use super::{
-            Broken, CHUNK, FIELDS_TOO_LARGE, Framing, MAX_HEADER_BYTES, Reply, Request, Status,
-            admitted, left_until, length,
+            Broken, CHUNK, Deadline, FIELDS_TOO_LARGE, Framing, MAX_HEADER_BYTES, Reply, Request,
+            Status, admitted, left_until, length,
         };
 
         const PORT: u16 = 4000;
@@ -824,14 +1032,14 @@ mod host {
         }
 
         /// A connection's two ends, the client's first.
-        fn connected() -> (TcpStream, TcpStream) {
+        fn connected() -> (TcpStream, Arc<TcpStream>) {
             let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
             let client = TcpStream::connect(listener.local_addr().expect("bound")).expect("joins");
-            (client, listener.accept().expect("accepts").0)
+            (client, Arc::new(listener.accept().expect("accepts").0))
         }
 
-        fn soon(ms: u64) -> Instant {
-            Instant::now() + Duration::from_millis(ms)
+        fn soon(ms: u64) -> Deadline {
+            Deadline::after(Instant::now(), ms, &Arc::default()).expect("a time")
         }
 
         fn head(length: usize) -> String {
@@ -989,26 +1197,1125 @@ mod host {
         #[test]
         fn less_than_a_millisecond_left_is_none() {
             assert_eq!(left_until(Instant::now()), Err(Broken::TimedOut));
-            assert!(left_until(soon(10_000)).is_ok());
+            assert!(left_until(soon(10_000).at()).is_ok());
+        }
+    }
+}
+
+/// Serving many requests: a fixed number of workers, a bounded queue before
+/// them, and an orderly end.
+///
+/// The calling thread accepts. Under one lock it hands each connection to the
+/// workers or, when as many as may be are active and waiting, to the
+/// [`Closer`], which alone waits for the clients refused; so a flood of them
+/// never keeps the next client from being taken.
+#[cfg(not(target_arch = "wasm32"))]
+mod service {
+    use std::collections::VecDeque;
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
+
+    use super::host::{
+        Deadline, LINGER, LINGER_BYTES, Request, Status, admitted, announce, listen, rendered,
+    };
+    use super::{Handled, Limits, Service};
+    use crate::{exit_stopped, failure, report};
+
+    const UNAVAILABLE: Status = (503, "Service Unavailable");
+
+    /// Each worker's stack: room for the calls a program may nest, as much as
+    /// `accord` gives its own threads (`accord::STACK`).
+    const STACK: usize = 64 << 20;
+    /// How many clients are refused at once with an answer. Beyond them a
+    /// connection is closed with none.
+    const REFUSED: usize = 64;
+    /// How often what can't be waited for is looked at again.
+    const TICK: Duration = Duration::from_millis(10);
+    /// How long a request has to end once its connection is closed under it.
+    const MARGIN: Duration = Duration::from_millis(500);
+
+    fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `condition` waited for with `guard`, for at most `time`.
+    fn waited<'a, T>(
+        condition: &Condvar,
+        guard: MutexGuard<'a, T>,
+        time: Duration,
+    ) -> MutexGuard<'a, T> {
+        condition
+            .wait_timeout(guard, time)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+
+    /// Serves requests on `port` of `127.0.0.1`, 0 for one the system picks,
+    /// with `handler` until it is told to stop: by SIGINT or SIGTERM, by
+    /// Windows' console events, or by the end of standard input when
+    /// `service` says so. Then it takes no more, gives those begun the time
+    /// `service` allows, and returns; `Err` says why it couldn't serve on, or
+    /// that a request never ended, whose thread runs still.
+    ///
+    /// `handler` gives the request back with its answer, or with why it
+    /// stopped, which is written to standard error after `program` and
+    /// answered with a 500. A panic of its ends the process.
+    pub fn serve<H>(
+        port: u16,
+        limits: &Limits,
+        service: &Service,
+        program: &str,
+        handler: H,
+    ) -> Result<(), String>
+    where
+        H: Fn(Request) -> Handled + Send + Sync + 'static,
+    {
+        let (listener, port) = listen(port)?;
+        let host = Host::new(port, *limits, *service, program)?;
+        let staff = host.staff(handler)?;
+        signals::watch(&host)?;
+        announce(port)?;
+        if service.until_stdin_ends {
+            let host = Arc::clone(&host);
+            thread(0)
+                .spawn(move || {
+                    let mut buffer = [0; 1024];
+                    loop {
+                        match std::io::stdin().lock().read(&mut buffer) {
+                            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                            // Whoever held its other side is gone.
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    host.shut_down(None);
+                })
+                .map_err(unstarted)?;
+        }
+        let ended = host.run(listener, staff);
+        signals::ended();
+        ended
+    }
+
+    /// A thread to start, with a stack of `stack` bytes, or the usual for 0.
+    fn thread(stack: usize) -> std::thread::Builder {
+        let builder = std::thread::Builder::new();
+        if stack == 0 {
+            builder
+        } else {
+            builder.stack_size(stack)
+        }
+    }
+
+    fn unstarted(error: std::io::Error) -> String {
+        format!("can't start a thread: {}", failure(&error))
+    }
+
+    /// A connection waiting for a worker, and when its request must end.
+    struct Waiting {
+        stream: TcpStream,
+        deadline: Deadline,
+    }
+
+    #[derive(Default)]
+    struct State {
+        queue: VecDeque<Waiting>,
+        /// How many workers are handling a connection.
+        active: usize,
+        /// The connection each worker is handling, so that it can be closed
+        /// under it. The worker alone keeps it open.
+        handling: Vec<Weak<TcpStream>>,
+        /// Whether no worker takes another connection.
+        closing: bool,
+    }
+
+    /// The threads a service runs.
+    pub(super) struct Staff {
+        workers: Vec<JoinHandle<()>>,
+        closer: JoinHandle<()>,
+    }
+
+    pub(super) struct Host {
+        program: String,
+        port: u16,
+        limits: Limits,
+        service: Service,
+        state: Mutex<State>,
+        /// `queue`, `active` or `closing` changed.
+        changed: Condvar,
+        /// When every request must have ended, set as the shutdown starts.
+        cutoff: Arc<OnceLock<Instant>>,
+        /// Whether the thread that accepts knows of the shutdown.
+        heard: AtomicBool,
+        closer: Closer,
+    }
+
+    impl Host {
+        pub(super) fn new(
+            port: u16,
+            limits: Limits,
+            service: Service,
+            program: &str,
+        ) -> Result<Arc<Host>, String> {
+            for ms in [limits.deadline_ms, service.grace_ms] {
+                Deadline::after(Instant::now(), ms, &Arc::default())?;
+            }
+            Ok(Arc::new(Host {
+                program: program.to_string(),
+                port,
+                limits,
+                service,
+                state: Mutex::default(),
+                changed: Condvar::new(),
+                cutoff: Arc::default(),
+                heard: AtomicBool::new(false),
+                closer: Closer::default(),
+            }))
+        }
+
+        /// Starts the workers, which handle connections with `handler`, and
+        /// the closer.
+        pub(super) fn staff<H>(self: &Arc<Self>, handler: H) -> Result<Staff, String>
+        where
+            H: Fn(Request) -> Handled + Send + Sync + 'static,
+        {
+            let handler = Arc::new(handler);
+            let mut workers = Vec::new();
+            for place in 0..self.service.max_active {
+                let (host, handler) = (Arc::clone(self), Arc::clone(&handler));
+                let work = move || {
+                    let worked = catch_unwind(AssertUnwindSafe(|| host.work(place, &*handler)));
+                    if worked.is_err() {
+                        report(&host.program, "the runtime stopped: a worker panicked");
+                        exit_stopped();
+                    }
+                };
+                locked(&self.state).handling.push(Weak::new());
+                workers.push(thread(STACK).spawn(work).map_err(unstarted)?);
+            }
+            let host = Arc::clone(self);
+            let closer = thread(0)
+                .spawn(move || host.closer.work())
+                .map_err(unstarted)?;
+            Ok(Staff { workers, closer })
+        }
+
+        /// Accepts connections until the shutdown, then ends as [`serve`]
+        /// says.
+        pub(super) fn run(&self, listener: TcpListener, staff: Staff) -> Result<(), String> {
+            let accepted = self.accept(&listener);
+            self.heard.store(true, Ordering::SeqCst);
+            self.begin_shutdown(None);
+            // A new server can have the port from here on.
+            drop(listener);
+            self.drain(staff)?;
+            accepted
+        }
+
+        fn accept(&self, listener: &TcpListener) -> Result<(), String> {
+            loop {
+                let accepted = listener.accept();
+                let at = Instant::now();
+                if self.cutoff.get().is_some() {
+                    // It may be the connection that wakes this thread, which
+                    // reads nothing, or a client's.
+                    if let Ok((stream, _)) = accepted {
+                        self.closer.refuse(stream, true);
+                    }
+                    return Ok(());
+                }
+                match accepted {
+                    Ok((stream, _)) => self.admit(stream, at)?,
+                    Err(error) if short_of(&error) => std::thread::sleep(TICK),
+                    // A client that gave up before it was taken.
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::ConnectionAborted
+                                | ErrorKind::ConnectionReset
+                                | ErrorKind::Interrupted
+                        ) => {}
+                    Err(error) => {
+                        return Err(format!("can't take a connection: {}", failure(&error)));
+                    }
+                }
+            }
+        }
+
+        /// Queues a connection accepted at `at`, unless as many as may be
+        /// are active and waiting.
+        fn admit(&self, stream: TcpStream, at: Instant) -> Result<(), String> {
+            let deadline = Deadline::after(at, self.limits.deadline_ms, &self.cutoff)?;
+            let room = self
+                .service
+                .max_active
+                .saturating_add(self.service.max_queue);
+            let mut state = locked(&self.state);
+            // One whose time ran out in the queue is closed unanswered.
+            state.queue.retain(|waiting| !waiting.deadline.passed());
+            // A worker takes from the queue a moment after it is told to, so
+            // a queue longer than `max_queue` is no sign that all are busy.
+            if state.active + state.queue.len() < room {
+                state.queue.push_back(Waiting { stream, deadline });
+                drop(state);
+                self.changed.notify_all();
+            } else {
+                drop(state);
+                self.closer.refuse(stream, false);
+            }
+            Ok(())
+        }
+
+        /// Handles connections one after another until the shutdown, as the
+        /// worker at `place`.
+        fn work<H>(&self, place: usize, handler: &H)
+        where
+            H: Fn(Request) -> Handled,
+        {
+            while let Some((stream, deadline)) = self.next(place) {
+                self.handle(stream, deadline, handler);
+                let mut state = locked(&self.state);
+                state.active -= 1;
+                state.handling[place] = Weak::new();
+                drop(state);
+                self.changed.notify_all();
+            }
+        }
+
+        fn next(&self, place: usize) -> Option<(Arc<TcpStream>, Deadline)> {
+            let mut state = locked(&self.state);
+            loop {
+                if let Some(Waiting { stream, deadline }) = state.queue.pop_front() {
+                    let stream = Arc::new(stream);
+                    state.active += 1;
+                    state.handling[place] = Arc::downgrade(&stream);
+                    return Some((stream, deadline));
+                }
+                if state.closing {
+                    return None;
+                }
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+
+        fn handle<H>(&self, stream: Arc<TcpStream>, deadline: Deadline, handler: &H)
+        where
+            H: Fn(Request) -> Handled,
+        {
+            // One whose time ran out in the queue is closed unanswered, as
+            // `admitted` closes one whose time runs out here.
+            if deadline.passed() {
+                return;
+            }
+            let max_body = self.limits.max_body;
+            let Some(request) = admitted(stream, self.port, max_body, deadline) else {
+                return;
+            };
+            let (request, reply) = handler(request);
+            match reply {
+                Ok(reply) => request.reply(&reply),
+                Err(reason) => {
+                    report(&self.program, &reason);
+                    request.reply_stopped();
+                }
+            }
+        }
+
+        /// Starts the shutdown, unless it has started: every request must end
+        /// within the grace, and within `limit` when there is one. Whether
+        /// this started it.
+        fn begin_shutdown(&self, limit: Option<Duration>) -> bool {
+            let grace = Duration::from_millis(self.service.grace_ms);
+            let grace = limit.map_or(grace, |limit| grace.min(limit));
+            let now = Instant::now();
+            self.cutoff
+                .set(now.checked_add(grace).unwrap_or(now))
+                .is_ok()
+        }
+
+        /// [`Self::begin_shutdown`] from another thread, which wakes the one
+        /// that accepts by connecting to it, until it has heard.
+        pub(super) fn shut_down(&self, limit: Option<Duration>) {
+            if !self.begin_shutdown(limit) {
+                return;
+            }
+            let address = SocketAddr::from(([127, 0, 0, 1], self.port));
+            while !self.heard.load(Ordering::SeqCst) {
+                let _ = TcpStream::connect_timeout(&address, Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        /// Refuses the connections still waiting and lets those being handled
+        /// end by the cutoff, when each still open is closed under its
+        /// worker. `Err` when one goes on past [`MARGIN`] after that.
+        fn drain(&self, staff: Staff) -> Result<(), String> {
+            let cutoff = *self.cutoff.get().expect("the shutdown started");
+            let mut state = locked(&self.state);
+            state.closing = true;
+            let waiting = std::mem::take(&mut state.queue);
+            self.changed.notify_all();
+            for Waiting { stream, .. } in waiting {
+                self.closer.refuse(stream, true);
+            }
+            while state.active > 0 {
+                let left = cutoff.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                state = waited(&self.changed, state, left);
+            }
+            let last = Instant::now() + MARGIN;
+            while state.active > 0 {
+                if Instant::now() >= last {
+                    return Err("`handle` still runs after the shutdown's grace".to_string());
+                }
+                // Again and again: a worker may have been about to read.
+                for stream in state.handling.iter().filter_map(Weak::upgrade) {
+                    close_under(&stream);
+                }
+                state = waited(&self.changed, state, TICK);
+            }
+            drop(state);
+            self.closer.end();
+            for ended in staff.workers.into_iter().chain([staff.closer]) {
+                ended.join().map_err(|_| "a thread panicked".to_string())?;
+            }
+            Ok(())
+        }
+    }
+
+    /// Whether the system had no room for one more connection for now.
+    fn short_of(error: &std::io::Error) -> bool {
+        #[cfg(windows)]
+        // `WSAEMFILE` and `WSAENOBUFS`.
+        const SHORT: [i32; 2] = [10024, 10055];
+        #[cfg(not(windows))]
+        // `ENFILE`, `EMFILE`, `ENOMEM` and `ENOBUFS`, Linux's and the BSDs'.
+        const SHORT: [i32; 5] = [23, 24, 12, 105, 55];
+        error
+            .raw_os_error()
+            .is_some_and(|code| SHORT.contains(&code))
+    }
+
+    /// Closes `stream` both ways while another thread may be reading or
+    /// writing it, which ends that read or write.
+    pub(super) fn close_under(stream: &TcpStream) {
+        let _ = stream.shutdown(Shutdown::Both);
+        // Windows leaves a read already waiting to wait.
+        #[cfg(windows)]
+        {
+            use std::ffi::c_void;
+            use std::os::windows::io::AsRawSocket;
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn CancelIoEx(file: *mut c_void, overlapped: *mut c_void) -> i32;
+            }
+            let socket = std::ptr::with_exposed_provenance_mut(stream.as_raw_socket() as usize);
+            // SAFETY: `stream` keeps the socket open, and null names every
+            // operation on it.
+            unsafe { CancelIoEx(socket, std::ptr::null_mut()) };
+        }
+    }
+
+    /// The thread that tells clients there is no room. It waits for all of
+    /// them at once, so none waits for another to hear its answer.
+    #[derive(Default)]
+    struct Closer {
+        desk: Mutex<Desk>,
+        /// `arrived` or `ending` changed.
+        changed: Condvar,
+    }
+
+    #[derive(Default)]
+    struct Desk {
+        arrived: Vec<TcpStream>,
+        /// How many the thread holds.
+        held: usize,
+        /// Whether no more will come.
+        ending: bool,
+    }
+
+    impl Closer {
+        /// Hands `stream` over without waiting. With [`REFUSED`] in hand it
+        /// is closed unanswered instead, unless it `waited` its turn.
+        fn refuse(&self, stream: TcpStream, waited: bool) {
+            let mut desk = locked(&self.desk);
+            if waited || desk.arrived.len() + desk.held < REFUSED {
+                desk.arrived.push(stream);
+                drop(desk);
+                self.changed.notify_all();
+            }
+        }
+
+        fn end(&self) {
+            locked(&self.desk).ending = true;
+            self.changed.notify_all();
+        }
+
+        fn work(&self) {
+            let mut held: Vec<Refused> = Vec::new();
+            loop {
+                let mut desk = locked(&self.desk);
+                desk.held = held.len();
+                while desk.arrived.is_empty() && held.is_empty() {
+                    if desk.ending {
+                        return;
+                    }
+                    desk = self
+                        .changed
+                        .wait(desk)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                if desk.arrived.is_empty() {
+                    desk = waited(&self.changed, desk, TICK);
+                }
+                let arrived = std::mem::take(&mut desk.arrived);
+                desk.held += arrived.len();
+                drop(desk);
+                held.extend(arrived.into_iter().filter_map(Refused::answered));
+                held.retain_mut(Refused::goes_on);
+            }
+        }
+    }
+
+    /// A client told there is no room, whose connection stays open for a
+    /// while so that it can read so: [`LINGER`] and [`LINGER_BYTES`] bound it.
+    struct Refused {
+        stream: TcpStream,
+        until: Instant,
+        drained: usize,
+    }
+
+    impl Refused {
+        /// Writes the answer; `None`, which closes the connection, when it
+        /// doesn't take it whole at once, as a new one does.
+        fn answered(mut stream: TcpStream) -> Option<Refused> {
+            let answer = rendered(UNAVAILABLE, UNAVAILABLE.1);
+            stream.set_nonblocking(true).ok()?;
+            let written = stream.write(answer.as_bytes()).ok()?;
+            stream.shutdown(Shutdown::Write).ok()?;
+            (written == answer.len()).then(|| Refused {
+                stream,
+                until: Instant::now() + LINGER,
+                drained: 0,
+            })
+        }
+
+        /// Drops what the client sent since, and whether to keep its
+        /// connection open still.
+        fn goes_on(&mut self) -> bool {
+            if Instant::now() >= self.until {
+                return false;
+            }
+            let mut buffer = [0; 8192];
+            // Closing with more still to come would reset the connection.
+            while self.drained < LINGER_BYTES {
+                match self.stream.read(&mut buffer) {
+                    Ok(0) => return false,
+                    Ok(count) => self.drained += count,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => return false,
+                }
+            }
+            true
+        }
+    }
+
+    /// The signals that shut a service down. A second one ends the process
+    /// at once, with the code a shell gives one the signal killed.
+    #[cfg(unix)]
+    mod signals {
+        use std::ffi::c_void;
+        use std::io::Read;
+        use std::os::fd::IntoRawFd;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+        use super::{Host, failure, thread, unstarted};
+
+        const SIGINT: i32 = 2;
+        const SIGTERM: i32 = 15;
+        const SIG_ERR: usize = usize::MAX;
+
+        unsafe extern "C" {
+            fn signal(signum: i32, handler: usize) -> usize;
+            fn write(fd: i32, buffer: *const c_void, count: usize) -> isize;
+            fn _exit(code: i32) -> !;
+        }
+
+        static SIGNALLED: AtomicBool = AtomicBool::new(false);
+        /// Where the handler writes a byte that wakes the thread waiting.
+        static PIPE: AtomicI32 = AtomicI32::new(-1);
+
+        /// Calls only what a handler may.
+        extern "C" fn received(signal: i32) {
+            if SIGNALLED.swap(true, Ordering::SeqCst) {
+                // SAFETY: it ends the process, running nothing first.
+                unsafe { _exit(128 + signal) };
+            }
+            // SAFETY: the descriptor is a pipe's, never closed. One byte fits
+            // in it, so this neither blocks nor fails, and `errno` stays.
+            unsafe { write(PIPE.load(Ordering::SeqCst), b"!".as_ptr().cast(), 1) };
+        }
+
+        pub(super) fn watch(host: &Arc<Host>) -> Result<(), String> {
+            let refused = |error| format!("can't wait for signals: {}", failure(&error));
+            let (mut reader, writer) = std::io::pipe().map_err(refused)?;
+            PIPE.store(writer.into_raw_fd(), Ordering::SeqCst);
+            let host = Arc::clone(host);
+            thread(0)
+                .spawn(move || {
+                    if reader.read_exact(&mut [0]).is_ok() {
+                        host.shut_down(None);
+                    }
+                })
+                .map_err(unstarted)?;
+            let handler: extern "C" fn(i32) = received;
+            for number in [SIGINT, SIGTERM] {
+                // SAFETY: `received` calls only `write` and `_exit`, which a
+                // handler may.
+                if unsafe { signal(number, handler as usize) } == SIG_ERR {
+                    return Err(refused(std::io::Error::last_os_error()));
+                }
+            }
+            Ok(())
+        }
+
+        pub(super) fn ended() {}
+    }
+
+    /// The console events that shut a service down. A second one ends the
+    /// process at once, with the code Node gives it.
+    #[cfg(windows)]
+    mod signals {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Condvar, Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+
+        use super::{Host, failure, locked, waited};
+
+        const CTRL_C_EVENT: u32 = 0;
+        const CTRL_BREAK_EVENT: u32 = 1;
+        const CTRL_CLOSE_EVENT: u32 = 2;
+        const CTRL_SHUTDOWN_EVENT: u32 = 6;
+
+        type Handler = extern "system" fn(u32) -> i32;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
+        }
+
+        /// Windows ends the process 5 seconds after the console closes, or
+        /// as soon as the handler returns: requests get this long, and the
+        /// rest is for [`super::MARGIN`] and for the process to exit itself.
+        const CLOSING: Duration = Duration::from_millis(4000);
+
+        static SIGNALLED: AtomicBool = AtomicBool::new(false);
+        static HOST: OnceLock<Arc<Host>> = OnceLock::new();
+        static ENDED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+        /// Runs on a thread of its own.
+        extern "system" fn received(event: u32) -> i32 {
+            let closing = match event {
+                CTRL_C_EVENT | CTRL_BREAK_EVENT => false,
+                CTRL_CLOSE_EVENT | CTRL_SHUTDOWN_EVENT => true,
+                _ => return 0,
+            };
+            if SIGNALLED.swap(true, Ordering::SeqCst) {
+                std::process::exit(if event == CTRL_C_EVENT { 130 } else { 143 });
+            }
+            if let Some(host) = HOST.get() {
+                host.shut_down(closing.then_some(CLOSING));
+            }
+            if closing {
+                let until = Instant::now() + CLOSING + super::MARGIN + Duration::from_millis(200);
+                let mut ended = locked(&ENDED.0);
+                while !*ended && Instant::now() < until {
+                    ended = waited(&ENDED.1, ended, Duration::from_millis(50));
+                }
+                drop(ended);
+                // The process is about to exit with its own code.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            1
+        }
+
+        pub(super) fn watch(host: &Arc<Host>) -> Result<(), String> {
+            let _ = HOST.set(Arc::clone(host));
+            // SAFETY: with no handler, 0 has the process heed Ctrl+C again,
+            // which one started in a new group ignores.
+            unsafe { SetConsoleCtrlHandler(None, 0) };
+            // SAFETY: `received` lives as long as the process.
+            if unsafe { SetConsoleCtrlHandler(Some(received), 1) } == 0 {
+                let error = std::io::Error::last_os_error();
+                return Err(format!("can't wait for signals: {}", failure(&error)));
+            }
+            Ok(())
+        }
+
+        /// Lets a handler that waits for the service's end return.
+        pub(super) fn ended() {
+            *locked(&ENDED.0) = true;
+            ENDED.1.notify_all();
+        }
+    }
+
+    /// No signals: a service ends with its process.
+    #[cfg(not(any(unix, windows)))]
+    mod signals {
+        use std::sync::Arc;
+
+        use super::Host;
+
+        pub(super) fn watch(_host: &Arc<Host>) -> Result<(), String> {
+            Ok(())
+        }
+
+        pub(super) fn ended() {}
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::io::{ErrorKind, Read, Write};
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::{Receiver, Sender, channel};
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        use super::{Handled, Host, REFUSED, Request, close_under};
+        use crate::net::host::listen;
+        use crate::net::{Limits, Reply, Service};
+
+        const SLOW: Duration = Duration::from_secs(20);
+        const BUSY: &str = "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 19\r\n\r\nService Unavailable";
+
+        /// A service running on a thread of its own.
+        struct Running {
+            host: Arc<Host>,
+            ended: Mutex<Receiver<Result<(), String>>>,
+        }
+
+        fn start<H>(limits: Limits, service: Service, handler: H) -> Running
+        where
+            H: Fn(Request) -> Handled + Send + Sync + 'static,
+        {
+            let (listener, port) = listen(0).expect("listens");
+            let host = Host::new(port, limits, service, "test").expect("a host");
+            let staff = host.staff(handler).expect("threads");
+            let (tell, ended) = channel();
+            let running = Arc::clone(&host);
+            std::thread::spawn(move || tell.send(running.run(listener, staff)));
+            Running {
+                host,
+                ended: Mutex::new(ended),
+            }
+        }
+
+        impl Running {
+            /// Joins and sends a request with `body`, of `length` bytes.
+            fn ask(&self, length: usize, body: &[u8]) -> TcpStream {
+                let mut client = self.join();
+                let head = format!(
+                    "POST / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n",
+                    self.host.port
+                );
+                client.write_all(head.as_bytes()).expect("sends");
+                client.write_all(body).expect("sends");
+                client
+            }
+
+            fn join(&self) -> TcpStream {
+                let client = TcpStream::connect(("127.0.0.1", self.host.port)).expect("joins");
+                client.set_read_timeout(Some(SLOW)).expect("set");
+                client
+            }
+
+            fn waits_for(&self, active: usize, waiting: usize) {
+                let until = Instant::now() + SLOW;
+                loop {
+                    let state = super::locked(&self.host.state);
+                    if (state.active, state.queue.len()) == (active, waiting) {
+                        return;
+                    }
+                    drop(state);
+                    assert!(Instant::now() < until, "never {active} and {waiting}");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+
+            fn ends(&self) -> Result<(), String> {
+                super::locked(&self.ended).recv_timeout(SLOW).expect("ends")
+            }
+        }
+
+        fn heard(mut client: TcpStream) -> String {
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).expect("an answer");
+            answer
+        }
+
+        /// Whether the connection ends with no answer: closed, or reset when
+        /// it was closed with what the client sent unread.
+        fn unanswered(mut client: TcpStream) -> bool {
+            match client.read(&mut [0]) {
+                Ok(count) => count == 0,
+                Err(error) => error.kind() == ErrorKind::ConnectionReset,
+            }
+        }
+
+        fn limits(deadline_ms: u64) -> Limits {
+            Limits {
+                max_body: 1000,
+                deadline_ms,
+            }
+        }
+
+        fn service(max_active: usize, max_queue: usize, grace_ms: u64) -> Service {
+            Service {
+                max_active,
+                max_queue,
+                grace_ms,
+                until_stdin_ends: false,
+            }
+        }
+
+        /// Reads the body and gives its length.
+        fn count(mut request: Request) -> Handled {
+            let mut bytes = 0;
+            let reply = loop {
+                match request.next_chunk() {
+                    Ok(Some(chunk)) => bytes += chunk.len(),
+                    Ok(None) => break Reply::Answered(bytes.to_string()),
+                    Err(reason) => break Reply::Refused(reason),
+                }
+            };
+            (request, Ok(reply))
+        }
+
+        /// A handler that answers each request once told to, by a message or
+        /// by the sender's end.
+        fn held() -> (
+            Sender<()>,
+            impl Fn(Request) -> Handled + Send + Sync + 'static,
+        ) {
+            let (go, wait) = channel();
+            let wait = Mutex::new(wait);
+            let handler = move |request| {
+                let _ = super::locked(&wait).recv();
+                count(request)
+            };
+            (go, handler)
+        }
+
+        #[test]
+        fn requests_are_served_at_once_and_after_one_that_stops() {
+            let served = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&served);
+            let running = start(limits(20_000), service(4, 100, 5000), move |request| {
+                if counted.fetch_add(1, Ordering::SeqCst).is_multiple_of(5) {
+                    (request, Err("planted".to_string()))
+                } else {
+                    count(request)
+                }
+            });
+            let answers: Vec<String> = std::thread::scope(|scope| {
+                let asked: Vec<_> = (0..40)
+                    .map(|_| scope.spawn(|| heard(running.ask(3, b"abc"))))
+                    .collect();
+                asked.into_iter().map(|a| a.join().expect("asks")).collect()
+            });
+            let failed = "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 21\r\n\r\nInternal Server Error";
+            assert_eq!(answers.iter().filter(|a| *a == failed).count(), 8);
+            let fine = |a: &&String| a.starts_with("HTTP/1.1 200 OK\r\n") && a.ends_with("\r\n3");
+            assert_eq!(answers.iter().filter(fine).count(), 32);
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn one_beyond_the_queue_hears_there_is_no_room() {
+            let (go, handler) = held();
+            let running = start(limits(20_000), service(2, 1, 5000), handler);
+            // Three at once are taken, however slowly the workers wake.
+            let taken: Vec<_> = (0..3).map(|_| running.ask(1, b"x")).collect();
+            running.waits_for(2, 1);
+            // Many refused at once each hear so, none after another's wait.
+            let started = Instant::now();
+            let mut refused: Vec<_> = (0..20).map(|_| running.ask(1000, b"part")).collect();
+            for client in &mut refused {
+                let mut answer = vec![0; BUSY.len()];
+                client.read_exact(&mut answer).expect("an answer");
+                assert_eq!(String::from_utf8_lossy(&answer), BUSY);
+            }
+            assert!(started.elapsed() < Duration::from_secs(5));
+            drop(go);
+            for client in taken {
+                assert!(heard(client).ends_with("\r\n1"));
+            }
+            running.waits_for(0, 0);
+            assert!(heard(running.ask(1, b"x")).ends_with("\r\n1"), "room again");
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn a_flood_beyond_those_told_is_closed_and_the_host_goes_on() {
+            let (go, handler) = held();
+            let running = start(limits(20_000), service(1, 0, 5000), handler);
+            let taken = running.ask(0, b"");
+            running.waits_for(1, 0);
+            let flood: Vec<_> = (0..REFUSED * 2).map(|_| running.join()).collect();
+            let told = flood
+                .into_iter()
+                .filter(|client| {
+                    let mut first = [0];
+                    matches!((&mut &*client).read(&mut first), Ok(1))
+                })
+                .count();
+            assert!(told >= REFUSED, "{told}");
+            drop(go);
+            assert!(heard(taken).ends_with("\r\n0"));
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn time_in_the_queue_counts_toward_the_deadline() {
+            let (go, handler) = held();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let called = Arc::clone(&calls);
+            let running = start(limits(300), service(1, 4, 5000), move |request| {
+                called.fetch_add(1, Ordering::SeqCst);
+                handler(request)
+            });
+            let first = running.ask(0, b"");
+            running.waits_for(1, 0);
+            let second = running.ask(0, b"");
+            running.waits_for(1, 1);
+            std::thread::sleep(Duration::from_millis(400));
+            drop(go);
+            assert!(unanswered(first));
+            assert!(unanswered(second));
+            running.waits_for(0, 0);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn an_idle_host_wakes_to_shut_down_and_frees_its_port() {
+            let running = start(limits(20_000), service(4, 16, 60_000), count);
+            let started = Instant::now();
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+            assert!(started.elapsed() < Duration::from_secs(5));
+            TcpListener::bind(("127.0.0.1", running.host.port)).expect("free");
+        }
+
+        #[test]
+        fn a_shutdown_lets_the_active_end_and_refuses_the_waiting() {
+            let (go, handler) = held();
+            let running = start(limits(20_000), service(1, 4, 10_000), handler);
+            let active = running.ask(1, b"x");
+            running.waits_for(1, 0);
+            let waiting = running.ask(1, b"x");
+            running.waits_for(1, 1);
+            running.host.shut_down(None);
+            assert_eq!(heard(waiting), BUSY);
+            assert!(
+                super::locked(&running.ended).try_recv().is_err(),
+                "one is active still"
+            );
+            drop(go);
+            assert!(heard(active).ends_with("\r\n1"));
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn a_read_that_waits_is_cut_at_the_end_of_the_grace() {
+            let (tell, told) = channel();
+            let running = start(limits(600_000), service(2, 0, 300), move |mut request| {
+                let read = loop {
+                    match request.next_chunk() {
+                        Ok(Some(_)) => {}
+                        end => break end,
+                    }
+                };
+                tell.send(read).expect("told");
+                (request, Ok(Reply::Answered("late".to_string())))
+            });
+            // One waits for its body, the other for its head.
+            let (body, mut head) = (running.ask(10, b"abc"), running.join());
+            head.write_all(b"POST").expect("sends");
+            running.waits_for(2, 0);
+            // Both are blocked in a read by now, or are cut as they start it.
+            std::thread::sleep(Duration::from_millis(50));
+            let started = Instant::now();
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+            let took = started.elapsed();
+            assert!(took >= Duration::from_millis(300), "{took:?}");
+            assert!(took < Duration::from_millis(790), "{took:?}");
+            assert_eq!(told.recv_timeout(SLOW), Ok(Err("Timed out".to_string())));
+            assert!(unanswered(body) && unanswered(head));
+        }
+
+        #[test]
+        fn a_handler_that_never_ends_fails_the_shutdown() {
+            let (_go, handler) = held();
+            let running = start(limits(20_000), service(1, 0, 100), handler);
+            let _client = running.ask(0, b"");
+            running.waits_for(1, 0);
+            running.host.shut_down(None);
+            let said = "`handle` still runs after the shutdown's grace".to_string();
+            assert_eq!(running.ends(), Err(said));
+        }
+
+        #[test]
+        fn a_blocked_read_ends_when_its_connection_is_closed_under_it() {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+            let _client = TcpStream::connect(listener.local_addr().expect("bound")).expect("joins");
+            let server = Arc::new(listener.accept().expect("accepts").0);
+            server.set_read_timeout(Some(SLOW)).expect("set");
+            let read = {
+                let server = Arc::clone(&server);
+                std::thread::spawn(move || {
+                    let read = (&*server).read(&mut [0; 8]);
+                    (Instant::now(), read.unwrap_or(0))
+                })
+            };
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!read.is_finished());
+            let closed = Instant::now();
+            close_under(&server);
+            let (ended, bytes) = read.join().expect("reads");
+            assert_eq!(bytes, 0);
+            assert!(ended - closed < Duration::from_millis(250));
+        }
+
+        /// Compiled code stops one request while others hold values of their
+        /// own on other workers.
+        #[test]
+        fn a_stop_in_compiled_code_ends_its_request_alone() {
+            use crate::{Header, accord_alloc, accord_chunk, accord_free, accord_stop, owned};
+
+            extern "C-unwind" fn handle(body: i64, text: *mut *mut Header) -> i32 {
+                let kept = accord_alloc(100, 8);
+                let mut message = std::ptr::null_mut();
+                // SAFETY: each value is the runtime's own, and freed once.
+                unsafe {
+                    let chunk = accord_chunk(body, &mut message);
+                    if (*chunk).length == 2 {
+                        let why = "overflows";
+                        accord_stop(why.as_ptr(), why.len());
+                    }
+                    accord_free(chunk);
+                    accord_free(kept);
+                    text.write(owned("fine"));
+                }
+                0
+            }
+
+            let running = start(
+                limits(20_000),
+                service(4, 100, 5000),
+                super::super::handled(handle),
+            );
+            std::thread::scope(|scope| {
+                for round in 0..60 {
+                    let running = &running;
+                    scope.spawn(move || {
+                        let stops = round % 3 == 0;
+                        let body: &[u8] = if stops { b"no" } else { b"yes" };
+                        let answer = heard(running.ask(body.len(), body));
+                        let want = if stops {
+                            "\r\nInternal Server Error"
+                        } else {
+                            "\r\nfine"
+                        };
+                        assert!(answer.ends_with(want), "{answer}");
+                    });
+                }
+            });
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
+        }
+
+        #[test]
+        fn a_client_that_ends_its_side_hears_there_is_no_room() {
+            let (go, handler) = held();
+            let running = start(limits(20_000), service(1, 0, 5000), handler);
+            let _taken = running.ask(0, b"");
+            running.waits_for(1, 0);
+            let refused = running.ask(1, b"x");
+            refused.shutdown(Shutdown::Write).expect("ends its side");
+            assert_eq!(heard(refused), BUSY);
+            drop(go);
+            running.host.shut_down(None);
+            assert_eq!(running.ends(), Ok(()));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Limits;
+    use super::{Limits, Options, Service};
 
     #[test]
     fn the_flags_come_in_any_order_each_once() {
         let read = |flags: &str| {
             let flags: Vec<String> = flags.split_whitespace().map(str::to_string).collect();
-            Limits::from_flags(&flags).map(|l| (l.max_body, l.deadline_ms))
+            Options::from_flags(&flags)
         };
-        assert_eq!(read("--once"), Some((16_777_216, 30_000)));
-        assert_eq!(read("--deadline 5 --once --max-body 0"), Some((0, 5)));
+        let options = |port, (max_body, deadline_ms), service| {
+            Some(Options {
+                port,
+                limits: Limits {
+                    max_body,
+                    deadline_ms,
+                },
+                service,
+            })
+        };
+        let usual = (16_777_216, 30_000);
+        assert_eq!(read("--once"), options(0, usual, None));
+        assert_eq!(
+            read("--deadline 5 --port 80 --once --max-body 0"),
+            options(80, (0, 5), None)
+        );
+        let service = Service {
+            max_active: 4,
+            max_queue: 16,
+            grace_ms: 5000,
+            until_stdin_ends: false,
+        };
+        assert_eq!(read(""), options(0, usual, Some(service)));
+        assert_eq!(read("--max-body 5"), options(0, (5, 30_000), Some(service)));
+        let service = Service {
+            max_active: 1,
+            max_queue: 0,
+            grace_ms: 2,
+            until_stdin_ends: true,
+        };
+        assert_eq!(
+            read(
+                "--shutdown-on-stdin-eof --max-queue 0 --port 65535 --shutdown-grace 2 --max-active 1"
+            ),
+            options(65535, usual, Some(service))
+        );
         for wrong in [
-            "",
-            "--max-body 5",
             "--once --once",
             "--once --max-body",
             "--once --max-body 5 --max-body 5",
@@ -1017,8 +2324,20 @@ mod tests {
             "--once --max-body 18446744073709551616",
             "--once --deadline 0",
             "--once --deadline 1.5",
-            "--once --port 80",
             "--once extra",
+            "--once --max-active 4",
+            "--once --max-queue 16",
+            "--once --shutdown-grace 5000",
+            "--once --shutdown-on-stdin-eof",
+            "--port 65536",
+            "--port -1",
+            "--port",
+            "--max-active 0",
+            "--deadline 0",
+            "--shutdown-grace 0",
+            "--shutdown-on-stdin-eof --shutdown-on-stdin-eof",
+            "--shutdown-on-stdin-eof 1",
+            "--port 1 --port 1",
         ] {
             assert_eq!(read(wrong), None, "{wrong}");
         }

@@ -1,17 +1,19 @@
-# Serve a request
+# Serve requests
 
 **Status: experimental and unstable until the first release.** One program
-answers one HTTP request from this machine, then ends. There is no way yet to
-serve several, or to be reached from another machine.
+answers HTTP requests from this machine until it is told to stop. There is no
+way yet to be reached from another machine.
 
 ```
-accord serve <file or folder> --once [--max-body <bytes>] [--deadline <ms>]
+accord serve <file or folder> [--port <port>] [--max-active <n>] [--max-queue <n>]
+    [--shutdown-grace <ms>] [--max-body <bytes>] [--deadline <ms>] [--shutdown-on-stdin-eof]
+accord serve <file or folder> --once [--port <port>] [--max-body <bytes>] [--deadline <ms>]
 ```
 
 `accord serve` checks a program as [`accord run`](run.md) does. Once every
 obligation is proved and every example passes, it listens on `127.0.0.1`,
-on a port the system picks, and hands the body of one request to the
-program's `handle`.
+and hands the body of each request to the program's `handle`. With `--once`
+it takes one connection, then ends.
 
 ## Write a handler
 
@@ -52,7 +54,7 @@ fn handle(body: Chunks) -> Reply / { input }
 Save it as `size.accord` and serve it:
 
 ```
-$ accord serve size.accord --once
+$ accord serve size.accord
 listening on 127.0.0.1:53187
 ```
 
@@ -65,6 +67,7 @@ $ curl --data-binary @notes.txt -H "Content-Type: application/octet-stream" http
 
 For a file of 1 MiB or more, add `-H "Expect:"`: curl would otherwise ask to
 continue before it sends the body, which [no request here may](#what-it-admits).
+Press Ctrl+C to [stop the server](#shutdown).
 
 The program is `fn handle(body: Chunks) -> Reply / { input }`, `pub` or not:
 
@@ -81,20 +84,86 @@ The program is `fn handle(body: Chunks) -> Reply / { input }`, `pub` or not:
 
 [`conformance/programs/serve-wc`](../conformance/programs/serve-wc) is a
 larger handler: it counts a body as `wc` counts a file.
+[`conformance/programs/serve-items`](../conformance/programs/serve-items)
+counts a body's lines, and stops on one that isn't UTF-8.
 
 ## Limits
 
-| Flag | Meaning |
-| --- | --- |
-| `--once` | Take one connection, then end. Required: no other way to serve exists yet |
-| `--max-body <bytes>` | The longest body admitted, 16777216 (16 MiB) unless given |
-| `--deadline <ms>` | How long the whole request may take, from its connection to the last byte of its answer: 30000 (30 seconds) unless given, and at least 1 |
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--port <port>` | 0 | The port to listen on, at most 65535. With 0 the system picks one |
+| `--max-active <n>` | 4 | How many requests are handled at once, at least 1 |
+| `--max-queue <n>` | 16 | How many more connections wait for their turn. With 0 none does |
+| `--shutdown-grace <ms>` | 5000 | How long the requests under way may take to end once the server is told to stop, at least 1 |
+| `--max-body <bytes>` | 16777216 (16 MiB) | The longest body admitted |
+| `--deadline <ms>` | 30000 (30 seconds) | How long the whole request may take, from its connection to the last byte of its answer, at least 1 |
+| `--shutdown-on-stdin-eof` | off | Stop when standard input ends, as well as on a signal |
+| `--once` | off | Take one connection, then end. It can't be combined with `--max-active`, `--max-queue`, `--shutdown-grace` or `--shutdown-on-stdin-eof` |
 
 Each flag comes at most once, in any order, with its number in decimal
-digits. The deadline covers the time `handle` takes. Bytes that keep
-arriving don't extend it, and a connection that passes it is closed with no
-answer. The deadline doesn't stop a `handle` that is computing, only its next
-read and its answer.
+digits. The deadline covers the time a request waits for its turn and the time
+`handle` takes. Bytes that keep arriving don't extend it, and a connection
+that passes it is closed with no answer. The deadline doesn't stop a `handle`
+that is computing, only its next read and its answer.
+
+## Many requests at once
+
+Requests are taken in the order their connections are made, and share nothing:
+each gets the answer it would get alone. A connection holds its place among
+the active ones from its turn until it closes, even while its client is slow
+to send, until its deadline.
+
+**When there is no room.** With `--max-active` requests under way and
+`--max-queue` waiting, any other connection is answered at once, whatever it
+sends:
+
+```
+HTTP/1.1 503 Service Unavailable
+Connection: close
+Content-Type: text/plain; charset=utf-8
+Content-Length: 19
+
+Service Unavailable
+```
+
+`handle` never ran, so the client can safely send the request again later. In
+a flood, connections beyond those the server can answer are closed with no
+answer.
+
+**When `handle` stops.** A run stops where [`accord run`](run.md) would, as
+when a line `items` gives isn't UTF-8 or a chunk breaks its event's
+`requires`. That request alone is answered `500 Internal Server Error`, with
+`Internal Server Error` as its body. Standard error says why, and the client is
+never told. The other requests, and later ones, are served as before.
+
+A stop is a fault to fix, not a way to refuse input: give `Refused` for a body
+`handle` won't take.
+
+## Shutdown
+
+These tell the server to stop:
+
+- `SIGINT`, which Ctrl+C sends, or `SIGTERM`, on Linux and macOS;
+- Ctrl+C on Windows. `accord serve` and native code also stop on Ctrl+Break,
+  and when the console closes or the system shuts down;
+- the end of standard input, with `--shutdown-on-stdin-eof`. A program that
+  starts the server can close its side of a pipe, which works alike on every
+  system, and happens by itself when that program ends.
+
+The server then:
+
+1. takes no more requests;
+2. answers the connections still waiting for their turn with a `503`;
+3. lets the requests under way end, for at most `--shutdown-grace`;
+4. closes any connection still open after that, with no answer;
+5. exits 0.
+
+A new server can then listen on the same port at once. A second signal ends
+the server without waiting. When Windows closes the console, it allows a
+process about 5 seconds, so the grace is at most 4 seconds there.
+
+No system can safely stop a `handle` that is computing. One still running half
+a second after its connection is closed ends the server with exit code 4.
 
 ## What it admits
 
@@ -142,31 +211,35 @@ for the client to close, so a client whose upload is refused can read why.
 
 ## Three ways to serve
 
-The same program gives the same answers from each:
+The same program gives the same answers from each, but Node
+[computes one at a time](typescript.md#serving-a-request):
 
 | Executor | Command |
 | --- | --- |
-| Interpreter | `accord serve <path> --once` |
-| [Node](typescript.md#serving-a-request) | `accord build <path> --out <folder>`, then `node <folder>/serve.ts --once` |
-| [Native code](native.md#serving-a-request) | `accord build <path> --target native --out <folder> --entry handle`, then the executable with `--once` |
+| Interpreter | `accord serve <path>` |
+| [Node](typescript.md#serving-a-request) | `accord build <path> --out <folder>`, then `node <folder>/serve.ts` |
+| [Native code](native.md#serving-a-request) | `accord build <path> --target native --out <folder> --entry handle`, then the executable |
 
 Each takes the flags above, prints the address on standard output as soon as
 it listens, and exits with one of these codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | One connection taken and closed, whatever the answer |
+| 0 | Told to stop, and every request ended. With `--once`, one connection taken and closed, whatever the answer |
 | 1 | `accord serve` only: an obligation refuted or an example failed; nothing served |
 | 3 | `accord serve` only: an obligation neither proved nor refuted; nothing served |
 | 2 | Usage error |
-| 4 | Source rejected, no `handle` to serve, unable to listen, or `handle` stopped, as when a chunk breaks its event's `requires`. The connection is closed with no answer |
+| 4 | Source rejected, no `handle` to serve, unable to listen, or a `handle` still running after the shutdown's grace. With `--once`, also a `handle` that stopped, whose connection is closed with no answer |
 
 ## What it trusts
 
 The proofs cover `handle` for every body, and every way reading one can end.
 They say nothing of the server around it: how it listens, reads the head,
-enforces the limits and writes the answer is trusted, as the rest of the
+runs requests side by side, enforces the limits, shuts down and writes the
+answer is trusted, as the rest of the
 [runtime](effects.md#runtime-declarations) is. `accord serve` and native code
 share one server, written in Rust, and Node has its own.
 [`tests/network.rs`](../crates/accord/tests/network.rs) sends the same raw
-requests to all three and compares their answers.
+requests to all three and compares their answers, and
+[`tests/service.rs`](../crates/accord/tests/service.rs) does so with many
+clients at once.

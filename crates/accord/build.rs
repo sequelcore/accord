@@ -1,6 +1,8 @@
 //! Builds the native runtime (`crates/accord-runtime`) as a static library
-//! with `panic = "abort"`, for `accord` to embed and link into each native
-//! executable. rustc is run directly, not Cargo: the library uses no other
+//! with `panic = "unwind"`, for `accord` to embed and link into each native
+//! executable: a request that stops unwinds to the worker serving it, which
+//! goes on to the next. A browser serves none and can't unwind, so there it
+//! is `panic = "abort"`. rustc is run directly, not Cargo: the library uses no other
 //! crate, and Cargo can't give one package of a workspace its own panic
 //! strategy. It holds SQLite, which `libsqlite3-sys` builds in the folder
 //! Cargo gives as `DEP_SQLITE3_LIB_DIR`, except in a browser, which has none.
@@ -25,7 +27,8 @@ fn main() {
     });
     let rustc = std::env::var_os("RUSTC").expect("set by Cargo");
     let mut command = Command::new(rustc);
-    if !target.contains("wasm32") {
+    let browser = target.contains("wasm32");
+    if !browser {
         let folder = std::env::var("DEP_SQLITE3_LIB_DIR").expect("set by libsqlite3-sys");
         command
             .arg("-L")
@@ -43,7 +46,11 @@ fn main() {
             "--target",
             &target,
             "-C",
-            "panic=abort",
+            if browser {
+                "panic=abort"
+            } else {
+                "panic=unwind"
+            },
             "-C",
             "opt-level=3",
             "-C",

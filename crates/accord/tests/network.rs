@@ -603,12 +603,11 @@ fn a_request_that_trickles_in_is_cut_off_at_the_deadline() {
 fn flags_that_don_t_parse_exit_2() {
     for host in hosts() {
         for flags in [
-            &[][..],
-            &["--once", "--once"],
+            &["--once", "--once"][..],
             &["--once", "--max-body"],
             &["--once", "--max-body", "+5"],
             &["--once", "--deadline", "0"],
-            &["--once", "--port", "80"],
+            &["--once", "--port", "65536"],
         ] {
             let output = Command::new(&host.command[0])
                 .args(&host.command[1..])

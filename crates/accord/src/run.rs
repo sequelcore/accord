@@ -1,12 +1,12 @@
 //! `accord run`: a checked program's `main`, run by the interpreter with the
 //! runtime's functions implemented in Rust; and `accord serve`: its
-//! `handle`, run on one request's body.
+//! `handle`, run on the body of each request.
 
 use std::fs::File;
 use std::sync::Mutex;
 
 use accord_runtime::db::{self, Database, DatabaseError};
-use accord_runtime::net::{Limits, Reply, Request, accept_once};
+use accord_runtime::net::{self, Handled, Options, Reply, Request};
 use accord_runtime::{OpenFile, Splitting};
 
 use crate::check::holds_handle;
@@ -24,9 +24,10 @@ pub enum Execution {
     /// Not run: an obligation isn't proved or an example didn't pass. The
     /// report says which.
     NotRun(Report),
-    /// `main` gave this exit code; 0 once `handle` served its request.
+    /// `main` gave this exit code; 0 once a server ended as it should.
     Exited(u8),
-    /// `main` or `handle` didn't give its result, for this reason.
+    /// `main` or `handle` didn't give its result, or the server couldn't
+    /// serve on, for this reason.
     Stopped(String),
 }
 
@@ -1226,53 +1227,68 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     )
 }
 
-/// Checks a program as [`run`] does and, when it may run, serves one request
-/// within `limits` with its `handle`: `Exited(0)` once a connection has been
-/// taken and closed, whatever the answer. When `handle` stops, the
-/// connection is closed with no answer.
+/// Checks a program as [`run`] does and, when it may run, serves requests
+/// with its `handle` as `options` say: `Exited(0)` once one connection has
+/// been taken and closed, whatever the answer, or once a server that goes on
+/// was told to stop and did. When `handle` stops, a server that takes one
+/// connection closes it with no answer; one that goes on answers with a 500
+/// and says why on standard error after `name`.
 pub fn serve(
     sources: &Sources,
-    limits: &Limits,
+    options: &Options,
+    name: &str,
     solvers: &Solvers,
 ) -> Result<Execution, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     check_provided(&program, &names, "accord serve")?;
-    let handle = &program.functions[handler(&program, &names, "accord serve")?];
+    let handle = handler(&program, &names, "accord serve")?;
     let report = crate::report(&program, None, &names, solvers);
     if !report.permits_execution() {
         return Ok(Execution::NotRun(report));
     }
-    let request = match accept_once(limits) {
-        Ok(Some(request)) => request,
-        Ok(None) => return Ok(Execution::Exited(0)),
-        Err(reason) => return Ok(Execution::Stopped(reason)),
+    let ended = match &options.service {
+        Some(service) => net::serve(
+            options.port,
+            &options.limits,
+            service,
+            name,
+            move |request| replied(&program, handle, request),
+        ),
+        None => net::accept_once(options.port, &options.limits).and_then(|request| {
+            if let Some(request) = request {
+                let (request, reply) = replied(&program, handle, request);
+                request.reply(&reply?);
+            }
+            Ok(())
+        }),
     };
+    Ok(match ended {
+        Ok(()) => Execution::Exited(0),
+        Err(reason) => Execution::Stopped(reason),
+    })
+}
+
+/// What `program.functions[handle]` gives of the body of `request`, or why it
+/// stopped, with the request.
+fn replied(program: &Program, handle: usize, request: Request) -> Handled {
+    let handle = &program.functions[handle];
     let body = Value::Runtime(TYPES[0].to_string(), REQUEST.to_string());
     let given = vec![(handle.params[0].0.clone(), body)];
-    let host = Std::new(Serving(request), &program);
-    let reply = match launch(handle, &given, &program.functions, None, &host) {
-        Ok(value) => value,
-        Err(reason) => return Ok(Execution::Stopped(reason)),
-    };
-    let reply = match &reply {
-        Value::Variant(_, variant, fields) => match (variant.as_str(), fields.as_slice()) {
-            ("Answered", [(_, Value::Text(text))]) => Reply::Answered(text.clone()),
-            ("Refused", [(_, Value::Text(reason))]) => Reply::Refused(reason.clone()),
-            _ => {
-                return Ok(Execution::Stopped(format!(
-                    "`handle` gave {}",
-                    reply.source()
-                )));
+    let host = Std::new(Serving(request), program);
+    let reply = launch(handle, &given, &program.functions, None, &host).and_then(|value| {
+        if let Value::Variant(_, variant, fields) = &value {
+            match (variant.as_str(), fields.as_slice()) {
+                ("Answered", [(_, Value::Text(text))]) => {
+                    return Ok(Reply::Answered(text.clone()));
+                }
+                ("Refused", [(_, Value::Text(reason))]) => {
+                    return Ok(Reply::Refused(reason.clone()));
+                }
+                _ => {}
             }
-        },
-        other => {
-            return Ok(Execution::Stopped(format!(
-                "`handle` gave {}",
-                other.source()
-            )));
         }
-    };
+        Err(format!("`handle` gave {}", value.source()))
+    });
     let Serving(request) = host.into_streams();
-    request.reply(&reply);
-    Ok(Execution::Exited(0))
+    (request, reply)
 }

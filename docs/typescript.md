@@ -252,19 +252,31 @@ Export a function that opens the database itself instead.
 ### Serving a request
 
 A program with a `handle` that [`accord serve`](serve.md#write-a-handler)
-takes gets two more files. `serve.ts` serves one request with it, and
+takes gets two more files. `serve.ts` serves requests with it, and
 `accord-serve.ts` is the server that `serve.ts` calls:
 
 ```
-node serve.ts --once --max-body 1048576
+node serve.ts --port 8080 --max-body 1048576
 ```
 
-It takes the [flags](serve.md#limits), refuses the requests and gives the
-exit codes `accord serve` does. The server is written on `node:net`, not
-`node:http`, which admits more than the [subset](serve.md#what-it-admits)
-Accord serves and answers some requests before a program sees them. `handle`
-is exported, `pub` or not, and a project with a server of its own can call it
-with any [`Chunks`](#effects-and-the-runtime).
+It takes the [flags](serve.md#limits), refuses the requests, gives the
+exit codes and [shuts down](serve.md#shutdown) as `accord serve` does, except
+that on Windows it heeds Ctrl+C and no other console event. A `handle` that
+throws gets its own request a [`500`](serve.md#many-requests-at-once), and the
+others go on.
+
+Node runs JavaScript on one thread. Up to `--max-active` requests are under way
+at once and take turns while they wait for their bodies, but only one computes
+at a time. While a `handle` computes on a chunk, the server does nothing else:
+it takes no connection, sends no `503`, and notices no deadline or signal until
+that ends. For handlers that compute for long, use `accord serve` or
+[native code](native.md#serving-a-request), which give each request a thread,
+or run several Node processes, each on its own port.
+
+The server is written on `node:net`, not `node:http`, which admits more than
+the [subset](serve.md#what-it-admits) Accord serves and answers some requests
+before a program sees them. `handle` is exported, `pub` or not, and a project
+with a server of its own can call it with any [`Chunks`](#effects-and-the-runtime).
 
 A program with such a `handle` can't have a file named `serve.accord`. A
 `handle` of another shape is an ordinary function, and neither file is written

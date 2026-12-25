@@ -1,0 +1,39 @@
+// expect: proved, proved, proved, proved, passed, passed
+// A service for stage 14e.4: how many lines a request's body holds, the last
+// one counted whether or not a newline ends it. `items` decodes each line, so
+// a body that isn't UTF-8 stops the handler. A server must answer that request
+// alone with a 500 and go on serving the others.
+runtime type Chunks
+
+runtime type Items
+
+/// The answer to a request: 200 with `text`, or 400 with `reason`.
+enum Reply { Answered(text: Text), Refused(reason: Text) }
+
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+/// The lines read so far.
+record Seen { lines: i64 }
+
+/// The number of lines in the body, each of at most 1024 bytes. A body cut
+/// short, or with a longer line, is refused with the reason.
+fn handle(body: Chunks) -> Reply / { input }
+{
+    let first = Seen { lines: 0 }
+    match fold line in items(chunks: body, separator: 10, limit: 1024) from seen = first: counted(seen: seen, line: line) {
+        | Ended(last)                       => Answered(text: decimal(last.lines))
+        | Interrupted(state: _, message: m) => Refused(reason: m)
+    }
+}
+
+/// `seen` after one more line. The count stays at its limit, which no body
+/// reaches, rather than overflow.
+fn counted(seen: Seen, line: Text) -> Seen
+    requires 0 <= seen.lines
+    ensures result.lines == (if seen.lines < 9007199254740991 { seen.lines + 1 } else { seen.lines })
+{
+    if seen.lines < 9007199254740991 { Seen { lines: seen.lines + 1 } } else { seen }
+}
+
+example counted(seen: Seen { lines: 2 }, line: "") == Seen { lines: 3 }
+example counted(seen: Seen { lines: 9007199254740991 }, line: "a") == Seen { lines: 9007199254740991 }

@@ -72,19 +72,30 @@ exit code: it says so the same way, and exits 4.
 
 ## Serving a request
 
-With `--entry handle`, the executable [serves one request](serve.md) with the
+With `--entry handle`, the executable [serves requests](serve.md) with the
 program's `handle` instead of running its `main`, as `accord serve` does. Its
-arguments are the server's flags:
+arguments are the server's [flags](serve.md#limits):
 
 ```
 accord build size.accord --target native --out build --entry handle
-build/size --once
+build/size --port 8080 --max-active 8
 ```
 
 What native code builds and refuses is then read from `handle`, so the
 program needs no `main`. `accord serve` and the executable run the same
 server, from the library both link. Anything but the server's flags is a
 usage error, exit 2.
+
+It serves until it is [told to stop](serve.md#shutdown), or for one connection
+with `--once`. Each of the `--max-active` requests at once runs on a thread of
+its own, so they can compute at the same time. No value is shared between
+threads: a request's are allocated, counted and freed on its own thread
+([native code constraints](design/native-code-constraints.md), row 12).
+
+A `handle` that stops ends its own request, not the process: its values and
+the inputs it opened are let go, the client gets a
+[`500`](serve.md#many-requests-at-once), and standard error says why. With
+`--once` it ends the process with exit code 4, as a `main` that stops does.
 
 ## How it runs
 

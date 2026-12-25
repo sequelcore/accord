@@ -133,8 +133,8 @@ pub struct Native {
 
 /// The runtime's function that runs a program's `main`.
 const START: &str = "accord_start";
-/// The runtime's function that serves one request with a program's `handle`.
-const SERVE: &str = "accord_serve_once";
+/// The runtime's function that serves requests with a program's `handle`.
+const SERVE: &str = "accord_serve";
 
 /// What [`build`] established, and the IR when every obligation is proved
 /// and every example passed.
@@ -187,7 +187,7 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
     })
 }
 
-/// [`program`], for an executable that serves one request with the program's
+/// [`program`], for an executable that serves requests with the program's
 /// `handle` ([`crate::run::handler`]) as `accord serve` does.
 pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
@@ -199,9 +199,11 @@ pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
         .llvm();
     // The runtime takes no struct: the variant's place is returned, and the
     // text it holds, its first field after the place or its second, stored.
+    // A request that stopped leaves its thread's count of calls as it was.
     functions.push_str(&format!(
         "
 define internal i32 @accord.handle(i64 %body, ptr %text) {{
+  store i64 0, ptr @accord.depth
   %reply = call {reply} {handle}(i64 %body)
   %place = extractvalue {reply} %reply, 0
   %answered = extractvalue {reply} %reply, 1
@@ -465,7 +467,12 @@ mod tests {
             "body: Chunks) -> Reply",
         ] {
             let ir = handler(reply, signature).expect("builds");
-            assert!(ir.contains("define internal i32 @accord.handle(i64 %body, ptr %text)"));
+            let (_, handle) = ir
+                .split_once("define internal i32 @accord.handle(i64 %body, ptr %text) {\n")
+                .expect("what the runtime calls");
+            assert!(handle.starts_with("  store i64 0, ptr @accord.depth\n"));
+            assert!(ir.contains("@accord.depth = internal thread_local global i64 0\n"));
+            assert!(!ir.contains("nounwind"), "a stop unwinds through any of it");
         }
         for (reply, signature, why) in [
             (reply, "n: i64) -> Reply", "serves `fn handle("),

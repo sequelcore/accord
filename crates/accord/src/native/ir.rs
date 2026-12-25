@@ -53,10 +53,16 @@
 //! from `main`, and its callers' `requires` are proved.
 //!
 //! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
-//! unreachable default. `accord_stop` is declared `cold noreturn
-//! nounwind`, a fact about the runtime that its Rust type (`-> !`) and
-//! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
-//! the code that runs.
+//! unreachable default. `accord_stop` is declared `cold noreturn`, a fact
+//! about the runtime that its Rust type (`-> !`) guarantees, so LLVM moves
+//! each stop out of the way of the code that runs. It isn't `nounwind`, nor
+//! is any other function of the runtime declared so: a stop in a service
+//! unwinds through the compiled code to the worker that called it, and LLVM
+//! writes the tables that takes only for code that may unwind.
+//!
+//! A service runs the compiled code on several threads at once, so the
+//! count of calls running, `@accord.depth`, is each thread's own. Everything
+//! else the code writes is on the stack or the heap.
 
 use super::flow::{Function as Flow, Operation};
 use crate::syntax::{Function, Program, Type, Width};
@@ -597,7 +603,7 @@ impl<'a> Module<'a> {
                 out.push_str(&format!("{} = type {}\n", ty.llvm(), body(&ty, program)));
             }
         }
-        out.push_str("@accord.depth = internal global i64 0\n");
+        out.push_str("@accord.depth = internal thread_local global i64 0\n");
         for (index, text) in self.messages.iter().enumerate() {
             out.push_str(&format!(
                 "@accord.message.{index} = private unnamed_addr constant [{} x i8] c\"{}\"\n",
@@ -617,7 +623,7 @@ impl<'a> Module<'a> {
         out.push_str(COUNTS);
         out.push_str(super::maps::SIZE);
         out.push_str(
-            "\ndeclare void @accord_stop(ptr, i64) cold noreturn nounwind
+            "\ndeclare void @accord_stop(ptr, i64) cold noreturn
 declare ptr @accord_alloc(i64, i64)
 declare void @accord_free(ptr)
 declare ptr @accord_text_concat(ptr, ptr, ptr, i64)

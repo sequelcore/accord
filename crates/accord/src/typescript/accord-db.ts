@@ -4,6 +4,7 @@
 
 import * as sqlite from "node:sqlite";
 import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Files$ } from "./accord-runtime.ts";
 
 // Node's `defensive` option, array rows and extended error codes, together.
@@ -109,6 +110,13 @@ function setting$(db: Database, pragma: string): SQLOutputValue | undefined {
   return row === undefined ? undefined : Object.values(row)[0];
 }
 
+// How long a statement, or trying to open a database, waits for a lock that
+// another connection holds.
+const BUSY_MS$ = 5000;
+// How long one try to open waits: SQLite's wait stops everything else the
+// process does, and on Windows it runs well over a long timeout.
+const TRY_MS$ = 100;
+
 // Opens the database at `path`, made if there is none, for the call that owns
 // `files`, which closes it when it returns.
 export async function openDatabase$(path: string, files: Files$): Promise<OpenedDatabase$> {
@@ -117,17 +125,36 @@ export async function openDatabase$(path: string, files: Files$): Promise<Opened
   if (path === "" || path === ":memory:" || /^file:/i.test(path) || path.includes("\0")) {
     return { $kind: "not_opened", error: "unavailable" };
   }
+  // Connections that turn a new database's log on together can each hold a
+  // lock another needs. SQLite fails one at once then, whatever its timeout.
+  const started = performance.now();
+  for (;;) {
+    const opened = connected$(path);
+    if (opened.$kind === "connected") {
+      // First, so that the last database opened is the first closed.
+      files.open$.unshift(async () => opened.db.close());
+      return opened;
+    }
+    if (opened.error !== "busy" || performance.now() - started >= BUSY_MS$) {
+      return opened;
+    }
+    // Uneven, so that connections that met don't meet again.
+    await delay(10 + Math.random() * 40);
+  }
+}
+
+// Tries once to open the database at `path`.
+function connected$(path: string): OpenedDatabase$ {
   let db: Database | undefined;
   try {
     db = new Connection$(path, {
       readBigInts: true,
-      timeout: 5000,
+      timeout: TRY_MS$,
       enableForeignKeyConstraints: true,
       enableDoubleQuotedStringLiterals: false,
       defensive: true,
       allowExtension: false,
     });
-    db.exec("PRAGMA busy_timeout = 5000;");
     if (setting$(db, "PRAGMA journal_mode = WAL;") !== "wal") {
       db.close();
       return { $kind: "not_opened", error: "unavailable" };
@@ -143,16 +170,14 @@ export async function openDatabase$(path: string, files: Files$): Promise<Opened
     db.exec("PRAGMA journal_size_limit = 67108864;");
     // Reads the schema, so a damaged file fails here.
     db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS$};`);
   } catch (error) {
     if (db?.isOpen === true) {
       db.close();
     }
     return { $kind: "not_opened", error: kind$(error) };
   }
-  const opened = db;
-  // First, so that the last database opened is the first closed.
-  files.open$.unshift(async () => opened.close());
-  return { $kind: "connected", db: opened };
+  return { $kind: "connected", db };
 }
 
 // A blank, a comment, a quoted text or name, a parameter, a word or number,
