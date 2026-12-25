@@ -7,7 +7,7 @@
 /// The columns code point `c` takes, from 0 to 3. A value that is no
 /// code point takes as many as the code point nearest below it, or 0
 /// below 0.
-fn display_width(c: i64) -> i64
+pub fn display_width(c: i64) -> i64
     ensures 0 <= result and result <= 3
 {
     if c < 43575 {

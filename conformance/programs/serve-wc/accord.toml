@@ -1,0 +1,5 @@
+[package]
+name = "serve_wc"
+
+[dependencies]
+widths = { path = "../../packages/wc-data/widths" }

@@ -1,8 +1,10 @@
 // expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed
 // The service of stage 14e.2: `wc`'s five counts of a request's body, read
 // as `wc -l -w -m -c -L` in ../wc reads its input in a UTF-8 locale. The
-// counting is that port's, and widths.accord is its file unchanged. A body
+// counting is that port's, and both import the widths package. A body
 // cut short is refused with the reason, never counted in part.
+import widths
+
 runtime type Chunks
 
 /// The answer to a request: 200 with `text`, or 400 with `reason`.
@@ -234,7 +236,7 @@ fn step(p: Partial, b: u8) -> Partial
     if p.need > 0 and p.lo <= b and b <= p.hi {
         if p.need == 1 {
             let space = two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b)
-            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
+            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: widths.display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
         } else {
             Partial {
                 lines: p.lines,

@@ -55,6 +55,10 @@ After an edit, hover does not say `verified` until the code is checked again.
 An open buffer is read instead of its file on disk, saved or not. This
 includes `accord.toml` and new files that have never been saved.
 
+When an `accord.toml` or a dependency's file changes outside the editor, the
+editor reports it with `workspace/didChangeWatchedFiles`, and the server
+refreshes the open files that import it.
+
 A folder with an [`accord.toml`](packages.md#accordtoml) is loaded as a
 package with its dependencies. A folder without one is loaded as one package,
 unless two of its files declare the same top-level name. The server then

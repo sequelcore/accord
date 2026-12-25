@@ -46,6 +46,7 @@ in the browser, or export the static site, see
 
 ## Commands
 
+- [Start a package](docs/packages.md#accordtoml) with `accord init`.
 - [Check a program](docs/receipt.md) with `accord check <file or folder>`.
   Read what the compiler proved and what remains unproved.
 - [Run a program](docs/run.md) with `accord run <file or folder>`.

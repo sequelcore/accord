@@ -28,6 +28,9 @@ There is nothing to configure.
 
 ## Files and folders
 
+With no file or folder, `fmt` formats `.` when the current folder holds an
+[`accord.toml`](packages.md#accordtoml).
+
 A folder is searched with its subfolders for `.accord` files. Hidden folders,
 `target`, `node_modules` and symlinks met during the search are skipped. This
 differs from [`accord check`](packages.md), where a folder is one package.

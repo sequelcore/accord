@@ -64,15 +64,25 @@ fn typecheck(out: &Path) {
 fn hosts() -> &'static [Host] {
     static HOSTS: OnceLock<Vec<Host>> = OnceLock::new();
     HOSTS.get_or_init(|| {
-        let from =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/serve-wc");
+        let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
         let dir = std::env::temp_dir().join(format!("accord-network-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let program = dir.join("serve-wc");
-        fs::create_dir_all(&program).expect("a temporary folder");
-        for file in ["main.accord", "widths.accord"] {
-            fs::copy(from.join(file), program.join(file)).expect("copied");
+        // The copies keep their places in conformance, since the program's
+        // accord.toml names the widths package by a relative path.
+        for folder in ["programs/serve-wc", "packages/wc-data/widths"] {
+            let to = dir.join(folder);
+            fs::create_dir_all(&to).expect("a temporary folder");
+            for entry in fs::read_dir(from.join(folder)).expect("a package") {
+                let file = entry.expect("readable entry").path();
+                if file
+                    .extension()
+                    .is_some_and(|ext| ext == "accord" || ext == "toml")
+                {
+                    fs::copy(&file, to.join(file.file_name().expect("a name"))).expect("copied");
+                }
+            }
         }
+        let program = dir.join("programs/serve-wc");
         let path = |path: PathBuf| path.to_str().expect("a Unicode path").to_string();
         let (modules, native) = (dir.join("ts"), dir.join("native"));
         let program = path(program);
@@ -335,20 +345,6 @@ fn a_body_is_counted_as_wc_counts_it() {
             assert_eq!(body(&answer), *counts, "{}: {what}", host.name);
         }
     }
-}
-
-/// `serve-wc` holds a copy of the generated widths, since a package can't
-/// import `wc`, a program.
-#[test]
-fn both_ports_of_wc_hold_the_same_widths() {
-    let programs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs");
-    let read = |program: &str| {
-        fs::read_to_string(programs.join(program).join("widths.accord")).expect("readable")
-    };
-    assert!(
-        read("wc") == read("serve-wc"),
-        "copy wc/widths.accord to serve-wc"
-    );
 }
 
 #[test]

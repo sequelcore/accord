@@ -3,7 +3,9 @@
 // stores the counts under the request's job key, and answers with the stored
 // row. A key is stored once: a client that never heard its answer sends the
 // same request again and gets the row it made. The counting is serve-wc's,
-// and widths.accord is its file unchanged.
+// and both import the widths package.
+import widths
+
 runtime type Chunks
 
 runtime type Database
@@ -358,7 +360,7 @@ fn step(p: Partial, b: u8) -> Partial
     if p.need > 0 and p.lo <= b and b <= p.hi {
         if p.need == 1 {
             let space = two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b)
-            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
+            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: widths.display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
         } else {
             Partial {
                 lines: p.lines,

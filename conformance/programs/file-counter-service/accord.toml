@@ -1,0 +1,5 @@
+[package]
+name = "file_counter_service"
+
+[dependencies]
+widths = { path = "../../packages/wc-data/widths" }

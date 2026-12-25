@@ -505,6 +505,14 @@ impl LspClient {
         );
     }
 
+    /// Says that a file changed on disk.
+    fn watched(&mut self, path: &Path) {
+        self.notify(
+            "workspace/didChangeWatchedFiles",
+            &json!({ "changes": [{ "uri": uri(path), "type": 2 }] }),
+        );
+    }
+
     /// Waits until the last diagnostics published for a file are for
     /// `version` and as `wanted`, and gives them. The server must name an
     /// open file by the URI the client gave it.
@@ -764,6 +772,70 @@ fn an_unsaved_edit_reaches_the_other_files() {
 }
 
 #[test]
+fn a_dependency_changed_on_disk_reaches_the_open_importer() {
+    let folder = Folder::new("watched");
+    for package in ["app", "lib"] {
+        fs::create_dir(folder.0.join(package)).expect("a folder");
+    }
+    let main = "import lib
+
+fn two() -> i64
+    ensures result == 2
+{
+    lib.one() + 1
+}
+";
+    let one = "pub fn one() -> i64
+    ensures result == 1
+{
+    1
+}
+";
+    let manifest = "[package]\nname = \"app\"\n";
+    let app = folder.write("app/accord.toml", manifest);
+    let path = folder.write("app/main.accord", main);
+    folder.write("lib/accord.toml", "[package]\nname = \"lib\"\n");
+    let lib = folder.write("lib/lib.accord", one);
+    let mut client = LspClient::start(&folder.0.join("app"), &Solvers::Pinned);
+
+    // The importer's manifest doesn't list `lib` until it changes on disk.
+    let unlisted = "a dependency isn't listed";
+    client.open(&path, main);
+    client.diagnostics(&path, 1, unlisted, |d| has_error(d, "lib"));
+    folder.write(
+        "app/accord.toml",
+        &format!("{manifest}\n[dependencies]\nlib = {{ path = \"../lib\" }}\n"),
+    );
+    client.watched(&app);
+    client.clean(&path, 1);
+
+    // What was proved holds only while the dependency is what it was.
+    client.save(&path, main);
+    let two = at(main, "fn two", "two");
+    let deadline = Instant::now() + WAIT;
+    while !claims_verified(&client.hover(&path, &two)) {
+        assert!(Instant::now() < deadline, "the save proved nothing");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    folder.write("lib/lib.accord", &one.replace("result == 1", "result >= 1"));
+    assert!(claims_verified(&client.hover(&path, &two)), "not told yet");
+    client.watched(&lib);
+    let hover = client.hover(&path, &two);
+    assert!(!claims_verified(&hover), "its dependency changed: {hover}");
+    client.clean(&path, 1);
+
+    // A declaration that is gone, then back. No request asks for either.
+    folder.write("lib/lib.accord", &one.replace("one", "uno"));
+    client.watched(&lib);
+    let gone = "`lib` has no `pub` declaration `one`";
+    client.diagnostics(&path, 1, gone, |d| has_error(d, gone));
+    folder.write("lib/lib.accord", one);
+    client.watched(&lib);
+    client.clean(&path, 1);
+    client.finish();
+}
+
+#[test]
 fn files_that_repeat_a_name_are_checked_alone() {
     let folder = Folder::new("alone");
     let one = "fn same() -> i64 { 1 }\n";
@@ -925,12 +997,12 @@ fn a_machine_program_has_an_outline() {
 }
 
 #[test]
-fn names_are_found_across_files() {
+fn a_dependency_s_names_are_found_in_every_file() {
     let (wc, text) = conformance("programs/wc/wc.accord");
-    let (widths, table) = conformance("programs/wc/widths.accord");
+    let (widths, table) = conformance("packages/wc-data/widths/widths.accord");
     let mut client = LspClient::start(wc.parent().expect("a folder"), &Solvers::Missing);
     client.open(&wc, &text);
-    let used = at(&text, "w: display_width(", "display_width");
+    let used = at(&text, "w: widths.display_width(", "display_width");
 
     let found = client.request_at("definition", &wc, &used);
     let [definition] = list(&found)[..] else {

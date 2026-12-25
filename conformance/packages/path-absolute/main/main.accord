@@ -1,0 +1,7 @@
+// expect: error
+import dep
+
+fn uses() -> i32
+{
+    dep.one()
+}

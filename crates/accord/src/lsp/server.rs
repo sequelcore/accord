@@ -31,7 +31,7 @@ use super::rpc::{
 };
 use super::uri::{path_to_uri, uri_to_path};
 use crate::format::{FormatError, format_source};
-use crate::package::{STANDARD, fast_check};
+use crate::package::{MANIFEST, STANDARD, fast_check};
 use crate::syntax::tree::{SyntaxTree, parse_tree};
 use crate::{
     CancelToken, Cancelled, DiagnosticCode, Inputs, Openness, Outcome, Overlay, Report, STACK,
@@ -704,6 +704,18 @@ impl Server {
             "textDocument/didClose" => {
                 if let Some(path) = document_path(params)? {
                     self.close(&path);
+                }
+            }
+            "workspace/didChangeWatchedFiles" => {
+                let changes = field(params, "changes")?.as_array();
+                for change in changes.ok_or_else(|| invalid("changes"))? {
+                    let path = uri_to_path(text(change, "uri")?);
+                    // Every open program is loaded again: the paths of one
+                    // don't tell whether it needs a file that was missing.
+                    // What was proved of other sources is then outdated.
+                    self.stale |= path.is_some_and(|path| {
+                        is_accord(&path) || path.file_name().is_some_and(|name| name == MANIFEST)
+                    });
                 }
             }
             _ => {}

@@ -58,6 +58,25 @@ pub struct Package {
     pub files: Vec<(String, String)>,
 }
 
+impl Package {
+    /// The name a new package in a folder called `folder` gets: the folder's
+    /// in lowercase, with `_` for whatever a package's name can't have. An
+    /// error when that still can't name a package.
+    pub fn name_for(folder: &str) -> Result<String, Diagnostic> {
+        let mut name = String::new();
+        for c in folder.to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
+                name.push(c);
+            } else if !name.ends_with('_') {
+                name.push('_');
+            }
+        }
+        let name = name.trim_matches('_');
+        valid_name(name)?;
+        Ok(name.to_string())
+    }
+}
+
 impl Sources {
     /// One file's or one folder's files as a program that imports nothing.
     pub fn files(files: Vec<(String, String)>) -> Sources {
@@ -216,9 +235,15 @@ fn place(path: &Path) -> PathBuf {
 
 /// The folder a file is in.
 fn parent(path: &Path) -> &Path {
-    match path.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
+    or_current(path.parent().unwrap_or(Path::new("")))
+}
+
+/// A folder's path, `.` for an empty one.
+fn or_current(folder: &Path) -> &Path {
+    if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
     }
 }
 
@@ -428,7 +453,11 @@ impl<'a> Loader<'a> {
     /// it is listed under and the manifest that lists it, where a problem
     /// with the listing is reported.
     fn package(&mut self, dir: &Path, listed: Option<(&str, &str)>) -> Result<(), Diagnostic> {
-        let place = std::fs::canonicalize(dir).map_err(|e| unavailable(dir, &e))?;
+        let unreadable = |error: io::Error| match listed {
+            Some((name, by)) => unavailable_dependency(name, by, &error),
+            None => unavailable(dir, &error),
+        };
+        let place = std::fs::canonicalize(dir).map_err(unreadable)?;
         let own = listed.map_or(MANIFEST.to_string(), |(name, _)| {
             format!("{name}/{MANIFEST}")
         });
@@ -436,10 +465,7 @@ impl<'a> Loader<'a> {
         let manifest = if self.files.is_file(&manifest_path) {
             self.paths
                 .insert(own.clone(), self.files.shown(&place, MANIFEST));
-            let text = self
-                .files
-                .read(&manifest_path)
-                .map_err(|e| unavailable(dir, &e))?;
+            let text = self.files.read(&manifest_path).map_err(unreadable)?;
             Some(manifest(&text).map_err(|d| d.in_file(&own))?)
         } else {
             None
@@ -487,10 +513,7 @@ impl<'a> Loader<'a> {
                 format!("two folders hold a package named `{name}`"),
             ));
         }
-        let files = self
-            .files
-            .folder(dir, &place)
-            .map_err(|e| unavailable(dir, &e))?;
+        let files = self.files.folder(dir, &place).map_err(unreadable)?;
         for (file, _) in &files {
             let named = listed.map_or(file.clone(), |(name, _)| format!("{name}/{file}"));
             self.paths.insert(named, self.files.shown(&place, file));
@@ -503,6 +526,9 @@ impl<'a> Loader<'a> {
         self.places.push(place.clone());
         self.importing.push((name, place));
         for (dependency, path) in &dependencies {
+            exact_case(dir, path)
+                .map_err(|e| unavailable_dependency(dependency, &own, &e))?
+                .map_err(|why| rejected(&own, format!("`dependencies.{dependency}`: {why}")))?;
             self.package(&dir.join(path), Some((dependency, &own)))?;
         }
         self.importing.pop();
@@ -519,12 +545,65 @@ fn unavailable(dir: &Path, error: &io::Error) -> Diagnostic {
     }
 }
 
+/// A dependency's folder that couldn't be read, reported in the manifest that
+/// lists it.
+fn unavailable_dependency(name: &str, by: &str, error: &io::Error) -> Diagnostic {
+    Diagnostic {
+        code: DiagnosticCode::InputUnavailable,
+        file: Some(by.to_string()),
+        line: 0,
+        message: format!("the folder of the dependency `{name}` can't be read: {error}"),
+    }
+}
+
+/// Why a dependency's `path` doesn't read the same on every system; None when
+/// it does, as far as its text tells.
+fn not_portable(path: &str) -> Option<&'static str> {
+    let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    if path.contains('\\') {
+        Some("has a backslash: separate folders with `/`")
+    } else if path.starts_with('/') || drive || Path::new(path).is_absolute() {
+        Some("isn't relative: write it from the folder of this `accord.toml`")
+    } else {
+        None
+    }
+}
+
+/// Whether each folder a dependency's `path` names from `dir` is spelled as
+/// on disk, even where the file system ignores case; the inner error says
+/// which isn't. A folder that doesn't exist is left for its load to report.
+fn exact_case(dir: &Path, path: &str) -> io::Result<Result<(), String>> {
+    let mut at = dir.to_path_buf();
+    for part in path.split('/').filter(|part| !matches!(*part, "" | ".")) {
+        let next = at.join(part);
+        if part != ".." && next.exists() {
+            let (mut exact, mut similar) = (false, None);
+            for entry in std::fs::read_dir(or_current(&at))? {
+                let name = entry?.file_name().to_string_lossy().into_owned();
+                exact |= name == part;
+                if name.to_lowercase() == part.to_lowercase() {
+                    similar = Some(name);
+                }
+            }
+            if !exact {
+                let actual = similar.map_or(String::new(), |name| format!(": it is `{name}`"));
+                return Ok(Err(format!(
+                    "`{path}` doesn't spell the folder `{part}` as it is on disk{actual}"
+                )));
+            }
+        }
+        at = next;
+    }
+    Ok(Ok(()))
+}
+
 fn rejected(file: &str, message: String) -> Diagnostic {
     Diagnostic::new(0, message).in_file(file)
 }
 
 /// Reads an `accord.toml`: `[package]` with its `name`, and `[dependencies]`,
-/// each `name = { path = "folder" }`. Anything else is an error.
+/// each `name = { path = "folder" }` with a path that reads the same on every
+/// system. Anything else is an error.
 fn manifest(text: &str) -> Result<Manifest, Diagnostic> {
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
         let line = e
@@ -568,6 +647,9 @@ fn manifest(text: &str) -> Result<Manifest, Diagnostic> {
                     "`dependencies.{dependency}` must be `{{ path = \"folder\" }}`"
                 ));
             };
+            if let Some(why) = not_portable(path) {
+                return fail(format!("`dependencies.{dependency}`: `{path}` {why}"));
+            }
             dependencies.push((dependency.clone(), path.to_string()));
         }
     }
@@ -1023,7 +1105,9 @@ fn qualify(program: &mut Program, package: &str) {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::{FastCheck, MANIFEST, Overlay, fast_check, load, load_with_overlay, plain};
+    use super::{
+        FastCheck, MANIFEST, Overlay, Package, fast_check, load, load_with_overlay, plain,
+    };
     use crate::DiagnosticCode;
     use std::path::{Path, PathBuf};
 
@@ -1173,6 +1257,96 @@ mod tests {
         );
         assert_eq!(check.paths[MANIFEST], folder.at("app/accord.toml"));
         assert!(check.sources.is_none());
+    }
+
+    /// The package in `App`, whose dependency `lib`, in `Libs/lib`, is listed
+    /// at `path`.
+    fn importer(test: &str, path: &str) -> (Folder, FastCheck) {
+        let manifest =
+            format!("[package]\nname = \"app\"\n[dependencies]\nlib = {{ path = '{path}' }}\n");
+        let folder = Folder::new(
+            test,
+            &[
+                ("App/accord.toml", &manifest),
+                (
+                    "App/main.accord",
+                    "import lib\nfn two() -> i64 { lib.one() }",
+                ),
+                ("Libs/lib/accord.toml", "[package]\nname = \"lib\"\n"),
+                ("Libs/lib/one.accord", "pub fn one() -> i64 { 1 }"),
+            ],
+        );
+        let check = folder.check("App", &[]);
+        (folder, check)
+    }
+
+    #[test]
+    fn a_dependency_path_reads_the_same_on_every_system() {
+        for (index, path) in ["../Libs/lib", ".././Libs//lib/"].iter().enumerate() {
+            let (_folder, check) = importer(&format!("portable-{index}"), path);
+            assert_eq!(check.diagnostic(), None, "{path}");
+        }
+        for (index, (path, why)) in [
+            ("/Libs/lib", "isn't relative"),
+            ("//host/Libs/lib", "isn't relative"),
+            ("C:/Libs/lib", "isn't relative"),
+            ("c:Libs/lib", "isn't relative"),
+            (r"..\Libs\lib", "has a backslash"),
+            (r"C:\Libs\lib", "has a backslash"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (_folder, check) = importer(&format!("unportable-{index}"), path);
+            let diagnostic = check.diagnostic().unwrap();
+            assert_eq!(diagnostic.file.as_deref(), Some(MANIFEST));
+            for part in ["`dependencies.lib`", path, why] {
+                assert!(diagnostic.message.contains(part), "{}", diagnostic.message);
+            }
+        }
+    }
+
+    #[test]
+    fn a_dependency_path_has_the_case_of_the_folders_on_disk() {
+        for (index, path) in ["../libs/lib", "../Libs/LIB"].iter().enumerate() {
+            let (folder, check) = importer(&format!("case-{index}"), path);
+            let diagnostic = check.diagnostic().unwrap();
+            assert_eq!(diagnostic.file.as_deref(), Some(MANIFEST));
+            let message = &diagnostic.message;
+            // Where case tells folders apart, there is no such folder.
+            let expected = if folder.at("app").exists() {
+                "as it is on disk: it is `"
+            } else {
+                "the dependency `lib` can't be read"
+            };
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_missing_dependency_is_reported_in_the_manifest_that_lists_it() {
+        let (folder, check) = importer("missing", "../nope");
+        let diagnostic = check.diagnostic().unwrap();
+        assert_eq!(diagnostic.code, DiagnosticCode::InputUnavailable);
+        assert_eq!(diagnostic.file.as_deref(), Some(MANIFEST));
+        let message = &diagnostic.message;
+        assert!(message.contains("the dependency `lib`"), "{message}");
+        assert_eq!(check.paths[MANIFEST], folder.at("App/accord.toml"));
+        assert_eq!(load(&folder.at("App")).unwrap_err(), *diagnostic);
+    }
+
+    #[test]
+    fn a_new_package_is_named_after_its_folder() {
+        for (folder, name) in [
+            ("app", "app"),
+            ("My App-2", "my_app_2"),
+            ("_x__y - z.", "x__y_z"),
+        ] {
+            assert_eq!(Package::name_for(folder).as_deref(), Ok(name));
+        }
+        for folder in ["", "...", "2nd", "std", "fn"] {
+            assert!(Package::name_for(folder).is_err(), "{folder}");
+        }
     }
 
     #[test]

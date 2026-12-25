@@ -1,3 +1,4 @@
+build fold-wrapped-requires-fault.accord: built
 build native/build-first-stop: built
 build native/build-sum: built
 build native/build-sum-overflow: built

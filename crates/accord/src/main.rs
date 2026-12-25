@@ -10,17 +10,50 @@ use accord_runtime::net::{FLAGS, Options};
 
 use accord::format::{FormatError, format_source};
 use accord::{
-    Diagnostic, DiagnosticCode, Execution, Solvers, Sources, Standing, build, diff, load, native,
-    receipt, verify, verify_program,
+    Diagnostic, DiagnosticCode, Execution, MANIFEST, Overlay, Package, Solvers, Sources, Standing,
+    build, diff, fast_check, load, native, receipt, verify, verify_program,
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
     let serve = FLAGS.map(|flags| format!("\n       accord serve <file or folder> {flags}"));
-    USAGE.to_string() + &serve.concat()
+    USAGE.to_string()
+        + &serve.concat()
+        + "\nIn a folder that holds an `accord.toml`, `check`, `fmt`, `build`, `run` and `serve` use `.` when no file or folder is given."
+}
+
+/// Says what is wrong with the command line, unless it is empty, and how each
+/// command is used.
+fn misused(problem: &str) -> ExitCode {
+    if !problem.is_empty() {
+        eprintln!("{problem}");
+    }
+    eprintln!("{}", usage());
+    ExitCode::from(2)
+}
+
+/// `.` where the current folder itself holds an `accord.toml`, for a command
+/// given no file or folder; otherwise what is wrong. The folders above aren't
+/// searched.
+fn current_package() -> Result<&'static str, String> {
+    if Path::new(MANIFEST).is_file() {
+        Ok(".")
+    } else {
+        Err(format!(
+            "no file or folder is given, and the current folder has no `{MANIFEST}`"
+        ))
+    }
+}
+
+/// The file or folder a command was given and the flags after it.
+fn target_and_flags(given: &[String]) -> Result<(&str, &[String]), String> {
+    match given {
+        [path, flags @ ..] if !path.starts_with('-') => Ok((path, flags)),
+        flags => Ok((current_package()?, flags)),
+    }
 }
 
 /// `check`'s exit code follows the file's standing: 0 verified; 1 failed (an
@@ -43,6 +76,8 @@ fn usage() -> String {
 /// folders hold no `.accord` file; 101 the formatter's own check of its output
 /// failed, with nothing written. 4, for a file that couldn't be parsed, read or
 /// written, comes before 1, and the other files are still formatted.
+/// `init`'s: 0 once the package is written; 4 when its folder already holds an
+/// `accord.toml` or a `main.accord`, can't name a package or can't be written.
 /// `lsp`'s: 0 once the client asked it to shut down and exit, or its input
 /// ended; 1 for an exit without a shutdown, or input that isn't the protocol.
 /// For all, 2 is a usage error, a folder given to `diff` included,
@@ -69,10 +104,10 @@ fn run() -> ExitCode {
     if given.next().is_some_and(|command| command == "run") {
         return match given.next() {
             Some(path) => run_main(&path.to_string_lossy(), given),
-            None => {
-                eprintln!("{}", usage());
-                ExitCode::from(2)
-            }
+            None => match current_package() {
+                Ok(path) => run_main(path, given),
+                Err(problem) => misused(&problem),
+            },
         };
     }
     let Some(args) = std::env::args_os()
@@ -88,28 +123,30 @@ fn run() -> ExitCode {
             println!("accord {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        [command, path, flags @ ..] if command == "check" => match check_flags(flags) {
-            Some((as_json, cross_check)) => check(path, as_json, cross_check),
-            None => {
-                eprintln!("{}", usage());
-                ExitCode::from(2)
-            }
+        [command, given @ ..] if command == "check" => match target_and_flags(given) {
+            Ok((path, flags)) => match check_flags(flags) {
+                Some((as_json, cross_check)) => check(path, as_json, cross_check),
+                None => misused(""),
+            },
+            Err(problem) => misused(&problem),
         },
-        [command, path, flags @ ..] if command == "build" => match build_flags(flags) {
-            Ok((Target::TypeScript, out)) => build_modules(path, out),
-            Ok((Target::Native(entry), out)) => build_native(path, out, entry),
-            Err(problem) => {
-                eprintln!("{problem}{}", usage());
-                ExitCode::from(2)
-            }
+        [command, given @ ..] if command == "build" => match target_and_flags(given) {
+            Ok((path, flags)) => match build_flags(flags) {
+                Ok((Target::TypeScript, out)) => build_modules(path, out),
+                Ok((Target::Native(entry), out)) => build_native(path, out, entry),
+                Err(problem) => misused(problem.trim_end()),
+            },
+            Err(problem) => misused(&problem),
         },
-        [command, path, flags @ ..] if command == "serve" => match Options::from_flags(flags) {
-            Some(options) => serve(path, &options),
-            None => {
-                eprintln!("{}", usage());
-                ExitCode::from(2)
-            }
+        [command, given @ ..] if command == "serve" => match target_and_flags(given) {
+            Ok((path, flags)) => match Options::from_flags(flags) {
+                Some(options) => serve(path, &options),
+                None => misused(""),
+            },
+            Err(problem) => misused(&problem),
         },
+        [command] if command == "init" => init("."),
+        [command, folder] if command == "init" && !folder.starts_with('-') => init(folder),
         [command, old, new] if command == "diff" => compare(old, new, false),
         [command, old, new, flag] if command == "diff" && flag == "--json" => {
             compare(old, new, true)
@@ -120,16 +157,112 @@ fn run() -> ExitCode {
         [command, given @ ..] if command == "fmt" => match fmt_arguments(given) {
             Ok((paths, only_check)) if paths == ["-"] => fmt_stdin(only_check),
             Ok((paths, only_check)) => fmt(&paths, only_check),
-            Err(problem) => {
-                eprintln!("{problem}\n{}", usage());
-                ExitCode::from(2)
-            }
+            Err(problem) => misused(&problem),
         },
-        _ => {
-            eprintln!("{}", usage());
-            ExitCode::from(2)
+        _ => misused(""),
+    }
+}
+
+/// The program `accord init` writes, whose contract the solvers prove.
+const MAIN: &str = "/// The program's exit code: 0 says it succeeded.
+fn main(args: List<Text>) -> i32
+    ensures result == 0
+{
+    0
+}
+";
+
+/// Writes a new package in `folder`, created if it is missing: its
+/// `accord.toml`, named after the folder, and a `main.accord`. The folder's
+/// `.gitignore` leaves out the evidence that checks keep.
+fn init(folder: &str) -> ExitCode {
+    match new_package(Path::new(folder)) {
+        Ok(written) => {
+            for file in written {
+                println!("{}", file.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err((place, reason)) => check_error(&place.to_string_lossy(), false, unavailable(&reason)),
+    }
+}
+
+/// The files [`init`] wrote, or the path that stopped it and why. Everything
+/// that can be refused is, before anything is written.
+fn new_package(folder: &Path) -> Result<Vec<PathBuf>, (PathBuf, String)> {
+    let at = |path: &Path| {
+        let path = path.to_path_buf();
+        move |error: std::io::Error| (path, error.to_string())
+    };
+    // `.` and `..` have no name of their own.
+    let own = match folder.file_name() {
+        Some(name) => Some(name.to_os_string()),
+        None => std::fs::canonicalize(folder)
+            .map_err(at(folder))?
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string),
+    };
+    let own = own.unwrap_or_default().to_string_lossy().into_owned();
+    let name = Package::name_for(&own).map_err(|_| {
+        let reason = format!(
+            "the folder's name, `{own}`, can't be made a package's: that is lowercase letters, digits and `_`, starting with a letter, and not a keyword or `std`"
+        );
+        (folder.to_path_buf(), reason)
+    })?;
+    let (manifest, main) = (folder.join(MANIFEST), folder.join("main.accord"));
+    for path in [&manifest, &main] {
+        if std::fs::symlink_metadata(path).is_ok() {
+            let reason = "already exists, and `accord init` overwrites nothing";
+            return Err((path.clone(), reason.to_string()));
         }
     }
+    let gitignore = folder.join(".gitignore");
+    let ignored = match std::fs::read(&gitignore) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(at(&gitignore)(error)),
+    };
+
+    std::fs::create_dir_all(folder).map_err(at(folder))?;
+    let mut written = vec![manifest.clone(), main.clone()];
+    if let Some(line) = ledger_ignored(&ignored) {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&gitignore)
+            .and_then(|mut file| file.write_all(line.as_bytes()))
+            .map_err(at(&gitignore))?;
+        written.push(gitignore);
+    }
+    // Fails for a file that appeared since it was looked for.
+    let create = |path: &Path, content: &str| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(content.as_bytes()))
+            .map_err(at(path))
+    };
+    create(&main, MAIN)?;
+    create(&manifest, &format!("[package]\nname = \"{name}\"\n"))?;
+    Ok(written)
+}
+
+/// What to append to a `.gitignore` so that it lists `.accord/`; None when it
+/// does already.
+fn ledger_ignored(content: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(content);
+    let listed = |line: &str| line.trim().trim_matches('/') == ".accord";
+    if text.lines().any(listed) {
+        return None;
+    }
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let before = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        end
+    };
+    Some(format!("{before}.accord/{end}"))
 }
 
 /// A folder's package and every package it imports, or one file with its
@@ -526,12 +659,28 @@ fn found_solvers() -> Result<Solvers, Diagnostic> {
     })
 }
 
-fn check_error(path: &str, as_json: bool, diagnostic: Diagnostic) -> ExitCode {
+/// Where an imported package's file is, which a diagnostic of the program in
+/// `folder` names after its package, as `lib/lib.accord`. None for a file of
+/// the folder itself.
+fn imported_file(folder: &Path, file: &str) -> Option<String> {
+    if !file.contains('/') {
+        return None;
+    }
+    let mut paths = fast_check(folder, &Overlay::new()).paths;
+    Some(paths.remove(file)?.display().to_string())
+}
+
+fn check_error(path: &str, as_json: bool, mut diagnostic: Diagnostic) -> ExitCode {
+    if let Some(file) = &mut diagnostic.file
+        && let Some(place) = imported_file(Path::new(path), file)
+    {
+        *file = place;
+    }
     if as_json {
         println!("{}", receipt::rejection(&diagnostic, path));
     } else {
-        // A folder's diagnostic names its file within the folder; a file's
-        // own path already names it.
+        // A folder's diagnostic names its file within the folder, or by its
+        // whole path; a file's own path already names it.
         let place = match &diagnostic.file {
             Some(file) if Path::new(path).is_dir() => {
                 Path::new(path).join(file).display().to_string()
@@ -631,7 +780,7 @@ fn fmt_arguments(given: &[String]) -> Result<(Vec<&str>, bool), String> {
         }
     }
     if paths.is_empty() {
-        return Err("`accord fmt` needs a file, a folder or `-`".to_string());
+        paths.push(current_package()?);
     }
     if paths.len() > 1 && paths.contains(&"-") {
         return Err("`-` can't be combined with other paths".to_string());

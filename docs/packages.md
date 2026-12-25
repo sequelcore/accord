@@ -10,8 +10,12 @@
   declaration from its folder is checked through its folder.
 - `accord check <folder>` checks the folder's package, with every package it
   imports, and reports each definition with its file.
+- In a folder that holds an `accord.toml`, a command that takes a file or
+  folder uses `.` when none is given.
 
 ## `accord.toml`
+
+`accord init` creates the `accord.toml` of a new package.
 
 A package has an `accord.toml` when it imports a package other than `std` or another
 package imports it. The file names the package and lists the packages it
@@ -30,6 +34,15 @@ review = { path = "../review" }
   letter. The name `std` is reserved for the standard library.
 - A dependency is listed under the name its own `accord.toml` gives it.
 - Anything else in an `accord.toml` is an error.
+- A dependency's path is relative and reads the same on every system: an
+  absolute path or a backslash is an error, and each folder is spelled in its
+  exact case, even where the file system ignores case.
+- A package that several packages import from one folder is loaded and checked
+  once. In a diamond, where `left` and `right` both import `shared`, there is
+  one `shared`. Two folders that hold packages of one name are an error,
+  however they are reached.
+- Dependencies are local folders. Remote and Git dependencies, and a lockfile,
+  are deferred until a target needs them.
 
 ## `import`
 
