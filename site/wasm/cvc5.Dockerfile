@@ -1,6 +1,6 @@
 # Match cvc5's unrestricted WebAssembly release and SDK. Compile the CLI
 # for dedicated workers and expose a new module instance for every query.
-FROM emscripten/emsdk:6.0.8@sha256:f174124ff798a3ead1abef247d9a849c270b642d552fea500a42565ff210f765
+FROM emscripten/emsdk:6.0.13@sha256:fb7864e398acfda863dfcea78b8bc8adad359fa60c6a0bbeb845931de64aa68a
 RUN apt-get update && apt-get install -y --no-install-recommends m4 ninja-build python3-venv python3-pyparsing
 WORKDIR /src
 ADD src.tar.gz .
