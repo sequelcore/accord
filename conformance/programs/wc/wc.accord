@@ -32,7 +32,9 @@ enum FileSize { Regular(bytes: i64), Other, Unknown }
 enum Variable { Set(value: Text), Unset }
 
 runtime fn stdin_chunks() -> Chunks / { stdin }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+// GNU `wc` bounds no name in a list, so each `items` takes as many bytes as a
+// `Text` holds characters.
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn open_file(path: Text) -> Opened / { files_read }
 runtime fn file_size(path: Text) -> FileSize / { files_read }
 runtime fn environment(name: Text) -> Variable / { env }
@@ -1330,7 +1332,7 @@ fn list_width(chunks: Chunks, o: Options) -> i64 / { files_read }
     ensures 1 <= result and result <= 20
 {
     let first = Sizing { sizes: Sizes { total: 0, wide: false }, names: 0 }
-    let last = match fold name in items(chunks: chunks, separator: 0) from s = first: sized(s: s, name: name) {
+    let last = match fold name in items(chunks: chunks, separator: 0, limit: 9007199254740991) from s = first: sized(s: s, name: name) {
         | Ended(done) => done
         | Interrupted(state: done, message: _) => done
     }
@@ -1394,11 +1396,11 @@ fn from_list(list: Text, o: Options, l: Locale) -> i32 / { stdin, files_read, st
     requires length(list) <= 131072
 {
     if list == "-" {
-        finish(o: o, width: 1, r: through(names: items(chunks: stdin_chunks(), separator: 0), o: o, l: l, width: 1, list: list))
+        finish(o: o, width: 1, r: through(names: items(chunks: stdin_chunks(), separator: 0, limit: 9007199254740991), o: o, l: l, width: 1, list: list))
     } else {
         let w = file_list_width(list: list, o: o)
         match open_file(path: list) {
-            | File(chunks) => finish(o: o, width: w, r: through(names: items(chunks: chunks, separator: 0), o: o, l: l, width: w, list: list))
+            | File(chunks) => finish(o: o, width: w, r: through(names: items(chunks: chunks, separator: 0, limit: 9007199254740991), o: o, l: l, width: w, list: list))
             | Missing(message) => cannot_open(list: list, message: message)
         }
     }

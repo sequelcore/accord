@@ -11,6 +11,7 @@ mod keyed;
 mod lists;
 mod machine;
 mod operators;
+mod sql;
 mod structured;
 
 use calls::{Signature, check_recursion, ordered};
@@ -241,9 +242,13 @@ fn check_enums(enums: &[Enum]) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// The runtime types whose values are open inputs, which the function that
-/// opened them owns: none can be given back from an Accord function.
-const HANDLES: [&str; 2] = ["Chunks", "Items"];
+/// The runtime type whose values are open databases.
+const DATABASE: &str = "Database";
+
+/// The runtime types whose values are open inputs or databases, which the
+/// function that opened them owns: none can be given back from an Accord
+/// function.
+const HANDLES: [&str; 3] = ["Chunks", "Items", DATABASE];
 
 fn is_handle(ty: &Type, handle: &str) -> bool {
     matches!(ty, Type::Runtime(name) if name == handle)
@@ -255,10 +260,10 @@ pub(crate) fn owns_files(function: &Function) -> bool {
     function.effects.contains(&Effect::FilesRead) && !function.is_runtime()
 }
 
-/// Whether a value of `ty` can hold an open input, `Chunks` or `Items`,
-/// anywhere inside. An executor closes the files a function opened when it
-/// returns, and when it calls itself in tail position only if no parameter
-/// can carry one of them on.
+/// Whether a value of `ty` can hold an open input, `Chunks` or `Items`, or
+/// an open `Database`, anywhere inside. An executor closes the files and
+/// databases a function opened when it returns, and when it calls itself in
+/// tail position only if no parameter can carry one of them on.
 pub(crate) fn holds_handle(ty: &Type, enums: &[Enum], records: &[Record]) -> bool {
     let types = Types {
         instances: None,
@@ -471,6 +476,8 @@ fn check_program(
             .map_err(|d| d.in_file(&file))?;
     }
     check_effects(program).map_err(|(d, file)| d.in_file(&name(file)))?;
+    // Before a `fold` leaves the function it is written in.
+    sql::check(program).map_err(|(d, file)| d.in_file(&name(file)))?;
     fold::lower(program);
     let types = Types {
         instances,
@@ -531,7 +538,7 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
         // The chunks a `fold` reads came with the effect that gave them.
         if function.effects.is_empty() && !function.spec && fold::holds_fold(function) {
             return at(format!(
-                "`{}` holds a `fold`, which reads input: give it the effects of what it reads, such as `stdin`",
+                "`{}` holds a `fold`, which reads input: give it the effects of what it reads, such as `stdin`, or `input` when it was given it",
                 function.name
             ));
         }
@@ -752,15 +759,20 @@ fn check_function(
             .find(|handle| types.holds(&function.ret, &|t| is_handle(t, handle)))
     {
         let ret = type_name(&function.ret);
-        let what = if ret == handle {
-            format!("`{ret}`, an open input")
+        let (open, it, used) = if handle == DATABASE {
+            ("an open database", "a database", "use")
         } else {
-            format!("`{ret}`, which holds `{handle}`, an open input")
+            ("an open input", "an input", "read")
+        };
+        let what = if ret == handle {
+            format!("`{ret}`, {open}")
+        } else {
+            format!("`{ret}`, which holds `{handle}`, {open}")
         };
         return Err(Diagnostic::new(
             function.line,
             format!(
-                "`{}` gives {what}: an input stays in the function that opened it, which closes it when it returns, so pass it down to the functions that read it instead of giving it back",
+                "`{}` gives {what}: {it} stays in the function that opened it, which closes it when it returns, so pass it down to the functions that {used} it instead of giving it back",
                 function.name
             ),
         ));

@@ -4,11 +4,12 @@
 // declarations `accord run` provides, as `accord run` does.
 
 import { fstatSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { sep } from "node:path";
-import { open, stat, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { open, stat, lstat, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 
 // An input, read one chunk at a time by a `fold`: each `next` gives the
 // next chunk, at most 64 KiB, or `undefined` at the end of the input, and
@@ -32,11 +33,24 @@ export function reason$(error: unknown): string {
   return out;
 }
 
-// Writes `text` as UTF-8, and gives whether it was written once the stream
-// has taken it.
-function write$(stream: NodeJS.WriteStream, text: string): Promise<boolean> {
+// Writes `data`, a text as UTF-8, and gives why it couldn't, or `undefined`
+// once it was written. It waits
+// for the write's own callback, which comes only once the system has taken
+// every byte: no earlier than `drain`, and also when the write fails, which
+// `drain` never reports. So a caller that awaits it never has more than one
+// write waiting, and none is left when `main` returns.
+function write$(stream: NodeJS.WriteStream, data: string | Uint8Array): Promise<string | undefined> {
   return new Promise((resolve) => {
-    stream.write(text, (error) => resolve(error === null || error === undefined));
+    // Nothing to write can't fail, even on a stream that has.
+    if (data.length === 0) {
+      resolve(undefined);
+      return;
+    }
+    // A stream that failed once refuses each later write with an error of
+    // its own; the first says why.
+    stream.write(data, (error) =>
+      resolve(error === null || error === undefined ? undefined : failure$(stream.errored ?? error)),
+    );
   });
 }
 
@@ -45,31 +59,55 @@ function write$(stream: NodeJS.WriteStream, text: string): Promise<boolean> {
 process.stdout.on("error", () => {});
 process.stderr.on("error", () => {});
 
-export function writeStdout$(text: string): Promise<boolean> {
-  return write$(process.stdout, text);
+export async function writeStdout$(text: string): Promise<boolean> {
+  return (await write$(process.stdout, text)) === undefined;
 }
 
-export function writeStderr$(text: string): Promise<boolean> {
-  return write$(process.stderr, text);
+export type WriteResult$ = "written" | { readonly $kind: "write_failed"; readonly message: string };
+
+export async function writeStdoutBytes$(bytes: Uint8Array): Promise<WriteResult$> {
+  const message = await write$(process.stdout, bytes);
+  return message === undefined ? "written" : { $kind: "write_failed", message };
 }
 
-// The chunks of `source`, each at most 64 KiB.
-function pieces$(source: AsyncIterator<Uint8Array>): Chunks {
-  let rest: Uint8Array = new Uint8Array(0);
+export async function writeStderr$(text: string): Promise<boolean> {
+  return (await write$(process.stderr, text)) === undefined;
+}
+
+// An input read by `next`, which once it has failed fails the same way each
+// time after: a failed input never reads as one that ended.
+function latched$(next: Chunks["next"]): Chunks {
+  let failed: Error | undefined;
   return {
     next: async () => {
-      while (rest.length === 0) {
-        const step = await source.next();
-        if (step.done === true) {
-          return undefined;
-        }
-        rest = step.value;
+      if (failed !== undefined) {
+        throw failed;
       }
-      // A copy: a stream's `Buffer` may be a view of memory it reuses.
-      const piece = new Uint8Array(rest.subarray(0, CHUNK$));
-      rest = rest.subarray(piece.length);
-      return piece;
+      try {
+        return await next();
+      } catch (error) {
+        failed = new Error(failure$(error));
+        throw failed;
+      }
     },
+  };
+}
+
+// Reads the chunks of `source`, each at most 64 KiB.
+function pieces$(source: AsyncIterator<Uint8Array>): Chunks["next"] {
+  let rest: Uint8Array = new Uint8Array(0);
+  return async () => {
+    while (rest.length === 0) {
+      const step = await source.next();
+      if (step.done === true) {
+        return undefined;
+      }
+      rest = step.value;
+    }
+    // A copy: a stream's `Buffer` may be a view of memory it reuses.
+    const piece = new Uint8Array(rest.subarray(0, CHUNK$));
+    rest = rest.subarray(piece.length);
+    return piece;
   };
 }
 
@@ -85,41 +123,92 @@ function stdinIsFolder$(): boolean {
   }
 }
 
-export function stdinChunks$(): Chunks {
-  stdinRead$ = true;
-  if (stdinIsFolder$()) {
-    return {
-      next: () => Promise.reject(new Error(failure$({ code: "EISDIR" }))),
-    };
+// Standard input is one input, however often it is asked for: what one
+// `Chunks` of it read, or how it failed, holds for every other.
+let stdinNext$: Chunks["next"] | undefined;
+const stdin$ = latched$(async () => {
+  if (stdinNext$ === undefined) {
+    if (stdinIsFolder$()) {
+      throw Object.assign(new Error(), { code: "EISDIR" });
+    }
+    stdinNext$ = pieces$(process.stdin[Symbol.asyncIterator]());
+    stdinRead$ = true;
   }
-  return pieces$(process.stdin[Symbol.asyncIterator]());
+  return stdinNext$();
+});
+
+export function stdinChunks$(): Chunks {
+  return stdin$;
 }
 
 // The items of an input, read by a `fold` that threads a state: each `next`
 // gives the text up to the next separator byte, which it drops, or
 // `undefined` at the end of the input; a separator at the end starts no
-// empty item. It rejects with the read's error when a read fails, and with
-// a `RangeError`, which stops the run, when an item isn't a `Text`.
+// empty item. It rejects with the read's error, whatever its class, when a
+// read fails, with an `Error` from then on once an item holds more bytes than
+// the limit, which fails every read when it is below 1, and with a `BadItem$`, which stops the run, when an item can't
+// be a `Text`.
 export type Items = {
   readonly next: () => Promise<string | undefined>;
 };
 
+class BadItem$ extends RangeError {}
+
+// Whether `error` is about the item read, not about reading it.
+export function isBadItem$(error: unknown): error is RangeError {
+  return error instanceof BadItem$;
+}
+
 const decoder$ = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-export function items$(chunks: Chunks, separator: number): Items {
-  let pending: Uint8Array = new Uint8Array(0);
+export function items$(chunks: Chunks, separator: number, limit: bigint): Items {
+  // 0, once an item is over the limit too, fails every read.
+  let most = Math.max(0, Number(limit));
+  // The bytes read and not yet given are `buffer`'s from `start` to `end`,
+  // and those before `scanned` hold no separator. The buffer at least
+  // doubles when it grows, so each byte is scanned once and copied a bounded
+  // number of times on average, however long an item is.
+  let buffer: Uint8Array = new Uint8Array(0);
+  let start = 0;
+  let scanned = 0;
+  let end = 0;
   let ended = false;
+  const append = (chunk: Uint8Array): void => {
+    if (chunk.length > buffer.length - end) {
+      const held = end - start;
+      const needed = held + chunk.length;
+      if (needed <= buffer.length / 2) {
+        buffer.copyWithin(0, start, end);
+      } else {
+        let grown;
+        try {
+          grown = new Uint8Array(Math.max(needed, buffer.length * 2));
+        } catch (error) {
+          throw new BadItem$(`can't be held: ${reason$(error)}`);
+        }
+        grown.set(buffer.subarray(start, end));
+        buffer = grown;
+      }
+      scanned -= start;
+      start = 0;
+      end = held;
+    }
+    buffer.set(chunk, end);
+    end += chunk.length;
+  };
   const text = (bytes: Uint8Array): string => {
     let decoded: string;
     try {
       decoded = decoder$.decode(bytes);
-    } catch {
-      throw new RangeError("isn't UTF-8");
+    } catch (error) {
+      // Only malformed bytes give a `TypeError`: an item longer than a
+      // string can be gives another error.
+      throw new BadItem$(error instanceof TypeError ? "isn't UTF-8" : `can't be held: ${reason$(error)}`);
     }
     for (const character of decoded) {
       const point = character.codePointAt(0)!;
       if (point > 0x2ffff) {
-        throw new RangeError(
+        throw new BadItem$(
           `holds U+${point.toString(16).toUpperCase()}, beyond U+2FFFF, the last character a \`Text\` holds`,
         );
       }
@@ -129,35 +218,40 @@ export function items$(chunks: Chunks, separator: number): Items {
   return {
     next: async () => {
       for (;;) {
-        const end = pending.indexOf(separator);
-        if (end >= 0) {
-          const item = pending.subarray(0, end);
-          pending = pending.subarray(end + 1);
+        const found = most === 0 ? -1 : buffer.subarray(scanned, end).indexOf(separator);
+        if (most === 0 || (found >= 0 ? scanned + found : end) - start > most) {
+          most = 0;
+          buffer = new Uint8Array(0);
+          throw new Error("Item exceeds limit");
+        }
+        if (found >= 0) {
+          const item = buffer.subarray(start, scanned + found);
+          scanned += found + 1;
+          start = scanned;
           return text(item);
         }
+        scanned = end;
         if (ended) {
-          if (pending.length === 0) {
+          if (start === end) {
             return undefined;
           }
-          const item = pending;
-          pending = new Uint8Array(0);
+          const item = buffer.subarray(start, end);
+          start = end;
           return text(item);
         }
         const chunk = await chunks.next();
         if (chunk === undefined) {
           ended = true;
         } else {
-          const joined = new Uint8Array(pending.length + chunk.length);
-          joined.set(pending);
-          joined.set(chunk, pending.length);
-          pending = joined;
+          append(chunk);
         }
       }
     },
   };
 }
 
-// Why a file can't be opened or read: for the usual reasons, the words C's
+// Why a file can't be opened, read or written, or a stream written: for the
+// usual reasons, the words C's
 // `strerror` gives them, as `accord run` and the Unix tools print them; else
 // the system's.
 function failure$(error: unknown): string {
@@ -170,6 +264,12 @@ function failure$(error: unknown): string {
       return "Permission denied";
     case "EISDIR":
       return "Is a directory";
+    case "ENOTDIR":
+      return "Not a directory";
+    case "EPIPE":
+      return "Broken pipe";
+    case "ENOSPC":
+      return "No space left on device";
     default:
       return reason$(error);
   }
@@ -204,6 +304,15 @@ export async function openFile$(path: string, files: Files$): Promise<Opened$> {
     return { $kind: "missing", message: failure$(error) };
   }
   const file = handle;
+  // Node opens a folder on Windows, where `accord run` can't. What can't be
+  // looked at, such as a device, isn't a folder.
+  if (process.platform === "win32") {
+    const found = await file.stat().catch(() => undefined);
+    if (found?.isDirectory() === true) {
+      await file.close();
+      return { $kind: "missing", message: failure$({ code: "EACCES" }) };
+    }
+  }
   const buffer = new Uint8Array(CHUNK$);
   let ended = false;
   const close = async (): Promise<void> => {
@@ -219,24 +328,17 @@ export async function openFile$(path: string, files: Files$): Promise<Opened$> {
   files.open$.push(close);
   return {
     $kind: "file",
-    chunks: {
-      next: async () => {
-        if (ended) {
-          return undefined;
-        }
-        let bytesRead;
-        try {
-          ({ bytesRead } = await file.read(buffer, 0, CHUNK$, null));
-        } catch (error) {
-          throw new Error(failure$(error));
-        }
-        if (bytesRead === 0) {
-          await close();
-          return undefined;
-        }
-        return buffer.slice(0, bytesRead);
-      },
-    },
+    chunks: latched$(async () => {
+      if (ended) {
+        return undefined;
+      }
+      const { bytesRead } = await file.read(buffer, 0, CHUNK$, null);
+      if (bytesRead === 0) {
+        await close();
+        return undefined;
+      }
+      return buffer.slice(0, bytesRead);
+    }),
   };
 }
 
@@ -276,12 +378,104 @@ export function utf8$(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-export async function writeFile$(path: string, content: Uint8Array): Promise<"written" | "write_failed"> {
+// Opens a new file beside `path`, under a name nothing has.
+async function staged$(path: string) {
+  const parent = dirname(path);
+  // Not `join`, which would resolve a `..` that follows a symbolic link.
+  const inside = parent.endsWith(sep) || (process.platform === "win32" && /[/:]$/.test(parent));
+  for (let tries = 1; ; tries += 1) {
+    const name = `${parent}${inside ? "" : sep}.accord-tmp-${randomBytes(16).toString("hex")}`;
+    try {
+      return { name, file: await open(name, "wx", 0o600) };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries === 16) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether a rename onto `path` that failed on Windows may succeed later: a
+// scanner or an indexer may hold either file open for a moment, but a folder
+// or a read-only file stays one.
+async function replaceable$(path: string): Promise<boolean> {
   try {
-    await writeFile(path, content);
-    return "written";
+    const found = await lstat(path);
+    return !found.isDirectory() && (found.mode & 0o200) !== 0;
   } catch {
-    return "write_failed";
+    return true;
+  }
+}
+
+const RETRY_LIMIT_MS$ = 2000;
+const RETRY_DELAYS_MS$ = [5, 10, 20];
+
+async function replace$(from: string, to: string): Promise<void> {
+  const started = performance.now();
+  for (let tries = 0; ; tries += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const transient = process.platform === "win32" && (code === "EACCES" || code === "EPERM" || code === "EBUSY");
+      if (!transient || performance.now() - started >= RETRY_LIMIT_MS$ || !(await replaceable$(to))) {
+        throw error;
+      }
+      await delay(RETRY_DELAYS_MS$[tries] ?? 50);
+    }
+  }
+}
+
+// Makes the renaming of a file in `folder` last, where a folder can be
+// synced. The file is already in place, so a failure isn't one of the write.
+async function syncFolder$(folder: string): Promise<void> {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    const handle = await open(folder, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // Some file systems refuse it.
+  }
+}
+
+// Writes `content` to a new file beside `path`, syncs it and renames it to
+// `path`, so `path` holds all of its old content or all of the new.
+export async function writeFile$(path: string, content: Uint8Array): Promise<WriteResult$> {
+  if (path === "") {
+    return { $kind: "write_failed", message: failure$({ code: "ENOENT" }) };
+  }
+  try {
+    const { name, file } = await staged$(path);
+    try {
+      try {
+        await file.writeFile(content);
+        if (process.platform !== "win32") {
+          const old = await lstat(path).catch(() => undefined);
+          if (old?.isFile() === true) {
+            await file.chmod(old.mode & 0o777);
+          }
+        }
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await replace$(name, path);
+    } catch (error) {
+      // Why the write failed, not why its new file stays.
+      await rm(name, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    await syncFolder$(dirname(path));
+    return "written";
+  } catch (error) {
+    return { $kind: "write_failed", message: failure$(error) };
   }
 }
 

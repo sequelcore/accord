@@ -5,7 +5,7 @@ runtime type Chunks
 runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 runtime fn open_file(path: Text) -> Opened / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn write_stdout(text: Text) -> Bool / { stdout }
 runtime fn write_stderr(text: Text) -> Bool / { stderr }
 
@@ -25,7 +25,7 @@ fn read_file(path: Text) -> Text / { files_read }
         | Missing(message: _) => ""
         | File(chunks: stream) => {
             let first = Input { text: "", failed: false }
-            match fold part in items(chunks: stream, separator: 10) from acc = first: line(acc: acc, part: part) until acc.failed {
+            match fold part in items(chunks: stream, separator: 10, limit: 16777216) from acc = first: line(acc: acc, part: part) until acc.failed {
                 | Interrupted(state: _, message: _) => ""
                 | Ended(last) => last.text
             }

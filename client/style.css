@@ -1,0 +1,111 @@
+/* The palette and type scale are site/style.css's. `--edge` is the border of
+   a control, at least 3:1 against what surrounds it. */
+* { box-sizing: border-box }
+:root {
+  color-scheme: light dark;
+  --paper: #eee8d9; --surface: #faf6ec; --inset: #e8e1d1; --hover: #ddd5c5;
+  --ink: #241f18; --muted: #60594b; --line: #c9c1ae; --edge: #7d7564;
+  --signal: #08654e; --error: #a33221;
+  --display: Georgia, 'Times New Roman', serif;
+  --mono: 'Geist Mono', Consolas, ui-monospace, monospace;
+  font: 100%/1.6 Geist, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #151513; --surface: #1c1b19; --inset: #121210; --hover: #2c2a26;
+    --ink: #f1e9da; --muted: #bcb4a5; --line: #413e38; --edge: #8a8374;
+    --signal: #92d4b5; --error: #ffa38c;
+  }
+}
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100% }
+body, h1, h2, p, ul, dl, dd { margin: 0 }
+
+main {
+  display: grid; gap: 2.5rem 4vw;
+  max-width: 1080px; margin-inline: auto;
+  padding: clamp(1.5rem, 5vw, 4rem) clamp(1rem, 5vw, 3rem);
+}
+section { min-width: 0 }
+h1, h2 { line-height: 1.17; text-wrap: balance }
+h1 { font: 400 clamp(2rem, 5vw, 3.2rem)/1.1 var(--display); letter-spacing: -.035em; margin-bottom: 1.75rem }
+h2 { font-size: 1.3rem; font-weight: 530; letter-spacing: -.02em; width: fit-content; margin-bottom: .75rem }
+
+/* The transparent outline is what forced colors paint: they drop shadows. */
+:focus-visible {
+  outline: 2px solid transparent; outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--signal);
+}
+h2:focus-visible { border-radius: 2px }
+
+label { display: block; font-weight: 550; margin-bottom: .4rem }
+button, input { font: inherit; color: inherit; min-height: 44px; min-width: 44px; border-radius: 6px; touch-action: manipulation }
+button { cursor: pointer; -webkit-user-select: none; user-select: none }
+#job-file {
+  display: block; width: 100%; max-width: 36rem; padding: .35rem;
+  background: var(--surface); border: 1px solid var(--edge); cursor: pointer;
+}
+#job-file::file-selector-button {
+  font: inherit; font-weight: 500; color: var(--ink); min-height: 44px;
+  margin-right: .75rem; padding: .35rem .9rem;
+  background: var(--inset); border: 1px solid var(--edge); border-radius: 4px; cursor: pointer;
+}
+#file-hint { color: var(--muted); font-size: .92rem; margin-top: .4rem; min-height: 1lh }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1.1rem 1rem }
+.actions button { padding: .45rem 1.25rem; font-weight: 550; border: 1px solid var(--ink) }
+#btn-submit[aria-disabled=false] { background: var(--ink); color: var(--paper) }
+#btn-cancel { background: transparent }
+.actions button[aria-disabled=true] { background: transparent; color: var(--muted); border: 1px dashed var(--edge); cursor: not-allowed }
+
+/* Room for each message before it arrives, so nothing below moves. */
+#status-live, #error-live { min-height: 2lh; max-width: 62ch; overflow-wrap: anywhere }
+#error-live { color: var(--error); font-weight: 550 }
+
+/* The list scrolls inside a fixed height, so a new row never moves the
+   details; the empty text shares the list's cell. */
+#history-region { display: grid; grid-template-rows: auto 17rem }
+#history-empty, #history-list { grid-row: 2; grid-column: 1; min-width: 0 }
+#history-empty { color: var(--muted) }
+#history-list { list-style: none; margin-inline: -5px; padding: 5px; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--edge) transparent }
+#history-list li + li { margin-top: .4rem }
+#history-list button {
+  position: relative; display: block; width: 100%; padding: .6rem .9rem .6rem 1.75rem;
+  text-align: left; line-height: 1.45; overflow-wrap: anywhere;
+  background: transparent; border: 1px solid var(--edge);
+}
+#history-list button[aria-current=true] { background: var(--surface); border: 2px solid var(--ink); padding: calc(.6rem - 1px) calc(.9rem - 1px) calc(.6rem - 1px) calc(1.75rem - 1px) }
+/* A border, so that forced colors keep it. */
+#history-list button[aria-current=true]::before {
+  content: ''; position: absolute; left: .75rem; top: 1rem;
+  border: .32rem solid transparent; border-left-color: currentColor;
+}
+
+#details-body { min-height: 17rem; color: var(--muted) }
+#details-body dl { color: var(--ink); border-top: 1px solid var(--line) }
+#details-body dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line) }
+#details-body dt { color: var(--muted) }
+#details-body dd { min-width: 0; text-align: right; overflow-wrap: anywhere; font: .92rem/1.7 var(--mono); font-variant-numeric: tabular-nums }
+
+button { transition: background-color 150ms ease-out, opacity 150ms ease-out }
+button:not([aria-disabled=true]):active { opacity: .7 }
+@media (hover: hover) and (pointer: fine) {
+  #btn-cancel:not([aria-disabled=true]):hover, #history-list button:hover { background: var(--hover) }
+  #btn-submit:not([aria-disabled=true]):hover { opacity: .85 }
+}
+
+@media (min-width: 760px) {
+  main { grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr) }
+  #runner-region { grid-column: 1 / -1 }
+}
+@media (max-width: 480px) {
+  .actions button { flex: 1 1 8rem }
+  #file-hint { min-height: 2lh }
+  #error-live { min-height: 3lh }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::file-selector-button { transition: none !important; animation: none !important; scroll-behavior: auto !important }
+}
+@media (forced-colors: active) {
+  .actions button[aria-disabled=true] { color: GrayText; border-color: GrayText }
+}

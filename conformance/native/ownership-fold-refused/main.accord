@@ -9,7 +9,7 @@ runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 runtime fn open_file(path: Text) -> Opened / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 record Lines { seen: i64, last: Text, kept: List<Text> }
 
@@ -29,7 +29,7 @@ fn unread(path: Text, wanted: List<Text>) -> Bool / { files_read }
 {
     let start = Lines { seen: 0, last: path, kept: wanted }
     match open_file(path: path) {
-        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10, limit: 65536) from r = start: step(r: r, line: line, wanted: wanted) {
             | Ended(s) => false
             | Interrupted(state: s, message: m) => s.seen == 0 and s.kept == wanted and length(m) > 0
         }
@@ -43,7 +43,7 @@ fn main(args: List<Text>) -> i32 / { files_read }
     let start = Lines { seen: 0, last: "", kept: [] }
     if unread(path: ".", wanted: wanted) {
         match open_file(path: "main.accord") {
-            | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line, wanted: wanted) {
+            | File(chunks) => match fold line in items(chunks: chunks, separator: 10, limit: 65536) from r = start: step(r: r, line: line, wanted: wanted) {
                 | Ended(s) => 1
                 | Interrupted(state: s, message: _) => 2
             }

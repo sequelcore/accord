@@ -1,0 +1,40 @@
+// expect: refuted, refuted, refuted, proved, proved
+// The step of `run/binary-limit` without its check: it adds each chunk's
+// length before asking whether the limit admits it, so what it has taken can
+// pass `limit`, and even an `i64`. Stopping at `until` comes too late.
+runtime type Chunks
+
+enum WriteResult { Written, WriteFailed(message: Text) }
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / { stdout }
+
+/// The bytes written, whether the input holds more than the limit, and
+/// whether a write failed.
+record Taken {
+    taken: i64,
+    over: Bool,
+    failed: Bool,
+}
+
+fn take(r: Taken, chunk: Bytes, limit: i64) -> Taken / { stdout }
+    requires 0 <= r.taken and r.taken <= limit
+    ensures 0 <= result.taken and result.taken <= limit
+{
+    let taken = r.taken + length(chunk)
+    match write_stdout_bytes(bytes: chunk) {
+        | Written                 => Taken { taken: taken, over: taken > limit, failed: false }
+        | WriteFailed(message: _) => Taken { taken: r.taken, over: false, failed: true }
+    }
+}
+
+fn copy(limit: i64) -> i64 / { stdin, stdout }
+    requires 0 <= limit
+    ensures 0 <= result and result <= limit
+{
+    let first = Taken { taken: 0, over: false, failed: false }
+    match fold chunk in stdin_chunks() from r = first: take(r: r, chunk: chunk, limit: limit) until r.over or r.failed {
+        | Ended(last)                          => last.taken
+        | Interrupted(state: last, message: _) => last.taken
+    }
+}

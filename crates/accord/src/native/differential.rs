@@ -459,9 +459,16 @@ fn functions_and_machines_agree_with_the_interpreter() {
             Err(why) => {
                 let name = match checked {
                     Ok(checked) => {
+                        let only_external_effects = checked.program.machines.is_empty()
+                            && checked.program.functions.iter().all(|f| {
+                                f.spec
+                                    || f.is_runtime()
+                                    || f.effects.iter().any(|e| !STREAMS.contains(e))
+                            });
                         assert!(
                             !checked.native_matches_typescript()
-                                || checked.program.functions.iter().any(crate::run::is_main),
+                                || checked.program.functions.iter().any(crate::run::is_main)
+                                || only_external_effects,
                             "{}: no native comparison for a buildable library: {why}",
                             checked.name
                         );
@@ -940,7 +947,6 @@ body:
   {key}
   %value = mul i64 %key, 3
   %grown = call ptr {insert}(ptr %map, i64 %key, i64 %value)
-  call void {release}(ptr %map)
   %size = call i64 @accord.check.{type_key}(ptr %grown)
   %next = add i64 %k, 1
   %growing = icmp ult i64 %next, 1000
@@ -967,6 +973,7 @@ start:
   %a = call ptr @accord.grown.0()
   %b = call ptr @accord.grown.1()
   %c = call ptr @accord.grown.2()
+  call void @accord.retain(ptr %a)
   %d = call ptr {insert}(ptr %a, i64 500, i64 0)
   %ab = call i32 {compare}(ptr %a, ptr %b)
   %bc = call i32 {compare}(ptr %b, ptr %c)

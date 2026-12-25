@@ -171,6 +171,7 @@ pub(crate) fn type_name(ty: &Ty) -> String {
         Ty::Map(key, Some(value)) => format!("Map<{}, {}>", type_name(key), type_name(value)),
         Ty::Chunks => "chunks".to_string(),
         Ty::Items => "items".to_string(),
+        Ty::Database => "database".to_string(),
         Ty::ListBuilder(element) => format!("ListBuilder<{}>", type_name(element)),
         Ty::VecBuilder(element) => format!("VecBuilder<{}>", type_name(element)),
         Ty::PairBuilder(key) => format!("PairBuilder<{}>", type_name(key)),

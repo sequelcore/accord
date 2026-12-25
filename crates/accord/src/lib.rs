@@ -31,7 +31,7 @@ pub use diagnostic::DiagnosticCode;
 pub use mutation::{Strength, Survivor};
 pub use openness::{Determinacy, Openness};
 pub use package::{MANIFEST, Package, Sources, load};
-pub use run::{Execution, run};
+pub use run::{Execution, run, serve};
 pub use solver::Solvers;
 pub use syntax::{Binder, Bound, Type, Width};
 pub use typescript::{Build, Module, build};

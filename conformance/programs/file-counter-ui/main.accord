@@ -1,0 +1,284 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// The browser client's decisions: which job the page is waiting for, which
+// saved count is selected, and what the page says and focuses after each step.
+
+/// Where the current submission stands.
+pub enum Phase { Empty, Ready, Loading, Succeeded, Failed, Cancelled }
+
+/// The element that takes focus after a step. `Stay` leaves focus alone.
+pub enum FocusTarget { Stay, SubmitButton, CancelButton, DetailsHeading, HistoryRow }
+
+/// One file's submission. `job` numbers the submissions made, and `active` is
+/// the job the page waits for, or 0 when it waits for none.
+pub machine Submission {
+    intent "Wait for at most one job at a time, and never show an answer for a job the page stopped waiting for."
+
+    state {
+        phase: Phase,
+        job: i64,
+        active: i64,
+    }
+
+    init initial() {
+        next { phase: Empty, job: 0, active: 0 }
+    }
+
+    event choose_file()
+        requires phase != Loading
+    {
+        next { phase: Ready, active: 0 }
+    }
+
+    event submit()
+        requires phase != Empty and phase != Loading and job < 1000
+    {
+        next { phase: Loading, job: job + 1, active: job + 1 }
+    }
+
+    event cancel()
+        requires phase == Loading
+    {
+        next { phase: Cancelled, active: 0 }
+    }
+
+    /// An answer for a job the page no longer waits for changes nothing.
+    event finish_success(for_job: i64)
+        requires 1 <= for_job and for_job <= 1000
+    {
+        if phase == Loading and active == for_job {
+            next { phase: Succeeded, active: 0 }
+        } else {
+            next { }
+        }
+    }
+
+    /// A failure of a job the page no longer waits for changes nothing.
+    event finish_failure(for_job: i64)
+        requires 1 <= for_job and for_job <= 1000
+    {
+        if phase == Loading and active == for_job {
+            next { phase: Failed, active: 0 }
+        } else {
+            next { }
+        }
+    }
+
+    /// Whether the chosen file can be submitted.
+    fn can_submit() -> Bool
+        ensures result == (phase != Empty and phase != Loading and job < 1000)
+    {
+        phase != Empty and phase != Loading and job < 1000
+    }
+
+    /// Whether there is a job to stop waiting for.
+    fn can_cancel() -> Bool
+        ensures result == (phase == Loading)
+    {
+        phase == Loading
+    }
+
+    /// Whether the page is waiting for an answer.
+    fn is_busy() -> Bool
+        ensures result == (phase == Loading)
+    {
+        phase == Loading
+    }
+
+    /// Whether an answer for `for_job` is the one the page waits for.
+    fn is_current(for_job: i64) -> Bool
+        requires 1 <= for_job and for_job <= 1000
+        ensures result == (phase == Loading and active == for_job)
+    {
+        phase == Loading and active == for_job
+    }
+
+    invariant job_bounds: 0 <= job and job <= 1000
+
+    invariant loading_active: phase == Loading implies (active == job and job >= 1)
+
+    invariant idle_active: phase != Loading implies active == 0
+
+    invariant empty_zero: phase == Empty implies job == 0
+}
+
+/// The saved counts, newest first. `selected` is a row's index, or -1 when
+/// there are no rows.
+pub machine History {
+    intent "Keep exactly one row selected whenever there are rows."
+
+    state {
+        rows: i64,
+        selected: i64,
+    }
+
+    init initial_history(stored: i64)
+        requires 0 <= stored and stored <= 50
+    {
+        next { rows: stored, selected: if stored > 0 { 0 } else { -1 } }
+    }
+
+    /// A new count goes first, and the oldest drops off a full list.
+    event record_saved() {
+        next { rows: if rows < 50 { rows + 1 } else { 50 }, selected: 0 }
+    }
+
+    /// The server's list replaced this one: keep the selection if its row exists.
+    event sync(stored: i64)
+        requires 0 <= stored and stored <= 50
+    {
+        next {
+            rows: stored,
+            selected: if stored == 0 { -1 } else if selected >= 0 and selected < stored { selected } else { 0 },
+        }
+    }
+
+    event select_row(index: i64)
+        requires 0 <= index and index < 50
+        requires index < rows
+    {
+        next { selected: index }
+    }
+
+    /// Whether there are no saved counts.
+    fn is_empty() -> Bool
+        ensures result == (rows == 0)
+    {
+        rows == 0
+    }
+
+    /// Whether a row is selected.
+    fn has_selection() -> Bool
+        ensures result == (selected >= 0)
+    {
+        selected >= 0
+    }
+
+    invariant count_bounds: 0 <= rows and rows <= 50
+
+    invariant empty_selection: rows == 0 implies selected == -1
+
+    invariant present_selection: rows > 0 implies (0 <= selected and selected < rows)
+}
+
+/// The label of the button that submits the file.
+pub fn submit_label() -> Text
+    ensures result == "Submit job"
+{
+    "Submit job"
+}
+
+/// The label of the button that stops waiting.
+pub fn cancel_label() -> Text
+    ensures result == "Cancel job"
+{
+    "Cancel job"
+}
+
+/// What the page says about the current submission.
+pub fn status_summary(phase: Phase) -> Text
+    ensures phase == Empty implies result == "Select a file to enable submission."
+    ensures phase == Ready implies result == "Ready to count."
+    ensures phase == Loading implies result == "Counting file..."
+    ensures phase == Succeeded implies result == "Count saved."
+    ensures phase == Failed implies result == "Count failed."
+    ensures phase == Cancelled implies result == "Stopped waiting. The result may still be saved."
+decide {
+    | phase == Empty     => "Select a file to enable submission."
+    | phase == Ready     => "Ready to count."
+    | phase == Loading   => "Counting file..."
+    | phase == Succeeded => "Count saved."
+    | phase == Failed    => "Count failed."
+    | phase == Cancelled => "Stopped waiting. The result may still be saved."
+}
+
+/// Which element takes focus once the submission reaches `phase`. Focus moves
+/// only when it was in the runner, so the page never takes it from elsewhere.
+pub fn focus_after(phase: Phase, in_runner: Bool) -> FocusTarget
+    ensures not in_runner implies result == Stay
+    ensures in_runner and (phase == Empty or phase == Ready or phase == Loading) implies result == Stay
+    ensures in_runner and (phase == Cancelled or phase == Failed) implies result == SubmitButton
+    ensures in_runner and phase == Succeeded implies result == DetailsHeading
+decide {
+    | not in_runner                         => Stay
+    | phase == Cancelled or phase == Failed => SubmitButton
+    | phase == Succeeded                    => DetailsHeading
+    | otherwise                             => Stay
+}
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    finish_success(for_job: 1)
+    gives phase == Succeeded and job == 1 and active == 0
+
+// The first job's answer arrives while the second is counting.
+example Submission
+    initial()
+    choose_file()
+    submit()
+    cancel()
+    submit()
+    finish_success(for_job: 1)
+    gives phase == Loading and job == 2 and active == 2
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    cancel()
+    finish_failure(for_job: 1)
+    gives phase == Cancelled and active == 0
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    finish_failure(for_job: 1)
+    gives phase == Failed and active == 0
+
+example History
+    initial_history(stored: 0)
+    record_saved()
+    gives rows == 1 and selected == 0
+
+example History
+    initial_history(stored: 50)
+    select_row(index: 49)
+    record_saved()
+    gives rows == 50 and selected == 0
+
+example History
+    initial_history(stored: 5)
+    select_row(index: 4)
+    sync(stored: 3)
+    gives rows == 3 and selected == 0
+
+example History
+    initial_history(stored: 5)
+    select_row(index: 2)
+    sync(stored: 3)
+    gives rows == 3 and selected == 2
+
+example History
+    initial_history(stored: 2)
+    sync(stored: 0)
+    gives rows == 0 and selected == -1
+
+example submit_label() == "Submit job"
+example cancel_label() == "Cancel job"
+
+example status_summary(phase: Empty) == "Select a file to enable submission."
+example status_summary(phase: Ready) == "Ready to count."
+example status_summary(phase: Loading) == "Counting file..."
+example status_summary(phase: Succeeded) == "Count saved."
+example status_summary(phase: Failed) == "Count failed."
+example status_summary(phase: Cancelled) == "Stopped waiting. The result may still be saved."
+
+example focus_after(phase: Succeeded, in_runner: false) == Stay
+example focus_after(phase: Empty, in_runner: true) == Stay
+example focus_after(phase: Ready, in_runner: true) == Stay
+example focus_after(phase: Loading, in_runner: true) == Stay
+example focus_after(phase: Cancelled, in_runner: true) == SubmitButton
+example focus_after(phase: Failed, in_runner: true) == SubmitButton
+example focus_after(phase: Succeeded, in_runner: true) == DetailsHeading

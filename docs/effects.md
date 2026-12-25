@@ -13,12 +13,19 @@ fn status(ok: Bool) -> i32 / { stderr }
 }
 ```
 
-- An effect is one of `stdin`, `stdout`, `stderr`, `files_read`,
-  `files_write`, `process`, `env` and `exit`, each listed once. Nothing is inferred,
-  and there are no handlers.
+- An effect is one of `stdin`, `input`, `stdout`, `stderr`, `files_read`,
+  `files_write`, `database_read`, `database_write`, `process`, `env` and
+  `exit`, each listed once. Nothing is inferred, and there are no handlers.
+- `input` covers reading an open input the function was given, a `Chunks` or
+  an `Items`. It opens none, so a function that lists only `input` can't
+  reach standard input or a file by itself. A [request
+  handler](serve.md#write-a-handler) lists only that.
 - `files_read` covers opening, reading, listing and inspecting files and
   folders. `files_write` covers writing, making and deleting them. A
   function that does both lists both: one never permits the other.
+- `database_read` covers querying an open [database](database.md) the function
+  was given, and `database_write` changing it. Neither opens one: that reads
+  and writes files, so it needs `files_read` and `files_write`.
 - `process` permits launching a child program. The child runs outside
   Accord's effect restrictions with the host user's permissions. It can
   read and write files, inspect its environment and start other programs
@@ -87,7 +94,7 @@ runtime fn open_file(path: Text) -> Opened / { files_read }
 The runtime reads input one piece at a time and hands each piece to Accord.
 The two forms of `fold` differ in what takes each piece: a machine's event,
 which takes a chunk, or a function given the state named after `from`, which
-takes an item.
+takes a chunk or an item.
 
 - A `fold` reads input, so only an ordinary function with effects can hold
   one: not a spec function, a clause, a machine's member or an example.
@@ -147,7 +154,7 @@ and `stdin_chunks` from above and
 ```accord excerpt
 runtime type Items
 
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 record Tally {
     names: i64,
@@ -166,7 +173,7 @@ fn names() -> i64 / { stdin, stdout }
     ensures 0 <= result and result < 1000
 {
     let first = Tally { names: 0, stopped: false }
-    match fold name in items(chunks: stdin_chunks(), separator: 0) from r = first: counted(r: r, name: name) until r.stopped {
+    match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 4096) from r = first: counted(r: r, name: name) until r.stopped {
         | Ended(last)                         => last.names
         | Interrupted(state: last, message: _) => last.names
     }
@@ -178,7 +185,7 @@ condition` names the state `r` and starts it at `first`. It calls the step
 once per item, in order, giving it the state and the item, and gives the
 state the call returns to the next call.
 
-- `items(chunks, separator)` splits an input at each `separator` byte,
+- `items(chunks, separator, limit)` splits an input at each `separator` byte,
   which it drops. A separator at the end of the input ends the last item
   and starts no empty one; one at the start gives an empty first item.
 - Each item is a `Text`. One that isn't UTF-8, or holds a character beyond
@@ -192,11 +199,13 @@ state the call returns to the next call.
   state, so it can't touch the world.
 - It gives a `Fed<R>`, `R` the record the step returns: `Ended(state: R)`
   when the input ended or `until` held, or
-  `Interrupted(state: R, message: Text)` when a read failed.
+  `Interrupted(state: R, message: Text)` when a read failed or an item was
+  longer than its [limit](#limiting-an-items-length).
 - The step is an ordinary function that returns a record. It takes the
   state once, by its name, and the item once, as a `Text`. Its other
   arguments are computed once, before the first item, so none may read the
-  state or the item. The source must be `Items`.
+  state or the item. The source is `Items`, or
+  [`Chunks`](#passing-chunks-to-a-step-function).
 - The step's `requires` on the state must hold of `first`, an obligation of
   the function the `fold` is in. Its `ensures` must give them again, an
   obligation of the step. That is all a proof knows of the state the `fold`
@@ -207,6 +216,73 @@ state the call returns to the next call.
   function that holds such a `fold` as `fold_trusted`, as it lists a
   machine's.
 
+### Limiting an item's length
+
+`limit` is the most bytes an item may hold, its separator not counted. It
+bounds the memory an input can make the program use, since an item is held
+whole until its separator arrives.
+
+- An item of exactly `limit` bytes is given. One byte more ends the `fold`
+  as `Interrupted`, with the state after the last item given and the message
+  `Item exceeds limit`; the step never sees any of the longer item.
+- The runtime stops reading as soon as an item passes the limit, without
+  looking for its end. It holds at most `limit` bytes and one chunk.
+- Those `Items` give nothing more: a later `fold` over them, or over a copy
+  of them, is `Interrupted` at once, with the same message.
+- A `limit` below 1 admits nothing: every `fold` over those `Items` is
+  `Interrupted`, even when the input is empty.
+
+### Passing chunks to a step function
+
+A `fold` that threads a state reads `Chunks` too, and gives the step each
+chunk as `Bytes`, with nothing decoded or split. This step writes an input
+and proves that it never takes more than `limit` bytes of it. It uses
+`write_stdout_bytes` and its
+[`WriteResult`](run.md#what-the-runtime-provides).
+
+```accord excerpt
+record Taken {
+    taken: i64,
+    over: Bool,
+    failed: Bool,
+}
+
+fn take(r: Taken, chunk: Bytes, limit: i64) -> Taken / { stdout }
+    requires 0 <= r.taken and r.taken <= limit
+    ensures 0 <= result.taken and result.taken <= limit
+{
+    if length(chunk) > limit - r.taken {
+        Taken { taken: r.taken, over: true, failed: false }
+    } else {
+        match write_stdout_bytes(bytes: chunk) {
+            | Written                 => Taken { taken: r.taken + length(chunk), over: false, failed: false }
+            | WriteFailed(message: _) => Taken { taken: r.taken, over: false, failed: true }
+        }
+    }
+}
+
+fn copy(limit: i64) -> Bool / { stdin, stdout }
+    requires 0 <= limit
+{
+    let first = Taken { taken: 0, over: false, failed: false }
+    match fold chunk in stdin_chunks() from r = first: take(r: r, chunk: chunk, limit: limit) until r.over or r.failed {
+        | Ended(last)                       => not last.over and not last.failed
+        | Interrupted(state: _, message: _) => false
+    }
+}
+```
+
+- The rules of a `fold` over items hold, with the chunk in the item's place:
+  the step takes it once, as a `Bytes`, `until` is checked after each step,
+  and the runtime checks each chunk against the step's `requires` first.
+- A chunk holds from 1 to 65,536 bytes. Where one ends depends on the input
+  and the system, so a result shouldn't depend on it, and a character or a
+  line can span two.
+- `until` stops the `fold` after a step, not before one, so the step itself
+  must refuse a chunk it can't take, as `take` does.
+- When `until` stops the `fold`, the rest of the input stays unread. A later
+  `fold` over the same `Chunks` goes on from the next chunk.
+
 ### Reading a file
 
 - Holding the chunks is the permission to read them. The effect is checked
@@ -215,8 +291,21 @@ state the call returns to the next call.
 - A function that is given chunks may read them whatever its effects, so a
   function declaring only `stdout` can count the lines of a file another
   function opened.
-- One `Chunks` type serves every source, so one `fold` reads standard input
-  or a file.
+- One `Chunks` type serves every source, so one `fold` reads standard input,
+  a file or the body of a [request](serve.md).
+- A `fold` needs a function with effects. One that only reads what it is
+  given lists `input`, and so does each function that calls it:
+
+```accord excerpt
+fn size(body: Chunks) -> i64 / { input }
+{
+    match fold chunk in body from Counter.start(): take(chunk: chunk) {
+        | Ended(counts)                     => counts.bytes
+        | Interrupted(state: _, message: _) => -1
+    }
+}
+```
+
 - Copies of the `Chunks` from one successful `open_file` share a read
   position. When a read observes the end of the file, the runtime closes
   the file. All copies stay at the end even if more bytes are appended.
@@ -243,15 +332,41 @@ syntax for it.
   open are closed: the ones it never read, the ones `until` stopped
   before their end and the ones whose read failed with `Interrupted`. A
   file already closed at its end isn't closed again, and standard input is
-  never closed.
+  never closed. An open [`Database`](database.md#open-a-database) follows the
+  same rules: no function gives one back, and it closes when the function
+  that opened it returns. A request's body belongs to the server that gave it to
+  `handle`, which closes the connection once it is answered.
+- The `Items` the function made are given up at the same moment, with the
+  bytes they read ahead and hadn't given yet. Splitting standard input reads
+  ahead too, so those bytes are lost to a later `stdin_chunks()`: make the
+  `Items` once, in a function that lasts as long as they are needed, and
+  pass them down.
 - A call the function makes to itself in tail position ends that run of
-  its body, so it closes the files that run opened too, unless a parameter
-  of the function can hold `Chunks` or `Items` and so carry one on. Then
-  they close when the function finally returns.
+  its body, so it closes the files that run opened too, and gives up its
+  `Items`, unless a parameter of the function can hold `Chunks` or `Items`
+  and so carry one on. Then both wait until the function finally returns.
 - The file is only read, so closing it can't lose anything: a failure to
   close it is ignored, and an error the function is already giving, such
   as an item that isn't UTF-8, stays the one it gives.
 - Every executor closes files this way: `accord run`, the TypeScript that
   `accord build` writes and native code. A program that opens a file many
   times, in a function that returns each time, holds no more of the
-  system's handles than one that opens it once.
+  system's handles than one that opens it once, and one that splits it each
+  time holds no more memory.
+
+### Resources that write (proposal)
+
+No runtime type holds an unfinished write yet. `write_file` takes a whole
+value, and either replaces the file or leaves it as it was, and each
+[`apply`](database.md#write-with-apply) to a database is a whole transaction.
+A later stage may add an output the program writes piece by piece, such as a
+file.
+Closing one can lose data, so ignoring the failure, as an input's close
+does, would be wrong there. Such a resource will follow this rule:
+
+- **Discarded unless committed.** An output takes effect only when the
+  program commits it, with a call that gives a result to handle, as
+  `write_file` does.
+- One still uncommitted when its owning function returns is discarded,
+  whichever way the function ends, and leaves nothing partial behind.
+  Returning never commits.

@@ -9,7 +9,7 @@ needed to compile the two E2 applications. The supported subset below
 describes what builds today.
 
 ```
-accord build <file or folder> --target native --out <folder>
+accord build <file or folder> --target native --out <folder> [--entry main|handle]
 ```
 
 `accord build --target native` checks a program as `accord build` does, and
@@ -18,14 +18,15 @@ far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, `Rat`, enums,
 records, `Text`, `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables,
 calls between functions, machines fed by a `fold` over the runtime's
 `Chunks`, with their inits, events and observers, and a `fold` that threads
-a state through an input's `Items`. Of `Text` it builds `==`,
+a state through an input's `Items` or `Chunks`. Of `Text` it builds `==`,
 `<`, `+`, `length`, indexing, `slice`, `starts_with` and `decimal`; of
 `Bytes` and lists, `length`, indexing, `==`, `in`, `all`, `any`,
 `count`, `for`, `sum`, `group` and `sort`; of maps and sets, `Map.empty`, `Set.empty`, `insert`, `in`,
 `keys`, `length`, `==` and a map's lookup. Of the runtime's functions ([`accord run`](run.md)) it builds
-`write_stdout`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
+`write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`, `stdin_chunks`, `items`,
 `open_file`, `file_size`, `write_file`, `make_dir`, `remove_dir`,
-`temp_dir`, `list_dir`, `utf8`, `sha256` and `run_process`:
+`temp_dir`, `list_dir`, `utf8`, `sha256`, `run_process`, and the
+[database](database.md) functions `open_database`, `apply` and `select`:
 
 ```accord
 enum Light { Red, Amber, Green }
@@ -47,7 +48,9 @@ beyond the list above, is refused, naming what native code doesn't build yet
 anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
-or `native`. `--target` and `--out` come once each, in either order.
+or `native`. `--target`, `--out` and `--entry` come once each, in any order.
+`--entry` needs `--target native`: it takes `main`, the default, or
+[`handle`](#serving-a-request).
 
 ## What it writes
 
@@ -66,6 +69,33 @@ meet `main`'s `requires`; otherwise it says why on standard error, after
 the program's name, in `accord run`'s words, and exits 4 before `main`
 runs. It exits with `main`'s result. A result outside 0 to 255 isn't an
 exit code: it says so the same way, and exits 4.
+
+## Serving a request
+
+With `--entry handle`, the executable [serves requests](serve.md) with the
+program's `handle` instead of running its `main`, as `accord serve` does. Its
+arguments are the server's [flags](serve.md#limits):
+
+```
+accord build size.accord --target native --out build --entry handle
+build/size --port 8080 --max-active 8
+```
+
+What native code builds and refuses is then read from `handle`, so the
+program needs no `main`. `accord serve` and the executable run the same
+server, from the library both link. Anything but the server's flags is a
+usage error, exit 2.
+
+It serves until it is [told to stop](serve.md#shutdown), or for one connection
+with `--once`. Each of the `--max-active` requests at once runs on a thread of
+its own, so they can compute at the same time. No value is shared between
+threads: a request's are allocated, counted and freed on its own thread
+([native code constraints](design/native-code-constraints.md), row 12).
+
+A `handle` that stops ends its own request, not the process: its values and
+the inputs it opened are let go, the client gets a
+[`500`](serve.md#many-requests-at-once), and standard error says why. With
+`--once` it ends the process with exit code 4, as a `main` that stops does.
 
 ## How it runs
 
@@ -93,7 +123,7 @@ with the same words on standard error and exit code 4:
   an event names the `fold` too. The init and the events run as `accord
   run` runs them, with none of the calls around the `fold` counted toward
   the 1000.
-- A `fold` that threads a state checks each item before the step takes
+- A `fold` that threads a state checks each item or chunk before the step takes
   it: an item that isn't UTF-8, holds a character beyond U+2FFFF, or
   breaks the step's `requires` stops the run, naming the `fold` and the
   item's number.
@@ -120,17 +150,13 @@ with exit code 4 (`values never freed: 2`), since that is a fault in the
 compiler, not in the program. This layout is native code's own: no value
 crosses to code outside Accord yet.
 
-Apart from `main`'s, and those of the events and steps a `fold` applies,
+Apart from `main`'s (`handle` has none), and those of the events and steps a `fold` applies,
 `requires` and `ensures` aren't checked inside the program: its proof
 covers every call `main` makes. Those are evaluated as the program's code
 is, so an operation in one that overflows stops the run, where `accord run`
 evaluates a contract on unbounded integers.
 
 ## When it writes
-
-The native backend refuses `Rat`. Use the interpreter or TypeScript for
-[exact rational arithmetic](types.md#exact-rationals).
-
 
 It writes only when every obligation is proved and every example passes,
 and only a program native code can build; otherwise it writes nothing.
@@ -179,7 +205,7 @@ The executable rests on Accord's IR generator, clang, and the native runtime,
 a Rust library built with `panic = "abort"` that `accord` carries inside
 it and links into each executable. `accord run` gives the interpreter the
 same library's functions, so both decode arguments, write, read the
-environment, open files and read input in chunks with one implementation;
+environment, open files, use databases and read input in chunks with one implementation;
 a `fold`'s loop is compiled code that asks the runtime for each chunk. `conformance/run`'s programs run
 through both and must give the same exit code, output and errors. When the runtime stops, it writes why to
 standard error and exits 4.

@@ -8,7 +8,7 @@ runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 
 runtime fn open_file(path: Text) -> Opened / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 record Lines {
     seen: i64,
@@ -30,7 +30,7 @@ fn main(args: List<Text>) -> i32 / { files_read }
 {
     let start = Lines { seen: 0, latest: "", first: [] }
     match open_file(path: "main.accord") {
-        | File(chunks) => match fold line in items(chunks: chunks, separator: 10) from r = start: step(r: r, line: line) until r.seen >= 999999 {
+        | File(chunks) => match fold line in items(chunks: chunks, separator: 10, limit: 65536) from r = start: step(r: r, line: line) until r.seen >= 999999 {
             | Ended(s) => if s.latest == "}" and s.first == ["// A `fold` that threads a state holding values on the heap: each line of"] { 0 } else { 3 }
             | Interrupted(state: s, message: _) => 1
         }

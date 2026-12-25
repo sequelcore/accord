@@ -12,7 +12,7 @@ runtime type Chunks
 runtime type Items
 enum Opened { File(chunks: Chunks), Missing(message: Text) }
 enum FileSize { Regular(bytes: i64), Other, Unknown }
-enum WriteResult { Written, WriteFailed }
+enum WriteResult { Written, WriteFailed(message: Text) }
 enum Made { Created, CreateFailed }
 enum Removed { Deleted, DeleteFailed }
 enum Temporary { Ready(path: Text), TempFailed }
@@ -21,7 +21,7 @@ enum ProcessResult { Exited(code: i64, output: Text, errors: Text), LaunchFailed
 
 runtime fn open_file(path: Text) -> Opened / { files_read }
 runtime fn file_size(path: Text) -> FileSize / { files_read }
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 runtime fn list_dir(path: Text) -> Listing / { files_read }
 runtime fn write_file(path: Text, content: Bytes) -> WriteResult / { files_write }
 runtime fn make_dir(path: Text) -> Made / { files_write }
@@ -72,7 +72,7 @@ fn read_exact(path: Text) -> Read / { files_read }
         match open_file(path: path) {
             | Missing(message: _) => Read { text: "", ok: false }
             | File(chunks: stream) => {
-                match fold part in items(chunks: stream, separator: 10) from acc = Read { text: "", ok: true }: append(acc: acc, part: part) until not acc.ok {
+                match fold part in items(chunks: stream, separator: 10, limit: 16777216) from acc = Read { text: "", ok: true }: append(acc: acc, part: part) until not acc.ok {
                     | Interrupted(state: _, message: _) => Read { text: "", ok: false }
                     | Ended(last) => {
                         let e = exact(r: last, size: file_size(path: path), n: length(utf8(text: last.text)))
@@ -94,7 +94,7 @@ fn walk_file(path: Text, first: Walk) -> Walk / { files_read }
     match open_file(path: path) {
         | Missing(message: _) => failed(first)
         | File(chunks: stream) => {
-            match fold line in items(chunks: stream, separator: 10) from w = first: step(w: w, line: line) until not w.ok {
+            match fold line in items(chunks: stream, separator: 10, limit: 16777216) from w = first: step(w: w, line: line) until not w.ok {
                 | Interrupted(state: _, message: _) => failed(first)
                 | Ended(last) =>
                     if last.collecting == first.collecting and last.wanted == first.wanted and (first.ok or not last.ok) { last }
@@ -136,7 +136,7 @@ fn shown_file(path: Text, names: List<Text>) -> Shown / { files_read }
     match open_file(path: path) {
         | Missing(message: _) => Shown { text: "", packet: "", keep: false, ok: false, names: names }
         | File(chunks: stream) => {
-            match fold line in items(chunks: stream, separator: 10) from s = first: shown(s: s, line: line) until not s.ok {
+            match fold line in items(chunks: stream, separator: 10, limit: 16777216) from s = first: shown(s: s, line: line) until not s.ok {
                 | Interrupted(state: _, message: _) => Shown { text: "", packet: "", keep: false, ok: false, names: names }
                 | Ended(last) => if last.ok and last.names == names { last } else { Shown { text: "", packet: "", keep: false, ok: false, names: names } }
             }
@@ -170,7 +170,7 @@ fn save(path: Text, text: Text) -> Bool / { files_write }
     else {
         match write_file(path: path, content: utf8(text: text)) {
             | Written => true
-            | WriteFailed => false
+            | WriteFailed(message: _) => false
         }
     }
 }
@@ -429,7 +429,7 @@ fn codes(path: Text) -> List<Text> / { files_read }
     match open_file(path: path) {
         | Missing(message: _) => []
         | File(chunks: stream) => {
-            match fold line in items(chunks: stream, separator: 10) from acc = Codes { found: Map.empty }: code_line(acc: acc, line: line) {
+            match fold line in items(chunks: stream, separator: 10, limit: 16777216) from acc = Codes { found: Map.empty }: code_line(acc: acc, line: line) {
                 | Interrupted(state: _, message: _) => []
                 | Ended(last) => for k in keys(last.found) where k in last.found: last.found[k]
             }

@@ -1,0 +1,55 @@
+// expect: proved, proved, proved, proved
+// Reading a database and writing one are two effects, and opening one reads
+// and writes files. A function given an open database needs only the effect
+// of what it does with it.
+runtime type Database
+
+enum Cell { Null, Integer(value: i64), Words(value: Text), Blob(value: Bytes) }
+
+record Statement { sql: Text, params: List<Cell> }
+
+enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }
+
+enum OpenedDatabase { Connected(db: Database), NotOpened(error: DatabaseError) }
+
+enum Applied { Committed(changes: i64), RolledBack(error: DatabaseError) }
+
+enum Selected { Rows(rows: List<List<Cell>>), TooMany, QueryFailed(error: DatabaseError) }
+
+runtime fn open_database(path: Text) -> OpenedDatabase / { files_read, files_write }
+runtime fn apply(db: Database, statements: List<Statement>) -> Applied / { database_write }
+runtime fn select(db: Database, query: Statement, limit: i64) -> Selected / { database_read }
+
+fn store(db: Database, name: Text, total: i64) -> Bool / { database_write }
+{
+    let insert = Statement {
+        sql: "INSERT INTO counts (name, total) VALUES (?, ?)",
+        params: [Words(value: name), Integer(value: total)],
+    }
+    match apply(db: db, statements: [insert]) {
+        | Committed(changes: _) => true
+        | RolledBack(error: _)  => false
+    }
+}
+
+fn stored(db: Database, name: Text) -> i64 / { database_read }
+    ensures result >= -1
+{
+    let query = Statement { sql: "SELECT total FROM counts WHERE name = ?", params: [Words(value: name)] }
+    match select(db: db, query: query, limit: 1) {
+        | Rows(rows)            => length(rows)
+        | TooMany               => -1
+        | QueryFailed(error: _) => -1
+    }
+}
+
+fn store_once(path: Text, name: Text, total: i64) -> i32 / { files_read, files_write, database_read, database_write }
+    ensures result == 0 or result == 1
+{
+    match open_database(path: path) {
+        | NotOpened(error: _) => 1
+        | Connected(db)       => {
+            if stored(db: db, name: name) == 1 or store(db: db, name: name, total: total) { 0 } else { 1 }
+        }
+    }
+}

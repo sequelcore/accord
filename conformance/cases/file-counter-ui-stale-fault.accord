@@ -1,0 +1,71 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, refuted, proved, passed, failed
+// The submission machine of `programs/file-counter-ui`, except that
+// `finish_success` never compares `for_job` with the job the page waits for.
+// `answered` records whose answer was shown, so showing another job's breaks
+// `shown_is_current`, and the stale answer in the second example isn't ignored.
+enum Phase { Empty, Ready, Loading, Succeeded, Cancelled }
+
+machine Submission {
+    state {
+        phase: Phase,
+        job: i64,
+        active: i64,
+        answered: i64,
+    }
+
+    init initial() {
+        next { phase: Empty, job: 0, active: 0, answered: 0 }
+    }
+
+    event choose_file()
+        requires phase != Loading
+    {
+        next { phase: Ready, active: 0 }
+    }
+
+    event submit()
+        requires phase != Empty and phase != Loading and job < 3
+    {
+        next { phase: Loading, job: job + 1, active: job + 1 }
+    }
+
+    event cancel()
+        requires phase == Loading
+    {
+        next { phase: Cancelled, active: 0 }
+    }
+
+    event finish_success(for_job: i64)
+        requires 1 <= for_job and for_job <= 3
+    {
+        if phase == Loading {
+            next { phase: Succeeded, active: 0, answered: for_job }
+        } else {
+            next { }
+        }
+    }
+
+    invariant job_bounds: 0 <= job and job <= 3
+
+    invariant loading_active: phase == Loading implies (active == job and job >= 1)
+
+    invariant idle_active: phase != Loading implies active == 0
+
+    invariant shown_is_current: phase == Succeeded implies answered == job
+}
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    finish_success(for_job: 1)
+    gives phase == Succeeded and answered == 1
+
+example Submission
+    initial()
+    choose_file()
+    submit()
+    cancel()
+    submit()
+    finish_success(for_job: 1)
+    gives phase == Loading and active == 2

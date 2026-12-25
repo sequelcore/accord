@@ -41,11 +41,12 @@ pub(super) struct Scope<'a> {
     pub known: &'a Known,
 }
 
-/// The runtime function that opens a file.
-const OPEN_FILE: &str = "open_file";
+/// The runtime functions that open a file or a database.
+const OPENERS: [&str; 2] = ["open_file", "open_database"];
 
-/// The files the running call of a function that may open them owns, a
-/// runtime `Files$`: [`owned`] makes it, and each `openFile$` is given it.
+/// The files and databases the running call of a function that may open them
+/// owns, a runtime `Files$`: [`owned`] makes it, and each `openFile$` and
+/// `openDatabase$` is given it.
 pub(super) const FILES: &str = "files$";
 
 /// `statements`, the body of `function`'s core, indented two spaces: when
@@ -454,9 +455,11 @@ impl Scope<'_> {
                     })
                     .collect();
                 let mut args = args;
-                // The call that opens a file owns it, and closes it when it
-                // returns.
-                if name == OPEN_FILE && self.callee(name).is_some_and(Function::is_runtime) {
+                // The call that opens a file or a database owns it, and closes
+                // it when it returns.
+                if OPENERS.contains(&name.as_str())
+                    && self.callee(name).is_some_and(Function::is_runtime)
+                {
                     args.push(FILES.to_string());
                 }
                 // What the runtime provides is imported under its own name.

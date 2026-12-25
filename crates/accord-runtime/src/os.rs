@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::time::Duration;
 
-use crate::{Header, accord_alloc, borrowed, elements, holdable, list, owned};
+use crate::{Header, accord_alloc, borrowed, elements, failure, holdable, list, owned, written};
 
 #[cfg(unix)]
 #[path = "os_unix.rs"]
@@ -98,10 +98,14 @@ pub enum Listing {
 }
 
 /// Atomically writes `content` to `path` via a sibling temporary file,
-/// `sync_all`, and rename, returning whether it succeeded.
-pub fn write_file(path: &str, content: &[u8]) -> bool {
+/// `sync_all`, and rename, or says why it can't.
+pub fn write_file(path: &str, content: &[u8]) -> Result<(), String> {
+    replace_content(path, content).map_err(|error| failure(&error))
+}
+
+fn replace_content(path: &str, content: &[u8]) -> io::Result<()> {
     if path.is_empty() {
-        return false;
+        return Err(io::ErrorKind::NotFound.into());
     }
     let dst = Path::new(path);
     let parent = match dst.parent() {
@@ -134,39 +138,28 @@ pub fn write_file(path: &str, content: &[u8]) -> bool {
                 break;
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return false,
+            Err(e) => return Err(e),
         }
     }
     let Some((file, tmp_path)) = staged else {
-        return false;
+        return Err(io::ErrorKind::AlreadyExists.into());
     };
     let mut guard = TempFileGuard(Some(tmp_path.clone()));
 
     {
         let mut file = file;
-        if file.write_all(content).is_err() {
-            return false;
-        }
+        file.write_all(content)?;
         #[cfg(unix)]
         if let Some(mode) = existing_mode {
             use std::os::unix::fs::PermissionsExt;
-            if file
-                .set_permissions(fs::Permissions::from_mode(mode))
-                .is_err()
-            {
-                return false;
-            }
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
-        if file.sync_all().is_err() {
-            return false;
-        }
+        file.sync_all()?;
     }
 
-    if platform::replace_file(&tmp_path, dst).is_err() {
-        return false;
-    }
+    platform::replace_file(&tmp_path, dst)?;
     guard.disarm();
-    true
+    Ok(())
 }
 
 /// Creates `path` and any missing parent directories. Empty paths fail.
@@ -241,16 +234,22 @@ pub fn list_dir(path: &str) -> Listing {
     Listing::Entries(names)
 }
 
-/// C-ABI wrapper for [`write_file`]: 1 when written, 0 on failure.
+/// C-ABI wrapper for [`write_file`]: 1 when written, or 0 with why it wasn't,
+/// an owned `Text`, written to `*message`.
 ///
 /// # Safety
 ///
-/// `path` must be a valid `Text` and `content` a valid `Bytes`.
+/// `path` must be a valid `Text`, `content` a valid `Bytes` and `message` a
+/// writable pointer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_write_file(path: *const Header, content: *const Header) -> u8 {
+pub unsafe extern "C" fn accord_write_file(
+    path: *const Header,
+    content: *const Header,
+    message: *mut *mut Header,
+) -> u8 {
     let path = unsafe { borrowed(path) };
     let data = unsafe { elements::<u8>(content) };
-    u8::from(write_file(&path, data))
+    unsafe { written(write_file(&path, data), message) }
 }
 
 /// C-ABI wrapper for [`make_dir`]: 1 when created, 0 on failure.
@@ -518,12 +517,18 @@ mod tests {
         let sub = format!("{root}/sub");
         assert!(make_dir(&sub));
         assert!(!make_dir(""));
-        assert!(write_file(&format!("{sub}/b.bin"), &[98, 0, 255]));
-        assert!(write_file(&format!("{sub}/a.bin"), &[97, 10]));
-        assert!(write_file(&format!("{sub}/a.bin"), &[1, 2, 3, 4]));
+        assert_eq!(write_file(&format!("{sub}/b.bin"), &[98, 0, 255]), Ok(()));
+        assert_eq!(write_file(&format!("{sub}/a.bin"), &[97, 10]), Ok(()));
+        assert_eq!(write_file(&format!("{sub}/a.bin"), &[1, 2, 3, 4]), Ok(()));
         assert_eq!(fs::read(format!("{sub}/a.bin")).unwrap(), vec![1, 2, 3, 4]);
-        assert!(!write_file(&format!("{root}/nope/x.bin"), &[1]));
-        assert!(!write_file("", &[1]));
+        let missing = Err("No such file or directory".to_string());
+        assert_eq!(write_file(&format!("{root}/nope/x.bin"), &[1]), missing);
+        assert_eq!(write_file("", &[1]), missing);
+        let folder = write_file(&sub, &[1]).expect_err("a folder isn't replaced");
+        assert!(
+            ["Is a directory", "Permission denied"].contains(&folder.as_str()),
+            "{folder}"
+        );
         assert_eq!(
             list_dir(&sub),
             Listing::Entries(vec!["a.bin".into(), "b.bin".into()])
@@ -540,20 +545,20 @@ mod tests {
         let target = format!("{root}/shared.bin");
         let payload_a = vec![b'A'; 64 * 1024];
         let payload_b = vec![b'B'; 64 * 1024];
-        assert!(write_file(&target, &payload_a));
+        assert_eq!(write_file(&target, &payload_a), Ok(()));
 
         let t1 = target.clone();
         let pa = payload_a.clone();
         let h1 = std::thread::spawn(move || {
             for _ in 0..20 {
-                assert!(write_file(&t1, &pa));
+                assert_eq!(write_file(&t1, &pa), Ok(()));
             }
         });
         let t2 = target.clone();
         let pb = payload_b.clone();
         let h2 = std::thread::spawn(move || {
             for _ in 0..20 {
-                assert!(write_file(&t2, &pb));
+                assert_eq!(write_file(&t2, &pb), Ok(()));
             }
         });
         for _ in 0..40 {
@@ -573,9 +578,9 @@ mod tests {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let root = temp_dir("accord-rt-unix-").expect("temp dir");
         let file = format!("{root}/script.sh");
-        assert!(write_file(&file, b"first"));
+        assert_eq!(write_file(&file, b"first"), Ok(()));
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(write_file(&file, b"second"));
+        assert_eq!(write_file(&file, b"second"), Ok(()));
         assert_eq!(fs::read(&file).unwrap(), b"second");
         let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o755);

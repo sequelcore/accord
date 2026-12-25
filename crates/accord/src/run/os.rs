@@ -6,7 +6,7 @@ fn variant(ty: &str, tag: &str, fields: Vec<(String, Value)>) -> Value {
     Value::Variant(ty.into(), tag.into(), fields)
 }
 
-fn bytes(values: &[Value]) -> Option<Vec<u8>> {
+pub(super) fn bytes(values: &[Value]) -> Option<Vec<u8>> {
     values
         .iter()
         .map(|v| match v {
@@ -16,6 +16,18 @@ fn bytes(values: &[Value]) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// A `WriteResult`: `Written`, or `WriteFailed` with why.
+pub(super) fn write_result(written: Result<(), String>) -> Value {
+    match written {
+        Ok(()) => variant("WriteResult", "Written", vec![]),
+        Err(message) => variant(
+            "WriteResult",
+            "WriteFailed",
+            vec![("message".into(), Value::Text(message))],
+        ),
+    }
+}
+
 pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
     use Value::{Int, List, Text};
     Some(match (name, args) {
@@ -23,15 +35,9 @@ pub(super) fn call(name: &str, args: &[(String, Value)]) -> Option<Value> {
         ("utf8", [(_, Text(text))]) => {
             Value::list(text.bytes().map(|b| Int(i128::from(b))).collect())
         }
-        ("write_file", [(_, Text(path)), (_, List(data))]) => variant(
-            "WriteResult",
-            if accord_runtime::os::write_file(path, &bytes(data)?) {
-                "Written"
-            } else {
-                "WriteFailed"
-            },
-            vec![],
-        ),
+        ("write_file", [(_, Text(path)), (_, List(data))]) => {
+            write_result(accord_runtime::os::write_file(path, &bytes(data)?))
+        }
         ("make_dir", [(_, Text(path))]) => variant(
             "Made",
             if accord_runtime::os::make_dir(path) {

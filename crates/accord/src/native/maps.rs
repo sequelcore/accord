@@ -87,15 +87,26 @@ pub(crate) fn define(module: &mut Module, helper: Helper, ty: &Ty) -> String {
         Helper::Insert => {
             names.extend(types.order(module, "%key", "%held.key"));
             names.push(("RETAIN", types.count(module, Helper::Retain)));
+            names.push(("DROP_ENTRY", types.count(module, Helper::Release)));
             names.push(("HEAVIER", HEAVIER.to_string()));
             names.push(("INNER", INNER.to_string()));
-            let found = match value {
-                Some(_) => REPLACED.to_string(),
+            let found_shared = match value {
+                Some(_) => REPLACED_SHARED.to_string(),
                 // The set holds the key already: this one is let go.
                 None => {
                     let mut f = Lines::new();
                     f.count(module, Helper::Release, "%key", key);
                     format!("{}\n  ret ptr null", f.lines.join("\n"))
+                }
+            };
+            let found_unique = match value {
+                Some(_) => REPLACED_UNIQUE.to_string(),
+                // The set holds the key already: release the incoming key and
+                // return the existing unique node untouched.
+                None => {
+                    let mut f = Lines::new();
+                    f.count(module, Helper::Release, "%key", key);
+                    format!("{}\n  ret ptr %node", f.lines.join("\n"))
                 }
             };
             let parameters = match value {
@@ -104,10 +115,12 @@ pub(crate) fn define(module: &mut Module, helper: Helper, ty: &Ty) -> String {
             };
             names.push(("PARAMETERS", parameters));
             names.push(("BUILD", types.build()));
-            // A rotation lets go of the child it takes apart.
+            // A rotation or shared fallback lets go of replaced subtrees.
             module.helper(Helper::Release, ty);
             [
-                INSERT.replace("$FOUND", &found),
+                INSERT
+                    .replace("$FOUND_SHARED", &found_shared)
+                    .replace("$FOUND_UNIQUE", &found_unique),
                 rotation(Heavy::Right),
                 rotation(Heavy::Left),
             ]
@@ -405,30 +418,105 @@ absent:
 }
 ";
 
-/// What [`INSERT`] does where the key is found in a map: the node made again
-/// with the new entry, over the same children.
-const REPLACED: &str = "  call void @accord.retain(ptr %left)
+/// What [`INSERT`] does where the key is found in a shared map node: allocate
+/// a new node with the replacement entry over the same retained children.
+const REPLACED_SHARED: &str = "  call void @accord.retain(ptr %left)
   call void @accord.retain(ptr %right)
   %over = call ptr @accord.map.node.$T($ENTRY %entry, ptr %left, ptr %right)
   ret ptr %over";
 
-/// The map with the entry, which borrows the map and takes the references
-/// the entry holds. `grow` gives null when a set holds the key already.
-/// `node`, `balance` and `rotate` take the references of all they are given.
+/// What [`INSERT`] does where the key is found in a uniquely owned (`rc == 1`)
+/// map node: release the old entry and overwrite it in place.
+const REPLACED_UNIQUE: &str = "  call void @accord.map.drop.$T($ENTRY %held.entry)
+  store $ENTRY %entry, ptr %held.at
+  ret ptr %node";
+
+/// The map with the entry, consuming `%map` and the references `%entry` holds.
+/// When a node along the spine is uniquely owned (`rc == 1`), updates happen
+/// in place without allocating; when a node is shared (`rc != 1`), falls back
+/// to persistent path-copying and releases the consumed reference to the old
+/// node. `node`, `balance` and `rotate` take ownership of all arguments.
 const INSERT: &str = "define internal ptr @accord.insert.$T(ptr %map, $PARAMETERS) {
 start:
 $BUILD
   %grown = call ptr @accord.map.grow.$T(ptr %map, $ENTRY %entry)
-  %unchanged = icmp eq ptr %grown, null
-  br i1 %unchanged, label %same, label %new
-same:
-  call void @accord.retain(ptr %map)
-  ret ptr %map
-new:
   ret ptr %grown
 }
 
 define internal ptr @accord.map.grow.$T(ptr %node, $ENTRY %entry) {
+start:
+  %none = icmp eq ptr %node, null
+  br i1 %none, label %leaf, label %check.rc
+leaf:
+  %new = call ptr @accord.map.node.$T($ENTRY %entry, ptr null, ptr null)
+  ret ptr %new
+check.rc:
+  %rc = load i64, ptr %node
+  %unique = icmp eq i64 %rc, 1
+  br i1 %unique, label %owned, label %shared
+shared:
+  %copied = call ptr @accord.map.grow.shared.$T(ptr %node, $ENTRY %entry)
+  %unchanged = icmp eq ptr %copied, null
+  br i1 %unchanged, label %keep, label %swap
+keep:
+  ret ptr %node
+swap:
+  call void @accord.release.$T(ptr %node)
+  ret ptr %copied
+owned:
+  %held.at = getelementptr $NODE, ptr %node, i64 0, i32 2
+  %held.entry = load $ENTRY, ptr %held.at
+  %left.at = getelementptr $NODE, ptr %node, i64 0, i32 3
+  %left = load ptr, ptr %left.at
+  %right.at = getelementptr $NODE, ptr %node, i64 0, i32 4
+  %right = load ptr, ptr %right.at
+  %key = extractvalue $ENTRY %entry, 0
+  %held.key = extractvalue $ENTRY %held.entry, 0
+$ORDER
+  br i1 $EQUAL, label %found, label %other
+found:
+$FOUND_UNIQUE
+other:
+  br i1 $BEFORE, label %before, label %after
+before:
+  %new.left = call ptr @accord.map.grow.$T(ptr %left, $ENTRY %entry)
+  %reused.left = call ptr @accord.map.reuse.$T(ptr %node, $ENTRY %held.entry, ptr %new.left, ptr %right)
+  ret ptr %reused.left
+after:
+  %new.right = call ptr @accord.map.grow.$T(ptr %right, $ENTRY %entry)
+  %reused.right = call ptr @accord.map.reuse.$T(ptr %node, $ENTRY %held.entry, ptr %left, ptr %new.right)
+  ret ptr %reused.right
+}
+
+define internal ptr @accord.map.reuse.$T(ptr %node, $ENTRY %entry, ptr %left, ptr %right) {
+start:
+  %l = call i64 @accord.map.size(ptr %left)
+  %r = call i64 @accord.map.size(ptr %right)
+  %l.weight = add i64 %l, 1
+  %r.weight = add i64 %r, 1
+  %l.most = mul i64 %l.weight, $HEAVIER
+  %r.most = mul i64 %r.weight, $HEAVIER
+  %right.heavy = icmp ugt i64 %r.weight, %l.most
+  %left.heavy = icmp ugt i64 %l.weight, %r.most
+  %unbalanced = or i1 %right.heavy, %left.heavy
+  br i1 %unbalanced, label %rotate, label %inplace
+inplace:
+  %both = add i64 %l, %r
+  %size = add i64 %both, 1
+  %size.at = getelementptr $NODE, ptr %node, i64 0, i32 1
+  store i64 %size, ptr %size.at
+  %left.at = getelementptr $NODE, ptr %node, i64 0, i32 3
+  store ptr %left, ptr %left.at
+  %right.at = getelementptr $NODE, ptr %node, i64 0, i32 4
+  store ptr %right, ptr %right.at
+  ret ptr %node
+rotate:
+  call void @accord_free(ptr %node)
+  %balanced = call ptr @accord.map.balance.$T($ENTRY %entry, ptr %left, ptr %right)
+  ret ptr %balanced
+}
+
+define internal ptr @accord.map.grow.shared.$T(ptr %node, $ENTRY %entry) {
 start:
   %none = icmp eq ptr %node, null
   br i1 %none, label %leaf, label %held
@@ -447,11 +535,11 @@ held:
 $ORDER
   br i1 $EQUAL, label %found, label %other
 found:
-$FOUND
+$FOUND_SHARED
 other:
   br i1 $BEFORE, label %before, label %after
 before:
-  %grown.left = call ptr @accord.map.grow.$T(ptr %left, $ENTRY %entry)
+  %grown.left = call ptr @accord.map.grow.shared.$T(ptr %left, $ENTRY %entry)
   %left.unchanged = icmp eq ptr %grown.left, null
   br i1 %left.unchanged, label %unchanged, label %leftward
 leftward:
@@ -460,7 +548,7 @@ leftward:
   %a = call ptr @accord.map.balance.$T($ENTRY %held.entry, ptr %grown.left, ptr %right)
   ret ptr %a
 after:
-  %grown.right = call ptr @accord.map.grow.$T(ptr %right, $ENTRY %entry)
+  %grown.right = call ptr @accord.map.grow.shared.$T(ptr %right, $ENTRY %entry)
   %right.unchanged = icmp eq ptr %grown.right, null
   br i1 %right.unchanged, label %unchanged, label %rightward
 rightward:
@@ -475,6 +563,12 @@ unchanged:
 define internal void @accord.map.share.$T($ENTRY %entry) {
 start:
 $RETAIN
+  ret void
+}
+
+define internal void @accord.map.drop.$T($ENTRY %entry) {
+start:
+$DROP_ENTRY
   ret void
 }
 

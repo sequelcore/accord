@@ -21,6 +21,7 @@ mod tail;
 use std::collections::BTreeMap;
 
 use crate::openness::{Determinacy, Openness};
+use crate::run::HandlerSpec;
 use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, Machine, Program, Role, Traversal, Type, Width,
 };
@@ -101,9 +102,19 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
         .in_file(names.get(file).map_or("", String::as_str)))
     };
     crate::run::check_provided(program, names, "accord build")?;
+    let mut own = vec![
+        runtime::RUNTIME_MODULE,
+        runtime::ENTRY_MODULE,
+        runtime::SERVER_MODULE,
+        runtime::DATABASE_MODULE,
+    ];
+    // An ordinary name, taken only from a program that is served.
+    if handler(program).is_some() {
+        own.push(runtime::SERVE_MODULE);
+    }
     for (file, name) in names.iter().enumerate() {
         let stem = name.strip_suffix(".accord").unwrap_or(name);
-        if [runtime::RUNTIME_MODULE, runtime::ENTRY_MODULE].contains(&stem) {
+        if own.contains(&stem) {
             return Err(Diagnostic::new(
                 0,
                 format!(
@@ -112,6 +123,25 @@ pub(crate) fn check_writable(program: &Program, names: &[String]) -> Result<(), 
             )
             .in_file(names.get(file).map_or("", String::as_str)));
         }
+    }
+    // A caller has no database to pass, but the server that calls `handle`.
+    let served = handler(program).map(|(handle, _)| handle);
+    if let Some(function) = program.functions.iter().find(|f| {
+        let params: Vec<&Type> = f.params.iter().map(|(_, ty)| ty).collect();
+        let nested = reached(&params, program);
+        exports(program, f)
+            && !served.is_some_and(|handle| std::ptr::eq(handle, *f))
+            && params
+                .iter()
+                .copied()
+                .chain(nested.iter().flat_map(Structured::field_types))
+                .any(|ty| matches!(ty, Type::Runtime(name) if name == runtime::DATABASE_TYPE))
+    }) {
+        return refuse(
+            "a `pub` function that takes a `Database`",
+            function.line,
+            function.file,
+        );
     }
     // `all`, `any` and `count` are callbacks of `every`, `some` and
     // `filter`, which can't wait on the world.
@@ -189,7 +219,7 @@ fn check_public_names(program: &Program, names: &[String]) -> Result<(), Diagnos
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
     let machines: Vec<&Machine> = program.machines.iter().filter(|m| m.public).collect();
-    let functions = program.functions.iter().filter(|f| exported(f));
+    let functions = program.functions.iter().filter(|f| exports(program, f));
     for function in functions.chain(machines.iter().flat_map(|m| m.members())) {
         if names::wrapper_name(&function.name).is_empty() {
             let message = format!("the function `{}` has no name in TypeScript", function.name);
@@ -245,7 +275,7 @@ fn check_exports(program: &Program, names: &[String]) -> Result<(), Diagnostic> 
         let functions: Vec<&Function> = program
             .functions
             .iter()
-            .filter(|f| f.file == file && exported(f))
+            .filter(|f| f.file == file && exports(program, f))
             .collect();
         let mut declared: Vec<(String, usize)> = Vec::new();
         let mut members: Vec<&Function> = Vec::new();
@@ -333,6 +363,20 @@ pub(crate) fn exported(function: &Function) -> bool {
         && ((function.public && !function.spec) || crate::run::is_main(function))
 }
 
+/// Whether a module of `program` exports `function`: one [`exported`] is, or
+/// the `handle` that `serve.ts` calls.
+fn exports(program: &Program, function: &Function) -> bool {
+    exported(function) || handler(program).is_some_and(|(handle, _)| std::ptr::eq(handle, function))
+}
+
+/// The `handle` that serves requests, and what it takes, when the program
+/// has one `accord serve` would take. Any other function of that name is an
+/// ordinary one.
+fn handler(program: &Program) -> Option<(&Function, HandlerSpec)> {
+    let spec = crate::run::handler(program, &[], "accord build").ok()?;
+    Some((&program.functions[spec.index], spec))
+}
+
 /// Whether `source` calls the helper or import `name`: the whole name, so
 /// the body `fn$text$less` isn't a call of `text$less`.
 fn calls_helper(source: &str, name: &str) -> bool {
@@ -342,8 +386,10 @@ fn calls_helper(source: &str, name: &str) -> bool {
 }
 
 /// The modules for `program`'s files, named after `names`, in their order;
-/// then the runtime, when a module calls it or the program has a `main`;
-/// then the entry point, which runs `main`.
+/// then the runtime, when a module calls it or names a type of its, or the
+/// program has a `main`; then the database, when the program uses one; then
+/// the entry point, which runs `main`; then the
+/// server and the entry point that serves requests with `handle`.
 fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec<(String, String)> {
     let program = &names::spelled(program);
     let mut out: Vec<(String, String)> = names
@@ -361,7 +407,9 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
                 .iter()
                 .any(|name| calls_helper(s, name))
     });
-    let effects = main.is_some() || program.functions.iter().any(Function::is_runtime);
+    let effects = main.is_some()
+        || !program.runtime_types.is_empty()
+        || program.functions.iter().any(Function::is_runtime);
     if rats || effects {
         let mut code = String::new();
         if effects {
@@ -372,12 +420,30 @@ fn modules(program: &Program, names: &[String], openness: &[Determinacy]) -> Vec
         }
         out.push((format!("{}.ts", runtime::RUNTIME_MODULE), code));
     }
+    if runtime::uses_database(program) {
+        out.push((
+            format!("{}.ts", runtime::DATABASE_MODULE),
+            runtime::DATABASE.to_string(),
+        ));
+    }
     if let Some(main) = main {
         let file = &names[main.file];
         let stem = file.strip_suffix(".accord").unwrap_or(file);
         out.push((
             format!("{}.ts", runtime::ENTRY_MODULE),
             runtime::entry(file, stem),
+        ));
+    }
+    if let Some((handle, spec)) = handler(program) {
+        let file = &names[handle.file];
+        let stem = file.strip_suffix(".accord").unwrap_or(file);
+        out.push((
+            format!("{}.ts", runtime::SERVER_MODULE),
+            runtime::SERVER.to_string(),
+        ));
+        out.push((
+            format!("{}.ts", runtime::SERVE_MODULE),
+            runtime::serve(file, stem, &spec),
         ));
     }
     out
@@ -387,7 +453,7 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     let functions: Vec<&Function> = program
         .functions
         .iter()
-        .filter(|f| f.file == file && exported(f))
+        .filter(|f| f.file == file && exports(program, f))
         .collect();
     let machines = machines(program, file);
     let members: Vec<&Function> = machines.iter().flat_map(|m| m.members()).collect();
@@ -556,27 +622,29 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
     types.append(&mut items);
     items = types;
     // What the module takes from the runtime, first.
-    let mut used: Vec<&str> = runtime::EXPORTS
-        .iter()
-        .chain(&runtime::RAT_EXPORTS)
-        .filter(|name| items.iter().any(|item| calls_helper(item, name)))
-        .copied()
-        .collect();
-    used.sort_unstable();
+    let imported = |exports: &[&'static str]| -> Vec<&'static str> {
+        let mut used: Vec<&str> = exports
+            .iter()
+            .filter(|name| items.iter().any(|item| calls_helper(item, name)))
+            .copied()
+            .collect();
+        used.sort_unstable();
+        used
+    };
+    let used = imported(&[&runtime::EXPORTS[..], &runtime::RAT_EXPORTS].concat());
     let mut from_runtime = String::new();
     if items.iter().any(|s| s.contains("Rat$")) {
         from_runtime += "import type { Rat$ } from \"./accord-runtime.ts\";\n";
     }
-    if program
+    let (databases, mut types): (Vec<&str>, Vec<&str>) = program
         .runtime_types
         .iter()
-        .any(|t| items.iter().any(|item| item.contains(t.name.as_str())))
+        .map(|t| t.name.as_str())
+        .partition(|name| *name == runtime::DATABASE_TYPE);
+    if types
+        .iter()
+        .any(|name| items.iter().any(|item| item.contains(name)))
     {
-        let mut types: Vec<&str> = program
-            .runtime_types
-            .iter()
-            .map(|t| t.name.as_str())
-            .collect();
         types.sort_unstable();
         from_runtime += &format!(
             "import type {{ {} }} from \"./{}.ts\";\n",
@@ -589,6 +657,24 @@ fn module(program: &Program, names: &[String], file: usize, openness: &[Determin
             "import {{ {} }} from \"./{}.ts\";\n",
             used.join(", "),
             runtime::RUNTIME_MODULE
+        );
+    }
+    if databases
+        .iter()
+        .any(|name| items.iter().any(|item| names_type(item, name)))
+    {
+        from_runtime += &format!(
+            "import type {{ {} }} from \"./{}.ts\";\n",
+            runtime::DATABASE_TYPE,
+            runtime::DATABASE_MODULE
+        );
+    }
+    let used = imported(&runtime::DATABASE_EXPORTS);
+    if !used.is_empty() {
+        from_runtime += &format!(
+            "import {{ {} }} from \"./{}.ts\";\n",
+            used.join(", "),
+            runtime::DATABASE_MODULE
         );
     }
     if !from_runtime.is_empty() {

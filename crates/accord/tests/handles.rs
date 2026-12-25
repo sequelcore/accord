@@ -2,10 +2,12 @@
 //! function that opened it doesn't read to its end, once that function
 //! returns: a program that opens a file many times holds no more of the
 //! system's handles than one that does so once. A second read of the same
-//! `Chunks`, through any copy of it, still finds the input ended. Where
-//! handles can't be counted, what each run gives is still checked.
+//! `Chunks`, through any copy of it, still finds the input ended. The bytes
+//! `items` read ahead are given back too, so such a program holds no more
+//! memory either. Where handles or memory can't be measured, what each run
+//! gives is still checked.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,6 +20,15 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 /// What `small.txt` holds: six bytes, read in one chunk.
 const SMALL: &str = "a\nb\nc\n";
+
+/// What `wide.txt` holds: a line of three bytes, then one of four.
+const WIDE: &str = "abc\nabcd\nab\n";
+
+/// What `long.txt` holds: a line of three bytes, then several chunks with
+/// no line's end.
+fn long() -> String {
+    format!("abc\n{}", "x".repeat(200_000))
+}
 
 /// How the program reads each file it opens.
 #[derive(Clone, Copy)]
@@ -34,6 +45,20 @@ enum Read {
     Until,
     /// Until a read fails: the file is locked, or a folder.
     Interrupted,
+    /// Chunk by chunk through a step that refuses the first one, a byte
+    /// longer than its limit, so `until` stops before the end.
+    Over,
+    /// Chunk by chunk through a step that writes each to standard output,
+    /// which nothing reads, so the first write fails and `until` stops.
+    WriteFailed,
+    /// As items of at most three bytes: the first is that long, and the
+    /// second, which ends in the same chunk, is a byte longer.
+    TooLong,
+    /// As items of at most three bytes: the second is longer than a chunk.
+    Unended,
+    /// As items, until the first one, with the rest of a full chunk read
+    /// ahead.
+    Ahead,
 }
 
 /// What a program that reads as [`Read::Interrupted`] opens: a file this
@@ -45,7 +70,24 @@ const BLOCKED: &str = "blocked";
 fn opened_path(read: Read) -> &'static str {
     match read {
         Read::Interrupted => BLOCKED,
+        Read::TooLong => "wide.txt",
+        Read::Unended | Read::Ahead => "long.txt",
         _ => "small.txt",
+    }
+}
+
+/// Where the program writes how many reads gave what they should.
+#[derive(Clone, Copy)]
+enum Says {
+    Stdout,
+    /// Standard error, since standard output is a pipe nothing reads.
+    Stderr,
+}
+
+fn says(read: Read) -> Says {
+    match read {
+        Read::WriteFailed => Says::Stderr,
+        _ => Says::Stdout,
     }
 }
 
@@ -72,8 +114,8 @@ fn program(n: u32, read: Read) -> String {
             }"
         }
         Read::Unused => "many(n: n - 1, path: path, ok: ok + opened(path: path))",
-        Read::Until => {
-            "match fold name in items(chunks: chunks, separator: 10) from r = Seen { names: 0 }: seen(r: r, name: name) until r.names >= 1 {
+        Read::Until | Read::Ahead => {
+            "match fold name in items(chunks: chunks, separator: 10, limit: 3) from r = Seen { names: 0 }: seen(r: r, name: name) until r.names >= 1 {
                 | Ended(s) => many(n: n - 1, path: path, ok: if s.names == 1 { ok + 1 } else { ok })
                 | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
             }"
@@ -84,18 +126,43 @@ fn program(n: u32, read: Read) -> String {
                 | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok + 1)
             }"
         }
+        Read::Over => {
+            "match fold chunk in chunks from r = Sent { taken: 0, over: false, failed: false }: sent(r: r, chunk: chunk, limit: 5) until r.over or r.failed {
+                | Ended(s) => many(n: n - 1, path: path, ok: if s.over and s.taken == 0 { ok + 1 } else { ok })
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
+            }"
+        }
+        Read::WriteFailed => {
+            "match fold chunk in chunks from r = Sent { taken: 0, over: false, failed: false }: sent(r: r, chunk: chunk, limit: 6) until r.over or r.failed {
+                | Ended(s) => many(n: n - 1, path: path, ok: if s.failed and s.taken == 0 { ok + 1 } else { ok })
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: ok)
+            }"
+        }
+        Read::TooLong | Read::Unended => {
+            "match fold name in items(chunks: chunks, separator: 10, limit: 3) from r = Seen { names: 0 }: seen(r: r, name: name) {
+                | Ended(s) => many(n: n - 1, path: path, ok: ok)
+                | Interrupted(state: s, message: m) => many(n: n - 1, path: path, ok: if s.names == 1 { ok + 1 } else { ok })
+            }"
+        }
     };
     let path = opened_path(read);
+    let say = match says(read) {
+        Says::Stdout => "write_stdout",
+        Says::Stderr => "write_stderr",
+    };
     format!(
         "runtime type Chunks
 runtime type Items
 
 enum Opened {{ File(chunks: Chunks), Missing(message: Text) }}
+enum WriteResult {{ Written, WriteFailed(message: Text) }}
 
 runtime fn stdin_chunks() -> Chunks / {{ stdin }}
 runtime fn open_file(path: Text) -> Opened / {{ files_read }}
 runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
-runtime fn items(chunks: Chunks, separator: u8) -> Items
+runtime fn write_stderr(text: Text) -> Bool / {{ stderr }}
+runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / {{ stdout }}
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
 
 record Seen {{
     names: i64,
@@ -106,6 +173,26 @@ fn seen(r: Seen, name: Text) -> Seen / {{ files_read }}
     ensures 0 <= result.names and result.names < 1000000
 {{
     Seen {{ names: if r.names < 999999 {{ r.names + 1 }} else {{ r.names }} }}
+}}
+
+record Sent {{
+    taken: i64,
+    over: Bool,
+    failed: Bool,
+}}
+
+/// `r` after `chunk`, which it writes unless that would pass `limit`.
+fn sent(r: Sent, chunk: Bytes, limit: i64) -> Sent / {{ stdout }}
+    requires 0 <= r.taken and r.taken <= limit
+{{
+    if length(chunk) > limit - r.taken {{
+        Sent {{ taken: r.taken, over: true, failed: false }}
+    }} else {{
+        match write_stdout_bytes(bytes: chunk) {{
+            | Written => Sent {{ taken: r.taken + length(chunk), over: false, failed: false }}
+            | WriteFailed(message: m) => Sent {{ taken: r.taken, over: false, failed: true }}
+        }}
+    }}
 }}
 
 /// Opens `path` and leaves it unread: 1 when it opened.
@@ -136,7 +223,7 @@ machine Counter {{
     invariant nonneg: 0 <= bytes
 }}
 
-fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files_read }}
+fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files_read, stdout }}
     requires n >= 0 and n <= 1000000 and ok >= 0 and ok <= 1000000 - n
     decreases n
 {{
@@ -148,11 +235,11 @@ fn many(n: i64, path: Text, ok: i64) -> i64 / {{ files_read }}
     }}
 }}
 
-fn main(args: List<Text>) -> i32 / {{ stdin, files_read, stdout }}
+fn main(args: List<Text>) -> i32 / {{ stdin, files_read, stdout, stderr }}
 {{
     let read = many(n: {n}, path: \"{path}\", ok: 0)
-    let said = write_stdout(text: decimal(read))
-    let line = write_stdout(text: \"\\n\")
+    let said = {say}(text: decimal(read))
+    let line = {say}(text: \"\\n\")
     match fold chunk in stdin_chunks() from Counter.start(): take(chunk: chunk) {{
         | Ended(s) => 0
         | Interrupted(state: s, message: m) => 1
@@ -198,6 +285,65 @@ fn handles(_: u32) -> Option<u64> {
     None
 }
 
+/// How many bytes of memory process `id` holds, where this test can
+/// measure them.
+#[cfg(windows)]
+fn memory(id: u32) -> Option<u64> {
+    use std::ffi::c_void;
+    /// `PROCESS_MEMORY_COUNTERS`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        page_faults: u32,
+        /// The working set, its peak and the pools' quotas.
+        others: [usize; 6],
+        committed: usize,
+        peak_committed: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> *mut c_void;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut Counters, size: u32)
+        -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    let size = size_of::<Counters>() as u32;
+    let mut counters = Counters {
+        size,
+        ..Counters::default()
+    };
+    // SAFETY: each call is given what its documentation asks for, and the
+    // process handle is closed before returning.
+    unsafe {
+        let process = OpenProcess(QUERY_LIMITED_INFORMATION, 0, id);
+        assert!(!process.is_null(), "process {id} can be looked at");
+        let ok = K32GetProcessMemoryInfo(process, &mut counters, size);
+        CloseHandle(process);
+        assert!(ok != 0, "process {id}'s memory can be measured");
+    }
+    Some(counters.committed as u64)
+}
+
+#[cfg(target_os = "linux")]
+fn memory(id: u32) -> Option<u64> {
+    let status =
+        std::fs::read_to_string(format!("/proc/{id}/status")).expect("/proc describes the process");
+    let held = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|rest| rest.trim().strip_suffix(" kB"))
+        .and_then(|kilobytes| kilobytes.trim().parse::<u64>().ok())
+        .expect("its resident memory");
+    Some(held * 1024)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn memory(_: u32) -> Option<u64> {
+    None
+}
+
 /// A child that is killed if the test stops before it ends.
 struct Running(Child);
 
@@ -220,30 +366,51 @@ fn within<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'stat
         .unwrap_or_else(|_| panic!("{what} within {PATIENCE:?}"))
 }
 
-/// Runs `command`, which must write `want` as its first line, then wait on
-/// standard input, exit 0 once it ends, and write nothing to standard
-/// error; the handles it held while it waited, where they can be counted.
-fn counted(mut command: Command, name: &str, want: &str, paused: impl FnOnce()) -> Option<u64> {
+/// Runs `command`, which must write `want` as its first line where `says`
+/// names, then wait on standard input, exit 0 once it ends, and write
+/// nothing else to standard error; what `paused` gives for the process's id
+/// while it waited.
+fn counted<T>(
+    mut command: Command,
+    name: &str,
+    want: &str,
+    says: Says,
+    paused: impl FnOnce(u32) -> T,
+) -> T {
+    command.stdin(Stdio::piped()).stderr(Stdio::piped());
+    match says {
+        Says::Stdout => command.stdout(Stdio::piped()),
+        Says::Stderr => {
+            // Its reader is gone before the run starts, so every write fails.
+            let (reader, writer) = std::io::pipe().expect("a pipe");
+            drop(reader);
+            command.stdout(writer)
+        }
+    };
     let mut child = Running(
         command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .unwrap_or_else(|error| panic!("{name} starts: {error}")),
     );
-    let stdout = child.0.stdout.take().expect("its output");
     let stderr = child.0.stderr.take().expect("its errors");
-    // Read standard error all along, so a full pipe can't stop the run.
-    let errors = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
-    let (line, rest) = within(&format!("{name} writes its first line"), move || {
-        let mut reader = BufReader::new(stdout);
+    let (said, errors): (Box<dyn std::io::Read + Send>, _) = match says {
+        Says::Stdout => {
+            // Read standard error all along, so a full pipe can't stop the
+            // run.
+            let errors =
+                std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
+            let stdout = child.0.stdout.take().expect("its output");
+            (Box::new(stdout), Some(errors))
+        }
+        Says::Stderr => (Box::new(stderr), None),
+    };
+    let (line, mut rest) = within(&format!("{name} writes its first line"), move || {
+        let mut reader = BufReader::new(said);
         let mut line = String::new();
         reader.read_line(&mut line).expect("its first line");
         (line, reader)
     });
-    let count = handles(child.0.id());
-    paused();
+    let measured = paused(child.0.id());
     drop(child.0.stdin.take());
     let started = Instant::now();
     let status = loop {
@@ -256,8 +423,14 @@ fn counted(mut command: Command, name: &str, want: &str, paused: impl FnOnce()) 
         );
         std::thread::sleep(Duration::from_millis(20));
     };
-    drop(rest);
-    let stderr = errors.join().expect("its errors read");
+    let stderr = match errors {
+        Some(errors) => errors.join().expect("its errors read"),
+        None => {
+            let mut after = String::new();
+            rest.read_to_string(&mut after).expect("its errors read");
+            after
+        }
+    };
     assert_eq!(
         line.trim_end(),
         want,
@@ -265,14 +438,14 @@ fn counted(mut command: Command, name: &str, want: &str, paused: impl FnOnce()) 
     );
     assert!(
         stderr.is_empty(),
-        "{name}: nothing on standard error: {stderr}"
+        "{name}: nothing more on standard error: {stderr}"
     );
     assert_eq!(status.code(), Some(0), "{name}: its exit code");
-    count
+    measured
 }
 
-/// A new folder for `what`, holding `small.txt` and the program; it is
-/// never one that was there before.
+/// A new folder for `what`, holding the files a program opens and the
+/// program; it is never one that was there before.
 fn folder(what: &str, source: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -282,6 +455,8 @@ fn folder(what: &str, source: &str) -> PathBuf {
     ));
     std::fs::create_dir(&dir).unwrap_or_else(|error| panic!("{} is new: {error}", dir.display()));
     std::fs::write(dir.join("small.txt"), SMALL).expect("written");
+    std::fs::write(dir.join("wide.txt"), WIDE).expect("written");
+    std::fs::write(dir.join("long.txt"), long()).expect("written");
     std::fs::write(dir.join("main.accord"), source).expect("written");
     dir
 }
@@ -358,29 +533,47 @@ fn executors(dir: &Path) -> Vec<(&'static str, Command)> {
     out
 }
 
-/// Reading many files as `read` says gives what it should, and holds no
-/// more handles than reading one, give or take a few the executor opens
-/// for itself.
-fn bounded(read: Read, what: &str) {
-    const MANY: u32 = 300;
-    const SLACK: u64 = 16;
+/// Reading `many` files as `read` says gives what it should, and holds no
+/// more of what `measure` counts than reading one, give or take `slack`,
+/// for what the executor takes for itself.
+fn holds_no_more(
+    read: Read,
+    what: &str,
+    many: u32,
+    slack: u64,
+    (unit, measure): (&str, fn(u32) -> Option<u64>),
+) {
     let one = folder(&format!("{what}-1"), &program(1, read));
-    let many = folder(&format!("{what}-{MANY}"), &program(MANY, read));
-    let locks = matches!(read, Read::Interrupted).then(|| [blocked(&one), blocked(&many)]);
-    for ((name, once), (_, repeated)) in executors(&one).into_iter().zip(executors(&many)) {
-        let base = counted(once, name, "1", || {});
-        let after = counted(repeated, name, &MANY.to_string(), || {});
+    let all = folder(&format!("{what}-{many}"), &program(many, read));
+    let locks = matches!(read, Read::Interrupted).then(|| [blocked(&one), blocked(&all)]);
+    for ((name, once), (_, repeated)) in executors(&one).into_iter().zip(executors(&all)) {
+        let base = counted(once, name, "1", says(read), measure);
+        let after = counted(repeated, name, &many.to_string(), says(read), measure);
         match (base, after) {
             (Some(base), Some(after)) => assert!(
-                after <= base + SLACK,
-                "{name}, {what}: {base} handles after reading one file, {after} after reading {MANY}"
+                after <= base + slack,
+                "{name}, {what}: {base} {unit} after reading one file, {after} after reading {many}"
             ),
-            _ => eprintln!("{name}, {what}: handles can't be counted on this system"),
+            _ => eprintln!("{name}, {what}: {unit} can't be measured on this system"),
         }
     }
     drop(locks);
     std::fs::remove_dir_all(one).ok();
-    std::fs::remove_dir_all(many).ok();
+    std::fs::remove_dir_all(all).ok();
+}
+
+/// Reading many files as `read` says holds no more handles than reading
+/// one.
+fn bounded(read: Read, what: &str) {
+    holds_no_more(read, what, 300, 16, ("handles", handles));
+}
+
+/// Splitting many files as `read` says holds no more memory than splitting
+/// one. Each split reads a full chunk ahead, so keeping every one would hold
+/// twice the slack, which is wide for what Node hasn't collected yet.
+fn bounded_memory(read: Read, what: &str) {
+    const SLACK: u64 = 128 * 1024 * 1024;
+    holds_no_more(read, what, 4096, SLACK, ("bytes of memory", memory));
 }
 
 #[test]
@@ -406,6 +599,36 @@ fn a_file_until_stops_before_its_end_is_closed_when_its_function_returns() {
 #[test]
 fn a_file_whose_read_fails_is_closed_when_its_function_returns() {
     bounded(Read::Interrupted, "interrupted");
+}
+
+#[test]
+fn a_file_whose_chunk_passes_a_limit_is_closed_when_its_function_returns() {
+    bounded(Read::Over, "over");
+}
+
+#[test]
+fn a_file_is_closed_when_a_write_fails_before_its_end() {
+    bounded(Read::WriteFailed, "write-failed");
+}
+
+#[test]
+fn an_item_longer_than_the_limit_interrupts_the_fold_and_its_file_is_closed() {
+    bounded(Read::TooLong, "too-long");
+}
+
+#[test]
+fn an_item_longer_than_a_chunk_interrupts_the_fold_and_its_file_is_closed() {
+    bounded(Read::Unended, "unended");
+}
+
+#[test]
+fn items_that_until_stops_give_back_what_they_read_ahead() {
+    bounded_memory(Read::Ahead, "ahead-memory");
+}
+
+#[test]
+fn items_that_a_limit_interrupts_give_back_what_they_read_ahead() {
+    bounded_memory(Read::Unended, "unended-memory");
 }
 
 #[test]
@@ -438,7 +661,7 @@ fn main(args: List<Text>) -> i32 / { files_read, stdout, stdin } {
     let path = dir.join("small.txt");
     for (name, command) in executors(&dir) {
         std::fs::write(&path, SMALL).expect("reset before each executor");
-        counted(command, name, "6", || {
+        counted(command, name, "6", Says::Stdout, |_| {
             use std::io::Write;
             std::fs::OpenOptions::new()
                 .append(true)
@@ -465,7 +688,7 @@ fn traverse(reader: Items) -> i64 / { stdout } {
 }
 
 fn main(args: List<Text>) -> i32 / { stdin, stdout } {
-    let reader = items(chunks: stdin_chunks(), separator: 0)
+    let reader = items(chunks: stdin_chunks(), separator: 0, limit: 100)
     let alias = reader
     let first = traverse(reader: reader)
     let rest = traverse(reader: alias)

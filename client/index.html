@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eee8d9">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#151513">
+  <title>Accord File Counter</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="app-main">
+    <section id="runner-region" aria-labelledby="submit-heading" aria-busy="false">
+      <h1 id="submit-heading">Accord File Counter</h1>
+      <label for="job-file">Choose input file</label>
+      <input id="job-file" type="file" aria-describedby="file-hint" />
+      <p id="file-hint">Select a file to enable submission.</p>
+      <div class="actions">
+        <button id="btn-submit" type="button" aria-disabled="true" aria-describedby="file-hint">Submit job</button>
+        <button id="btn-cancel" type="button" aria-disabled="true">Cancel job</button>
+      </div>
+      <!-- Both live regions stay mounted: a screen reader announces a change
+           to a region it already knows, not a region that appears. -->
+      <div id="status-live" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="error-live" role="alert"></div>
+    </section>
+    <section id="history-region" aria-labelledby="history-heading">
+      <h2 id="history-heading" tabindex="-1">Saved Job History</h2>
+      <p id="history-empty">No saved results yet.</p>
+      <ul id="history-list"></ul>
+    </section>
+    <section id="details-region" aria-labelledby="details-heading">
+      <h2 id="details-heading" tabindex="-1">Job Details</h2>
+      <div id="details-body">No job selected.</div>
+    </section>
+  </main>
+</body>
+</html>

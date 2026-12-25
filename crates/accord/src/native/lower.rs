@@ -2,9 +2,10 @@
 //! integers, enums, records, `Text`, `Bytes`, lists, maps and sets, built
 //! with `if`, `let`, `match`, decision tables, quantifiers, `in`, calls to other
 //! Accord functions and calls a function makes to itself in tail position,
-//! calls of the runtime's `write_stdout`, `write_stderr`, `environment`,
-//! `stdin_chunks`, `items`, `open_file` and `file_size`, the files a
-//! function opens, and both kinds of `fold` with their traversals.
+//! calls of the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
+//! `stdin_chunks`, `items`, `open_file`, `file_size`, `open_database`, `apply`
+//! and `select`, the files and databases a function opens, and both kinds of
+//! `fold` with their traversals.
 //! [`function`] declines any other function with the first reason it met,
 //! a construct native code doesn't build, and the line it is on.
 //!
@@ -22,16 +23,18 @@
 //! matches".
 //!
 //! A function that may open files takes where they start on entry and
-//! closes those still open before it returns. A call it makes to itself
-//! in tail position carries that mark on when a parameter can carry an
-//! open input on, and otherwise closes them and marks afresh. A call of
+//! closes those still open before it returns; one that calls `items` or
+//! `open_database` does the same with the inputs it splits or the databases it
+//! opens. A call it makes to itself in tail
+//! position carries those marks on when a parameter can carry an open
+//! input on, and otherwise closes them and marks afresh. A call of
 //! the runtime borrows its arguments and counts no call. A `fold` is a
 //! call of its traversal, which counts no call either and is given the
 //! `fold` as written. A traversal is a loop: for a machine, the init on
 //! its arguments, then each chunk the runtime reads checked against the
 //! event's `requires` and given to the event, with the calls inside one
 //! another counted from 0 and stops naming the `fold`; for a step, each
-//! item checked against the step's `requires` and given to the step, a
+//! item or chunk checked against the step's `requires` and given to the step, a
 //! call that counts, until `until` holds of the state it gave. Either ends
 //! `Ended` at the input's end and `Interrupted` with the runtime's reason
 //! when a read fails; an input its event or step doesn't admit ends the
@@ -56,7 +59,7 @@ use super::flow::{
 };
 use super::ir::{Code, Ty, counted, elements, lower as lower_type, offset, state_type};
 use super::ownership::{Fault, FaultKind};
-use crate::check::holds_handle;
+use crate::check::{body_callees, holds_handle, owns_files};
 use crate::syntax::{
     Arith, Arm, Body, Build, ClauseKind, ENDED, Expr, Feed, Form, Function, INTERRUPTED, ITEM,
     Keyed, MAX_DEPTH, Op as Operator, Owner, Program, Quantifier, Range, Role, STATE, Site,
@@ -200,10 +203,12 @@ pub(crate) enum Op {
     Failure,
     /// Whether a `Text` or `Bytes` a read gave is null.
     Null,
-    /// Where the files opened from now on start.
-    Mark,
-    /// Closes the files opened since the mark that are still open.
-    Close,
+    /// Where the files or databases opened, or the inputs split, from now
+    /// on start.
+    Mark(Handles),
+    /// Closes the files or databases opened since the mark that are still
+    /// open, or lets go of the inputs split since.
+    Close(Handles),
     /// Allocates an exact-size linear list builder for `length` elements.
     ListNewExact,
     /// Writes an element at index `k` of a linear exact-size list builder.
@@ -248,6 +253,28 @@ pub(crate) enum Op {
     RatSumFinish,
 }
 
+/// What the runtime holds for a function until it returns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Handles {
+    /// The files `open_file` opened.
+    Files,
+    /// The inputs `items` split.
+    Items,
+    /// The databases `open_database` opened.
+    Databases,
+}
+
+impl Handles {
+    /// As the runtime's functions that mark and release them name them.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Handles::Files => "files",
+            Handles::Items => "items",
+            Handles::Databases => "databases",
+        }
+    }
+}
+
 /// A function of the runtime's that native code calls, with where its
 /// result's variants and fields sit.
 #[derive(Clone, Debug, PartialEq)]
@@ -276,12 +303,15 @@ pub(crate) enum Runtime {
         bytes: usize,
     },
     StdinChunks,
-    /// The items of a `Chunks`, split at a byte.
+    /// The items of a `Chunks`, split at a byte, each up to a limit.
     Items,
-    /// `write_file(path, content)` -> `Written` | `WriteFailed`.
-    WriteFile {
+    /// `write_file(path, content)` or `write_stdout_bytes(bytes)`, its
+    /// symbol's name -> `Written` | `WriteFailed(message)`.
+    WriteBytes {
+        name: &'static str,
         written: usize,
         failed: usize,
+        message: usize,
     },
     /// `make_dir(path)` -> `Created` | `CreateFailed`.
     MakeDir {
@@ -321,6 +351,26 @@ pub(crate) enum Runtime {
         output: usize,
         errors: usize,
     },
+    /// `open_database(path)` -> `Connected(db)` | `NotOpened(error)`.
+    OpenDatabase(Answer),
+    /// `apply(db, statements)` -> `Committed(changes)` | `RolledBack(error)`.
+    Apply(Answer),
+    /// `select(db, query, limit)` -> `Rows(rows)` | `TooMany`, at `many` |
+    /// `QueryFailed(error)`.
+    Select {
+        answer: Answer,
+        many: usize,
+    },
+}
+
+/// Where the variants a database's operation gives, and their one field
+/// each, sit: the value it gives, or its `DatabaseError`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Answer {
+    pub(crate) given: usize,
+    pub(crate) value: usize,
+    pub(crate) failed: usize,
+    pub(crate) error: usize,
 }
 
 impl Runtime {
@@ -332,7 +382,7 @@ impl Runtime {
             Runtime::FileSize { .. } => "file_size",
             Runtime::StdinChunks => "stdin_chunks",
             Runtime::Items => "items",
-            Runtime::WriteFile { .. } => "write_file",
+            Runtime::WriteBytes { name, .. } => name,
             Runtime::MakeDir { .. } => "make_dir",
             Runtime::RemoveDir { .. } => "remove_dir",
             Runtime::TempDir { .. } => "temp_dir",
@@ -340,6 +390,9 @@ impl Runtime {
             Runtime::Utf8 => "utf8",
             Runtime::Sha256 => "sha256",
             Runtime::RunProcess { .. } => "run_process",
+            Runtime::OpenDatabase(_) => "open_database",
+            Runtime::Apply(_) => "apply",
+            Runtime::Select { .. } => "select",
         }
     }
 }
@@ -402,8 +455,8 @@ impl fmt::Display for Op {
             Op::Item => write!(f, "item"),
             Op::Failure => write!(f, "failure"),
             Op::Null => write!(f, "null"),
-            Op::Mark => write!(f, "mark"),
-            Op::Close => write!(f, "close"),
+            Op::Mark(handles) => write!(f, "mark {}", handles.name()),
+            Op::Close(handles) => write!(f, "close {}", handles.name()),
             Op::ListNewExact => write!(f, "list_new_exact"),
             Op::ListSetExact => write!(f, "list_set_exact"),
             Op::ListFreezeExact => write!(f, "list_freeze_exact"),
@@ -448,7 +501,7 @@ impl Operation for Op {
             | Op::Text(_)
             | Op::Enter
             | Op::Failure
-            | Op::Mark
+            | Op::Mark(_)
             | Op::VecNew
             | Op::PairsNew
             | Op::RatSumNew
@@ -461,7 +514,7 @@ impl Operation for Op {
             | Op::Leave
             | Op::Chunk
             | Op::Null
-            | Op::Close
+            | Op::Close(_)
             | Op::ListNewExact
             | Op::RatFromInt
             | Op::RatParse
@@ -484,8 +537,13 @@ impl Operation for Op {
                 };
                 (operands, Gives::Owned)
             }
-            Op::Runtime(Runtime::Items | Runtime::WriteFile { .. }) | Op::Item => {
-                (vec![Use::Borrow, Use::Borrow], Gives::Owned)
+            Op::Runtime(Runtime::WriteBytes {
+                name: "write_file", ..
+            })
+            | Op::Runtime(Runtime::Apply(_))
+            | Op::Item => (vec![Use::Borrow, Use::Borrow], Gives::Owned),
+            Op::Runtime(Runtime::Items | Runtime::Select { .. }) => {
+                (vec![Use::Borrow; 3], Gives::Owned)
             }
             Op::Runtime(Runtime::RunProcess { .. }) => (vec![Use::Borrow; 4], Gives::Owned),
             Op::Runtime(_) => (vec![Use::Borrow], Gives::Owned),
@@ -508,7 +566,7 @@ impl Operation for Op {
             }
             Op::Index { .. } => (vec![Use::Borrow, Use::Borrow], Gives::BorrowedFrom(0)),
             Op::Insert { value, .. } => {
-                let mut operands = vec![Use::Borrow, Use::Consume];
+                let mut operands = vec![Use::Consume, Use::Consume];
                 operands.extend(value.then_some(Use::Consume));
                 (operands, Gives::Owned)
             }
@@ -668,7 +726,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
         at: ENTRY,
         names: Vec::new(),
         head: ENTRY,
-        files: None,
+        owned: None,
         calls: Vec::new(),
     };
     match build(&mut lowering, boundary) {
@@ -681,7 +739,7 @@ fn lower(program: &Program, code: Code, boundary: bool) -> Result<Flow<Op>, Decl
 }
 
 /// The function's parameters, its `requires` when `boundary` holds, the
-/// files it owns and its body, lowered into `lowering`'s blocks.
+/// files and items it owns and its body, lowered into `lowering`'s blocks.
 fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     let (program, function) = (lowering.program, lowering.function);
     let mut params = Vec::new();
@@ -718,16 +776,26 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     // on entry, and closes those still open when it returns. A call it
     // makes to itself in tail position carries the mark on, after closing
     // them and marking afresh when no parameter can carry one of them on.
-    let owns = crate::check::owns_files(function);
-    if boundary || owns {
+    // A function that calls `items` owns the inputs it splits alike, and one
+    // that calls `open_database` the databases it opens.
+    let mut owned = Vec::new();
+    if owns_files(function) {
+        owned.push(Handles::Files);
+    }
+    if calls_runtime(program, function, "items") {
+        owned.push(Handles::Items);
+    }
+    if calls_runtime(program, function, "open_database") {
+        owned.push(Handles::Databases);
+    }
+    if boundary || !owned.is_empty() {
         let mut types: Vec<Ty> = params
             .iter()
             .map(|p| lowering.values[p.0].ty.clone())
             .collect();
-        if owns {
-            let mark = lowering.define(Op::Mark, Vec::new(), Ty::Int(Width::I64));
+        for handles in &owned {
+            params.push(lowering.mark(*handles));
             types.push(Ty::Int(Width::I64));
-            params.push(mark);
         }
         let head = lowering.block(&types);
         lowering.end(Terminator::Jump {
@@ -740,13 +808,14 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
         for ((_, value), param) in lowering.names.iter_mut().zip(&fresh) {
             *value = *param;
         }
-        if owns {
+        if !owned.is_empty() {
             let carries = function
                 .params
                 .iter()
                 .any(|(_, ty)| holds_handle(ty, &program.enums, &program.records));
-            lowering.files = Some(Files {
-                mark: *fresh.last().expect("the mark"),
+            let marks = fresh[function.params.len()..].iter().copied();
+            lowering.owned = Some(Owned {
+                marks: owned.into_iter().zip(marks).collect(),
                 closes: !carries,
             });
         }
@@ -790,6 +859,15 @@ fn build(lowering: &mut Lowering, boundary: bool) -> Result<(), Declined> {
     Ok(())
 }
 
+/// Whether `function`'s body calls the runtime's function `name`.
+fn calls_runtime(program: &Program, function: &Function, name: &str) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| f.name == name && matches!(f.body, Body::Runtime))
+        && body_callees(function).iter().any(|callee| callee == name)
+}
+
 /// A block being written.
 #[derive(Default)]
 struct Draft {
@@ -811,19 +889,21 @@ struct Lowering<'a> {
     names: Vec<(String, Value)>,
     /// Where a call the function makes to itself in tail position jumps.
     head: Block,
-    /// For a function that may open files, where they start.
-    files: Option<Files>,
+    /// For a function that may open files or a database or splits an input,
+    /// where they start.
+    owned: Option<Owned>,
     /// The functions it calls, each once, in the order evaluation reaches
     /// them: [`Declined::calls`].
     calls: Vec<Code>,
 }
 
-/// Where the files a function may open start, the value of its `mark`,
-/// and whether a call it makes to itself in tail position closes them,
-/// since no parameter can carry one of them on.
-#[derive(Clone, Copy)]
-struct Files {
-    mark: Value,
+/// Where the files a function may open and the inputs it splits start, the
+/// value of each `mark`, in the order the head takes them after the
+/// parameters, and whether a call it makes to itself in tail position
+/// closes them, since no parameter can carry one of them on.
+#[derive(Clone)]
+struct Owned {
+    marks: Vec<(Handles, Value)>,
     closes: bool,
 }
 
@@ -838,6 +918,11 @@ struct Outcomes {
 }
 
 impl<'a> Lowering<'a> {
+    /// Where the `handles` the runtime gives from now on start.
+    fn mark(&mut self, handles: Handles) -> Value {
+        self.define(Op::Mark(handles), Vec::new(), Ty::Int(Width::I64))
+    }
+
     fn finish(self) -> Flow<Op> {
         Flow {
             name: self.function.name.clone(),
@@ -1075,9 +1160,10 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .map(|p| self.ty(*p).clone())
                     .collect();
-                // The mark a function that may open files carries on.
-                if self.files.is_some() {
-                    types.pop();
+                // The marks the call carries on, or takes afresh.
+                let owned = self.owned.clone();
+                if let Some(owned) = &owned {
+                    types.truncate(types.len() - owned.marks.len());
                 }
                 if types.len() != args.len() {
                     self.fault("a call with a different number of arguments");
@@ -1086,14 +1172,15 @@ impl<'a> Lowering<'a> {
                 for ((_, arg), want) in args.iter().zip(types) {
                     values.push(self.value(arg, Some(want))?);
                 }
-                if let Some(files) = self.files {
-                    let mark = if files.closes {
-                        self.define(Op::Close, vec![files.mark], Ty::Bool);
-                        self.define(Op::Mark, Vec::new(), Ty::Int(Width::I64))
-                    } else {
-                        files.mark
-                    };
-                    values.push(mark);
+                if let Some(owned) = owned {
+                    for (handles, mark) in owned.marks {
+                        values.push(if owned.closes {
+                            self.define(Op::Close(handles), vec![mark], Ty::Bool);
+                            self.mark(handles)
+                        } else {
+                            mark
+                        });
+                    }
                 }
                 self.jump(self.head, values);
                 Ok(())
@@ -1103,8 +1190,10 @@ impl<'a> Lowering<'a> {
                 if *self.ty(value) != self.ret {
                     self.fault("a result of another type");
                 }
-                if let Some(files) = self.files {
-                    self.define(Op::Close, vec![files.mark], Ty::Bool);
+                if let Some(owned) = self.owned.clone() {
+                    for (handles, mark) in owned.marks {
+                        self.define(Op::Close(handles), vec![mark], Ty::Bool);
+                    }
                 }
                 self.end(Terminator::Return(value));
                 Ok(())
@@ -1993,47 +2082,63 @@ impl<'a> Lowering<'a> {
         let here = || declined(line, format!("`{name}` here"));
         match name {
             "items" => {
-                let [(_, chunks), (_, separator)] = args else {
+                let [(_, chunks), (_, separator), (_, limit)] = args else {
                     return here();
                 };
                 let chunks = self.value(chunks, Some(Ty::Chunks))?;
                 let separator = self.value(separator, Some(Ty::Int(Width::U8)))?;
-                if *self.ty(chunks) != Ty::Chunks || *self.ty(separator) != Ty::Int(Width::U8) {
+                let limit = self.value(limit, Some(Ty::Int(Width::I64)))?;
+                if *self.ty(chunks) != Ty::Chunks
+                    || *self.ty(separator) != Ty::Int(Width::U8)
+                    || *self.ty(limit) != Ty::Int(Width::I64)
+                {
                     self.fault("an argument of another type");
                 }
                 let op = Op::Runtime(Runtime::Items);
-                return Ok(self.define(op, vec![chunks, separator], Ty::Items));
+                return Ok(self.define(op, vec![chunks, separator, limit], Ty::Items));
             }
             "stdin_chunks" => {
                 let op = Op::Runtime(Runtime::StdinChunks);
                 return Ok(self.define(op, Vec::new(), Ty::Chunks));
             }
-            "write_file" => {
-                let [(_, path), (_, content)] = args else {
-                    return here();
+            "write_file" | "write_stdout_bytes" => {
+                let mut given = Vec::new();
+                let (name, bytes) = match args {
+                    [(_, path), (_, content)] if name == "write_file" => {
+                        let path = self.value(path, Some(Ty::Text))?;
+                        self.text(path);
+                        given.push(path);
+                        ("write_file", content)
+                    }
+                    [(_, bytes)] if name == "write_stdout_bytes" => ("write_stdout_bytes", bytes),
+                    _ => return here(),
                 };
-                let path = self.value(path, Some(Ty::Text))?;
-                self.text(path);
-                let content = self.value(content, Some(Ty::Bytes))?;
-                if *self.ty(content) != Ty::Bytes {
+                let bytes = self.value(bytes, Some(Ty::Bytes))?;
+                if *self.ty(bytes) != Ty::Bytes {
                     self.fault("an argument of another type");
                 }
+                given.push(bytes);
                 let ty = typed(&callee.ret, self.program, line)?;
-                if ty != Ty::Enum {
-                    return here();
-                }
-                let Type::Enum(enum_name) = &callee.ret else {
+                let Ty::Variant(e) = ty else {
                     return here();
                 };
-                let Some(e) = self.program.enums.iter().find(|e| e.name == *enum_name) else {
+                let program = self.program;
+                let place =
+                    |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+                let (Some(written), Some(failed), Some(message)) = (
+                    place("Written"),
+                    place("WriteFailed"),
+                    offset(program, e, "WriteFailed", "message"),
+                ) else {
                     return here();
                 };
-                let place = |v: &str| e.variants.iter().position(|name| name == v);
-                let (Some(written), Some(failed)) = (place("Written"), place("WriteFailed")) else {
-                    return here();
-                };
-                let op = Op::Runtime(Runtime::WriteFile { written, failed });
-                return Ok(self.define(op, vec![path, content], Ty::Enum));
+                let op = Op::Runtime(Runtime::WriteBytes {
+                    name,
+                    written,
+                    failed,
+                    message,
+                });
+                return Ok(self.define(op, given, ty));
             }
             "sha256" => {
                 let [(_, data)] = args else {
@@ -2102,6 +2207,9 @@ impl<'a> Lowering<'a> {
                     errors,
                 });
                 return Ok(self.define(op, vec![program_val, args_val, cwd_val, timeout_val], ty));
+            }
+            "open_database" | "apply" | "select" => {
+                return self.database(name, callee, args, line);
             }
             "write_stdout" | "write_stderr" | "environment" | "open_file" | "file_size"
             | "make_dir" | "remove_dir" | "temp_dir" | "list_dir" | "utf8" => {}
@@ -2226,6 +2334,53 @@ impl<'a> Lowering<'a> {
             }
         };
         Ok(self.define(Op::Runtime(runtime), vec![text], ty))
+    }
+
+    /// A call on `line` of the runtime's `open_database`, `apply` or
+    /// `select`, whose declarations were checked against the runtime's.
+    fn database(
+        &mut self,
+        name: &str,
+        callee: &Function,
+        args: &[(Option<String>, Expr)],
+        line: usize,
+    ) -> Result<Value, Declined> {
+        let here = || declined(line, format!("`{name}` here"));
+        let values = self.arguments(callee, args, line)?;
+        let ty = typed(&callee.ret, self.program, line)?;
+        let Ty::Variant(e) = ty else {
+            return here();
+        };
+        let program = self.program;
+        let place = |variant: &str| program.enums[e].variants.iter().position(|v| v == variant);
+        let (given, field, failed) = match name {
+            "open_database" => ("Connected", "db", "NotOpened"),
+            "apply" => ("Committed", "changes", "RolledBack"),
+            _ => ("Rows", "rows", "QueryFailed"),
+        };
+        let (Some(at_given), Some(value), Some(at_failed), Some(error)) = (
+            place(given),
+            offset(program, e, given, field),
+            place(failed),
+            offset(program, e, failed, "error"),
+        ) else {
+            return here();
+        };
+        let answer = Answer {
+            given: at_given,
+            value,
+            failed: at_failed,
+            error,
+        };
+        let runtime = match name {
+            "open_database" => Runtime::OpenDatabase(answer),
+            "apply" => Runtime::Apply(answer),
+            _ => match place("TooMany") {
+                Some(many) => Runtime::Select { answer, many },
+                None => return here(),
+            },
+        };
+        Ok(self.define(Op::Runtime(runtime), values, ty))
     }
 
     /// Where the variants this traversal gives sit, or a decline naming
@@ -2426,8 +2581,8 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// A traversal that threads a state through a step: for each item the
-    /// runtime gives, the step's `requires` checked of its arguments and
+    /// A traversal that threads a state through a step: for each item, or
+    /// each chunk of a `Chunks`, the runtime gives, the step's `requires` checked of its arguments and
     /// the step called on them, until the input ends, a read fails, or
     /// `until` holds of the state the step gave. The step is called from
     /// here as from the function holding the `fold`, as in the
@@ -2457,7 +2612,11 @@ impl<'a> Lowering<'a> {
         self.at = read;
         let (now, before) = (self.blocks[read.0].params[0], self.blocks[read.0].params[1]);
         let count = self.define(Op::Next, vec![before], i64);
-        let item = self.define(Op::Item, vec![items, count], Ty::Text);
+        let (noun, item) = if *self.ty(items) == Ty::Chunks {
+            ("chunk", self.define(Op::Chunk, vec![items], Ty::Bytes))
+        } else {
+            ("item", self.define(Op::Item, vec![items, count], Ty::Text))
+        };
         let end = self.define(Op::Null, vec![item], Ty::Bool);
         let (take, ended) = (self.block(&[]), self.block(&[]));
         self.end(Terminator::Branch {
@@ -2484,7 +2643,9 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .collect();
-        let done = self.threaded(stepped, step, bound, &state, (read, over, count));
+        let done = self
+            .admitted(step, noun, count)
+            .and_then(|()| self.threaded(stepped, bound, &state, (read, over, count)));
         self.names = outside;
         done?;
         self.at = over;
@@ -2493,19 +2654,17 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// One step of [`Lowering::thread`], from the step's `requires` with
-    /// its parameters in scope: the step called with `bound` in scope, and
+    /// One step of [`Lowering::thread`], once the step's `requires` hold: the
+    /// step called with `bound` in scope, and
     /// `until`, with only the state it gave, deciding whether the next
     /// item is read, at `read`, or the traversal ends, at `over`.
     fn threaded(
         &mut self,
         stepped: &Stepped,
-        step: &Function,
         bound: Vec<(String, Value)>,
         state: &Ty,
         (read, over, count): (Block, Block, Value),
     ) -> Result<(), Declined> {
-        self.admitted(step, "item", count)?;
         self.names = bound;
         let next = self.value(&stepped.call, Some(state.clone()))?;
         if self.ty(next) != state {
@@ -2699,7 +2858,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
         assert_eq!(
             counted(READS, "added"),
             "fn added -> Map<Text, Text> {\nb0(%0: Map<Text, Text>, %1: Text):\n  retain %1\n  \
-             %2: Map<Text, Text> = insert &%0, %1, %1\n  release %0\n  return %2\n}"
+             %2: Map<Text, Text> = insert %0, %1, %1\n  return %2\n}"
         );
         assert_eq!(
             counted(READS, "renamed"),
@@ -3127,7 +3286,7 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
         let flow = insert(function(&p, Code::Function(index(&p, "opened"))).expect("lowered"));
         verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
         let text = flow.to_string();
-        assert_eq!(text.matches("= mark\n").count(), 1, "{text}");
+        assert_eq!(text.matches("= mark files\n").count(), 1, "{text}");
         assert!(text.contains("= runtime open_file &%"), "{text}");
         let returns: Vec<_> = flow
             .blocks
@@ -3136,7 +3295,10 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             .collect();
         assert_eq!(returns.len(), 2, "{text}");
         for block in returns {
-            assert!(defines(block, &super::Op::Close), "{text}");
+            assert!(
+                defines(block, &super::Op::Close(super::Handles::Files)),
+                "{text}"
+            );
         }
     }
 
@@ -3161,8 +3323,62 @@ fn added(m: Map<Text, Text>, k: Text) -> Map<Text, Text> { insert(m, k, k) }
             let jumps = entering(&flow, head);
             assert_eq!(jumps.len(), 2, "{name}: {text}");
             let tail = flow.blocks[jumps[1]].clone();
-            assert_eq!(defines(&tail, &super::Op::Close), closes, "{name}: {text}");
-            assert_eq!(defines(&tail, &super::Op::Mark), closes, "{name}: {text}");
+            for op in [super::Op::Close, super::Op::Mark] {
+                let op = op(super::Handles::Files);
+                assert_eq!(defines(&tail, &op), closes, "{name}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_function_that_splits_an_input_lets_go_of_it_whatever_its_effects() {
+        let p = program(
+            "runtime type Chunks\n\
+             runtime type Items\n\
+             runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items\n\
+             fn tally(reader: Items) -> i64 { 0 }\n\
+             fn split(chunks: Chunks, n: i64) -> i64 { if n == 0 { 0 } else { tally(reader: items(chunks: chunks, separator: 10, limit: 64)) } }",
+        );
+        for (name, marks, returns) in [("tally", 0, 0), ("split", 1, 2)] {
+            let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));
+            verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+            let text = flow.to_string();
+            let marked = text.matches("= mark items\n").count();
+            assert_eq!(marked, marks, "{name}: {text}");
+            let close = super::Op::Close(super::Handles::Items);
+            let closing = flow
+                .blocks
+                .iter()
+                .filter(|b| matches!(b.end, Terminator::Return(_)) && defines(b, &close))
+                .count();
+            assert_eq!(closing, returns, "{name}: {text}");
+            assert!(!text.contains("mark files"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_function_that_opens_databases_closes_them_wherever_it_returns() {
+        let p = program(
+            "runtime type Database\n\
+             enum DatabaseError { Duplicate, Constraint, Busy, Unavailable, Corrupt, Full, Mismatch, Failed }\n\
+             enum OpenedDatabase { Connected(db: Database), NotOpened(error: DatabaseError) }\n\
+             runtime fn open_database(path: Text) -> OpenedDatabase / { files_read, files_write }\n\
+             fn used(db: Database) -> Bool { true }\n\
+             fn opened(path: Text) -> Bool / { files_read, files_write } { match open_database(path: path) { | Connected(db) => used(db: db) | NotOpened(error) => error == Busy } }",
+        );
+        for (name, marks, returns) in [("used", 0, 0), ("opened", 1, 2)] {
+            let flow = insert(function(&p, Code::Function(index(&p, name))).expect("lowered"));
+            verify(&flow).unwrap_or_else(|fault| panic!("{fault}\n{flow}"));
+            let text = flow.to_string();
+            let marked = text.matches("= mark databases\n").count();
+            assert_eq!(marked, marks, "{name}: {text}");
+            let close = super::Op::Close(super::Handles::Databases);
+            let closing = flow
+                .blocks
+                .iter()
+                .filter(|b| matches!(b.end, Terminator::Return(_)) && defines(b, &close))
+                .count();
+            assert_eq!(closing, returns, "{name}: {text}");
         }
     }
 

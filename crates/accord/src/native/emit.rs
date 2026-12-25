@@ -22,7 +22,7 @@
 
 use super::flow::{Block, Function, Instruction, Terminator, Value};
 use super::ir::{Code, Helper, Lines, Module, Ty, Unsupported};
-use super::lower::{Op, Runtime};
+use super::lower::{Answer, Op, Runtime};
 use crate::obligation::MAX_LENGTH;
 use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
 
@@ -429,6 +429,21 @@ impl Writer<'_> {
                 self.out
                     .emit(format!("{out} = add i64 {}, {one}", names[0]));
             }
+            Op::Runtime(Runtime::Select { answer, many }) => {
+                // A `Statement` is its two fields, which the runtime takes
+                // apart: a struct has no one calling convention.
+                let query = self.llvm(operands[1]);
+                let (sql, params) = (self.out.temp(), self.out.temp());
+                self.out
+                    .emit(format!("{sql} = extractvalue {query} {}, 0", names[1]));
+                self.out
+                    .emit(format!("{params} = extractvalue {query} {}, 1", names[1]));
+                let given = format!(
+                    "i64 {}, ptr {sql}, ptr {params}, i64 {}",
+                    names[0], names[2]
+                );
+                self.answer(&out, value, "select", &given, "ptr", answer, Some(*many));
+            }
             Op::Runtime(runtime) => self.runtime(&out, value, runtime, &names),
             Op::Fold { code, text, .. } => {
                 let mut args = self.arguments(operands, &names);
@@ -489,13 +504,16 @@ impl Writer<'_> {
             Op::Null => self
                 .out
                 .emit(format!("{out} = icmp eq ptr {}, null", names[0])),
-            Op::Mark => self
-                .out
-                .emit(format!("{out} = call i64 @accord_files_mark()")),
+            Op::Mark(handles) => self.out.emit(format!(
+                "{out} = call i64 @accord_{}_mark()",
+                handles.name()
+            )),
             // Its value, a `Bool` nothing reads, is never written.
-            Op::Close => self
-                .out
-                .emit(format!("call void @accord_files_release(i64 {})", names[0])),
+            Op::Close(handles) => self.out.emit(format!(
+                "call void @accord_{}_release(i64 {})",
+                handles.name(),
+                names[0]
+            )),
             Op::ListNewExact => {
                 let Ty::ListBuilder(of) = self.ty(value).clone() else {
                     unreachable!("`ListNewExact` returns a `ListBuilder`")
@@ -631,16 +649,50 @@ impl Writer<'_> {
                 ));
             }
             Op::RatFromInt => {
+                let n = &names[0];
+                let is_small = self.out.temp();
+                self.out
+                    .emit(format!("{is_small} = icmp ne i64 {n}, {}", i64::MIN));
+                let (small, big, done) = (
+                    self.out.label("rat.int.small"),
+                    self.out.label("rat.int.big"),
+                    self.out.label("rat.int.done"),
+                );
+                self.out
+                    .emit(format!("br i1 {is_small}, label %{small}, label %{big}"));
+                self.out.start(&small);
+                let s0 = self.out.temp();
+                let small_res = self.out.temp();
+                self.out.emit(format!(
+                    "{s0} = insertvalue {{ i64, i64 }} undef, i64 {n}, 0"
+                ));
+                self.out.emit(format!(
+                    "{small_res} = insertvalue {{ i64, i64 }} {s0}, i64 1, 1"
+                ));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&big);
                 let slot = format!("%slot.{}", self.allocas.len());
                 self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
                 self.out.emit(format!(
-                    "call void @accord_rat_from_i64(i64 {}, ptr {slot})",
-                    names[0]
+                    "call void @accord_rat_from_i64(i64 {n}, ptr {slot})"
                 ));
+                let big_res = self.out.temp();
                 self.out
-                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                    .emit(format!("{big_res} = load {{ i64, i64 }}, ptr {slot}"));
+                self.out.emit(format!("br label %{done}"));
+                self.out.start(&done);
+                self.label = done;
+                self.out.emit(format!(
+                    "{out} = phi {{ i64, i64 }} [ {small_res}, %{small} ], [ {big_res}, %{big} ]"
+                ));
             }
+            // This and the two checks like it stop here, not in the runtime,
+            // whose functions on rationals can't be unwound through.
             Op::RatRatio => {
+                let zero = self.out.temp();
+                self.out
+                    .emit(format!("{zero} = icmp eq i64 {}, 0", names[1]));
+                self.check(module, &zero, "division by zero");
                 let slot = format!("%slot.{}", self.allocas.len());
                 self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
                 self.out.emit(format!(
@@ -657,6 +709,11 @@ impl Writer<'_> {
                 ));
             }
             Op::RatFormat => {
+                // A negative number is a large one without its sign.
+                let outside = self.out.temp();
+                self.out
+                    .emit(format!("{outside} = icmp ugt i64 {}, 1000", names[1]));
+                self.check(module, &outside, "places must be between 0 and 1000");
                 let a = self.out.temp();
                 let b = self.out.temp();
                 self.out
@@ -741,13 +798,87 @@ impl Writer<'_> {
                     "{b2} = extractvalue {{ i64, i64 }} {}, 1",
                     names[1]
                 ));
-                let slot = format!("%slot.{}", self.allocas.len());
-                self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
-                self.out.emit(format!(
-                    "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
-                ));
-                self.out
-                    .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                let intrinsic = match arith {
+                    Arith::Add => Some("@llvm.sadd.with.overflow.i64"),
+                    Arith::Sub => Some("@llvm.ssub.with.overflow.i64"),
+                    Arith::Mul => Some("@llvm.smul.with.overflow.i64"),
+                    Arith::Div => None,
+                };
+                if let Some(intrinsic) = intrinsic {
+                    let (one1, one2, both_int) =
+                        (self.out.temp(), self.out.temp(), self.out.temp());
+                    self.out.emit(format!("{one1} = icmp eq i64 {b1}, 1"));
+                    self.out.emit(format!("{one2} = icmp eq i64 {b2}, 1"));
+                    self.out.emit(format!("{both_int} = and i1 {one1}, {one2}"));
+                    let (fast, ok, slow, done) = (
+                        self.out.label("rat.fast"),
+                        self.out.label("rat.ok"),
+                        self.out.label("rat.slow"),
+                        self.out.label("rat.done"),
+                    );
+                    self.out
+                        .emit(format!("br i1 {both_int}, label %{fast}, label %{slow}"));
+                    self.out.start(&fast);
+                    let (pair, val, ov, is_min, bad) = (
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                        self.out.temp(),
+                    );
+                    self.out.emit(format!(
+                        "{pair} = call {{i64, i1}} {intrinsic}(i64 {a1}, i64 {a2})"
+                    ));
+                    self.out
+                        .emit(format!("{val} = extractvalue {{i64, i1}} {pair}, 0"));
+                    self.out
+                        .emit(format!("{ov} = extractvalue {{i64, i1}} {pair}, 1"));
+                    self.out
+                        .emit(format!("{is_min} = icmp eq i64 {val}, {}", i64::MIN));
+                    self.out.emit(format!("{bad} = or i1 {ov}, {is_min}"));
+                    self.out
+                        .emit(format!("br i1 {bad}, label %{slow}, label %{ok}"));
+                    self.out.start(&ok);
+                    let (s0, fast_res) = (self.out.temp(), self.out.temp());
+                    self.out.emit(format!(
+                        "{s0} = insertvalue {{ i64, i64 }} undef, i64 {val}, 0"
+                    ));
+                    self.out.emit(format!(
+                        "{fast_res} = insertvalue {{ i64, i64 }} {s0}, i64 1, 1"
+                    ));
+                    self.out.emit(format!("br label %{done}"));
+                    self.out.start(&slow);
+                    let slot = format!("%slot.{}", self.allocas.len());
+                    self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                    self.out.emit(format!(
+                        "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                    ));
+                    let slow_res = self.out.temp();
+                    self.out
+                        .emit(format!("{slow_res} = load {{ i64, i64 }}, ptr {slot}"));
+                    self.out.emit(format!("br label %{done}"));
+                    self.out.start(&done);
+                    self.label = done;
+                    self.out.emit(format!(
+                        "{out} = phi {{ i64, i64 }} [ {fast_res}, %{ok} ], [ {slow_res}, %{slow} ]"
+                    ));
+                } else {
+                    // Zero is always 0 over 1; a second half of 0 marks a
+                    // numerator that is an address.
+                    let zero = self.out.temp();
+                    let (none, inline) = (self.out.temp(), self.out.temp());
+                    self.out.emit(format!("{none} = icmp eq i64 {a2}, 0"));
+                    self.out.emit(format!("{inline} = icmp ne i64 {b2}, 0"));
+                    self.out.emit(format!("{zero} = and i1 {none}, {inline}"));
+                    self.check(module, &zero, "division by zero");
+                    let slot = format!("%slot.{}", self.allocas.len());
+                    self.allocas.push(format!("{slot} = alloca {{ i64, i64 }}"));
+                    self.out.emit(format!(
+                        "call void {func}(i64 {a1}, i64 {b1}, i64 {a2}, i64 {b2}, ptr {slot})"
+                    ));
+                    self.out
+                        .emit(format!("{out} = load {{ i64, i64 }}, ptr {slot}"));
+                }
             }
             Op::RatSumNew => {
                 self.out
@@ -878,6 +1009,59 @@ impl Writer<'_> {
         }
     }
 
+    /// A call of the runtime's `accord_{name}` on `given`, named `out`, an
+    /// operation on a database. It gives 0 and writes the value, of type
+    /// `held`, to a slot; or -1 when there are too many rows, which `many`
+    /// is the variant for; or the place of its `DatabaseError` plus 1.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call of the runtime and the three variants of its result"
+    )]
+    fn answer(
+        &mut self,
+        out: &str,
+        value: Value,
+        name: &str,
+        given: &str,
+        held: &str,
+        answer: &Answer,
+        many: Option<usize>,
+    ) {
+        let slot = format!("%{name}.{}", out.trim_start_matches('%'));
+        let zero = if held == "ptr" { "null" } else { "0" };
+        self.allocas.push(format!("{slot} = alloca {held}"));
+        self.out.emit(format!("store {held} {zero}, ptr {slot}"));
+        let status = self.out.temp();
+        self.out.emit(format!(
+            "{status} = call i32 @accord_{name}({given}, ptr {slot})"
+        ));
+        let given = self.out.temp();
+        self.out.emit(format!("{given} = load {held}, ptr {slot}"));
+        let failed = self.out.temp();
+        self.out
+            .emit(format!("{failed} = icmp sgt i32 {status}, 0"));
+        let before = self.out.temp();
+        self.out.emit(format!("{before} = sub i32 {status}, 1"));
+        let error = self.out.temp();
+        self.out
+            .emit(format!("{error} = select i1 {failed}, i32 {before}, i32 0"));
+        let mut tag = self.out.temp();
+        self.out.emit(format!(
+            "{tag} = select i1 {failed}, i32 {}, i32 {}",
+            answer.failed, answer.given
+        ));
+        if let Some(many) = many {
+            let (over, chosen) = (self.out.temp(), self.out.temp());
+            self.out.emit(format!("{over} = icmp slt i32 {status}, 0"));
+            self.out.emit(format!(
+                "{chosen} = select i1 {over}, i32 {many}, i32 {tag}"
+            ));
+            tag = chosen;
+        }
+        let fields = [(answer.value, held, given), (answer.error, "i32", error)];
+        self.tagged(out, value, &tag, &fields);
+    }
+
     /// A call of the runtime's function, named `out`, which borrows its
     /// operands and counts no call.
     fn runtime(&mut self, out: &str, value: Value, runtime: &Runtime, names: &[String]) {
@@ -894,20 +1078,33 @@ impl Writer<'_> {
                 .out
                 .emit(format!("{out} = call i64 @accord_stdin_chunks()")),
             Runtime::Items => self.out.emit(format!(
-                "{out} = call i64 @accord_items(i64 {}, i8 {})",
-                names[0], names[1]
+                "{out} = call i64 @accord_items(i64 {}, i8 {}, i64 {})",
+                names[0], names[1], names[2]
             )),
-            Runtime::WriteFile { written, failed } => {
+            // `Written`, or `WriteFailed(message)` with the reason the
+            // runtime gave, which it writes to a slot it is given.
+            Runtime::WriteBytes {
+                name,
+                written,
+                failed,
+                message: message_at,
+            } => {
+                let slot = format!("%write.{}", out.trim_start_matches('%'));
+                self.allocas.push(format!("{slot} = alloca ptr"));
+                self.out.emit(format!("store ptr null, ptr {slot}"));
+                let given: String = names.iter().map(|n| format!("ptr {n}, ")).collect();
                 let ok = self.out.temp();
-                self.out.emit(format!(
-                    "{ok} = call i8 @accord_write_file(ptr {}, ptr {})",
-                    names[0], names[1]
-                ));
+                self.out
+                    .emit(format!("{ok} = call i8 @accord_{name}({given}ptr {slot})"));
+                let message = self.out.temp();
+                self.out.emit(format!("{message} = load ptr, ptr {slot}"));
                 let cond = self.out.temp();
                 self.out.emit(format!("{cond} = icmp ne i8 {ok}, 0"));
+                let tag = self.out.temp();
                 self.out.emit(format!(
-                    "{out} = select i1 {cond}, i32 {written}, i32 {failed}"
+                    "{tag} = select i1 {cond}, i32 {written}, i32 {failed}"
                 ));
+                self.tagged(out, value, &tag, &[(*message_at, "ptr", message)]);
             }
             Runtime::MakeDir { created, failed } => {
                 let ok = self.out.temp();
@@ -1050,6 +1247,15 @@ impl Writer<'_> {
                 ];
                 self.tagged(out, value, &tag, &fields);
             }
+            Runtime::OpenDatabase(answer) => {
+                let given = format!("ptr {}", names[0]);
+                self.answer(out, value, "open_database", &given, "i64", answer, None);
+            }
+            Runtime::Apply(answer) => {
+                let given = format!("i64 {}, ptr {}", names[0], names[1]);
+                self.answer(out, value, "apply", &given, "i64", answer, None);
+            }
+            Runtime::Select { .. } => unreachable!("written with its operands' types"),
             // `Set(value)` with the value the runtime gave, or `Unset` for
             // null.
             Runtime::Environment {

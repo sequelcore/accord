@@ -1,0 +1,39 @@
+// expect: proved, proved, proved, proved, proved, proved, proved
+// A function given an open input reads it with `input` alone: whoever opened
+// it answers for where its bytes come from. A caller lists `input` too.
+runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+machine Counter {
+    state {
+        bytes: i64,
+    }
+
+    init start() {
+        next { bytes: 0 }
+    }
+
+    event take(chunk: Bytes)
+        requires bytes + length(chunk) <= 1000
+    {
+        next { bytes: bytes + length(chunk) }
+    }
+
+    invariant nonneg: 0 <= bytes
+}
+
+fn size(body: Chunks) -> i64 / { input }
+    ensures result >= -1
+{
+    match fold chunk in body from Counter.start(): take(chunk: chunk) {
+        | Ended(s)                          => s.bytes
+        | Interrupted(state: _, message: _) => -1
+    }
+}
+
+fn local_size() -> i64 / { stdin, input }
+    ensures result >= -1
+{
+    size(body: stdin_chunks())
+}

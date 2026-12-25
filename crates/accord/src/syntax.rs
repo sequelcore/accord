@@ -155,24 +155,34 @@ impl Type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Effect {
     Stdin,
+    /// Reading an open input, a `Chunks` or an `Items`, it was given: it
+    /// opens none.
+    Input,
     Stdout,
     Stderr,
     /// Opening, reading, listing and inspecting files and folders.
     FilesRead,
     /// Writing, making and deleting files and folders.
     FilesWrite,
+    /// Reading an open `Database` it was given: it opens none.
+    DatabaseRead,
+    /// Changing an open `Database` it was given.
+    DatabaseWrite,
     Process,
     Env,
     Exit,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 8] = [
+    pub const ALL: [Effect; 11] = [
         Effect::Stdin,
+        Effect::Input,
         Effect::Stdout,
         Effect::Stderr,
         Effect::FilesRead,
         Effect::FilesWrite,
+        Effect::DatabaseRead,
+        Effect::DatabaseWrite,
         Effect::Process,
         Effect::Env,
         Effect::Exit,
@@ -182,10 +192,13 @@ impl Effect {
     pub fn name(self) -> &'static str {
         match self {
             Effect::Stdin => "stdin",
+            Effect::Input => "input",
             Effect::Stdout => "stdout",
             Effect::Stderr => "stderr",
             Effect::FilesRead => "files_read",
             Effect::FilesWrite => "files_write",
+            Effect::DatabaseRead => "database_read",
+            Effect::DatabaseWrite => "database_write",
             Effect::Process => "process",
             Effect::Env => "env",
             Effect::Exit => "exit",

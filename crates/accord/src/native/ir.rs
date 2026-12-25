@@ -11,9 +11,9 @@
 //!
 //! Native code builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, maps, sets, `if`, `let`, `match`, decision tables, calls, calls to
-//! the runtime's `write_stdout`, `write_stderr`, `environment`,
-//! `stdin_chunks`, `items`, `open_file` and `file_size`, and both kinds of
-//! `fold`. A machine's init and events are functions that give its state,
+//! the runtime's `write_stdout`, `write_stdout_bytes`, `write_stderr`, `environment`,
+//! `stdin_chunks`, `items`, `open_file`, `file_size`, `open_database`, `apply`
+//! and `select`, and both kinds of `fold`. A machine's init and events are functions that give its state,
 //! the record `check` declares for it; its observers are functions its
 //! members call. A `fold` is a call of its traversal, a function of its
 //! own.
@@ -53,10 +53,16 @@
 //! from `main`, and its callers' `requires` are proved.
 //!
 //! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
-//! unreachable default. `accord_stop` is declared `cold noreturn
-//! nounwind`, a fact about the runtime that its Rust type (`-> !`) and
-//! `panic = "abort"` guarantee, so LLVM moves each stop out of the way of
-//! the code that runs.
+//! unreachable default. `accord_stop` is declared `cold noreturn`, a fact
+//! about the runtime that its Rust type (`-> !`) guarantees, so LLVM moves
+//! each stop out of the way of the code that runs. It isn't `nounwind`, nor
+//! is any other function of the runtime declared so: a stop in a service
+//! unwinds through the compiled code to the worker that called it, and LLVM
+//! writes the tables that takes only for code that may unwind.
+//!
+//! A service runs the compiled code on several threads at once, so the
+//! count of calls running, `@accord.depth`, is each thread's own. Everything
+//! else the code writes is on the stack or the heap.
 
 use super::flow::{Function as Flow, Operation};
 use crate::syntax::{Function, Program, Type, Width};
@@ -86,6 +92,8 @@ pub(crate) enum Ty {
     Chunks,
     /// An input split into items, as the runtime numbers it.
     Items,
+    /// An open database, as the runtime numbers it.
+    Database,
     /// A linear exact-size list buffer being initialized before freezing.
     ListBuilder(Box<Ty>),
     /// A linear growable scratch buffer being populated before freezing.
@@ -104,7 +112,7 @@ impl Ty {
             Ty::Bool => "i1".to_string(),
             Ty::Int(Width::U8) => "i8".to_string(),
             Ty::Int(Width::I32) | Ty::Enum => "i32".to_string(),
-            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items => "i64".to_string(),
+            Ty::Int(Width::I64) | Ty::Chunks | Ty::Items | Ty::Database => "i64".to_string(),
             Ty::Record(index) => format!("%accord.record.{index}"),
             Ty::Variant(index) => format!("%accord.enum.{index}"),
             Ty::Text
@@ -169,6 +177,7 @@ impl Ty {
             Ty::Map(key, Some(value)) => format!("map.{}.{}", key.key(), value.key()),
             Ty::Chunks => "chunks".to_string(),
             Ty::Items => "items".to_string(),
+            Ty::Database => "database".to_string(),
             Ty::ListBuilder(element) => format!("list-builder.{}", element.key()),
             Ty::VecBuilder(element) => format!("vec-builder.{}", element.key()),
             Ty::PairBuilder(key) => format!("pair-builder.{}", key.key()),
@@ -290,6 +299,7 @@ pub(crate) fn lower(ty: &Type, program: &Program) -> Result<Ty, String> {
         Type::Apply(..) | Type::Parameter(_) => Err("an unspecialized type".into()),
         Type::Runtime(name) if name == "Chunks" => Ok(Ty::Chunks),
         Type::Runtime(name) if name == "Items" => Ok(Ty::Items),
+        Type::Runtime(name) if name == "Database" => Ok(Ty::Database),
         Type::Runtime(name) => Err(format!("`{name}`, a runtime type")),
     }
 }
@@ -593,7 +603,7 @@ impl<'a> Module<'a> {
                 out.push_str(&format!("{} = type {}\n", ty.llvm(), body(&ty, program)));
             }
         }
-        out.push_str("@accord.depth = internal global i64 0\n");
+        out.push_str("@accord.depth = internal thread_local global i64 0\n");
         for (index, text) in self.messages.iter().enumerate() {
             out.push_str(&format!(
                 "@accord.message.{index} = private unnamed_addr constant [{} x i8] c\"{}\"\n",
@@ -613,7 +623,7 @@ impl<'a> Module<'a> {
         out.push_str(COUNTS);
         out.push_str(super::maps::SIZE);
         out.push_str(
-            "\ndeclare void @accord_stop(ptr, i64) cold noreturn nounwind
+            "\ndeclare void @accord_stop(ptr, i64) cold noreturn
 declare ptr @accord_alloc(i64, i64)
 declare void @accord_free(ptr)
 declare ptr @accord_text_concat(ptr, ptr, ptr, i64)
@@ -621,6 +631,7 @@ declare ptr @accord_text_slice(ptr, i64, i64, i64, ptr, i64)
 declare i8 @accord_text_starts_with(ptr, ptr)
 declare ptr @accord_decimal(i64)
 declare i8 @accord_write_stdout(ptr)
+declare i8 @accord_write_stdout_bytes(ptr, ptr)
 declare i8 @accord_write_stderr(ptr)
 declare ptr @accord_environment(ptr)
 declare i64 @accord_stdin_chunks()
@@ -651,7 +662,7 @@ declare i32 @accord_rat_cmp(i64, i64, i64, i64)
 declare ptr @accord_rat_sum_new()
 declare ptr @accord_rat_sum_push(ptr, i64, i64)
 declare void @accord_rat_sum_finish(ptr, ptr)
-declare i8 @accord_write_file(ptr, ptr)
+declare i8 @accord_write_file(ptr, ptr, ptr)
 declare i8 @accord_make_dir(ptr)
 declare i8 @accord_remove_dir(ptr)
 declare ptr @accord_temp_dir(ptr)
@@ -659,8 +670,15 @@ declare i32 @accord_list_dir(ptr, ptr)
 declare ptr @accord_utf8(ptr)
 declare ptr @accord_sha256(ptr)
 declare i32 @accord_run_process(ptr, ptr, ptr, i64, ptr, ptr, ptr)
-declare i64 @accord_items(i64, i8)
+declare i64 @accord_items(i64, i8, i64)
+declare i64 @accord_items_mark()
+declare void @accord_items_release(i64)
 declare ptr @accord_item(i64, i64, ptr, i64, ptr)
+declare i32 @accord_open_database(ptr, ptr)
+declare i64 @accord_databases_mark()
+declare void @accord_databases_release(i64)
+declare i32 @accord_apply(i64, ptr, ptr)
+declare i32 @accord_select(i64, ptr, ptr, i64, ptr)
 ",
         );
         for width in ["i8", "i32", "i64"] {

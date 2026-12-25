@@ -188,7 +188,7 @@ evaluated, in order, before they are combined: `false and write_stdout(text:
 since `every`, `some` and `filter` can't wait.
 
 What Accord declares with `runtime` is `accord-runtime.ts`, which `build`
-writes beside the modules when a program declares one or has a `main`. It
+writes beside the modules when a program declares any or has a `main`. It
 provides the declarations [`accord run`](run.md#what-the-runtime-provides)
 does, as `accord run` does, and refuses the same ones; nothing in it is
 proved:
@@ -196,17 +196,19 @@ proved:
 | Declaration | In Node |
 | --- | --- |
 | `write_stdout`, `write_stderr` | `process.stdout.write` or `process.stderr.write`, resolved with whether the stream took the text |
+| `write_stdout_bytes` | `process.stdout.write` of the bytes as they are: `Written`, or `WriteFailed` with the stream's error |
 | `runtime type Chunks` | `{ readonly next: () => Promise<Uint8Array \| undefined> }`: the next chunk, at most 64 KiB, `undefined` at the end, and a rejection when a read fails. A caller may pass any object of that shape, and the boundary checks it has `next` |
 | `stdin_chunks` | Standard input, read as a stream |
 | `runtime type Items` | `{ readonly next: () => Promise<string \| undefined> }`: the next item, `undefined` at the end, and a rejection when a read fails |
-| `items` | Splits the chunks at the separator byte and decodes each item with a `TextDecoder` that refuses what isn't UTF-8; an item that isn't, or holds a character beyond U+2FFFF, throws a `RangeError` |
+| `items` | Splits the chunks at the separator byte and decodes each item with a `TextDecoder` that refuses what isn't UTF-8; an item that isn't, or holds a character beyond U+2FFFF, throws a `RangeError`. One over the limit rejects, which the `fold` gives as `Interrupted` |
 | `open_file` | `fs/promises`' `open`, read in 64 KiB chunks; a file that can't be opened gives `Missing`, and a read that fails its reason, in the words `accord run` gives |
 | `file_size` | `fs/promises`' `stat`: `Regular` with the size for a regular file, `Other` for anything else, `Unknown` when `stat` fails |
 | `environment` | `process.env`: `Set` with the value, or `Unset` when it holds none, or the name is empty or holds `=` or NUL |
-| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes |
+| `write_file`, `make_dir`, `list_dir`, `temp_dir`, `remove_dir` | Whole-value operations from `node:fs/promises`, with regular file names sorted by UTF-8 bytes. A failed `write_file` gives `WriteFailed` with the system's reason |
 | `run_process` | `node:child_process` launches the program without a shell and waits for the child to close, including after a timeout |
 | `sha256` | A synchronous digest from `node:crypto` |
 | `utf8` | A synchronous `TextEncoder` encoding |
+| `runtime type Database`, `open_database`, `apply`, `select` | `node:sqlite`, through [`accord-db.ts`](#databases) |
 
 A `fold` is a loop in the module that calls it: it starts the machine,
 waits on each chunk, checks the event's `requires` of it and throws a
@@ -229,9 +231,57 @@ node accord-main.ts -l notes.txt
 As under `accord run`, an argument, a chunk or an item `main`'s checks refuse, and a
 result that isn't an exit code, say why on standard error and exit 4. The
 module that declares `main` exports it, `pub` or not. A file can't be named
-`accord-runtime.accord` or `accord-main.accord`. Value imports name the `.ts`
+`accord-runtime.accord`, `accord-main.accord`, `accord-serve.accord` or
+`accord-db.accord`. Value imports name the `.ts`
 file, `./accord-runtime.ts`, since Node resolves them as written; a project
 that compiles the modules with `tsc` sets `allowImportingTsExtensions`.
+
+### Databases
+
+A program that declares a [database](database.md) gets `accord-db.ts` too,
+which runs it on Node's own SQLite, `node:sqlite`. It needs Node 24.16 or
+newer, and on an older one throws when it is imported, before anything runs.
+
+An operation on a database is synchronous in Node: while one runs, or waits up
+to 5 seconds for another connection's write, the process does nothing else.
+
+A caller outside Accord has no `Database` to pass, so `accord build` refuses a
+`pub` function that takes one, directly or inside a record or a variant, except
+for a served `handle` whose database `serve.ts` opens and passes in. For any
+other export, open the database inside the function instead.
+
+### Serving a request
+
+A program with a `handle` that [`accord serve`](serve.md#write-a-handler)
+takes gets two more files. `serve.ts` serves requests with it, and
+`accord-serve.ts` is the server that `serve.ts` calls:
+
+```
+node serve.ts --port 8080 --max-body 1048576
+```
+
+It takes the [flags](serve.md#limits), refuses the requests, gives the
+exit codes and [shuts down](serve.md#shutdown) as `accord serve` does, except
+that on Windows it heeds Ctrl+C and no other console event. A `handle` that
+throws gets its own request a [`500`](serve.md#many-requests-at-once), and the
+others go on.
+
+Node runs JavaScript on one thread. Up to `--max-active` requests are under way
+at once and take turns while they wait for their bodies, but only one computes
+at a time. While a `handle` computes on a chunk, the server does nothing else:
+it takes no connection, sends no `503`, and notices no deadline or signal until
+that ends. For handlers that compute for long, use `accord serve` or
+[native code](native.md#serving-a-request), which give each request a thread,
+or run several Node processes, each on its own port.
+
+The server is written on `node:net`, not `node:http`, which admits more than
+the [subset](serve.md#what-it-admits) Accord serves and answers some requests
+before a program sees them. `handle` is exported, `pub` or not, and a project
+with a server of its own can call it with any [`Chunks`](#effects-and-the-runtime).
+
+A program with such a `handle` can't have a file named `serve.accord`. A
+`handle` of another shape is an ordinary function, and neither file is written
+for it.
 
 ## The boundary
 

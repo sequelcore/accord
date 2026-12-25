@@ -4,7 +4,9 @@
 //! (`env`, one `NAME=value` per line), run in a folder that holds the files
 //! in its `files` folder, and the exit code
 //! (`exit`), standard output (`stdout`) and standard error (`stderr`) it
-//! must give; a missing `stdout` or `stderr` must be empty.
+//! must give; a missing `stdout` or `stderr` must be empty. `stdin.bin` and
+//! `stdout.bin`, in place of `stdin` and `stdout`, hold bytes that Git keeps
+//! as they are, for a case whose input or output isn't text.
 //!
 //! Each case is also built as TypeScript with `accord build`, and when it is
 //! written, its `accord-main.ts` runs in Node on the same input and must
@@ -46,13 +48,31 @@ fn read(path: &Path) -> String {
     }
 }
 
+/// The bytes of `case`'s `<name>.bin`, or else of its text file `name`; empty
+/// when it has neither.
+fn read_bytes(case: &Path, name: &str) -> Vec<u8> {
+    let (raw, plain) = (case.join(format!("{name}.bin")), case.join(name));
+    match fs::read(&raw) {
+        Ok(bytes) => {
+            assert!(
+                !plain.exists(),
+                "{}: holds both `{name}` and `{name}.bin`",
+                case.display()
+            );
+            bytes
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => read(&plain).into_bytes(),
+        Err(error) => panic!("{}: {error}", raw.display()),
+    }
+}
+
 /// The variables a run sees only when its case sets them.
 const MACHINE_VARIABLES: [&str; 4] = ["LANG", "LC_ALL", "LC_CTYPE", "POSIXLY_CORRECT"];
 
 /// A case's input: its arguments, its standard input and its environment.
 struct Input {
     args: Vec<String>,
-    stdin: String,
+    stdin: Vec<u8>,
     env: Vec<(String, String)>,
 }
 
@@ -79,13 +99,15 @@ impl Input {
                 .lines()
                 .map(str::to_string)
                 .collect(),
-            stdin: read(&case.join("stdin")),
+            stdin: read_bytes(case, "stdin"),
             env,
         }
     }
 }
 
-/// Runs `command` in `dir` with `input`'s environment and standard input.
+/// Runs `command` in `dir` with `input`'s environment and standard input,
+/// which a thread writes while this one reads the output: a program that
+/// writes as it reads would otherwise stop once both pipes are full.
 fn run_with(mut command: Command, dir: &Path, input: &Input) -> Output {
     for name in MACHINE_VARIABLES {
         command.env_remove(name);
@@ -99,20 +121,50 @@ fn run_with(mut command: Command, dir: &Path, input: &Input) -> Output {
         .spawn()
         .expect("the command runs");
     let mut stdin = child.stdin.take().expect("a piped standard input");
-    // A program may stop before it reads all of it.
-    let _ = stdin.write_all(input.stdin.as_bytes());
-    drop(stdin);
-    child.wait_with_output().expect("the run ends")
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // A program may stop before it reads all of it.
+            let _ = stdin.write_all(&input.stdin);
+        });
+        child.wait_with_output().expect("the run ends")
+    })
 }
 
 fn text(bytes: Vec<u8>, what: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| panic!("UTF-8 {what}"))
 }
 
+/// `bytes` as a failure shows them: as text when they are, else escaped, and
+/// cut short when they are many.
+fn shown(bytes: &[u8]) -> String {
+    const MOST: usize = 4096;
+    let start = &bytes[..bytes.len().min(MOST)];
+    let start = match std::str::from_utf8(bytes) {
+        Ok(_) => format!("{:?}", String::from_utf8_lossy(start)),
+        Err(_) => format!("b\"{}\"", start.escape_ascii()),
+    };
+    if bytes.len() > MOST {
+        format!("{start}... ({} bytes)", bytes.len())
+    } else {
+        start
+    }
+}
+
+/// Asserts that `what` wrote `want` to standard output.
+fn assert_stdout(got: &[u8], want: &[u8], what: &str) {
+    let same = got.iter().zip(want).take_while(|(a, b)| a == b).count();
+    assert!(
+        got == want,
+        "{what}: stdout differs after {same} bytes\n  gave: {}\n  want: {}",
+        shown(got),
+        shown(want)
+    );
+}
+
 /// What a case must give.
 struct Expected {
     exit: i32,
-    stdout: String,
+    stdout: Vec<u8>,
     stderr: String,
 }
 
@@ -123,7 +175,7 @@ impl Expected {
                 .trim()
                 .parse()
                 .unwrap_or_else(|_| panic!("{name}: `exit` holds a number")),
-            stdout: read(&case.join("stdout")),
+            stdout: read_bytes(case, "stdout"),
             stderr: read(&case.join("stderr")),
         }
     }
@@ -270,7 +322,6 @@ fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
     }
     fs::write(out.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
     let output = node(&out.join("accord-main.ts"), dir, input);
-    let stdout = text(output.stdout, "output");
     let stderr = text(output.stderr, "errors");
     if want.stderr.starts_with("main.accord: ") {
         assert_eq!(
@@ -287,7 +338,7 @@ fn check_typescript(name: &str, dir: &Path, input: &Input, want: &Expected) {
         );
         assert_eq!(stderr, want.stderr, "{name} in Node: stderr");
     }
-    assert_eq!(stdout, want.stdout, "{name} in Node: stdout");
+    assert_stdout(&output.stdout, &want.stdout, &format!("{name} in Node"));
     typecheck(name, &out);
 }
 
@@ -333,13 +384,9 @@ fn check_native(name: &str, dir: &Path, input: &Input, want: &Expected) -> bool 
     let mut command = Command::new(&executable);
     command.args(&input.args);
     let output = run_with(command, dir, input);
-    let got = (
-        output.status.code(),
-        text(output.stdout, "output"),
-        text(output.stderr, "errors"),
-    );
-    let wanted = (Some(want.exit), want.stdout.clone(), want.stderr.clone());
-    assert_eq!(got, wanted, "{name} (native): exit, stdout, stderr");
+    if let Some(wrong) = difference(output, want) {
+        panic!("{name} (native): {wrong}");
+    }
     true
 }
 
@@ -368,7 +415,6 @@ fn every_case_runs_as_expected() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_accord"));
         command.arg("run").arg("main.accord").args(&input.args);
         let output = run_with(command, &dir, &input);
-        let stdout = text(output.stdout, "output");
         let stderr = text(output.stderr, "errors");
         let want = Expected::of(case, &name);
         assert_eq!(
@@ -376,7 +422,7 @@ fn every_case_runs_as_expected() {
             Some(want.exit),
             "{name}: exit code; stderr: {stderr}"
         );
-        assert_eq!(stdout, want.stdout, "{name}: stdout");
+        assert_stdout(&output.stdout, &want.stdout, &name);
         assert_eq!(stderr, want.stderr, "{name}: stderr");
         check_typescript(&name, &dir, &input, &want);
         let in_node = dir.join("ts").join("accord-main.ts").is_file();
@@ -403,7 +449,7 @@ fn whole_values_and_child_processes() {
     let dir = folder_for(Path::new("os-runtime"), "os-runtime");
     let input = Input {
         args: vec![std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".into())],
-        stdin: String::new(),
+        stdin: Vec::new(),
         env: vec![],
     };
     let want = Expected {
@@ -456,11 +502,14 @@ if (arg === "hang") {
 
 /// What `output` gave that `want` doesn't, if anything.
 fn difference(output: Output, want: &Expected) -> Option<String> {
-    let stdout = text(output.stdout, "output");
     let stderr = text(output.stderr, "errors");
-    let got = (output.status.code(), stdout.as_str(), stderr.as_str());
-    let wanted = (Some(want.exit), want.stdout.as_str(), want.stderr.as_str());
-    (got != wanted).then(|| format!("gave {got:?}, want {wanted:?}"))
+    let got = (output.status.code(), &output.stdout, &stderr);
+    let wanted = (Some(want.exit), &want.stdout, &want.stderr);
+    (got != wanted).then(|| {
+        let [got, wanted] = [got, wanted]
+            .map(|(exit, stdout, stderr)| format!("({exit:?}, {}, {stderr:?})", shown(stdout)));
+        format!("gave {got}, want {wanted}")
+    })
 }
 
 #[test]

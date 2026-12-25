@@ -1,0 +1,70 @@
+// An input copied up to a limit: the step proves that it never takes more
+// than `limit` bytes, whatever the input holds, and refuses the first chunk
+// that would pass it, before writing any of it. An input of exactly `limit`
+// bytes is taken whole; one byte more is `over`.
+runtime type Chunks
+
+enum Opened { File(chunks: Chunks), Missing(message: Text) }
+enum WriteResult { Written, WriteFailed(message: Text) }
+
+runtime fn open_file(path: Text) -> Opened / { files_read }
+runtime fn write_stdout_bytes(bytes: Bytes) -> WriteResult / { stdout }
+
+/// The bytes written, whether the input holds more than the limit, and
+/// whether a write or a read failed.
+record Taken {
+    taken: i64,
+    over: Bool,
+    failed: Bool,
+}
+
+/// `r` after `chunk`, which it writes unless that would pass `limit`.
+fn take(r: Taken, chunk: Bytes, limit: i64) -> Taken / { stdout }
+    requires 0 <= r.taken and r.taken <= limit
+    ensures 0 <= result.taken and result.taken <= limit
+{
+    if length(chunk) > limit - r.taken {
+        Taken { taken: r.taken, over: true, failed: false }
+    } else {
+        match write_stdout_bytes(bytes: chunk) {
+            | Written                 => Taken { taken: r.taken + length(chunk), over: false, failed: false }
+            | WriteFailed(message: _) => Taken { taken: r.taken, over: false, failed: true }
+        }
+    }
+}
+
+/// Copies the file at `path` to standard output, up to `limit` bytes.
+fn copy(path: Text, limit: i64) -> Taken / { files_read, stdout }
+    requires 0 <= limit
+    ensures 0 <= result.taken and result.taken <= limit
+{
+    let first = Taken { taken: 0, over: false, failed: false }
+    match open_file(path: path) {
+        | File(chunks) => match fold chunk in chunks from r = first: take(r: r, chunk: chunk, limit: limit) until r.over or r.failed {
+            | Ended(last)                          => last
+            | Interrupted(state: last, message: _) => Taken { taken: last.taken, over: last.over, failed: true }
+        }
+        | Missing(message: _) => Taken { taken: 0, over: false, failed: true }
+    }
+}
+
+// `exact.bin` holds 65,536 bytes, one full chunk, and `more.bin` one byte
+// more, so its last byte is a chunk of its own.
+fn main(args: List<Text>) -> i32 / { files_read, stdout }
+{
+    let exact = copy(path: "exact.bin", limit: 65536)
+    let whole = copy(path: "more.bin", limit: 65537)
+    let second = copy(path: "more.bin", limit: 65536)
+    let none = copy(path: "exact.bin", limit: 65535)
+    if exact != Taken { taken: 65536, over: false, failed: false } {
+        1
+    } else if whole != Taken { taken: 65537, over: false, failed: false } {
+        2
+    } else if second != Taken { taken: 65536, over: true, failed: false } {
+        3
+    } else if none != Taken { taken: 0, over: true, failed: false } {
+        4
+    } else {
+        0
+    }
+}
