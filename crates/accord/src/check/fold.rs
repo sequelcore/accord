@@ -27,7 +27,7 @@ use super::type_name;
 use crate::Diagnostic;
 use crate::syntax::{
     Body, Clause, ClauseKind, ENDED, Enum, Expr, Feed, Fold, Function, INTERRUPTED, ITEM, ITEMS,
-    Machine, Op, Owner, Program, Record, STATE, Start, Stepped, Traversal, Type, fed,
+    Machine, Op, Owner, Program, Record, STATE, Start, Stepped, Traversal, Type, fed, stepped_name,
     traversal_name,
 };
 
@@ -560,11 +560,13 @@ fn traversal(name: &str, fold: &Fold, machine: &Machine, init: &str, event: &str
 }
 
 /// The `requires` of `step` that a `fold` over it proves of each state:
-/// those that don't read `item`, its parameter that takes the item.
-fn kept<'a>(step: &'a Function, item: &str) -> impl Iterator<Item = &'a Clause> {
+/// those that don't read `item`, its parameter that takes the item, each
+/// with its place among the step's clauses.
+fn kept<'a>(step: &'a Function, item: &str) -> impl Iterator<Item = (usize, &'a Clause)> {
     step.clauses
         .iter()
-        .filter(move |c| c.kind == ClauseKind::Requires && !mentions(&c.expr, item))
+        .enumerate()
+        .filter(move |(_, c)| c.kind == ClauseKind::Requires && !mentions(&c.expr, item))
 }
 
 /// The traversal of a checked `fold` that threads a state through `step`,
@@ -600,7 +602,7 @@ fn stepped_traversal(
     );
     let first = Expr::Name(STATE.to_string(), line);
     let mut clauses: Vec<Clause> = kept(step, item)
-        .map(|c| Clause {
+        .map(|(_, c)| Clause {
             expr: substituted(&c.expr, state, &first),
             ..c.clone()
         })
@@ -608,6 +610,7 @@ fn stepped_traversal(
     let fed = fed(record);
     let result = Expr::Name("result".to_string(), line);
     let held: Vec<&Clause> = kept(step, item)
+        .map(|(_, c)| c)
         .filter(|c| mentions(&c.expr, state))
         .collect();
     if let Some(held) = held
@@ -683,11 +686,12 @@ fn stepped_traversal(
 }
 
 /// What lowering adds to the program: each traversal once, and each
-/// `ensures` a step needs, with the step's name.
+/// `ensures` a step needs, once for the step, its parameter that takes the
+/// state and the place of the `requires` among the step's clauses.
 #[derive(Default)]
 struct Made {
     traversals: Vec<Function>,
-    ensures: Vec<(String, Clause)>,
+    ensures: Vec<((String, String, usize), Clause)>,
 }
 
 /// Turns each `fold` in `expr` into a call of its traversal, adding the
@@ -742,11 +746,13 @@ fn lower_expr(expr: &mut Expr, machines: &[Machine], functions: &[Function], mad
                     .expect("`check` labelled the step's arguments")
             };
             let (state, item) = (param_of(binder), param_of(&fold.chunk));
-            let name = if until.is_some() {
-                format!("fold({source}, {binder} = {step} until {until_text})")
-            } else {
-                format!("fold({source}, {binder} = {step})")
-            };
+            let name = stepped_name(
+                &source,
+                binder,
+                step,
+                (&state, &item),
+                until.is_some().then_some(until_text.as_str()),
+            );
             if !made.traversals.iter().any(|f| f.name == name) {
                 made.traversals.push(stepped_traversal(
                     &name,
@@ -758,27 +764,29 @@ fn lower_expr(expr: &mut Expr, machines: &[Machine], functions: &[Function], mad
                 ));
             }
             let result = Expr::Name("result".to_string(), fold.site.line);
-            for clause in kept(found, &item).filter(|c| mentions(&c.expr, &state)) {
+            for (index, clause) in kept(found, &item).filter(|(_, c)| mentions(&c.expr, &state)) {
+                // A clause can read two parameters that `fold`s pass the
+                // state as, and says another thing of the result as each.
+                // Its text doesn't tell it from the others: two that span
+                // lines can share the first, which is all their text holds.
+                let need = (step.clone(), state.clone(), index);
+                if made.ensures.iter().any(|(made, _)| *made == need) {
+                    continue;
+                }
                 let text = format!(
-                    "`{}` holds of `{step}`'s result too, as a `fold` over it needs",
+                    "`{}` holds of `{step}`'s result as its `{state}` too, as a `fold` over it needs",
                     clause.text
                 );
-                if !made
-                    .ensures
-                    .iter()
-                    .any(|(s, c)| s == step && c.text == text)
-                {
-                    made.ensures.push((
-                        step.clone(),
-                        Clause {
-                            kind: ClauseKind::Ensures,
-                            helper: false,
-                            expr: substituted(&clause.expr, &state, &result),
-                            text,
-                            line: clause.line,
-                        },
-                    ));
-                }
+                made.ensures.push((
+                    need,
+                    Clause {
+                        kind: ClauseKind::Ensures,
+                        helper: false,
+                        expr: substituted(&clause.expr, &state, &result),
+                        text,
+                        line: clause.line,
+                    },
+                ));
             }
             let mut args = vec![
                 (Some(STATE.to_string()), first.clone()),
@@ -820,7 +828,7 @@ pub(super) fn lower(program: &mut Program) {
             }
         }
     }
-    for (step, clause) in made.ensures {
+    for ((step, ..), clause) in made.ensures {
         if let Some(function) = program.functions.iter_mut().find(|f| f.name == step) {
             function.clauses.push(clause);
         }

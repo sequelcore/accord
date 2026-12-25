@@ -503,6 +503,25 @@ pub(crate) fn traversal_name(source: &str, machine: &str, init: &str, event: &st
     format!("fold({source}, {machine}.{init}, {event})")
 }
 
+/// The name of the traversal of a `fold` that threads the state `binder`
+/// through `step`, whose parameters `state` and `item` take the state and
+/// the item: `fold(Items, r = counted(r: r, name: item) until r.stopped)`.
+/// Its contract, its loop and the arguments its calls give depend on each of
+/// these, so two `fold`s share a traversal only when all are the same.
+pub(crate) fn stepped_name(
+    source: &str,
+    binder: &str,
+    step: &str,
+    (state, item): (&str, &str),
+    until: Option<&str>,
+) -> String {
+    let until = until.map_or_else(String::new, |text| format!("{UNTIL}{text}"));
+    format!("fold({source}, {binder} = {step}({state}: {binder}, {item}: item){until})")
+}
+
+/// What stands before `until`'s condition, as written, in a traversal's name.
+pub(crate) const UNTIL: &str = " until ";
+
 /// Whether `name` is a `fold`'s traversal.
 pub(crate) fn is_traversal(name: &str) -> bool {
     name.starts_with("fold(")

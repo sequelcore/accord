@@ -124,7 +124,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
         ));
     }
     // A machine's traversal is `fold(Chunks, Counter.start, take)`; one that
-    // threads a state names it: `fold(Items, r = visited)`.
+    // threads a state names it: `fold(Items, r = visited(r: r, name: item))`.
     let (stepped, fed): (Vec<&String>, Vec<&String>) =
         folds.iter().partition(|name| name.contains(" = "));
     macro_rules! fed {

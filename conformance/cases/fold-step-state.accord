@@ -1,0 +1,32 @@
+// expect: proved, proved, proved
+// Two `fold`s pass the state to one step as different parameters. Each must
+// meet the step's `requires` with its own arguments: `right`'s `a` is `low`.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    n: i64,
+}
+
+fn step(a: Tally, b: Tally, name: Text) -> Tally
+    requires a.n >= 0
+{
+    Tally { n: 1 }
+}
+
+fn left(low: Tally) -> Fed<Tally> / { stdin }
+    requires low.n < 0
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: step(a: r, b: low, name: name)
+}
+
+fn right(low: Tally) -> Fed<Tally> / { stdin }
+    requires low.n >= 0
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: step(a: low, b: r, name: name)
+}

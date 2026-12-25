@@ -1,0 +1,30 @@
+// expect: refuted
+// `right` passes an `x` the step's `requires` doesn't admit. `left`, whose
+// `x` is the item, doesn't answer for it.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    n: i64,
+}
+
+fn step(a: Tally, x: Text, y: Text, most: i64) -> Tally
+    requires length(x) <= most
+{
+    Tally { n: 1 }
+}
+
+fn left(low: Tally) -> Fed<Tally> / { stdin }
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: step(a: r, x: name, y: "", most: 65536)
+}
+
+fn right(low: Tally) -> Fed<Tally> / { stdin }
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: step(a: r, x: "lines", y: name, most: 0)
+}

@@ -209,7 +209,12 @@ state the call returns to the next call.
 - The step's `requires` on the state must hold of `first`, an obligation of
   the function the `fold` is in. Its `ensures` must give them again, an
   obligation of the step. That is all a proof knows of the state the `fold`
-  gives.
+  gives. When several `fold`s pass the state to one step as different
+  parameters, each `fold` has its own obligation, and the step must give its
+  `requires` again for each of those parameters.
+- The step's contract, its parameters that take the state and the item, and
+  `until` are part of the identity of the function that writes the `fold`:
+  changing one changes its hash. The step's body isn't.
 - The rule is trusted, not proved. It rests on those obligations and on the
   runtime checking each item against the step's `requires` before the step
   takes it; an item that breaks it stops the run. The receipt lists each
