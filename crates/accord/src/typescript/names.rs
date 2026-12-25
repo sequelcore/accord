@@ -308,6 +308,17 @@ fn expr(e: &mut Expr) {
         Expr::List(_, Some(t), _) | Expr::Let(_, Some(t), ..) => ty(t),
         Expr::Order(_, _, _, o) => ordered(o),
         Expr::Keyed(_, _, o, _) => ordered(o),
+        Expr::Build(build) => {
+            if let Some(t) = &mut build.element {
+                ty(t);
+            }
+            if let Some(t) = &mut build.body_type {
+                ty(t);
+            }
+            if let Some(o) = &mut build.order {
+                ordered(o);
+            }
+        }
         _ => {}
     }
     for child in e.children_mut() {
