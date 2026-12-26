@@ -65,11 +65,14 @@ The reason names one of:
 
 - a solver that reached its resource limit, a count of its own work that is
   the same on every run of the same solver on the same platform;
-- its time limit, a backstop for a solver that stalls;
+- its time limit, after which a solver that hangs is killed;
+- a solver that ran out of memory;
 - an unknown answer;
 - a solver that crashed or gave no answer;
 - the solvers disagreeing, which is also raised as an alarm.
 
+On Windows each solver process may take 2 GiB of memory, and on Linux too
+[where a cgroup is delegated](design/architecture.md#who-decides-the-result).
 On Linux and macOS each solver's stack is capped at 256 MiB, so a solver
 that recurses without bound crashes within seconds rather than exhausting
 memory.

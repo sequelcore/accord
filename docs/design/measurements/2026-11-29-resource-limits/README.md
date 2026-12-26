@@ -1,7 +1,9 @@
 # Resource limits per query, 2026-11-29
 
 **Status:** one calibration on one machine. It sets `Z3_UNITS`, `CVC5_UNITS`
-and `TIME_LIMIT` in `crates/accord/src/solver.rs`.
+and, until 2026-12-26, `TIME_LIMIT` in `crates/accord/src/solver.rs`. Native
+checks have since replaced the backstop described here, which each solver
+kept itself, with [a longer watchdog](../../architecture.md#who-decides-the-result).
 
 ## Question
 
