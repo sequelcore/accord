@@ -1,9 +1,10 @@
 //! Normalizing a function: its names replaced by positions, and the
 //! canonical text its identity hashes.
 
+use super::number_effectful_calls;
 use crate::syntax::{
     Body, ClauseKind, Enum, Expr, Function, ITEM, Ordered, Owner, Program, Record, STATE, Stepped,
-    Traversal, Type,
+    Traversal, Type, stop_name,
 };
 
 fn normalized(b: &crate::Binder) -> crate::Binder {
@@ -122,7 +123,7 @@ impl<'a> Renamer<'a> {
             .collect()
     }
 
-    fn function_index(&mut self, name: &str) -> usize {
+    pub(super) fn function_index(&mut self, name: &str) -> usize {
         if let Some(index) = self.functions.iter().position(|f| f.name == name) {
             return index;
         }
@@ -420,6 +421,76 @@ impl<'a> Renamer<'a> {
             out += &format!(" (until {})", crate::obligation::term(&until));
         }
         out
+    }
+
+    /// The `until` of `traversal`, a `fold`'s, as a normalized function, and
+    /// whether it repeats an effectful call; `None` without one. Its
+    /// parameters are the state a step takes, the item it takes and the state
+    /// it gives, the only one `until` reads.
+    ///
+    /// One script reads it and the function the `fold` is in, so its names
+    /// follow that function's `taken` parameters, and the numbers of its
+    /// effectful calls that function's `numbered` ones.
+    ///
+    /// `callee`, the traversal normalized, gets its call of the step
+    /// normalized: of the first two of those names and then, for each other
+    /// argument, a name past the third.
+    pub(super) fn stop(
+        &mut self,
+        traversal: &Function,
+        callee: &mut Function,
+        taken: usize,
+        mut numbered: usize,
+    ) -> Option<(Function, bool)> {
+        let (Body::Fold(source), Body::Fold(normalized)) = (&traversal.body, &mut callee.body)
+        else {
+            return None;
+        };
+        let (Traversal::State(source), Traversal::State(normalized)) =
+            (&**source, &mut **normalized)
+        else {
+            return None;
+        };
+        let until = source.until.clone()?;
+        let [state, _, others @ ..] = traversal.params.as_slice() else {
+            unreachable!("`check` gives a traversal a state and items")
+        };
+        let mut names = vec![(String::new(), Type::Bool); taken];
+        names.push(state.clone());
+        names.push((ITEM.to_string(), Type::Bool));
+        names.push((String::new(), Type::Bool));
+        names.extend_from_slice(others);
+        self.expr(&mut normalized.call, &names);
+        let Expr::Call(_, args, _) = &source.call else {
+            unreachable!("`check` makes the step's call")
+        };
+        let step = self.function_index(&source.step);
+        let step = self.functions[step];
+        let item = args
+            .iter()
+            .zip(&step.params)
+            .find(|((_, arg), _)| matches!(arg, Expr::Name(n, _) if n == ITEM))
+            .map(|(_, (_, ty))| self.ty(ty))
+            .expect("`check` gives the step the item");
+        let state = self.ty(&state.1);
+        let named = |offset: usize| format!("p{}", taken + offset);
+        let mut stop = Function {
+            name: stop_name(&callee.name),
+            params: vec![
+                (named(0), state.clone()),
+                (named(1), item),
+                (named(2), state),
+            ],
+            ret: Type::Bool,
+            clauses: Vec::new(),
+            body: Body::Expr(until),
+            ..traversal.clone()
+        };
+        let repeated = number_effectful_calls(self.program, &mut stop, &mut numbered);
+        let mut names = vec![(String::new(), Type::Bool); taken + 2];
+        names.push((STATE.to_string(), Type::Bool));
+        self.body(&mut stop, &names);
+        Some((stop, repeated))
     }
 
     /// Normalizes the body of `function`, whose source parameters are `params`.

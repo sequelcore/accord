@@ -107,7 +107,7 @@ fn outside_copies<'a>(
 /// run: operands and arguments first. Only the branch of an `if` that runs is
 /// guarded by its condition; both operands of `and` and `or` run, whatever
 /// the other's value, and a quantifier's condition runs for every element.
-fn operations<'a>(
+pub(super) fn operations<'a>(
     expr: &'a Expr,
     guards: &[Guard<'a>],
     bound: &[&'a Expr],

@@ -182,13 +182,16 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
 }
 
 /// The names of the functions `function`'s body calls, each once: for a
-/// `fold`'s traversal that threads a state, its step.
+/// `fold`'s traversal that threads a state, its step and those `until` calls.
 pub(crate) fn body_callees(function: &Function) -> Vec<String> {
     let mut out = Vec::new();
     match &function.body {
         Body::Fold(traversal) => {
             if let Traversal::State(stepped) = &**traversal {
                 out.push(stepped.step.clone());
+                if let Some(until) = &stepped.until {
+                    callees(until, &mut out);
+                }
             }
         }
         Body::Runtime => {}

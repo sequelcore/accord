@@ -3,6 +3,7 @@
 //! up after `MAX_STEPS` calls.
 
 use super::eval::{Env, Mode, body, first_row};
+use super::stops;
 use super::{Budget, MAX_STEPS, Names, Value, admitted, broken_invariant, broken_requires, given};
 use crate::Inputs;
 use crate::obligation::{Claim, Guard, Obligation, term};
@@ -23,7 +24,7 @@ pub(crate) enum Replay {
 /// Whether `inputs` do what the solver says of `obligation`, with each call
 /// running, or taking the model's value when `assumed` is given, within
 /// `budget`.
-fn reproduces(
+pub(super) fn reproduces(
     obligation: &Obligation,
     names: &Names,
     assumed: Option<&[(String, Value)]>,
@@ -214,7 +215,7 @@ fn arguments<'a>(
 }
 
 /// Whether every guard holds, each evaluated whatever the others give.
-fn runs(env: &Env, guards: &[Guard]) -> Result<bool, String> {
+pub(super) fn runs(env: &Env, guards: &[Guard]) -> Result<bool, String> {
     let mut runs = true;
     for guard in guards {
         runs &= env.guard(guard)?;
@@ -224,7 +225,11 @@ fn runs(env: &Env, guards: &[Guard]) -> Result<bool, String> {
 
 /// `names` with each quantifier's name bound to the element or index the
 /// model gives, outermost first, provided each index is in range.
-fn bind(obligation: &Obligation, inputs: &Inputs, mut names: Names) -> Result<Names, String> {
+pub(super) fn bind(
+    obligation: &Obligation,
+    inputs: &Inputs,
+    mut names: Names,
+) -> Result<Names, String> {
     for (index, quantified) in &obligation.bound {
         let Some((name, range)) = quantified.binder() else {
             continue;
@@ -287,34 +292,41 @@ pub(crate) fn assumed(
     Ok(assumed)
 }
 
+/// The value a solver's model gives each of `obligation`'s calls to the
+/// runtime, by the call's term. The runtime may give any value of its type,
+/// so they are values the program can meet: with them, the code runs.
+pub(super) fn runtime(obligation: &Obligation, inputs: &Inputs) -> Option<Vec<(String, Value)>> {
+    let values = assumed(&obligation.calls, obligation.program, inputs).ok()?;
+    let provided = |key: &String| {
+        obligation.calls.iter().any(|(_, call)| {
+            term(call) == *key
+                && matches!(call, Expr::Call(name, ..)
+                    if obligation.program.functions.iter().any(|f| f.name == *name && f.is_runtime()))
+        })
+    };
+    Some(
+        values
+            .into_iter()
+            .filter(|(key, _)| provided(key))
+            .collect(),
+    )
+}
+
 /// Replays a solver's model of an obligation's script: how the inputs do
 /// what the solver says they do (break a universal claim, or satisfy an
 /// existential one), or why they don't.
 pub(crate) fn replay(obligation: &Obligation, inputs: &Inputs) -> Result<Replay, String> {
-    let names = bind(
-        obligation,
-        inputs,
-        admitted(obligation.function, inputs, obligation.program)?,
-    )?;
-    // The runtime may give any value of its type, so a model's values for
-    // runtime calls are values the program can meet: with them, the code runs.
-    let runtime = assumed(&obligation.calls, obligation.program, inputs).map(|values| {
-        values
-            .into_iter()
-            .filter(|(key, _)| {
-                obligation.calls.iter().any(|(_, call)| {
-                    term(call) == *key
-                        && matches!(call, Expr::Call(name, ..)
-                            if obligation.program.functions.iter().any(|f| f.name == *name && f.is_runtime()))
-                })
-            })
-            .collect::<Vec<_>>()
-    });
+    let names = admitted(obligation.function, inputs, obligation.program)?;
+    if let Some(stop) = &obligation.stop {
+        return stops::replay(obligation, stop, inputs, &names);
+    }
+    let names = bind(obligation, inputs, names)?;
+    let runtime = runtime(obligation, inputs);
     if reproduces(
         obligation,
         &names,
         None,
-        runtime.as_deref().ok(),
+        runtime.as_deref(),
         &Budget::new(MAX_STEPS),
     )? {
         return Ok(Replay::Runs);

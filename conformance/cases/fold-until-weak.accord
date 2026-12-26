@@ -1,0 +1,24 @@
+// expect: proved, proved, weak_callee
+// `until` never overflows, but only the step's body says so: its contract
+// allows any `n`, and no run of the `fold` reaches one that overflows.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    n: i64,
+}
+
+fn marked(r: Tally, name: Text) -> Tally
+    requires 0 <= r.n
+{
+    Tally { n: 1 }
+}
+
+fn names() -> Fed<Tally> / { stdin }
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: marked(r: r, name: name) until r.n + 9000000000000000000 == 0
+}

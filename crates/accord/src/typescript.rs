@@ -800,7 +800,7 @@ fn called<'a>(program: &'a Program, functions: &[&Function]) -> Vec<&'a Function
                         });
                         pending.extend(fed.flat_map(crate::check::body_callees));
                     }
-                    // `body_callees` gives its step.
+                    // `body_callees` gives its step and what `until` calls.
                     Traversal::State(_) => {}
                 }
             }

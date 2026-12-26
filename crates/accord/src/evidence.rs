@@ -36,6 +36,47 @@ fn runtime_values(unit: &identity::Unit, o: &obligation::Obligation, model: &Inp
         .collect()
 }
 
+/// The value of `o`'s `until`'s parameter at `index`, in source terms, when
+/// it is about one.
+fn taken(
+    unit: &identity::Unit,
+    o: &obligation::Obligation,
+    model: &Inputs,
+    index: usize,
+) -> Option<String> {
+    let (name, ty) = o.stop.as_ref()?.until.params.get(index)?;
+    let (_, value) = model.iter().find(|(n, _)| n == name)?;
+    Some(unit.source_typed_value(value, ty))
+}
+
+/// The input of the run that breaks `o`, a claim of an `until`: the `fold`
+/// takes the model's item again and again.
+fn fold_input(
+    unit: &identity::Unit,
+    o: &obligation::Obligation,
+    model: &Inputs,
+) -> Option<(String, String)> {
+    let stop = o.stop.as_ref()?;
+    let noun = match stop.until.params.get(1)?.1 {
+        crate::Type::Bytes => "chunk",
+        _ => "item",
+    };
+    Some((
+        format!("every {noun} of `{}`", stop.fold),
+        taken(unit, o, model, 1)?,
+    ))
+}
+
+/// The state a model has the step of `o`'s `fold` give, by the step's name.
+fn step_result(
+    unit: &identity::Unit,
+    o: &obligation::Obligation,
+    model: &Inputs,
+) -> Option<(String, String)> {
+    let stop = o.stop.as_ref()?;
+    Some((stop.step_name.to_string(), taken(unit, o, model, 2)?))
+}
+
 /// What the solvers established about `o`, in source terms: a model's call
 /// values are kept only to show what a weak callee contract allowed.
 fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcome) -> Outcome {
@@ -74,11 +115,17 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
                     };
                     let value = inputs.iter().find(|(n, _)| n == constant)?.1.clone();
                     let callee = o.program.functions.iter().find(|f| f.name == *name)?;
+                    // What the runtime gives before a `fold` isn't what its
+                    // `until` rests on: a step's result is.
+                    if o.stop.is_some() && callee.is_runtime() {
+                        return None;
+                    }
                     Some((
                         site.text.clone(),
                         unit.source_typed_value(&value, &callee.ret),
                     ))
                 })
+                .chain(step_result(unit, o, &inputs))
                 .collect();
             Outcome::WeakCallee {
                 inputs: params(&inputs),
@@ -94,6 +141,7 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
             evidence: Refutation::Counterexample(mut inputs),
         } => {
             inputs.extend(runtime_values(unit, o, &model));
+            inputs.extend(fold_input(unit, o, &model));
             Outcome::Refuted {
                 evidence: Refutation::Counterexample(inputs),
             }

@@ -522,6 +522,14 @@ pub(crate) fn stepped_name(
 /// What stands before `until`'s condition, as written, in a traversal's name.
 pub(crate) const UNTIL: &str = " until ";
 
+/// The name, in a normalized unit, of the function whose body is the `until`
+/// of the traversal `traversal`, which no declaration can have.
+pub(crate) fn stop_name(traversal: &str) -> String {
+    format!("{traversal}{STOP}")
+}
+
+const STOP: &str = ".until";
+
 /// Whether `name` is a `fold`'s traversal.
 pub(crate) fn is_traversal(name: &str) -> bool {
     name.starts_with("fold(")
@@ -973,6 +981,11 @@ impl Function {
     /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
         matches!(self.body, Body::Runtime | Body::Fold(_))
+    }
+
+    /// Whether it is an `until` of a normalized unit ([`stop_name`]).
+    pub fn is_stop(&self) -> bool {
+        self.name.ends_with(STOP)
     }
 
     /// The expressions whose value is the function's value: its body, or

@@ -24,6 +24,9 @@
 //! Each index carries the obligation that it is in range, in code and in an
 //! `ensures`. An operation inside a quantifier's condition is about every
 //! index the quantifier ranges over: its script asks for one where it fails.
+//!
+//! What a `fold`'s `until` evaluates carries its obligations in the function
+//! the `fold` is in (`stops`).
 
 use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
@@ -38,6 +41,7 @@ mod operations;
 mod scripts;
 mod smt;
 mod specs;
+mod stops;
 
 use calls::{CallFacts, declarations};
 pub(crate) use claims::Claim;
@@ -54,6 +58,8 @@ pub(crate) use scripts::{MutantContext, MutantScripts, open_script};
 pub(crate) use smt::{ORDER_LAWS, Z3_ONLY_ORDER_LAWS, all, definitions, ending, fits, sort, term};
 use smt::{meets_invariants, prelude, value};
 pub(crate) use specs::{ground_specs, recursive, spec_definitions};
+pub(crate) use stops::Stop;
+use stops::stop_obligations;
 
 /// Whether an obligation is about every input or about some input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,6 +85,8 @@ pub(crate) struct Obligation<'a> {
     pub bound: Vec<(String, &'a Expr)>,
     pub polarity: Polarity,
     pub claim: Claim<'a>,
+    /// The `fold` whose `until` the claim is about, when it is about one.
+    pub stop: Option<Stop<'a>>,
     pub script: String,
 }
 fn obligations_of<'a>(
@@ -169,6 +177,7 @@ fn collect_obligations<'a>(
             bound: indices.into_iter().zip(bound.iter().copied()).collect(),
             polarity,
             claim,
+            stop: None,
             script: builds::relevant(
                 format!(
                     "{prelude}{declare}{declared}(assert {})\n{}",
@@ -318,7 +327,7 @@ fn collect_obligations<'a>(
             ));
         }
     }
-    for (index, op) in ops.into_iter().enumerate() {
+    for (index, op) in ops.iter().cloned().enumerate() {
         let bound = op.bound.clone();
         let guards: Vec<String> = op.guards.iter().map(guard_term).collect();
         let termination = termination_of(function, &op);
@@ -340,6 +349,11 @@ fn collect_obligations<'a>(
                 all("and", negated, "true"),
             ));
         }
+        // Where a `fold` runs, its own `requires` was met too.
+        let met = before(index + 1);
+        out.extend(stop_obligations(
+            function, program, prefix, &ops, index, &met,
+        ));
     }
     // Calls to itself that nest are bounded by the measure: at most one more
     // than its value at the first call. A spec function never runs as code.
@@ -371,7 +385,7 @@ fn collect_obligations<'a>(
 /// for a decision table, that every input reaches a row and that each row
 /// can be the first to hold; that each arithmetic operation in code stays
 /// in its type's range; that each call meets its callee's `requires`; and
-/// that each index is in range.
+/// that each index is in range, in a `fold`'s `until` too.
 #[cfg(test)]
 pub(crate) fn obligations(program: &Program) -> Vec<Obligation<'_>> {
     let datatypes = definitions(program);
@@ -428,6 +442,7 @@ pub(crate) fn admission(program: &Program) -> Option<Obligation<'_>> {
         bound: Vec::new(),
         polarity: Polarity::Existential,
         claim: Claim::Allowed,
+        stop: None,
         script,
     })
 }

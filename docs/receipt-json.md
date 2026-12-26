@@ -147,7 +147,9 @@ functions it calls, although the code may be right. Its `counterexample`
 fails only when each call in `calls[]` (the call as written, and the `value`
 the counterexample gives it) takes a result its callee's contract allows and
 its body never gives. Strengthening that contract can settle it; it makes
-standing incomplete, not failed.
+standing incomplete, not failed. For an obligation in the `until` of a
+`fold`, `calls[]` also names the step, with a state its contract allows and
+[no run the check tried reaches](effects.md#what-a-proof-knows-in-until).
 
 **`blocked`.** What the solvers alone concluded, a proof or a proof that no
 input exists (`no_such_input`), withheld because its definition's
@@ -232,7 +234,9 @@ A text's `source` is its Accord literal, with the escapes a literal uses:
 A counterexample through the runtime also names the value each runtime call
 gave, after the parameters, by the call as written and its place among the
 function's runtime calls: `read_byte() #2`. A `fold` is one of them, with the
-`Fed<M>` it gives as its value.
+`Fed<M>` it gives as its value. A counterexample in the `until` of a `fold`
+ends instead with the item that every step of its run takes, named
+`every item of` or `every chunk of` and the `fold` as written.
 Result values use the same shape without name. Types are:
 
 - `{"kind":"parameter","name":"K"}` refers to a parameter in `scope`.
