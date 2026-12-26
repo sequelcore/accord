@@ -507,10 +507,13 @@ pub struct IdleEnsures {
     pub line: usize,
 }
 
-/// The `ensures` of the functions [`verify_program`] decides that hold an
-/// `implies` whose left side no admitted input meets. One is named under the
-/// rules of [`empty_domains`], and none of a function that names. It asks the
-/// solvers once for each such left side, and changes no report.
+/// The `ensures` that hold an `implies` whose left side no admitted input
+/// meets, in source order, among the functions [`verify_program`] decides.
+/// One is named only when both solvers find no such input within a small part
+/// of their usual limits, so a hard question names none. A function that
+/// [`empty_domains`] names is left out, and so is one whose definition in
+/// `report`, the check of the same `sources`, rests on a spec function not
+/// proved defined. It changes no report.
 pub fn idle_ensures(
     sources: &Sources,
     only: Option<&str>,

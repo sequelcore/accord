@@ -1,7 +1,8 @@
 // expect: proved
 // open: determined
-// Reads: the receipt shows each clause as written.
-// Means: it shows the first line of one written over two.
+// The receipt shows the whole `ensures`, not only its first line, which alone
+// would promise more. `a_clause_is_shown_whole_however_it_is_laid_out` in
+// crates/accord/tests/review.rs checks the text it shows.
 fn read(n: i64) -> i64
     ensures result == n
         or result == 0

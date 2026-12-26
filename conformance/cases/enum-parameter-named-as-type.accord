@@ -1,0 +1,12 @@
+// expect: error
+// Would read: `Full` holds a `Light`, `On` or `Off`.
+// Would mean: `Light` is a type parameter, so it can hold any value.
+enum Light { On, Off }
+
+enum Box<Light> { Empty, Full(value: Light) }
+
+fn five() -> Box<i64>
+    ensures result == Full(value: 5)
+{
+    Full(value: 5)
+}

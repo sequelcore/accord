@@ -100,6 +100,39 @@ fn empty(x: i32) -> i32 requires x != x { x }";
     );
 }
 
+/// The questions are asked at once, so their answers arrive in any order.
+#[test]
+fn idle_ensures_keep_source_order_and_name_a_clause_once() {
+    let source = "fn zebra(n: i64) -> i64
+    requires n > 0
+    ensures n < 0 implies result == 1
+    ensures n > 5 implies result == n
+    ensures (n == 0 implies result == 2) and (n == -1 implies result == 3)
+{ n }
+fn empty(n: i64) -> i64
+    requires n > 0 and n < 0
+    ensures n == 7 implies result == 1
+{ n }
+fn apple(n: u8) -> u8
+    ensures n > 255 implies result == 1
+{ n }
+fn middle(n: i64) -> i64
+    requires n > 0
+    ensures n > 1 implies n < 1 implies result == 1
+{ n }";
+    let sources = accord::Sources::files(vec![("cases.accord".into(), source.into())]);
+    let solvers = Solvers::from_env().unwrap();
+    let report = accord::verify_program(&sources, None, &solvers).unwrap();
+    for _ in 0..3 {
+        let idle = accord::idle_ensures(&sources, None, &report, &solvers).unwrap();
+        let named: Vec<_> = idle.iter().map(|i| (i.function.as_str(), i.line)).collect();
+        assert_eq!(
+            named,
+            [("zebra", 3), ("zebra", 5), ("apple", 12), ("middle", 16)]
+        );
+    }
+}
+
 /// Cases whose receipts hold every kind of model the solvers give.
 const CASES: [&str; 6] = [
     "proof-outcome",          // witnesses, an open case and surviving mutants

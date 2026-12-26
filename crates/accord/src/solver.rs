@@ -44,6 +44,12 @@ const Z3_UNITS: u64 = 15_000_000;
 /// settles in, and about 3 s of cvc5's work on the calibration machine at
 /// its median rate.
 const CVC5_UNITS: u64 = 1_000_000;
+/// Each solver's resource limit for a question whose answer only advises,
+/// a fiftieth of the usual one, since such an answer is worth no long wait.
+/// The contracts tried in `docs/design/measurements/2026-12-25-contract-traps`
+/// keep their warnings at a tenth of it.
+const ADVICE_Z3_UNITS: u64 = 300_000;
+const ADVICE_CVC5_UNITS: u64 = 20_000;
 /// The time limit per query, which stops a solver that stalls without
 /// spending resources. The resource limits end a query first.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
@@ -588,6 +594,37 @@ impl Solvers {
             ledger.put(polarity, key, &outcome);
         }
         (outcome, false, !unsat)
+    }
+
+    /// Whether both solvers find, within the limits for advice, that no input
+    /// meets the existential `script`. Z3 is asked first and alone, as most
+    /// such questions have an input or stay undecided, and cvc5's answer then
+    /// changes nothing.
+    pub(crate) fn find_no_input(&self, script: &str) -> bool {
+        let script = self.script(script);
+        let none = |outcome: &Outcome| {
+            matches!(
+                outcome,
+                Outcome::Refuted {
+                    evidence: Refutation::NoSuchInput
+                }
+            )
+        };
+        let known = self.ledger.as_ref();
+        if let Some(outcome) = known.and_then(|l| l.get(Polarity::Existential, &script.0)) {
+            return none(&outcome);
+        }
+        let brief = self
+            .clone()
+            .with_resource_limits(ADVICE_Z3_UNITS, ADVICE_CVC5_UNITS);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !matches!(brief.pool.z3(&brief, &script.0), Answer::Unsat) {
+            return false;
+        }
+        let unread = |_: &Inputs| Err("a model doesn't bear on this question".into());
+        let (outcome, _) =
+            brief.decide_enumerating(&script, "", &[], Polarity::Existential, unread, None);
+        none(&outcome)
     }
 
     /// An identity over arbitrary spec values, without runtime length limits

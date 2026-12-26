@@ -68,7 +68,7 @@ example signed_pass(scores: [], signed: false) == false
 | This reads as | It means | `accord check` says |
 | --- | --- | --- |
 | `all n in scores: n > 50 and signed`: every score passes, and it is signed | `signed` is asked once for each score, so never for an empty list. Write `(all n in scores: n > 50) and signed` (`misread-quantifier-and`) | Nothing |
-| `any n in codes: n == 0 implies result`: one zero makes `result` true | Some code is nonzero, or `result` is true. Write `(any n in codes: n == 0) implies result` (`misread-quantifier-implies`) | Nothing |
+| `any n in codes: n == 0 implies result`: one zero makes `result` true | `codes` isn't empty, and some code is nonzero or `result` is true. Write `(any n in codes: n == 0) implies result` (`misread-quantifier-implies`) | Nothing |
 | `result == all r in reviews: r`: the reviewers approved | True with no reviews at all. Add `length(reviews) > 0` (`misread-all-of-nothing`) | Nothing |
 | `ensures all r in result: r > limit`: the result holds the values over the limit | `[]` meets it. Say also what must be in the result (`misread-all-of-result`) | An open case |
 | Equal lengths, and each list's elements in the other: the same elements in another order | `in` ignores how often an element occurs, so `[a, b, b]` stands for `[a, a, b]`. Compare a `count` for each element (`misread-same-members`) | An open case |
@@ -138,7 +138,8 @@ Accord rejects the names a reader would surely take for something else:
 - a parameter, a machine's field or a bound name that is also a variant or a
   type (`parameter-named-as-variant`, `parameter-named-as-type`);
 - a type parameter that is also a declared type
-  (`type-parameter-named-as-type`);
+  (`type-parameter-named-as-type`, `enum-parameter-named-as-type`,
+  `record-parameter-named-as-type`);
 - a function named as a variant (`function-named-as-variant`);
 - a pattern's name that is also a pure function with no parameters:
   `Below(cap)` would match any limit, not the one `cap()` gives

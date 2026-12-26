@@ -361,11 +361,29 @@ fn check_names(program: &Program) -> Result<(), Diagnostic> {
     Ok(())
 }
 
+/// A package and the others whose `pub` declarations it can use.
+pub(crate) struct Reach {
+    /// The name its declarations' names begin with, empty for the root's.
+    pub package: String,
+    /// The packages it lists, and `std` when it imports it.
+    pub uses: Vec<String>,
+}
+
+/// As [`check_packages`], for a program of one package that imports none.
+pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
+    check_packages(program, files, &[])
+}
+
 /// Checks names and types in every function and example, and resolves bare
 /// variants. A diagnostic's line is in the file of the declaration it names,
-/// which `files` gives by index.
-pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
-    names::check(program, files)?;
+/// which `files` gives by index. `reach` says what each package that uses
+/// others can use.
+pub(crate) fn check_packages(
+    program: &mut Program,
+    files: &[String],
+    reach: &[Reach],
+) -> Result<(), Diagnostic> {
+    names::check(program, files, reach)?;
     generics::expand(program, files)
 }
 

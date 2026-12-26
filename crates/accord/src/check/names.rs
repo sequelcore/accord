@@ -3,8 +3,9 @@
 //! in view. Each reads as one thing in a contract and means another
 //! (docs/design/measurements/2026-12-25-contract-traps), so it is rejected.
 
+use super::Reach;
 use crate::Diagnostic;
-use crate::syntax::{Body, Enum, Expr, Function, Machine, Program, Start};
+use crate::syntax::{Body, Enum, Expr, Function, Generics, Machine, Program, Start};
 
 /// The package a declaration is named after, empty for the root package's.
 fn package(name: &str) -> &str {
@@ -20,15 +21,32 @@ fn local(name: &str) -> &str {
 struct Names<'a> {
     program: &'a Program,
     package: &'a str,
+    /// The other packages whose `pub` declarations it can use.
+    uses: &'a [String],
     /// The observers of the machine whose member is checked.
     observers: &'a [Function],
 }
 
-impl Names<'_> {
-    /// Whether this package names `e`'s variants: it declares `e`, or it is
-    /// the root package, which can import it.
+impl<'a> Names<'a> {
+    /// What the declaration `name` of `program` can be taken with.
+    fn of(program: &'a Program, reach: &'a [Reach], name: &'a str) -> Self {
+        let package = package(name);
+        Names {
+            program,
+            package,
+            uses: reach
+                .iter()
+                .find(|r| r.package == package)
+                .map_or(&[], |r| &r.uses),
+            observers: &[],
+        }
+    }
+
+    /// Whether this package can write `e`'s variants: it declares `e`, or a
+    /// package it can import does and exports it.
     fn sees(&self, e: &Enum) -> bool {
-        package(&e.name) == self.package || self.package.is_empty() && e.public
+        let declared = package(&e.name);
+        declared == self.package || e.public && self.uses.iter().any(|p| p == declared)
     }
 
     /// The enum with a variant called `name`.
@@ -114,17 +132,21 @@ impl Names<'_> {
         expr.children().into_iter().try_for_each(|e| self.expr(e))
     }
 
+    /// Rejects a type parameter named as a type this package declares.
+    fn type_parameters(&self, generic: &Generics, line: usize) -> Result<(), Diagnostic> {
+        match generic.params.iter().find(|p| self.is_type(&p.name)) {
+            Some(binder) => Err(Diagnostic::new(
+                line,
+                format!("the type `{}` is already defined", binder.name),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Checks a function's parameters and each name its clauses and body
     /// bind.
     fn function(&self, f: &Function) -> Result<(), Diagnostic> {
-        for binder in &f.generic.params {
-            if self.is_type(&binder.name) {
-                return Err(Diagnostic::new(
-                    f.line,
-                    format!("the type `{}` is already defined", binder.name),
-                ));
-            }
-        }
+        self.type_parameters(&f.generic, f.line)?;
         for (index, (name, _)) in f.params.iter().enumerate() {
             if f.params[..index].iter().any(|(other, _)| other == name) {
                 return Err(Diagnostic::new(
@@ -179,14 +201,27 @@ impl Names<'_> {
 /// Checks every name `program` declares or binds, before any is resolved. A
 /// diagnostic names the file of the declaration it is in, which `files`
 /// gives by index.
-pub(super) fn check(program: &Program, files: &[String]) -> Result<(), Diagnostic> {
+pub(super) fn check(
+    program: &Program,
+    files: &[String],
+    reach: &[Reach],
+) -> Result<(), Diagnostic> {
     let file = |index: usize| files.get(index).cloned().unwrap_or_default();
+    let enums = program
+        .enums
+        .iter()
+        .map(|e| (&e.name, &e.generic, e.line, e.file));
+    let records = program
+        .records
+        .iter()
+        .map(|r| (&r.name, &r.generic, r.line, r.file));
+    for (name, generic, line, at) in enums.chain(records) {
+        Names::of(program, reach, name)
+            .type_parameters(generic, line)
+            .map_err(|d| d.in_file(&file(at)))?;
+    }
     for f in &program.functions {
-        let names = Names {
-            program,
-            package: package(&f.name),
-            observers: &[],
-        };
+        let names = Names::of(program, reach, &f.name);
         names
             .declared(f)
             .and_then(|()| names.function(f))
@@ -194,9 +229,8 @@ pub(super) fn check(program: &Program, files: &[String]) -> Result<(), Diagnosti
     }
     for m in &program.machines {
         let names = Names {
-            program,
-            package: package(&m.name),
             observers: &m.observers,
+            ..Names::of(program, reach, &m.name)
         };
         names.machine(m).map_err(|d| d.in_file(&file(m.file)))?;
     }

@@ -1,0 +1,9 @@
+// expect: passed
+import deep
+
+pub fn chosen(mode: deep.Mode) -> Bool
+{
+    deep.quick(mode)
+}
+
+example chosen(Fast) == true

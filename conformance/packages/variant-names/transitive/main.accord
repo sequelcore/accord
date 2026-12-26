@@ -1,0 +1,11 @@
+// expect: proved, passed
+// `Fast` is a variant of `deep.Mode`, which this package can't import.
+import mid
+
+fn kept(Fast: i64) -> i64
+    ensures result == Fast
+{
+    Fast
+}
+
+example kept(3) == 3

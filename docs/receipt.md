@@ -112,10 +112,12 @@ each event's admission are obligations of their own. The check covers the
 It warns in the same way of an `ensures` with an `implies` whose left side no
 admitted input meets, with the clause and its line:
 ``warning      f: no input satisfies the left side of an `implies` ``. That
-part of the clause promises nothing. The solvers are asked once for each
+part of the clause promises nothing. The question is asked for each
 `implies` that stands at the top of the clause, beside an `and` or to the
-right of another `implies`. One whose left side reads `result` isn't asked
-about, and a function already warned of for its `requires` isn't named again.
+right of another `implies`, unless its left side reads `result`. Z3 is asked
+first, and cvc5 only where Z3 finds no input. Each has a fiftieth of its
+usual resource limit, so a hard question gives no warning and no long wait.
+A function already warned of for its `requires` isn't named again.
 [Contracts that say less than they read](misreadings.md) lists the gaps no
 warning covers.
 

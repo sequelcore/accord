@@ -1,7 +1,8 @@
 // expect: proved
 // open: determined
-// Reads: the receipt shows each clause as written.
-// Means: it cuts a first line at `//`, inside a text too.
+// The receipt shows the whole `ensures`: `//` inside a text starts no comment.
+// `a_clause_is_shown_whole_however_it_is_laid_out` in
+// crates/accord/tests/review.rs checks the text it shows.
 fn local(url: Text) -> Bool
     ensures result == (url == "http://localhost"
         or url == "")

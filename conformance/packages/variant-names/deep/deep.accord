@@ -1,0 +1,9 @@
+// expect: passed
+pub enum Mode { Fast, Slow }
+
+pub fn quick(mode: Mode) -> Bool
+{
+    mode == Fast
+}
+
+example quick(Slow) == false

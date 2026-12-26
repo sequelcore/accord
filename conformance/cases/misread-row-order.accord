@@ -10,4 +10,4 @@ decide {
     | otherwise    => Allow
 }
 
-example payment(amount: 50, blocked: true) == Deny
+example payment(amount: 200, blocked: true) == Review

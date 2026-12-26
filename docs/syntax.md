@@ -85,10 +85,11 @@ block body, see [Count seats](run.md#count-seats).
   `PascalCase`.
 - A function, event or `init` names each parameter once.
 - A value's name, whether a parameter's, a machine field's or one a `let`,
-  quantifier, pattern or `fold` binds, can't be a type of its package or a
-  variant the package can use. Nor can a function be named as such a variant,
-  or a type parameter as such a type. A reader would take one for the
-  [other](misreadings.md#names).
+  quantifier, pattern or `fold` binds, can't be a type of its package, nor a
+  variant of its package or one that a package it lists, or `std` where it
+  imports it, makes `pub`. Nor can a function be named as such a variant, or
+  a type parameter of a function, enum or record as such a type. A reader
+  would take one for the [other](misreadings.md#names).
 - One canonical layout, as above: four-space indentation, a parameter per
   line when they don't fit on one, aligned arrows in decision tables,
   trailing commas in multi-line lists.

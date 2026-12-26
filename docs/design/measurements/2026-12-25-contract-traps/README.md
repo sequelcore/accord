@@ -101,10 +101,10 @@ reported in another way.
 | `a01` | `Below(cap)` compares the field with `cap()` | It binds a new name | `match-binder-named-as-function` | Rejected |
 | `a06` | Both parameters named `n` are read | Only the second is | `parameter-twice` | Rejected |
 | `a18` | The same, in an event | The same | `machine-parameter-twice` | Rejected |
-| `a07` | `Passed` is the variant | It is the parameter | `parameter-named-as-variant` | Rejected |
+| `a07` | `Passed` is the variant | It is the parameter | `parameter-named-as-variant`, and `packages/variant-names` across packages | Rejected |
 | `a10` | `Below(…)` is the variant | It is the function on one side of `==`, the variant on the other | `function-named-as-variant` | Rejected |
 | `a11` | `Outcome` is the type | It is the parameter | `parameter-named-as-type` | Rejected |
-| `a15` | `Light` is the enum | It is any type | `type-parameter-named-as-type` | Rejected |
+| `a15` | `Light` is the enum | It is any type | `type-parameter-named-as-type`, `enum-parameter-named-as-type`, `record-parameter-named-as-type` | Rejected |
 | `d01` | A quantity of 0 gives 0 | No caller may pass 0 | `misread-premise-excluded` | Warning |
 | `d02` | Large readings give 0 | No `i32` is that large | `misread-premise-width` | Warning |
 | `d03` | The one `ensures` limits the result | Its left side never holds, so any result will do | `misread-premise-alone` | Warning, and the open case |
@@ -118,7 +118,7 @@ labels.
 
 The warnings are printed in the text view only and change no standing, exit
 code or receipt. `obligation::premises` and `evidence::idle_ensures` decide
-them, with both solvers, as `empty_domains` does for `requires`.
+them, and only where both solvers find no input.
 
 ### Confirmed traps with no new diagnostic
 
@@ -193,8 +193,30 @@ The `implies` warning was looked for in 68 existing cases, those that are
 accepted and hold an `ensures` with an `implies` on one line, and in nine
 programs of `conformance/programs`: `axios-retry`, `cedar`, `db-counts`,
 `file-counter-ui`, `opossum`, `semver`, `serve-items`, `shared-enum` and
-`tesota`. None is warned of. `wc`, the two `e2` programs,
-`file-counter-service`, `serve-wc` and the faulty copies weren't scanned.
+`tesota`. None is warned of. A later scan asked the same of `wc`,
+`e2-scorer`, `e2-materials`, `file-counter-service` and `serve-wc`, with the
+solvers' usual limits and with the smaller ones below. It gave no warning
+either. The faulty copies weren't scanned.
+
+### Cost of the warning
+
+The warning first asked both solvers each question with their usual limits. A
+left side neither could settle then used all of both, on every check, since
+only a settled answer is kept. It now asks Z3 first and cvc5 only where Z3
+finds no input, each with a fiftieth of its usual limit (300,000 and 20,000
+units), and asks every question at once.
+
+`accord::idle_ensures` alone, a release build, three rounds with no stored
+answer, on 12 threads with other work running:
+
+| Program | Before | After |
+| --- | --- | --- |
+| `e2-materials` | 17.0, 55.1 and 33.0 s | 2.5, 2.3 and 2.4 s |
+| A function over a `Map<Text, i64>` with two `implies` | 94.0, 94.0 and 93.4 s | 0.2 s each |
+
+The limits were chosen on `d01` to `d04`, their four conformance cases, and
+one contract each over a map, a list, a text and a record. All 12 are warned
+of at 30,000 and 2,000 units. At 10,000 and 700 the list's warning is lost.
 
 ### Left for a decision
 

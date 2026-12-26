@@ -1,0 +1,5 @@
+[package]
+name = "transitive"
+
+[dependencies]
+mid = { path = "../mid" }

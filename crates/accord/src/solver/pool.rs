@@ -236,6 +236,50 @@ impl Pool {
             .or_insert(ok)
     }
 
+    /// Sends `script` to one solver, on an idle worker where `reuse` allows
+    /// it.
+    fn start(
+        &self,
+        solvers: &Solvers,
+        kind: Kind,
+        reuse: bool,
+        script: &Arc<str>,
+        params: &Arc<[String]>,
+    ) -> Result<Pending, String> {
+        #[cfg(test)]
+        let reuse = reuse && !solvers.one_shot;
+        let permit = self.slots.acquire();
+        let key = Key::new(solvers, kind, script);
+        let worker = if reuse {
+            let mut idle = self.idle.lock().unwrap();
+            idle.iter()
+                .position(|w| w.key == key)
+                .map(|i| idle.swap_remove(i))
+        } else {
+            None
+        };
+        let worker = match worker {
+            Some(worker) => worker,
+            None => {
+                let command = key.command();
+                self.spawn(key, command)?
+            }
+        };
+        worker.start(
+            permit,
+            reuse.then(|| self.idle.clone()),
+            script.clone(),
+            params.clone(),
+            solvers.timeout,
+        )
+    }
+
+    /// Z3's answer alone.
+    pub(super) fn z3(&self, solvers: &Solvers, script: &str) -> Answer {
+        let reuse = self.can_reuse_z3(solvers);
+        finish(self.start(solvers, Kind::Z3, reuse, &script.into(), &Arc::from([]))).0
+    }
+
     pub(super) fn answers(
         &self,
         solvers: &Solvers,
@@ -244,34 +288,7 @@ impl Pool {
     ) -> (Answer, Answer, bool) {
         let script = Arc::<str>::from(script);
         let params = Arc::<[String]>::from(params);
-        let start = |kind, reuse| {
-            #[cfg(test)]
-            let reuse = reuse && !solvers.one_shot;
-            let permit = self.slots.acquire();
-            let key = Key::new(solvers, kind, &script);
-            let worker = if reuse {
-                let mut idle = self.idle.lock().unwrap();
-                idle.iter()
-                    .position(|w| w.key == key)
-                    .map(|i| idle.swap_remove(i))
-            } else {
-                None
-            };
-            let worker = match worker {
-                Some(worker) => worker,
-                None => {
-                    let command = key.command();
-                    self.spawn(key, command)?
-                }
-            };
-            worker.start(
-                permit,
-                reuse.then(|| self.idle.clone()),
-                script.clone(),
-                params.clone(),
-                solvers.timeout,
-            )
-        };
+        let start = |kind, reuse| self.start(solvers, kind, reuse, &script, &params);
         let reuse_z3 = self.can_reuse_z3(solvers);
         let z3 = start(Kind::Z3, reuse_z3);
         // After reset, cvc5 can spend a full budget on unfolding axioms
