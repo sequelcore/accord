@@ -249,15 +249,6 @@ pub(crate) struct Site {
     pub origin: usize,
 }
 
-impl Site {
-    /// Forgets where the operation is and how it is written.
-    fn unplace(&mut self) {
-        self.line = 0;
-        self.text.clear();
-        self.origin = 0;
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expr {
     Bool(bool),
@@ -525,6 +516,25 @@ pub(crate) fn traversal_name(source: &str, machine: &str, init: &str, event: &st
     format!("fold({source}, {machine}.{init}, {event})")
 }
 
+/// The name of the traversal of a `fold` that threads the state `binder`
+/// through `step`, whose parameters `state` and `item` take the state and
+/// the item: `fold(Items, r = counted(r: r, name: item) until r.stopped)`.
+/// Its contract, its loop and the arguments its calls give depend on each of
+/// these, so two `fold`s share a traversal only when all are the same.
+pub(crate) fn stepped_name(
+    source: &str,
+    binder: &str,
+    step: &str,
+    (state, item): (&str, &str),
+    until: Option<&str>,
+) -> String {
+    let until = until.map_or_else(String::new, |text| format!("{UNTIL}{text}"));
+    format!("fold({source}, {binder} = {step}({state}: {binder}, {item}: item){until})")
+}
+
+/// What stands before `until`'s condition, as written, in a traversal's name.
+pub(crate) const UNTIL: &str = " until ";
+
 /// Whether `name` is a `fold`'s traversal.
 pub(crate) fn is_traversal(name: &str) -> bool {
     name.starts_with("fold(")
@@ -658,59 +668,6 @@ impl Expr {
             }
             Expr::Bool(_) => 0,
         }
-    }
-
-    /// Whether `self` and `other` are the same expression, wherever and
-    /// however each is written.
-    pub fn same(&self, other: &Expr) -> bool {
-        self.unplaced() == other.unplaced()
-    }
-
-    /// The expression without its positions and its text as written.
-    fn unplaced(&self) -> Expr {
-        fn clear(expr: &mut Expr) {
-            match expr {
-                Expr::Name(_, line)
-                | Expr::Variant(_, _, line)
-                | Expr::Int(_, line)
-                | Expr::Text(_, line)
-                | Expr::List(_, _, line)
-                | Expr::Quantified(.., line)
-                | Expr::Next(_, line)
-                | Expr::Construct(.., line)
-                | Expr::Record(_, _, line)
-                | Expr::Field(.., line)
-                | Expr::Let(.., line)
-                | Expr::Length(_, line)
-                | Expr::StartsWith(.., line)
-                | Expr::TextLength(_, line) => *line = 0,
-                Expr::Match(_, arms, line) => {
-                    *line = 0;
-                    arms.iter_mut().for_each(|arm| arm.line = 0);
-                }
-                Expr::Arith(.., site)
-                | Expr::Concat(.., site)
-                | Expr::Rational(.., site)
-                | Expr::Decimal(_, site)
-                | Expr::Slice(.., site)
-                | Expr::Neg(_, site)
-                | Expr::Call(.., site)
-                | Expr::Keyed(.., site)
-                | Expr::Index(.., site) => site.unplace(),
-                Expr::Fold(fold) => fold.site.unplace(),
-                Expr::Build(build) => build.site.unplace(),
-                Expr::Not(_)
-                | Expr::Is(..)
-                | Expr::Binary(..)
-                | Expr::Order(..)
-                | Expr::If(..)
-                | Expr::Bool(_) => {}
-            }
-            expr.children_mut().into_iter().for_each(clear);
-        }
-        let mut out = self.clone();
-        clear(&mut out);
-        out
     }
 
     /// The expressions directly inside this one.

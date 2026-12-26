@@ -1,0 +1,31 @@
+// expect: proved, proved, proved, proved
+// Two of the step's `requires` start with the same line. Its result must
+// meet each again: two obligations of the step.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    n: i64,
+}
+
+fn step(r: Tally, name: Text) -> Tally
+    requires r.n >= 0
+        and r.n < 9
+    requires r.n >= 0
+        and r.n < 5
+{
+    Tally { n: 4 }
+}
+
+fn last() -> i64 / { stdin }
+    ensures result < 5
+{
+    let first = Tally { n: 0 }
+    match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: step(r: r, name: name) {
+        | Ended(last)                          => last.n
+        | Interrupted(state: last, message: _) => last.n
+    }
+}

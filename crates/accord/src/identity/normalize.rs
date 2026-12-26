@@ -2,7 +2,8 @@
 //! canonical text its identity hashes.
 
 use crate::syntax::{
-    Body, ClauseKind, Enum, Expr, Function, Ordered, Owner, Program, Record, Type,
+    Body, ClauseKind, Enum, Expr, Function, ITEM, Ordered, Owner, Program, Record, STATE, Stepped,
+    Traversal, Type,
 };
 
 fn normalized(b: &crate::Binder) -> crate::Binder {
@@ -30,6 +31,7 @@ fn position(fields: &[(String, Type)], name: &str) -> usize {
         .unwrap_or_default()
 }
 
+#[derive(Clone)]
 pub(super) struct Renamer<'a> {
     pub(super) program: &'a Program,
     pub(super) enums: Vec<&'a Enum>,
@@ -356,6 +358,70 @@ impl<'a> Renamer<'a> {
         function
     }
 
+    /// What the `fold`s that thread a state, among the first `direct`
+    /// functions, say beyond their traversals' contracts: for each, its step,
+    /// the positions of the step's parameters that take the state and the
+    /// item, and `until`; then what those rely on, as far as it goes: the
+    /// contract of each function past `direct`, with the body of a spec
+    /// function, and each type not found before. Empty without such a `fold`.
+    ///
+    /// The caller writes these, so they are part of its identity. No script
+    /// reads them, so this consumes a copy, made before any callee's body is
+    /// normalized: what a body names can't change a position here.
+    pub(super) fn folds(mut self, direct: usize) -> String {
+        let (enums, records) = (self.enums.len(), self.records.len());
+        let mut out = String::new();
+        for index in 0..direct {
+            let source = self.functions[index];
+            if let Body::Fold(traversal) = &source.body
+                && let Traversal::State(stepped) = &**traversal
+            {
+                out += &format!(" (fold f{index}{})", self.stepped(stepped, &source.params));
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        let mut index = direct;
+        while index < self.functions.len() {
+            let source = self.functions[index];
+            let mut function = self.contract(source);
+            if source.spec {
+                self.body(&mut function, &source.params);
+            }
+            out += &format!(" (callee f{index}{})", canonical(&function, source.spec));
+            index += 1;
+        }
+        for index in enums..self.enums.len() {
+            out += &enum_shape(&self.enumeration(index));
+        }
+        for index in records..self.records.len() {
+            out += &record_shape(&self.record(index));
+        }
+        out
+    }
+
+    /// The step of `stepped`, the positions of its parameters that take the
+    /// state and the item, and `until`, which reads the traversal's `params`.
+    fn stepped(&mut self, stepped: &Stepped, params: &[(String, Type)]) -> String {
+        let Expr::Call(_, args, _) = &stepped.call else {
+            unreachable!("`check` makes the step's call")
+        };
+        let taking = |name: &str| {
+            args.iter()
+                .position(|(_, arg)| matches!(arg, Expr::Name(n, _) if n == name))
+                .expect("`check` gives the step the state and the item")
+        };
+        let step = self.function_index(&stepped.step);
+        let mut out = format!(" f{step} {} {}", taking(STATE), taking(ITEM));
+        if let Some(until) = &stepped.until {
+            let mut until = until.clone();
+            self.expr(&mut until, params);
+            out += &format!(" (until {})", crate::obligation::term(&until));
+        }
+        out
+    }
+
     /// Normalizes the body of `function`, whose source parameters are `params`.
     pub(super) fn body(&mut self, function: &mut Function, params: &[(String, Type)]) {
         match &mut function.body {
@@ -371,6 +437,27 @@ impl<'a> Renamer<'a> {
             }
         }
     }
+}
+
+/// The canonical text of a normalized enum.
+pub(super) fn enum_shape(e: &Enum) -> String {
+    let mut out = format!(" (enum {} {}", e.name, e.variants.len());
+    if !e.generic.params.is_empty() {
+        out += &format!(" (parameters {:?})", e.generic.params);
+    }
+    if e.has_fields() {
+        out += &format!(" {:?}", e.fields);
+    }
+    out + ")"
+}
+
+/// The canonical text of a normalized record.
+pub(super) fn record_shape(r: &Record) -> String {
+    let mut out = format!(" (record {} {:?})", r.name, r.fields);
+    if !r.generic.params.is_empty() {
+        out += &format!(" (parameters {:?})", r.generic.params);
+    }
+    out
 }
 
 /// The canonical text of a normalized function's specification and body,
