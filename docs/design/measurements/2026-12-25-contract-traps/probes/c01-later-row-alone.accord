@@ -1,0 +1,13 @@
+// reads: the second row sends every blocked payment to `Deny`.
+// means: a row holds only where no row above does, so a blocked payment over 100 is reviewed.
+// predict: verified, no warning
+enum Decision { Allow, Review, Deny }
+
+fn payment(amount: i64, blocked: Bool) -> Decision
+decide {
+    | amount > 100 => Review
+    | blocked      => Deny
+    | otherwise    => Allow
+}
+
+example payment(amount: 50, blocked: true) == Deny

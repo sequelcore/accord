@@ -1,0 +1,8 @@
+// reads: `result` in `ensures` is what the function returns.
+// means: the same: no parameter can take the name.
+// predict: rejected
+fn same(result: i64) -> i64
+    ensures result == result
+{
+    0
+}

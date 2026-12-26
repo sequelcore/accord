@@ -1,0 +1,8 @@
+// reads: three thirds make one, exactly.
+// means: the same.
+// predict: verified
+fn whole() -> Rat
+    ensures result == rat(1)
+{
+    ratio(1, 3) * rat(3)
+}

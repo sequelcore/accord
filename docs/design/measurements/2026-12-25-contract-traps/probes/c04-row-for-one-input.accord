@@ -1,0 +1,10 @@
+// reads: the second row denies every amount of at least 0.
+// means: it is reached only at 5, and a row reached once isn't reported.
+// predict: verified, no warning
+enum Decision { Allow, Deny }
+
+fn payment(amount: i64) -> Decision
+decide {
+    | amount != 5 => Allow
+    | amount >= 0 => Deny
+}

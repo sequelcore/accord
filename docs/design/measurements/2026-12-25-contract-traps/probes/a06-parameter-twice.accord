@@ -1,0 +1,8 @@
+// reads: `n` is one of the two parameters, and a reader can't tell which.
+// means: one of them; nothing in the source says which.
+// predict: rejected
+fn second(n: i64, n: i64) -> i64
+    ensures result == n
+{
+    n
+}

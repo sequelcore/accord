@@ -1,0 +1,8 @@
+// reads: `(a implies b) implies result`.
+// means: `a implies (b implies result)`, so with `a` false `result` is free.
+// predict: incomplete (open case)
+fn chain(a: Bool, b: Bool) -> Bool
+    ensures a implies b implies result
+{
+    a and b
+}

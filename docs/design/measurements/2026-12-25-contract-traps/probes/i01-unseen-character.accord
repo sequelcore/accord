@@ -1,0 +1,10 @@
+// reads: the role `admin` is refused.
+// means: the literal ends in U+200B, which no one sees, so `admin` is let in.
+// predict: verified, no warning
+fn allowed(role: Text) -> Bool
+    ensures result == (role != "admin​")
+{
+    role != "admin​"
+}
+
+example allowed("admin") == true

@@ -1,0 +1,17 @@
+// reads: `pick(0)` is 5: the example says so.
+// means: the contract leaves it open, so a caller can't rely on it.
+// predict: incomplete (weak callee for `five`)
+fn pick(n: i64) -> i64
+    ensures result >= n
+    open when true
+{
+    if n < 5 { 5 } else { n }
+}
+
+fn five() -> i64
+    ensures result == 5
+{
+    pick(0)
+}
+
+example pick(0) == 5

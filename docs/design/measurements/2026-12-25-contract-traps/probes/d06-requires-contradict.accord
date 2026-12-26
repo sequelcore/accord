@@ -1,0 +1,10 @@
+// reads: the result is never `n`.
+// means: no `n` meets both `requires`, so it claims nothing.
+// predict: verified; a warning in text, none in JSON
+fn same(n: i64) -> i64
+    requires n > 0
+    requires n < 0
+    ensures result != n
+{
+    n
+}

@@ -1,0 +1,12 @@
+// reads: the third row sends amounts over 200 to `Deny`.
+// means: the first row takes them all.
+// predict: failed (row unreachable)
+enum Decision { Allow, Review, Deny }
+
+fn payment(amount: i64) -> Decision
+decide {
+    | amount > 100 => Review
+    | amount < 0   => Allow
+    | amount > 200 => Deny
+    | otherwise    => Allow
+}

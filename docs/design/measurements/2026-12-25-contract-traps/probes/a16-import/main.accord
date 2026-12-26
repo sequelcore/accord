@@ -1,0 +1,19 @@
+// reads: `find` is the function declared here and `std.find` the library's.
+// means: the same: an import adds no bare name.
+// predict: verified
+import std
+
+fn find(n: i64) -> i64
+    ensures result == n
+{
+    n
+}
+
+fn seen(m: Map<i64, i64>, k: i64) -> Bool
+    ensures result == (k in m)
+{
+    match std.find(m: m, k: k) {
+        | Absent     => false
+        | Present(_) => true
+    }
+}

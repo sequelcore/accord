@@ -1,0 +1,9 @@
+// reads: the receipt shows each clause as written.
+// means: it cuts a first line at `//`, inside a text too.
+// predict: the receipt shows the clause cut at `"http:`
+fn local(url: Text) -> Bool
+    ensures result == (url == "http://localhost"
+        or url == "")
+{
+    url == "http://localhost" or url == ""
+}

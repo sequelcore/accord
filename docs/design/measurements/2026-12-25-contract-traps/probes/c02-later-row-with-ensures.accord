@@ -1,0 +1,12 @@
+// reads: as c01, now with the promise written as an `ensures`.
+// means: the `ensures` says it for every input, so the table breaks it.
+// predict: failed (postcondition refuted)
+enum Decision { Allow, Review, Deny }
+
+fn payment(amount: i64, blocked: Bool) -> Decision
+    ensures blocked implies result == Deny
+decide {
+    | amount > 100 => Review
+    | blocked      => Deny
+    | otherwise    => Allow
+}

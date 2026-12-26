@@ -1,0 +1,9 @@
+// reads: `n + 1 > n` keeps `n` below the greatest `i32`.
+// means: it is always true, so the addition can overflow.
+// predict: failed (overflow refuted)
+fn next(n: i32) -> i32
+    requires n + 1 > n
+    ensures result == n + 1
+{
+    n + 1
+}

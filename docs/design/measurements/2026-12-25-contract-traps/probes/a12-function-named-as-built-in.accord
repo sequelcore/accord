@@ -1,0 +1,10 @@
+// reads: `insert` is the built-in.
+// means: the same: no function can take the name.
+// predict: rejected
+spec fn insert(n: i64) -> i64 { n }
+
+fn same(n: i64) -> i64
+    ensures result == insert(n)
+{
+    n
+}

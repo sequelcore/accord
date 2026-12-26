@@ -1,0 +1,18 @@
+// reads: once locked, the door opens no more.
+// means: no event sets `locked`, so the invariant claims nothing.
+// predict: not inductive or verified; if verified, no warning
+machine Door {
+    state { locked: Bool, opened: Bool }
+
+    init start() { next { locked: false, opened: false } }
+
+    event open_door()
+        requires not opened and not locked
+    { next { opened: true } }
+
+    event close_door()
+        requires opened
+    { next { opened: false } }
+
+    invariant locked_stays_shut: locked implies not opened
+}

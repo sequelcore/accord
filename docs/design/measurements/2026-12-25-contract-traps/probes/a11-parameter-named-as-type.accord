@@ -1,0 +1,13 @@
+// reads: `Outcome.Passed` is the variant `Passed` of `Outcome`.
+// means: the field `Passed` of the parameter `Outcome`.
+// predict: verified, no warning
+enum Outcome { Passed, Failed }
+record Row { Passed: Outcome }
+
+fn grade(Outcome: Row) -> Outcome
+    ensures result == Outcome.Passed
+{
+    Outcome.Passed
+}
+
+example grade(Row { Passed: Failed }) == Failed

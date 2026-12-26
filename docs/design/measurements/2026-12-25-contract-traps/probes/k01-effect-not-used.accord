@@ -1,0 +1,9 @@
+// reads: a `true` from `save` means the text was written.
+// means: an effect list says what may happen, and no clause can say what did.
+// predict: verified, no warning
+fn save(text: Text) -> Bool / { files_write }
+    intent "Save the text and say whether it was written."
+    ensures result
+{
+    true
+}

@@ -1,0 +1,8 @@
+// reads: `double` is verified, so it doubles.
+// means: only that nothing overflows; no clause says what it gives.
+// predict: verified, no warning (listed under not_proved)
+fn double(n: i32) -> i32
+    requires 0 <= n and n <= 100
+{
+    n + n + n
+}

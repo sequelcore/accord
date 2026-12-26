@@ -1,0 +1,10 @@
+// reads: where a freedom holds, any result at all will do.
+// means: any result the `ensures` allow.
+// predict: failed (postcondition refuted)
+fn next(n: i64) -> i64
+    requires n < 100
+    ensures result > n
+    open when n < 0
+{
+    if n < 0 { n } else { n + 1 }
+}

@@ -1,0 +1,8 @@
+// reads: every element equals the parameter `x`.
+// means: nothing: a quantifier can't reuse a name in scope.
+// predict: rejected
+fn every(xs: List<i64>, x: i64) -> Bool
+    ensures result == all x in xs: x == x
+{
+    true
+}

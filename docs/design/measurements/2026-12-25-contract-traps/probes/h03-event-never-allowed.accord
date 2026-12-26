@@ -1,0 +1,14 @@
+// reads: the door can be reopened.
+// means: no reachable state allows `reopen`.
+// predict: failed (allowed refuted)
+machine Door {
+    state { shut: Bool }
+
+    init start() { next { shut: false } }
+
+    event reopen()
+        requires shut
+    { next { shut: false } }
+
+    invariant open_door: not shut
+}

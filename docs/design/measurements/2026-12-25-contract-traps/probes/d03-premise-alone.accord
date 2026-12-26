@@ -1,0 +1,9 @@
+// reads: the function gives 0 at 0.
+// means: nothing, and no other clause says what it gives.
+// predict: incomplete (open case)
+fn price(quantity: i64) -> i64
+    requires quantity >= 1
+    ensures quantity == 0 implies result == 0
+{
+    quantity
+}

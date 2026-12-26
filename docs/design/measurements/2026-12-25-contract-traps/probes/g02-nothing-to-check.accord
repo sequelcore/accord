@@ -1,0 +1,6 @@
+// reads: the check found nothing wrong.
+// means: nothing was checked.
+// predict: unverified
+fn same(n: i64) -> i64 {
+    n
+}

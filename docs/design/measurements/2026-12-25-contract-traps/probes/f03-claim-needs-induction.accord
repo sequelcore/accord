@@ -1,0 +1,15 @@
+// reads: `count_to(n)` is `n`.
+// means: the same, but it needs induction.
+// predict: incomplete (undecided)
+spec fn count_to(n: i64) -> i64
+    decreases n
+{
+    if n <= 0 { 0 } else { count_to(n - 1) + 1 }
+}
+
+fn same(n: i64) -> i64
+    requires n >= 0
+    ensures result == count_to(n)
+{
+    n
+}

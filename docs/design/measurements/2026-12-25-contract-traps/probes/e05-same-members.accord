@@ -1,0 +1,10 @@
+// reads: the result is `[a, a, b]` in some order.
+// means: `in` ignores how often an element occurs, so `[a, b, b]` will do.
+// predict: incomplete (open case)
+fn reorder(a: i64, b: i64) -> List<i64>
+    ensures length(result) == 3
+    ensures all r in result: r in [a, a, b]
+    ensures all x in [a, a, b]: x in result
+{
+    [a, b, b]
+}

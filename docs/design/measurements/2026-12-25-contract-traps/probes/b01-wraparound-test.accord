@@ -1,0 +1,10 @@
+// reads: `result` says whether `a + b` wraps around, as `a + b < a` does in C.
+// means: `a + b` is the mathematical sum, never below `a`, so `result` is always `false`.
+// predict: verified, determined, no warning
+fn wraps(a: u8, b: u8) -> Bool
+    ensures result == (a + b < a)
+{
+    false
+}
+
+example wraps(a: 255, b: 255) == false

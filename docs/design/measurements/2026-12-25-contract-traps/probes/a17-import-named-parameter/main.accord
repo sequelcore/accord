@@ -1,0 +1,10 @@
+// reads: `std` is the parameter.
+// means: nothing: a package's name can't be a value's.
+// predict: rejected
+import std
+
+fn same(std: i64) -> i64
+    ensures result == std
+{
+    std
+}

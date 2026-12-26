@@ -1,0 +1,11 @@
+// reads: `On` is the variant of the type it is compared with.
+// means: the same.
+// predict: verified
+enum Light { On, Off }
+enum Power { On, Off }
+
+fn lit(light: Light, power: Power) -> Bool
+    ensures result == (light == On and power == On)
+{
+    light == On and power == On
+}

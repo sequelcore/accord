@@ -1,0 +1,14 @@
+// reads: the result is `count_to(5)`, and the body is wrong.
+// means: the same; it must not look settled.
+// predict: not verified
+spec fn count_to(n: i64) -> i64
+    decreases n
+{
+    if n <= 0 { 0 } else { count_to(n - 1) + 1 }
+}
+
+fn five() -> i64
+    ensures result == count_to(5)
+{
+    4
+}
