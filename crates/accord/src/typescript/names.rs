@@ -18,7 +18,7 @@
 //! What a caller sees, an exported function or a field, keeps its plain
 //! `camelCase` name ([`declared`], [`super::camel`]).
 
-use crate::syntax::{Body, Expr, Function, Ordered, Owner, Program, Type};
+use crate::syntax::{Body, Expr, Function, Ordered, Owner, Program, Type, UNTIL};
 
 /// The words no module may declare a variable or a function as: those
 /// ECMAScript reserves in a module, and the globals TypeScript doesn't let a
@@ -158,6 +158,18 @@ fn spelled_out(name: &str) -> String {
 pub(super) fn body(name: &str) -> String {
     if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         format!("fn${}", local(name))
+    } else if let Some((fold, until)) = name.split_once(UNTIL) {
+        // Two conditions can differ in an operator alone, so each character
+        // an identifier can't hold is written as its code point.
+        let mut out = format!("fn${}$until$", spelled_out(fold));
+        for c in until.chars() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                out.push(c);
+            } else {
+                out += &format!("$u{:x}$", u32::from(c));
+            }
+        }
+        out
     } else {
         format!("fn${}", spelled_out(name))
     }
@@ -362,6 +374,26 @@ mod tests {
     }
 
     #[test]
+    fn two_folds_over_one_step_have_two_bodies() {
+        let names = [
+            "fold(Items, r = seen(a: r, x: item))",
+            "fold(Items, r = seen(b: r, x: item))",
+            "fold(Items, r = seen(a: r, y: item))",
+            "fold(Items, r = seen(a: r, x: item) until r.n < 3)",
+            "fold(Items, r = seen(a: r, x: item) until r.n > 3)",
+            "fold(Items, r = seen(a: r, x: item) until (r.n + 1) * 2 == 3)",
+            "fold(Items, r = seen(a: r, x: item) until r.n + (1 * 2) == 3)",
+            "fold(Items, r = seen(a: r, x: item) until r.t == \"\u{e9}\")",
+            "fold(Items, r = seen(a: r, x: item) until r.t == \"ue9\")",
+        ];
+        for (index, a) in names.iter().enumerate() {
+            for b in &names[..index] {
+                assert_ne!(body(a), body(b), "{a} and {b}");
+            }
+        }
+    }
+
+    #[test]
     fn a_plain_name_stays_camel_case() {
         assert_eq!(local("timed_out"), "timedOut");
         assert_eq!(local("sha256"), "sha256");
@@ -371,6 +403,10 @@ mod tests {
         assert_eq!(
             body("fold(Chunks, Counter.start, take)"),
             "fn$fold$Chunks$Counter$start$take"
+        );
+        assert_eq!(
+            body("fold(Items, r = seen(r: r, name: item))"),
+            "fn$fold$Items$r$seen$r$r$name$item"
         );
         assert_eq!(checked("half"), "checked$half");
     }

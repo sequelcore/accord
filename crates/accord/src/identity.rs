@@ -16,7 +16,7 @@
 mod normalize;
 mod source;
 
-use normalize::{Renamer, canonical};
+use normalize::{Renamer, canonical, enum_shape, record_shape};
 use sha2::{Digest, Sha256};
 
 use crate::syntax::{Body, Enum, Expr, Function, Program, Record};
@@ -42,8 +42,9 @@ pub(crate) struct Unit<'a> {
     /// The hash of every callee's body, directly called or not, which a
     /// replayed model depends on; empty when it calls nothing.
     pub callee_bodies: String,
-    /// The hash of the normalized function and its direct callees'
-    /// contracts: its definition's identity.
+    /// The hash of the normalized function, its direct callees' contracts and
+    /// what its `fold`s pass their steps and stop at: its definition's
+    /// identity.
     pub hash: String,
 }
 
@@ -105,6 +106,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         .collect();
     let visible = renamer.enums.len();
     let visible_records = renamer.records.len();
+    let folds = renamer.clone().folds(direct);
     let mut index = 0;
     while index < renamer.functions.len() {
         let callee = renamer.functions[index];
@@ -120,25 +122,15 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     let enums: Vec<Enum> = (0..visible).map(|i| renamer.enumeration(i)).collect();
     let records: Vec<Record> = (0..visible_records).map(|i| renamer.record(i)).collect();
     let mut text = String::from("(fn");
-    for e in &enums {
-        text += &format!(" (enum {} {}", e.name, e.variants.len());
-        if !e.generic.params.is_empty() {
-            text += &format!(" (parameters {:?})", e.generic.params);
-        }
-        if e.has_fields() {
-            text += &format!(" {:?}", e.fields);
-        }
-        text += ")";
-    }
-    for r in &records {
-        text += &format!(" (record {} {:?})", r.name, r.fields);
-        if !r.generic.params.is_empty() {
-            text += &format!(" (parameters {:?})", r.generic.params);
-        }
-    }
+    text.extend(enums.iter().map(enum_shape));
+    text.extend(records.iter().map(record_shape));
     text += &canonical(&function, true);
     for callee in &callees[..direct] {
         text += &format!(" (callee {}{})", callee.name, canonical(callee, false));
+    }
+    // What its names past the direct callees mean is written with it.
+    if !folds.is_empty() {
+        text += &format!(" (folds{folds})");
     }
     // A spec function is its own definition: whatever calls it, directly
     // or through another, is proved through its body.
@@ -522,6 +514,213 @@ fn admits(w: Window, n: i64) -> Bool
     fn variant_order_is_part_of_the_meaning() {
         let reordered = ORIGINAL.replace("{ Red, Amber, Green }", "{ Amber, Red, Green }");
         assert_ne!(identities(ORIGINAL)[0].1, identities(&reordered)[0].1);
+    }
+
+    const FOLD: &str = "runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    n: i64,
+}
+
+fn step(a: Tally, b: Tally, x: Text, y: Text) -> Tally
+{
+    a
+}
+
+fn small(n: i64) -> Bool
+    ensures result == (n < 3)
+{
+    n < 3
+}
+
+fn total(low: Tally) -> Fed<Tally> / { stdin }
+{
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 9) from r = low: step(a: r, b: low, x: name, y: \"\") until small(n: r.n)
+}
+";
+
+    #[test]
+    fn what_a_fold_passes_its_step_and_when_it_stops_are_part_of_the_meaning() {
+        let total = |source: &str| identities(source)[2].clone();
+        let before = total(FOLD);
+        for (from, to) in [
+            ("a: r, b: low", "a: low, b: r"),
+            ("x: name, y: \"\"", "x: \"\", y: name"),
+            (" until small(n: r.n)", ""),
+            ("until small(n: r.n)", "until not small(n: r.n)"),
+            ("result == (n < 3)", "result implies n < 3"),
+        ] {
+            let after = total(&FOLD.replace(from, to));
+            assert_ne!(before.1, after.1, "{from} became {to}");
+        }
+        let renamed = FOLD
+            .replace("from r = ", "from kept = ")
+            .replace("a: r,", "a: kept,")
+            .replace("r.n)", "kept.n)")
+            .replace("name", "line")
+            .replace("small", "little")
+            .replace("Tally", "Sum");
+        assert_eq!(without_names(FOLD), without_names(&renamed));
+    }
+
+    /// `total`'s `until` calls `small`, `shade` and `pair`, and its body calls
+    /// `helper`, which calls `small` too.
+    const UNTIL: &str = "runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+enum Shade { Light, Dark }
+
+record Pair {
+    left: i64,
+    right: i64,
+}
+
+record Tally {
+    n: i64,
+}
+
+spec fn under(n: i64) -> Bool
+{
+    n < 3
+}
+
+fn small(n: i64) -> Bool
+    ensures result == under(n: n)
+{
+    n < 3
+}
+
+fn big(n: i64) -> Bool
+    ensures result == (not under(n: n))
+{
+    n >= 3
+}
+
+fn shade(n: i64) -> Shade
+{
+    if n < 3 { Light } else { Dark }
+}
+
+fn pair(n: i64) -> Pair
+{
+    Pair { left: n, right: 0 }
+}
+
+fn helper(n: i64) -> Bool
+{
+    small(n: n)
+}
+
+fn step(a: Tally, x: Text) -> Tally
+    requires length(x) < 9
+    ensures result.n == a.n
+{
+    a
+}
+
+fn total(low: Tally) -> Fed<Tally> / { stdin }
+{
+    let first = if helper(n: low.n) { low } else { Tally { n: 0 } }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 8) from r = first: step(a: r, x: name) until small(n: r.n) and shade(n: r.n) == Dark and pair(n: r.n).left == 1
+}
+";
+
+    /// `total`'s hash in `UNTIL` after every replacement.
+    fn total_with(replacements: &[(&str, &str)]) -> String {
+        let mut source = UNTIL.to_string();
+        for (from, to) in replacements {
+            assert!(source.contains(from), "`UNTIL` has no {from}");
+            source = source.replace(from, to);
+        }
+        let total = identities(&source)
+            .into_iter()
+            .find(|(name, ..)| name == "total");
+        total.expect("`total` is a definition").1
+    }
+
+    const HELPER: &str = "{\n    small(n: n)\n}";
+
+    #[test]
+    fn a_helper_s_body_leaves_the_identity_of_a_caller_that_folds() {
+        let with = |body: &str| total_with(&[(HELPER, &format!("{{\n    {body}\n}}"))]);
+        let before = with("n < 3");
+        for body in ["shade(n: n) == Light", "pair(n: n).right == n"] {
+            assert_eq!(before, with(body), "`helper` became {body}");
+        }
+        assert_eq!(total_with(&[]), with("big(n: n)"));
+    }
+
+    #[test]
+    fn a_contract_that_until_and_a_helper_both_use_is_part_of_the_meaning() {
+        let weaker = ("result == under(n: n)", "result implies under(n: n)");
+        assert_ne!(total_with(&[]), total_with(&[weaker]));
+    }
+
+    #[test]
+    fn until_s_callee_is_part_of_the_meaning_when_a_helper_changes_with_it() {
+        let changed = total_with(&[
+            (HELPER, "{\n    big(n: n)\n}"),
+            ("until small(", "until big("),
+        ]);
+        assert_ne!(total_with(&[]), changed);
+    }
+
+    #[test]
+    fn a_spec_function_that_only_until_s_callee_uses_is_part_of_the_meaning() {
+        let alone = (HELPER, "{\n    n < 3\n}");
+        let body = (
+            "under(n: i64) -> Bool\n{\n    n < 3",
+            "under(n: i64) -> Bool\n{\n    n < 4",
+        );
+        assert_ne!(total_with(&[alone]), total_with(&[alone, body]));
+    }
+
+    #[test]
+    fn a_type_that_only_until_uses_is_part_of_the_meaning() {
+        for (from, to) in [
+            ("{ Light, Dark }", "{ Light, Dark, Black }"),
+            ("    right: i64,", "    right: i32,"),
+        ] {
+            assert_ne!(total_with(&[]), total_with(&[(from, to)]), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_step_s_contract_is_part_of_the_meaning_and_its_body_is_not() {
+        for (from, to) in [
+            ("length(x) < 9", "length(x) < 8"),
+            ("result.n == a.n", "result.n <= a.n"),
+        ] {
+            assert_ne!(total_with(&[]), total_with(&[(from, to)]), "{to}");
+        }
+        let body = ("{\n    a\n}", "{\n    Tally { n: a.n }\n}");
+        assert_eq!(total_with(&[]), total_with(&[body]));
+    }
+
+    #[test]
+    fn renaming_what_until_and_a_step_use_changes_no_identity() {
+        let mut renamed = UNTIL.to_string();
+        for (from, to) in [
+            ("under", "below"),
+            ("small", "little"),
+            ("shade", "tone"),
+            ("Shade", "Tone"),
+            ("Dark", "Dim"),
+            ("pair", "both"),
+            ("Pair", "Both"),
+            ("left", "one"),
+            ("step", "next"),
+        ] {
+            renamed = renamed.replace(from, to);
+        }
+        assert_eq!(without_names(UNTIL), without_names(&renamed));
     }
 
     #[test]

@@ -1,0 +1,45 @@
+// `fold`s over one step that differ only in the parameter that takes the
+// state, the one that takes the item, or an operator of `until`. Each runs as
+// written: the first stops after two items, the second after one, the third
+// gives the item second, and the last, whose `taken` never passes 1, reads the rest.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Seen {
+    taken: i64,
+    written: Bool,
+}
+
+fn shown(a: Seen, b: Seen, left: Text, right: Text) -> Seen / { stdout }
+    requires length(left) <= 100 and length(right) <= 100
+{
+    let written = write_stdout(text: left + "-" + right + "\n")
+    Seen { taken: if a.taken < 100 { a.taken + 1 } else { a.taken }, written: written and b.written }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, stdout }
+{
+    let names = items(chunks: stdin_chunks(), separator: 10, limit: 100)
+    let first = Seen { taken: 0, written: true }
+    let two = match fold name in names from r = first: shown(a: r, b: first, left: name, right: "x") until r.taken == 2 {
+        | Ended(last)                       => last.taken
+        | Interrupted(state: _, message: _) => 0
+    }
+    let one = match fold name in names from r = first: shown(a: r, b: first, left: name, right: "x") until r.taken != 2 {
+        | Ended(last)                       => last.taken
+        | Interrupted(state: _, message: _) => 0
+    }
+    let second = match fold name in names from r = first: shown(a: r, b: first, left: "x", right: name) until r.taken == 2 {
+        | Ended(last)                       => last.taken
+        | Interrupted(state: _, message: _) => 0
+    }
+    let rest = match fold name in names from r = first: shown(a: first, b: r, left: name, right: "x") until r.taken == 2 {
+        | Ended(last)                       => last.taken
+        | Interrupted(state: _, message: _) => 0
+    }
+    if two == 2 and one == 1 and second == 2 and rest == 1 { 0 } else { 1 }
+}
