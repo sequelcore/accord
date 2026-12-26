@@ -1,0 +1,10 @@
+// expect: proved, proved, proved
+// Reads: the machine is verified, so its rules hold.
+// Means: it states no rule.
+machine Counter {
+    state { total: i32 }
+
+    init start() { next { total: 0 } }
+
+    event reset() { next { total: 0 } }
+}

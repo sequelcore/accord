@@ -237,8 +237,7 @@ impl Parser<'_> {
             } else {
                 ClauseKind::Open
             };
-            let (first_line, line) = self.rest_of_line();
-            let start = self.pos;
+            let (start, line) = (self.pos, self.line());
             self.pos += 1;
             if kind == ClauseKind::Open {
                 self.expect_word("when")?;
@@ -248,7 +247,7 @@ impl Parser<'_> {
                 kind,
                 helper: false,
                 expr,
-                text: self.clause_text(start, first_line),
+                text: self.text_since(start),
                 line,
             });
         }
@@ -374,30 +373,19 @@ impl Parser<'_> {
     }
 
     pub(super) fn example(&mut self) -> Result<Example, Diagnostic> {
-        let (text, line) = self.rest_of_line();
+        let (start, line) = (self.pos, self.line());
         self.expect_word("example")?;
         self.record_function(self.pos);
         let function = self.name()?;
         let args = self.arguments()?;
         self.expect_sym("==")?;
         let expected = self.expr()?;
-        // A call written over several lines reads as one.
-        let last = self.tokens[self.pos - 1].1;
-        let text = if last == line {
-            text
-        } else {
-            self.source[line - 1..last]
-                .iter()
-                .map(|l| l.trim())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
         Ok(Example {
             function,
             file: 0,
             args,
             expected,
-            text,
+            text: self.text_since(start),
             line,
         })
     }
@@ -437,7 +425,7 @@ impl Parser<'_> {
             if rows.last().is_some_and(|row| row.condition.is_none()) {
                 return self.error("`otherwise` must be the last row");
             }
-            let (text, row_line) = self.rest_of_line();
+            let (start, row_line) = (self.pos, self.line());
             self.pos += 1;
             let condition = if self.at_word("otherwise") {
                 self.pos += 1;
@@ -446,10 +434,11 @@ impl Parser<'_> {
                 Some(self.expr()?)
             };
             self.expect_sym("=>")?;
+            let result = result(self)?;
             rows.push(Row {
                 condition,
-                result: result(self)?,
-                text,
+                result,
+                text: self.text_since(start),
                 line: row_line,
             });
         }

@@ -1,0 +1,10 @@
+// expect: proved
+// open: determined
+// Reads: a `true` from `save` means the text was written.
+// Means: an effect list says what may happen, and no clause can say what did.
+fn save(text: Text) -> Bool / { files_write }
+    intent "Save the text and say whether it was written."
+    ensures result
+{
+    true
+}

@@ -1,0 +1,11 @@
+// expect: proved, passed
+// open: determined
+// Reads: `<` puts words in dictionary order, so "Zebra" isn't before "apple".
+// Means: it compares code points, and every capital comes before every small letter.
+fn before(a: Text, b: Text) -> Bool
+    ensures result == (a < b)
+{
+    a < b
+}
+
+example before(a: "Zebra", b: "apple") == true

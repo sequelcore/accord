@@ -76,30 +76,6 @@ impl Parser<'_> {
         }
     }
 
-    /// The source text from the current token to the end of its line,
-    /// without a trailing comment, with the token's line.
-    pub(super) fn rest_of_line(&self) -> (String, usize) {
-        let (line, column) = (self.tokens[self.pos].1, self.tokens[self.pos].2);
-        let text = self.source[line - 1][column..]
-            .split("//")
-            .next()
-            .unwrap_or_default()
-            .trim();
-        (text.to_string(), line)
-    }
-
-    /// A clause's text, from token `start` to the end of the expression just
-    /// parsed when it ends on the clause's first line, so whatever follows on
-    /// that line is left out; otherwise that first line, as `rest_of_line`
-    /// gives it.
-    pub(super) fn clause_text(&self, start: usize, first_line: String) -> String {
-        if self.tokens[self.pos - 1].1 == self.tokens[start].1 {
-            self.text_since(start)
-        } else {
-            first_line
-        }
-    }
-
     /// The source text of tokens `start..self.pos`: on each of their lines,
     /// from its first token to its last, so comments are left out, and the
     /// lines joined by spaces.

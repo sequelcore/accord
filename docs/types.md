@@ -231,7 +231,8 @@ example within(gauge: Gauge { bound: Below(limit: 5), level: 4 }) == true
 - **Patterns.** A pattern binds a single field by position, `Below(limit)`,
   and several by label, `Between(low: a, high: b)`. `_` binds nothing, and a
   variant with fields lists each. A name a pattern binds can't hide a name in
-  scope.
+  scope, or be the name of a pure function with no parameters in its package:
+  `Below(cap)` binds `cap`, and doesn't compare the field with `cap()`.
 - **Obligations.** A row's arithmetic, calls and indexing run only when its
   variant is the value's, and their obligations hold only there.
 - **Limits.** A type can't contain itself yet, directly or through others,

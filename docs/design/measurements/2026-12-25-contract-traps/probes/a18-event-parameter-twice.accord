@@ -1,0 +1,14 @@
+// reads: `to` is one of the two parameters, and a reader can't tell which.
+// means: one of them; nothing in the source says which.
+// predict: verified, no warning (added after a06 was accepted)
+machine Dial {
+    state { level: u8 }
+
+    init start() { next { level: 0 } }
+
+    event turn(to: u8, to: u8)
+        requires to <= 3
+    { next { level: to } }
+
+    invariant low: level <= 3
+}

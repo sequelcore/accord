@@ -1,0 +1,11 @@
+// expect: proved
+// open: determined
+// Reads: the result is never `n`.
+// Means: no `n` meets both `requires`, so it claims nothing.
+fn same(n: i64) -> i64
+    requires n > 0
+    requires n < 0
+    ensures result != n
+{
+    n
+}

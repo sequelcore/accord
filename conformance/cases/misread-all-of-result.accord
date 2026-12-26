@@ -1,0 +1,9 @@
+// expect: proved
+// open: open
+// Reads: the function gives the values over the limit.
+// Means: whatever it gives is over the limit, which an empty list meets.
+fn over(xs: List<i64>, limit: i64) -> List<i64>
+    ensures all r in result: r > limit and r in xs
+{
+    []
+}

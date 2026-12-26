@@ -1,0 +1,12 @@
+// expect: proved, proved, proved, proved
+// open: determined
+// Reads: the function handles a quantity of 0, giving 0.
+// Means: `requires` admits no such quantity, so the clause claims nothing.
+fn price(quantity: i64) -> i64
+    requires quantity >= 1
+    requires quantity <= 100
+    ensures quantity == 0 implies result == 0
+    ensures quantity != 0 implies result == quantity * 7 + 3
+{
+    quantity * 7 + 3
+}

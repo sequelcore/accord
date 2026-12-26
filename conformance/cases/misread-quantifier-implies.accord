@@ -1,0 +1,13 @@
+// expect: proved, proved, passed
+// open: determined
+// Reads: `(any n in codes: n == 0) implies result`: one zero is enough for `true`.
+// Means: `any n in codes: (n == 0 implies result)`, which any nonzero code meets.
+fn alarm(codes: List<i64>) -> Bool
+    requires 7 in codes
+    ensures any n in codes: n == 0 implies result
+    ensures not result
+{
+    false
+}
+
+example alarm([0, 7]) == false

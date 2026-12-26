@@ -16,6 +16,9 @@ measure, after every `requires`.
 | `ensures condition` | A guarantee about `result`, the value the function returns. The body is an obligation to meet it. |
 | `open when condition` | A [permitted freedom](#permitted-freedoms-open-when). |
 
+Some clauses read as a stronger promise than they make.
+[Contracts that say less than they read](misreadings.md) lists them.
+
 ### Permitted freedoms: `open when`
 
 For inputs where an `open when` condition holds, any result the contract

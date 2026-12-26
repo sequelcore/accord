@@ -484,6 +484,22 @@ fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
                 diagnostic.message
             ),
         }
+        match accord::idle_ensures(&sources, None, &report, &solvers) {
+            Ok(idle) => {
+                for idle in idle {
+                    println!(
+                        "warning      {}: no input satisfies the left side of an `implies`\n             \
+                         line {}: {}\n             \
+                         That part of the clause claims nothing. Check its condition.",
+                        idle.function, idle.line, idle.clause
+                    );
+                }
+            }
+            Err(diagnostic) => eprintln!(
+                "{path}: couldn't check whether any input satisfies the left side of each `implies`: {}",
+                diagnostic.message
+            ),
+        }
         println!("{}", receipt::text(&report));
     }
     match report.standing {

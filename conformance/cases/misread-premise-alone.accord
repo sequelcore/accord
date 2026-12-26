@@ -1,0 +1,10 @@
+// expect: proved
+// open: open
+// Reads: the function gives 0 at 0.
+// Means: nothing, and no other clause says what it gives.
+fn price(quantity: i64) -> i64
+    requires quantity >= 1
+    ensures quantity == 0 implies result == 0
+{
+    quantity
+}

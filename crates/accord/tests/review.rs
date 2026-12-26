@@ -47,6 +47,45 @@ example allowed(0) == Deny
     assert!(!text.contains("if n > 0 { Allow } else { Deny }"));
 }
 
+/// A clause, an example and a row are shown whole, on however many lines they
+/// are written and whatever their texts hold; only comments are left out.
+#[test]
+fn a_clause_is_shown_whole_however_it_is_laid_out() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let source = "fn local(url: Text) -> Bool
+    requires length(url) > 0 // never empty
+        and length(url) < 90
+    ensures result == (url == \"http://localhost\"
+        // or nothing
+        or url == \"file://\")
+decide {
+    | url == \"http://localhost\" => true
+    | otherwise                 => url == \"file://\"
+}
+example local(\"http://other\") == false
+";
+    let report = verify(source, &solvers).expect("checked");
+    let json: serde_json::Value =
+        serde_json::from_str(&receipt::json(&report, "rule")).expect("JSON");
+    let d = &json["definitions"][0];
+    let clause = "ensures result == (url == \"http://localhost\" or url == \"file://\")";
+    assert_eq!(
+        d["specification"][0]["text"],
+        "requires length(url) > 0 and length(url) < 90"
+    );
+    assert_eq!(d["specification"][1]["text"], clause);
+    assert_eq!(d["obligations"][0]["clause"], clause);
+    assert_eq!(
+        d["obligations"][2]["clause"],
+        "| url == \"http://localhost\" => true"
+    );
+    assert_eq!(
+        d["examples"][0]["text"],
+        "example local(\"http://other\") == false"
+    );
+    assert!(receipt::text(&report).contains(clause));
+}
+
 #[test]
 fn row_reachability_is_existential_evidence_without_printing_the_body() {
     let solvers = Solvers::from_env().expect("solvers");

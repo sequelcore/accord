@@ -1,0 +1,10 @@
+// expect: proved
+// open: determined
+// Reads: the receipt shows each clause as written.
+// Means: it cuts a first line at `//`, inside a text too.
+fn local(url: Text) -> Bool
+    ensures result == (url == "http://localhost"
+        or url == "")
+{
+    url == "http://localhost" or url == ""
+}

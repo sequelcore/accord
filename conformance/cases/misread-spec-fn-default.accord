@@ -1,0 +1,15 @@
+// expect: proved, proved, proved, passed
+// open: determined
+// Reads: the result is the element at `k`.
+// Means: outside the list `at` gives 0, and the function promises that 0.
+spec fn at(xs: List<i64>, k: i64) -> i64 {
+    if 0 <= k and k < length(xs) { xs[k] } else { 0 }
+}
+
+fn read(xs: List<i64>, k: i64) -> i64
+    ensures result == at(xs: xs, k: k)
+{
+    if k < 0 or k >= length(xs) { 0 } else { xs[k] }
+}
+
+example read(xs: [4], k: 9) == 0

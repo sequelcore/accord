@@ -1,6 +1,6 @@
 """Check every probe with `accord` and print what each check reported.
 
-Usage: python run.py <accord> [<output.json>]
+Usage: python run.py <accord> <output.json> [<probe prefix>...]
 
 Each probe is copied to an empty folder, so no ledger is reused, and checked
 twice: `accord check --json` for the receipt and `accord check` for the
@@ -29,7 +29,7 @@ def observe(accord, probe):
     with tempfile.TemporaryDirectory() as folder:
         target = pathlib.Path(folder, probe.name)
         (shutil.copytree if probe.is_dir() else shutil.copyfile)(probe, target)
-        receipt = call(accord, "--json", str(target))
+        receipt = call(accord, str(target), "--json")
         text = call(accord, str(target))
     document = json.loads(receipt.stdout)
     # A standard library's definitions aren't the probe's.
@@ -58,13 +58,13 @@ def observe(accord, probe):
 
 def main():
     accord = str(pathlib.Path(sys.argv[1]).resolve())
-    probes = sorted(p for p in (HERE / "probes").iterdir())
+    wanted = tuple(sys.argv[3:]) or ("",)
+    probes = sorted(p for p in (HERE / "probes").iterdir() if p.name.startswith(wanted))
     # Each check runs both solvers and its mutants on several threads.
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         observed = dict(zip((p.stem for p in probes), pool.map(lambda p: observe(accord, p), probes)))
     text = json.dumps(observed, indent=2, ensure_ascii=True) + "\n"
-    if len(sys.argv) > 2:
-        pathlib.Path(sys.argv[2]).write_text(text, encoding="utf-8", newline="\n")
+    pathlib.Path(sys.argv[2]).write_text(text, encoding="utf-8", newline="\n")
     for name, o in observed.items():
         outcomes = "; ".join(
             f"{n} {d['standing']}, {d['openness'] or 'no ensures'}, {d['survivors']} survivors"

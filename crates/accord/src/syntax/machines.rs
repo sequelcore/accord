@@ -175,8 +175,7 @@ impl Parser<'_> {
 
     /// `invariant name: condition` or `helper invariant name: condition`.
     fn invariant(&mut self) -> Result<(String, Clause), Diagnostic> {
-        let (first_line, line) = self.rest_of_line();
-        let start = self.pos;
+        let (start, line) = (self.pos, self.line());
         let helper = self.at_word("helper");
         if helper {
             self.pos += 1;
@@ -189,7 +188,7 @@ impl Parser<'_> {
             kind: ClauseKind::Invariant,
             helper,
             expr,
-            text: self.clause_text(start, first_line),
+            text: self.text_since(start),
             line,
         };
         Ok((name, clause))
@@ -197,7 +196,7 @@ impl Parser<'_> {
 
     /// `example Machine`, its steps one per line, then `gives condition`.
     pub(super) fn machine_example(&mut self) -> Result<MachineExample, Diagnostic> {
-        let (_, line) = self.rest_of_line();
+        let line = self.line();
         self.expect_word("example")?;
         let machine = self.name()?;
         let mut steps = Vec::new();

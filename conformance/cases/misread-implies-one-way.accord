@@ -1,0 +1,9 @@
+// expect: proved
+// open: open
+// Reads: `result` says whether `n` is positive.
+// Means: it may be `false` for a positive `n` too.
+fn positive(n: i64) -> Bool
+    ensures result implies n > 0
+{
+    false
+}

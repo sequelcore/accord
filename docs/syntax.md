@@ -83,6 +83,12 @@ block body, see [Count seats](run.md#count-seats).
 
 - Functions, parameters and values are `snake_case`; types and variants are
   `PascalCase`.
+- A function, event or `init` names each parameter once.
+- A value's name, whether a parameter's, a machine field's or one a `let`,
+  quantifier, pattern or `fold` binds, can't be a type of its package or a
+  variant the package can use. Nor can a function be named as such a variant,
+  or a type parameter as such a type. A reader would take one for the
+  [other](misreadings.md#names).
 - One canonical layout, as above: four-space indentation, a parameter per
   line when they don't fit on one, aligned arrows in decision tables,
   trailing commas in multi-line lists.

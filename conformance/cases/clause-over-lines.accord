@@ -1,0 +1,11 @@
+// expect: proved
+// open: determined
+// Reads: the receipt shows each clause as written.
+// Means: it shows the first line of one written over two.
+fn read(n: i64) -> i64
+    ensures result == n
+        or result == 0
+    open when true
+{
+    0
+}

@@ -1,0 +1,11 @@
+// expect: proved, proved, proved
+// open: open
+// Reads: the result is `[a, a, b]` in some order.
+// Means: `in` ignores how often an element occurs, so `[a, b, b]` will do.
+fn reorder(a: i64, b: i64) -> List<i64>
+    ensures length(result) == 3
+    ensures all r in result: r in [a, a, b]
+    ensures all x in [a, a, b]: x in result
+{
+    [a, b, b]
+}

@@ -10,6 +10,7 @@ mod generics;
 mod keyed;
 mod lists;
 mod machine;
+mod names;
 mod operators;
 mod sql;
 mod structured;
@@ -364,6 +365,7 @@ fn check_names(program: &Program) -> Result<(), Diagnostic> {
 /// variants. A diagnostic's line is in the file of the declaration it names,
 /// which `files` gives by index.
 pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
+    names::check(program, files)?;
     generics::expand(program, files)
 }
 

@@ -1,0 +1,9 @@
+// expect: proved, proved
+// Reads: what a comment's line shows after it is code.
+// Means: a direction override inside a comment moves what is shown, and all of it is comment.
+fn double(n: i32) -> i32
+    requires 0 <= n and n <= 100
+    // ‮n + n == tluser serusne‬
+{
+    n + n + n
+}

@@ -7,10 +7,11 @@ mod standing;
 
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
+use crate::syntax::{Clause, ClauseKind, Expr};
 use crate::{
-    Definition, DefinitionKind, Determinacy, ExampleRun, Inputs, ObligationKind, Outcome,
-    Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation, obligation,
-    openness, syntax,
+    Definition, DefinitionKind, Determinacy, ExampleRun, IdleEnsures, Inputs, ObligationKind,
+    Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation,
+    obligation, openness, syntax,
 };
 
 /// The value a model gives each runtime call of `o`, named by the call as
@@ -501,7 +502,7 @@ pub(crate) fn empty_domains(
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .collect();
     crate::parallel::with_solver_pairs(&units, |unit| {
-        let mut outcome = admission(unit, &solvers)?;
+        let mut outcome = admission(&unit.program, &solvers)?;
         if definitions
             .iter()
             .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
@@ -521,11 +522,85 @@ pub(crate) fn empty_domains(
     .collect()
 }
 
-/// Whether some input meets every `requires` of `unit`'s function, when it
+/// The `ensures` of the functions declared in file `target`, or in every
+/// file, with an `implies` whose left side both solvers find no admitted
+/// input meets. A function no input is admitted to is left to
+/// [`empty_domains`], and a finding is withheld as one of its is.
+pub(crate) fn idle_ensures(
+    program: &syntax::Program,
+    target: Option<usize>,
+    definitions: &[Definition],
+    solvers: &Solvers,
+) -> Vec<IdleEnsures> {
+    let solvers = solvers.for_check();
+    let units: Vec<_> = identity::units(program)
+        .into_iter()
+        .filter(|unit| target.is_none_or(|t| unit.source.file == t))
+        .filter(|unit| {
+            !definitions
+                .iter()
+                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
+        })
+        .collect();
+    let none = |outcome: Option<Outcome>| {
+        matches!(
+            outcome,
+            Some(Outcome::Refuted {
+                evidence: Refutation::NoSuchInput
+            })
+        )
+    };
+    crate::parallel::with_solver_pairs(&units, |unit| {
+        let Some(function) = unit.program.functions.first() else {
+            return Vec::new();
+        };
+        // The normalized clauses keep the source's order.
+        let idle: Vec<IdleEnsures> = function
+            .clauses
+            .iter()
+            .zip(&unit.source.clauses)
+            .filter(|(clause, _)| clause.kind == ClauseKind::Ensures)
+            .filter(|(clause, _)| {
+                obligation::premises(&clause.expr)
+                    .iter()
+                    .any(|premise| none(admission(&assuming(unit, premise), &solvers)))
+            })
+            .map(|(_, written)| IdleEnsures {
+                function: unit.source.name.clone(),
+                clause: written.text.clone(),
+                line: written.line,
+            })
+            .collect();
+        if idle.is_empty() || none(admission(&unit.program, &solvers)) {
+            return Vec::new();
+        }
+        idle
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// `unit`'s program with `premise` one more `requires` of its function.
+fn assuming(unit: &identity::Unit, premise: &Expr) -> syntax::Program {
+    let mut program = unit.program.clone();
+    if let Some(function) = program.functions.first_mut() {
+        function.clauses.push(Clause {
+            kind: ClauseKind::Requires,
+            helper: false,
+            expr: premise.clone(),
+            text: String::new(),
+            line: 0,
+        });
+    }
+    program
+}
+
+/// Whether some input meets every `requires` of a unit's function, when it
 /// has one. It is refuted only when both solvers find none; an unknown, a
 /// disagreement or a solver that didn't answer leaves it undecided.
-fn admission(unit: &identity::Unit, solvers: &Solvers) -> Option<Outcome> {
-    let o = obligation::admission(&unit.program)?;
+fn admission(program: &syntax::Program, solvers: &Solvers) -> Option<Outcome> {
+    let o = obligation::admission(program)?;
     let replay = |model: &Inputs| interpret::replay(&o, model);
     Some(
         solvers
@@ -544,7 +619,7 @@ mod tests {
         let mut program = syntax::parse(source).expect("parses");
         check::check(&mut program, &[]).expect("checks");
         let units = identity::units(&program);
-        super::admission(&units[0], solvers)
+        super::admission(&units[0].program, solvers)
     }
 
     fn solvers() -> Solvers {
