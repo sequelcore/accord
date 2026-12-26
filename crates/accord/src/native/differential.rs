@@ -36,7 +36,7 @@ use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::run::{Scripted, Std};
-use crate::syntax::{Effect, Program, Record, Role, Type, Width};
+use crate::syntax::{Effect, Function, Program, Record, Role, Type, Width};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {
@@ -441,16 +441,35 @@ fn functions_and_machines_agree_with_the_interpreter() {
             report,
         })
     });
-    let entries: Vec<(usize, &Result<Checked, String>)> =
-        checked().iter().chain(&cases).enumerate().collect();
-    let outcomes = in_parallel(&entries, threads(), |&(index, checked)| {
-        compare(&clang, index, checked)
+    let entries: Vec<&Result<Checked, String>> = checked().iter().chain(&cases).collect();
+    let mut parts: Vec<(usize, Part)> = entries
+        .iter()
+        .enumerate()
+        .flat_map(|(index, checked)| Part::all(checked).map(move |part| (index, part)))
+        .collect();
+    // First parts hold the calls with effects, each a run of its own. Those
+    // of one program take minutes in turn, so they start before the rest.
+    parts.sort_by_key(|(_, part)| part.place);
+    let compared_parts = in_parallel(&parts, threads(), |&(index, part)| {
+        compare(&clang, index, part, entries[index])
     });
+    // Each program's calls are those of its parts together.
+    let mut outcomes: Vec<Result<usize, String>> = vec![Ok(0); entries.len()];
+    for ((index, _), part) in parts.iter().zip(compared_parts) {
+        outcomes[*index] = match (std::mem::replace(&mut outcomes[*index], Ok(0)), part) {
+            (Ok(before), Ok(calls)) => Ok(before + calls),
+            (Err(why), _) | (_, Err(why)) => Err(why),
+        };
+    }
     let (mut built, mut compared) = (0, 0);
     // Each program no call reached, by why: what this test leaves to
     // `tests/native.rs` and `tests/run.rs`, which build `main`.
     let mut skipped: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (outcome, (_, checked)) in outcomes.into_iter().zip(&entries) {
+    for (outcome, checked) in outcomes.into_iter().zip(&entries) {
+        let outcome = match outcome {
+            Ok(0) => Err("no input compared".to_string()),
+            outcome => outcome,
+        };
         match outcome {
             Ok(calls) => {
                 built += 1;
@@ -497,14 +516,15 @@ fn operand(module: &mut Module, value: &Value, ty: &Ty, program: &Program) -> St
 
 /// A call the entry point makes and checks: the call, its result's type,
 /// the result it must give, the helpers that compare that result and let
-/// it go, if its type needs them, and the message a mismatch stops with.
+/// it go, if its type needs them, and what a mismatch means. The words stay
+/// out of the module: written there, those of one program took 500 MB.
 struct Call {
     call: String,
     ty: String,
     expected: String,
     compare: Option<String>,
     release: Option<String>,
-    message: (String, usize),
+    words: String,
 }
 
 /// The call of `symbol` on `operands`, which must give `want`, of type
@@ -516,7 +536,7 @@ fn call(
     operands: &[String],
     ret: &Ty,
     want: &Value,
-    words: &str,
+    words: String,
 ) -> Call {
     let expected = constant(module, want, ret, program);
     Call {
@@ -525,7 +545,7 @@ fn call(
         expected,
         compare: ret.compound().then(|| module.helper(Helper::Compare, ret)),
         release: counted(ret, program).then(|| module.helper(Helper::Release, ret)),
-        message: module.message(words),
+        words,
     }
 }
 
@@ -538,16 +558,54 @@ struct Streamed {
     stderr: String,
 }
 
+/// Some of a program's functions, compared in a module of their own. A
+/// program of hundreds of functions is called hundreds of thousands of times,
+/// which one thread interprets, and one clang compiles in gigabytes of memory.
+#[derive(Clone, Copy)]
+struct Part {
+    place: usize,
+    of: usize,
+}
+
+impl Part {
+    /// How many functions a part takes, those not called included.
+    const FUNCTIONS: usize = 32;
+
+    /// The parts of a program, which take each function once.
+    fn all(checked: &Result<Checked, String>) -> impl Iterator<Item = Part> + use<> {
+        let functions = checked.as_ref().map_or(0, |c| c.program.functions.len());
+        let of = functions.div_ceil(Part::FUNCTIONS).max(1);
+        (0..of).map(move |place| Part { place, of })
+    }
+
+    /// Whether it takes `function`, the program's function at `index`. The
+    /// first part takes every one with effects, whose calls read the standard
+    /// inputs in turn, and the machines' members.
+    fn takes(self, index: usize, function: &Function) -> bool {
+        if function.effects.is_empty() {
+            index % self.of == self.place
+        } else {
+            self.takes_members()
+        }
+    }
+
+    fn takes_members(self) -> bool {
+        self.place == 0
+    }
+}
+
 /// How many calls one function of the entry point makes.
 const GROUP: usize = 64;
 
-/// The function `symbol` that makes `calls` in turn: 0 once all give the
-/// results expected, or 1 at the first that doesn't, once it has said which.
-/// It isn't inlined, so each stays small for clang.
-fn checking(symbol: &str, calls: &[Call]) -> String {
-    let mut lines = format!("define internal i32 {symbol}() noinline {{\nstart:\n");
+/// The function `symbol` that makes `calls`, numbered from `first`, in turn:
+/// 0 once all give the results expected; the first that doesn't stops the
+/// run with its number. clang doesn't optimize it (`optnone`, which needs
+/// `noinline`), so its time goes to the program's functions, optimized as
+/// `accord build` does, and it calls those rather than copies inlined here.
+fn checking(symbol: &str, first: usize, calls: &[Call]) -> String {
+    let mut lines = format!("define internal i32 {symbol}() noinline optnone {{\nstart:\n");
     for (k, call) in calls.iter().enumerate() {
-        lines.push_str(&checked_call(&k.to_string(), call));
+        lines.push_str(&checked_call(first + k, call));
     }
     lines.push_str("  ret i32 0\n}\n");
     lines
@@ -555,14 +613,14 @@ fn checking(symbol: &str, calls: &[Call]) -> String {
 
 /// The entry point's lines that make `call`, numbered `k`, and stop the run
 /// unless it gives the result expected; they end at the label `next.{k}`.
-fn checked_call(k: &str, call: &Call) -> String {
+fn checked_call(k: usize, call: &Call) -> String {
     let Call {
         call,
         ty: t,
         expected,
         compare,
         release,
-        message: (constant, length),
+        words: _,
     } = call;
     let mut lines = format!("  %r.{k} = call {call}\n");
     lines.push_str(&match compare {
@@ -577,20 +635,88 @@ fn checked_call(k: &str, call: &Call) -> String {
         lines.push_str(&format!("  call void {release}({t} %r.{k})\n"));
     }
     lines.push_str(&format!(
-        "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord_stop(ptr {constant}, i64 {length})\n  ret i32 1\nnext.{k}:\n"
+        "  br i1 %e.{k}, label %next.{k}, label %bad.{k}\nbad.{k}:\n  call void @accord.mismatch(i64 {k})\n  ret i32 1\nnext.{k}:\n"
     ));
     lines
 }
 
-/// One program's functions and machine members called natively and compared with the
-/// interpreter, in a scratch folder of its own: how many calls, or why none
-/// was made. Its inputs are seeded by its place, so they don't depend on
-/// which thread takes it. Calls with no effects are made by one run; each
+/// What a run says after a line with the number of the call that stopped it.
+const MISMATCH: &str = "this call doesn't give what the interpreter does";
+
+/// `module` with `@accord.differential`, which stands in for `main` and owns
+/// the arguments. How many there are picks the run: none makes every one of
+/// `calls`, and `k` makes the one of `streamed` numbered `k`, from 1. The
+/// calls are spread over functions of a few each, which clang compiles in
+/// time linear in their number, where one function of thousands of calls
+/// takes it minutes.
+fn harness(mut module: Module, program: &Program, calls: &[Call], streamed: &[Streamed]) -> String {
+    let strings = lower(&Type::List(Box::new(Type::Text)), program).expect("a list of text");
+    let release = module.helper(Helper::Release, &strings);
+    let groups: Vec<&[Call]> = calls.chunks(GROUP).collect();
+    let (stop, length) = module.message(MISMATCH);
+    let newline = module.text("\n");
+    let mut entry = format!(
+        "define internal void @accord.mismatch(i64 %call) noinline optnone {{
+start:
+  %number = call ptr @accord_decimal(i64 %call)
+  %written = call i8 @accord_write_stderr(ptr %number)
+  %ended = call i8 @accord_write_stderr(ptr {newline})
+  call void @accord_stop(ptr {stop}, i64 {length})
+  ret void
+}}
+"
+    );
+    for (g, group) in groups.iter().enumerate() {
+        entry.push_str(&checking(&format!("@accord.calls.{g}"), g * GROUP, group));
+    }
+    for (k, run) in streamed.iter().enumerate() {
+        entry.push_str(&checking(
+            &format!("@accord.streamed.{}", k + 1),
+            calls.len() + k,
+            std::slice::from_ref(&run.call),
+        ));
+    }
+    let runs: Vec<String> = (1..=streamed.len())
+        .map(|k| format!("i64 {k}, label %streamed.{k}"))
+        .collect();
+    entry.push_str(&format!(
+        "define internal i32 @accord.differential(ptr %args) noinline optnone {{\nstart:\n  %count.at = getelementptr {{ i64, i64 }}, ptr %args, i64 0, i32 1\n  %count = load i64, ptr %count.at\n  call void {release}(ptr %args)\n  switch i64 %count, label %pure [ {} ]\npure:\n",
+        runs.join(" ")
+    ));
+    for g in 0..groups.len() {
+        entry.push_str(&format!(
+            "  %g.{g} = call i32 @accord.calls.{g}()\n  %ok.{g} = icmp eq i32 %g.{g}, 0\n  br i1 %ok.{g}, label %after.{g}, label %stop\nafter.{g}:\n"
+        ));
+    }
+    entry.push_str("  ret i32 0\nstop:\n  ret i32 1\n");
+    for k in 1..=streamed.len() {
+        entry.push_str(&format!(
+            "streamed.{k}:\n  %s.{k} = call i32 @accord.streamed.{k}()\n  ret i32 %s.{k}\n"
+        ));
+    }
+    entry.push_str("}\n");
+    format!("{}\n{entry}", module.finish())
+}
+
+/// What the mismatch that stopped a run means, if one did: the first line of
+/// `stderr` is the number of its call.
+fn mismatch<'a>(calls: &'a [Call], stderr: &str) -> Option<&'a str> {
+    let (number, _) = stderr.split_once('\n')?;
+    let call = calls.get(number.parse::<usize>().ok()?)?;
+    Some(&call.words)
+}
+
+/// The functions and machine members `part` takes of one program, called
+/// natively and compared with the interpreter, in a scratch folder of its
+/// own: how many calls, or why the program can't be called. The program's
+/// inputs are seeded by its place, so they depend neither on which thread
+/// takes a part nor on how many there are. Calls with no effects are made by one run; each
 /// call with effects is made by a run of its own, on a standard input of its
 /// own, and its output is compared too.
 fn compare(
     clang: &Clang,
     index: usize,
+    part: Part,
     checked: &Result<Checked, String>,
 ) -> Result<usize, String> {
     let Ok(checked) = checked else {
@@ -636,6 +762,17 @@ fn compare(
     let stdins = stdins();
     for &at in &chosen {
         let function = &program.functions[at];
+        let seeded = if sampled_in_node(function) {
+            &mut shared
+        } else {
+            &mut extra
+        };
+        // Another part's inputs are drawn too, to leave the next function's
+        // as they are.
+        let given_inputs = inputs(program, report, function, seeded);
+        if !part.takes(at, function) {
+            continue;
+        }
         let symbol = module.function(at).expect("built above");
         let types: Vec<Ty> = function
             .params
@@ -643,12 +780,7 @@ fn compare(
             .map(|(_, ty)| lower(ty, program).expect("chosen above"))
             .collect();
         let ret = lower(&function.ret, program).expect("chosen above");
-        let seeded = if sampled_in_node(function) {
-            &mut shared
-        } else {
-            &mut extra
-        };
-        for args in inputs(program, report, function, seeded) {
+        for args in given_inputs {
             let given: Vec<(String, Value)> = function
                 .params
                 .iter()
@@ -693,15 +825,7 @@ fn compare(
                 .zip(&types)
                 .map(|(a, ty)| operand(&mut module, a, ty, program))
                 .collect();
-            let made = call(
-                &mut module,
-                program,
-                &symbol,
-                &operands,
-                &ret,
-                &want,
-                &words,
-            );
+            let made = call(&mut module, program, &symbol, &operands, &ret, &want, words);
             match written {
                 None => calls.push(made),
                 Some(written) => streamed.push(Streamed {
@@ -713,7 +837,7 @@ fn compare(
             }
         }
     }
-    for &(at, place) in &chosen_members {
+    for &(at, place) in chosen_members.iter().filter(|_| part.takes_members()) {
         let machine = &program.machines[at];
         let member = machine
             .members()
@@ -799,52 +923,15 @@ fn compare(
                 &operands,
                 &ret,
                 &want,
-                &words,
+                words,
             ));
         }
     }
     if calls.is_empty() && streamed.is_empty() {
-        return Err("no input compared".to_string());
+        return Ok(0);
     }
-    // It stands in for `main`, which owns the arguments. How many there are
-    // picks the run: none makes every call without effects, and `k` makes
-    // the call with effects numbered `k`, from 1. The calls are spread over
-    // functions of a few each, which clang optimizes in time linear in their
-    // number, where one function of thousands of calls takes it minutes.
-    let strings = lower(&Type::List(Box::new(Type::Text)), program).expect("a list of text");
-    let release = module.helper(Helper::Release, &strings);
-    let groups: Vec<&[Call]> = calls.chunks(GROUP).collect();
-    let mut entry = String::new();
-    for (g, group) in groups.iter().enumerate() {
-        entry.push_str(&checking(&format!("@accord.calls.{g}"), group));
-    }
-    for (k, run) in streamed.iter().enumerate() {
-        entry.push_str(&checking(
-            &format!("@accord.streamed.{}", k + 1),
-            std::slice::from_ref(&run.call),
-        ));
-    }
-    let runs: Vec<String> = (1..=streamed.len())
-        .map(|k| format!("i64 {k}, label %streamed.{k}"))
-        .collect();
-    entry.push_str(&format!(
-        "define internal i32 @accord.differential(ptr %args) {{\nstart:\n  %count.at = getelementptr {{ i64, i64 }}, ptr %args, i64 0, i32 1\n  %count = load i64, ptr %count.at\n  call void {release}(ptr %args)\n  switch i64 %count, label %pure [ {} ]\npure:\n",
-        runs.join(" ")
-    ));
-    for g in 0..groups.len() {
-        entry.push_str(&format!(
-            "  %g.{g} = call i32 @accord.calls.{g}()\n  %ok.{g} = icmp eq i32 %g.{g}, 0\n  br i1 %ok.{g}, label %after.{g}, label %stop\nafter.{g}:\n"
-        ));
-    }
-    entry.push_str("  ret i32 0\nstop:\n  ret i32 1\n");
-    for k in 1..=streamed.len() {
-        entry.push_str(&format!(
-            "streamed.{k}:\n  %s.{k} = call i32 @accord.streamed.{k}()\n  ret i32 %s.{k}\n"
-        ));
-    }
-    entry.push_str("}\n");
-    let functions = format!("{}\n{entry}", module.finish());
-    let dir = scratch(&format!("differential-{index}"));
+    let functions = harness(module, program, &calls, &streamed);
+    let dir = scratch(&format!("differential-{index}-{}", part.place));
     let executable = build(
         clang,
         &dir,
@@ -855,7 +942,8 @@ fn compare(
     assert_eq!(
         got,
         (Some(0), String::new(), String::new()),
-        "{name}: native code disagrees with the interpreter; the IR is in {}",
+        "{name}: native code disagrees with the interpreter: {}; the IR is in {}",
+        mismatch(&calls, &got.2).unwrap_or("the run failed outside a comparison"),
         dir.display()
     );
     for (
@@ -873,14 +961,47 @@ fn compare(
         assert_eq!(
             got,
             (Some(0), stdout.clone(), stderr.clone()),
-            "{name}: `{}` on standard input {:?}: native code disagrees with the interpreter; the IR is in {}",
-            call.call,
+            "{name}: {}, on standard input {:?}: native code disagrees with the interpreter; the IR is in {}",
+            call.words,
             String::from_utf8_lossy(stdin),
             dir.display()
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
     Ok(calls.len() + streamed.len())
+}
+
+/// A wrong result in any group of calls stops the run, and its number leads
+/// back to the call.
+#[test]
+fn a_call_that_disagrees_stops_the_run_and_is_named() {
+    let Some(clang) = clang() else { return };
+    let source = "fn same(n: i64) -> i64 { n }".to_string();
+    let sources = Sources::files(vec![("main.accord".into(), source)]);
+    let program = crate::package::program_of(&sources).expect("checks").0;
+    let ty = Ty::Int(Width::I64);
+    for wrong in [None, Some(0), Some(GROUP + 1)] {
+        let mut module = Module::new(&program);
+        let symbol = module.function(0).expect("builds");
+        let calls: Vec<Call> = (0..GROUP + 3)
+            .map(|k| {
+                let given = k as i128;
+                let want = Value::Int(given + i128::from(wrong == Some(k)));
+                let operands = [operand(&mut module, &Value::Int(given), &ty, &program)];
+                let words = format!("call {k}");
+                call(&mut module, &program, &symbol, &operands, &ty, &want, words)
+            })
+            .collect();
+        let functions = harness(module, &program, &calls, &[]);
+        let dir = scratch("mismatch");
+        let ir = ir("main.accord", &functions, "@accord.differential");
+        let (code, stdout, stderr) = compile_and_run(&clang, &dir, &ir);
+        let named = wrong.map(|k| format!("call {k}"));
+        assert_eq!(mismatch(&calls, &stderr), named.as_deref(), "{stderr}");
+        assert_eq!(stdout, "");
+        assert_eq!(code, Some(if wrong.is_some() { 4 } else { 0 }), "{stderr}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(target_os = "linux")]
