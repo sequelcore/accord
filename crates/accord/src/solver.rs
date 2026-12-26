@@ -474,6 +474,14 @@ impl Solvers {
         self
     }
 
+    /// Ends the solver processes that wait for a query, before a program runs
+    /// for as long as it likes and would otherwise hold them and their
+    /// handles.
+    pub(crate) fn end_idle(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pool.end_idle();
+    }
+
     /// A new check must see evidence edited or removed since the last one.
     pub(crate) fn for_check(&self) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
@@ -853,7 +861,8 @@ impl Solvers {
 fn needs_fresh_answer(answer: &Answer) -> bool {
     match answer {
         Answer::Guess(..) => true,
-        Answer::Unknown(reason) => reason != reply::NO_ANSWER,
+        // A process that ran out of time already took all that a query may.
+        Answer::Unknown(reason) => ![reply::NO_ANSWER, reply::TIMEOUT].contains(&reason.as_str()),
         _ => false,
     }
 }
@@ -1769,8 +1778,7 @@ mod tests {
         for mut answer in [
             super::parse_answer("unknown", &[]),
             super::parse_answer("sat", &["missing".into()]),
-            Answer::Guess("the solver ran out of time".into(), vec![]),
-            Answer::Unknown("the solver ran out of time".into()),
+            Answer::Unknown(super::reply::MEMORY.into()),
             Answer::Unknown(super::reply::RESOURCE_LIMIT.into()),
             Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]),
         ] {
@@ -1786,12 +1794,35 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_process_that_ran_out_of_time_or_crashed_is_not_asked_again() {
+        for reason in [super::reply::TIMEOUT, super::reply::NO_ANSWER] {
+            let outcome = settle_reused(
+                &Answer::Unsat,
+                &mut Answer::Unknown(reason.into()),
+                Universal,
+                |_| panic!("no model"),
+                || panic!("asked again after: {reason}"),
+            );
+            let reason = format!("cvc5: {reason}");
+            assert_eq!(outcome, Outcome::Undecided { reason });
+        }
+    }
+
+    #[test]
+    fn ending_idle_workers_leaves_the_pool_usable() {
+        let solvers = Solvers::from_env().unwrap();
+        let before = settled_workers(&solvers);
+        solvers.end_idle();
+        assert_retired(&solvers, &before);
+    }
+
+    #[test]
     fn a_fresh_timeout_or_disagreement_stays_undecided() {
         for fresh in [
             Answer::Unknown("the solver ran out of time".into()),
             Answer::Sat(vec![]),
         ] {
-            let mut answer = Answer::Guess("the solver ran out of time".into(), vec![]);
+            let mut answer = Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]);
             let outcome = settle_reused(
                 &Answer::Unsat,
                 &mut answer,

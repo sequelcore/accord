@@ -90,7 +90,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         // Disconnect and join the workers (reaping their processes) before
         // shutting down the thread that guards their pipes.
-        self.idle.lock().unwrap().clear();
+        self.end_idle();
         self.watchdog.take();
     }
 }
@@ -224,6 +224,13 @@ impl Pool {
     #[cfg(test)]
     pub(super) fn set_slots(&self, slots: usize) {
         *self.slots.available.lock().unwrap() = slots;
+    }
+
+    /// Ends the processes that wait for a query. A later query starts others.
+    pub(super) fn end_idle(&self) {
+        let idle = std::mem::take(&mut *self.idle.lock().unwrap());
+        // Without the lock, which a worker finishing its query takes.
+        drop(idle);
     }
 
     pub(super) fn nonce(&self) -> u64 {

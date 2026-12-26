@@ -142,10 +142,12 @@ mod platform {
         fn TerminateJobObject(job: RawHandle, code: u32) -> i32;
     }
 
-    // The standard library gives no stable access to the main thread it
-    // started suspended. Finding that thread through a documented snapshot
-    // lists every thread of the system, about 200 ms per solver on a busy
-    // machine; this takes microseconds.
+    // Undocumented, but what the documented ways cost is worse. The standard
+    // library gives no stable access to the main thread it started suspended,
+    // nor to the attribute that starts a process in its job
+    // (rust-lang/rust#96723 and #114854). Without them, one must list every
+    // thread of the system, about 200 ms per solver on a busy machine, or do
+    // the library's quoting and pipes again around `CreateProcessW`.
     #[link(name = "ntdll")]
     unsafe extern "system" {
         fn NtResumeProcess(process: RawHandle) -> i32;
@@ -243,6 +245,7 @@ mod platform {
     use super::{Arc, Child, ChildStdin, Command, Process, Stdio, io};
     use std::io::Write;
     use std::os::unix::process::CommandExt;
+    use std::path::Path;
     use std::sync::{Mutex, OnceLock};
 
     #[derive(Debug, Default)]
@@ -307,13 +310,25 @@ mod platform {
     }
 
     impl Bounds {
-        /// Tells the reaper of a group that started or ended.
+        /// Tells the reaper of a group that started or ended, and of its
+        /// cgroup if it has one.
         fn tell(&self, change: char, group: u32) {
-            let reaper = self.keeper.0.reaper.get_or_init(|| Reaper::start().ok());
+            #[cfg(target_os = "linux")]
+            let (parent, cgroup) = (
+                self.keeper.0.cgroups.get().and_then(Option::as_deref),
+                self.cgroup.as_ref().map_or("", |cgroup| cgroup.name()),
+            );
+            #[cfg(not(target_os = "linux"))]
+            let (parent, cgroup) = (None, "");
+            let reaper = self
+                .keeper
+                .0
+                .reaper
+                .get_or_init(|| Reaper::start(parent).ok());
             if let Some(reaper) = reaper {
                 let mut groups = reaper.groups.lock().unwrap();
                 if let Some(groups) = groups.as_mut() {
-                    let _ = groups.write_all(format!("{change} {group}\n").as_bytes());
+                    let _ = groups.write_all(format!("{change} {group}/{cgroup}\n").as_bytes());
                 }
             }
         }
@@ -346,15 +361,19 @@ mod platform {
         }
     }
 
-    /// Kills the groups it was told of and that didn't end, once this program
-    /// dies however it does: its input then closes. A solver has its own
-    /// group, so Ctrl-C at the terminal no longer reaches it.
+    /// Kills the groups it was told of and that didn't end, and removes their
+    /// cgroups, once this program dies however it does: its input then
+    /// closes. A solver has its own group, so Ctrl-C at the terminal no
+    /// longer reaches it.
     #[derive(Debug)]
     struct Reaper {
         process: Mutex<Child>,
         groups: Mutex<Option<ChildStdin>>,
     }
 
+    /// Reads `+ group/cgroup` and `- group/cgroup`, where the cgroup can be
+    /// empty, and is given the folder of the cgroups. A cgroup can be removed
+    /// only once what was killed in it is gone.
     const REAP: &str = r#"live=' '
 while read -r change group; do
   case $change in
@@ -363,13 +382,24 @@ while read -r change group; do
   esac
 done
 for group in $live; do
-  kill -s KILL -- "-$group"
+  kill -s KILL -- "-${group%%/*}"
+done
+for group in $live; do
+  cgroup=${group#*/}
+  [ -n "$cgroup" ] || continue
+  tries=0
+  until rmdir "$0/$cgroup" || [ $tries -eq 50 ]; do
+    tries=$((tries + 1))
+    sleep 0.02
+  done
 done"#;
 
     impl Reaper {
-        fn start() -> io::Result<Self> {
+        /// `cgroups` is where the solvers' cgroups are, if they have any.
+        fn start(cgroups: Option<&Path>) -> io::Result<Self> {
             let mut process = Command::new("/bin/sh")
                 .args(["-c", REAP])
+                .arg(cgroups.unwrap_or(Path::new("/")))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -397,10 +427,10 @@ pub(super) const CGROUP: &str = "ACCORD_SOLVER_CGROUP";
 
 #[cfg(target_os = "linux")]
 mod cgroup {
-    use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
+    use std::{fs, io};
 
     /// More than any solver's own threads.
     const PROCESSES: &str = "64";
@@ -431,19 +461,40 @@ mod cgroup {
         Some(parent)
     }
 
+    /// The name every cgroup of process `id` starts with.
+    pub(super) fn prefix(id: u32) -> String {
+        format!("accord-solver-{id}-")
+    }
+
+    /// Creates a folder in `parent` named by this process and the next free
+    /// number. A killed process with the same id can have left some behind.
+    pub(super) fn new_folder(parent: &Path, next: &AtomicU64) -> io::Result<PathBuf> {
+        loop {
+            let number = next.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{}{number}", prefix(std::process::id())));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     #[derive(Debug)]
     pub(super) struct Cgroup(pub(super) PathBuf);
 
     impl Cgroup {
+        /// Its name in the cgroup it was created in.
+        pub(super) fn name(&self) -> &str {
+            let name = self.0.file_name().and_then(|name| name.to_str());
+            name.expect("`new_folder` names it")
+        }
+    }
+
+    impl Cgroup {
         pub(super) fn create(parent: &Path, memory: usize) -> Option<Self> {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let name = format!(
-                "accord-solver-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            let cgroup = Self(parent.join(name));
-            fs::create_dir(&cgroup.0).ok()?;
+            let cgroup = Self(new_folder(parent, &NEXT).ok()?);
             if fs::write(cgroup.0.join("memory.max"), memory.to_string()).is_err() {
                 cgroup.remove();
                 return None;
@@ -552,10 +603,52 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        #[cfg(target_os = "linux")]
+        let host_id = host.id();
         let solver = started(host.stdout.take().unwrap());
         assert!(runs(solver));
+        #[cfg(target_os = "linux")]
+        let cgroups = || {
+            let parent = super::cgroup::delegated()?;
+            let prefix = super::cgroup::prefix(host_id);
+            let names = std::fs::read_dir(parent).unwrap();
+            let names = names.map(|entry| entry.unwrap().file_name());
+            Some(
+                names
+                    .filter(|n| n.to_string_lossy().starts_with(&prefix))
+                    .count(),
+            )
+        };
+        #[cfg(target_os = "linux")]
+        assert!(cgroups().is_none_or(|n| n == 1), "{:?}", cgroups());
         host.kill().unwrap();
         host.wait().unwrap();
         until("the solver ends", || !runs(solver));
+        #[cfg(target_os = "linux")]
+        until("its cgroup is removed", || cgroups().is_none_or(|n| n == 0));
+    }
+
+    /// As when an earlier process with this one's id was killed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leftover_cgroup_does_not_cost_a_solver_its_own() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let id = std::process::id();
+        let parent = std::env::temp_dir().join(format!("accord-cgroups-{id}"));
+        let _ = std::fs::remove_dir_all(&parent);
+        let named = |n: u64| parent.join(format!("{}{n}", super::cgroup::prefix(id)));
+        for n in [0, 1, 3] {
+            std::fs::create_dir_all(named(n)).unwrap();
+        }
+        let next = AtomicU64::new(0);
+        for n in [2, 4] {
+            let made = super::cgroup::new_folder(&parent, &next).unwrap();
+            assert_eq!(made, named(n));
+            assert!(made.is_dir());
+            assert_eq!(next.load(Ordering::Relaxed), n + 1);
+        }
+        std::fs::remove_dir_all(&parent).unwrap();
+        // Any other failure is given up on, not tried forever.
+        assert!(super::cgroup::new_folder(&parent, &next).is_err());
     }
 }

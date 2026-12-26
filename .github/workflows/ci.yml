@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [lib, native-differential, conformance, integration, e2]
+        shard: [lib, native-differential, conformance, programs, integration, e2]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -201,7 +201,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        shard: [lib, native-differential, conformance, integration]
+        shard: [lib, native-differential, conformance, programs, integration]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

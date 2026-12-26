@@ -97,7 +97,9 @@ bounds a solver whose own limits fail:
 
 On Windows a solver starts suspended and runs only once it is in its job, and
 no child inherits the job's handle. On Linux and macOS one helper process per
-pool kills the remaining process groups if Accord dies, however it dies.
+pool kills the remaining process groups, and removes their cgroups, if Accord
+dies, however it dies. `accord run` and `accord serve` end the idle solvers
+before the program starts, so it holds none of their processes or handles.
 
 On Linux, Accord creates cgroups beside its own when the cgroup around them
 lets it limit their memory and is neither a systemd slice nor the root. A
@@ -121,8 +123,10 @@ starts a fresh cvc5 process to avoid spending the query budget twice.
 Other open-case searches use a separate set of pooled cvc5 processes
 so the first search starts without a reset.
 Accord asks a fresh cvc5 process once with the same limits before using
-a reused process's model, `unknown` (including a reached resource, time or
-memory limit), or unreadable counterexample. A `sat` model needs
+a reused process's model, `unknown` (including a reached resource or
+memory limit), or unreadable counterexample. It doesn't ask again after
+the watchdog ends a reused process, since the query already took all the
+time it may. A `sat` model needs
 no replay if Z3's input already reproduced the result. The same retry
 rules apply to mutants; model-dependent mutant outcomes use a separate
 ledger key so they cannot supply an ordinary receipt, while `unsat`
