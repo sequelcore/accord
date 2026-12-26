@@ -879,12 +879,17 @@ fn counted(r: Tally, name: Text) -> Tally
         assert_eq!(ensures(&lowered(wrapped, &["r.n > 3"])), 2);
         // Two `fold`s over a step need the same of it.
         assert_eq!(ensures(&lowered(wrapped, &["r.n > 3", "r.n > 4"])), 2);
-        // The same clause twice is one, on one line or two.
+        // Two written clauses keep both obligations, on one line or two,
+        // and aren't duplicated across two `fold`s.
         for again in [
             "requires r.n >= 0 requires r.n >= 0",
             "requires r.n >= 0\nrequires r.n\n>=0",
         ] {
-            assert_eq!(ensures(&lowered(again, &["r.n > 3"])), 1, "{again}");
+            assert_eq!(
+                ensures(&lowered(again, &["r.n > 3", "r.n > 4"])),
+                2,
+                "{again}"
+            );
         }
         // A block's `let` is part of what a clause says.
         let lets = "requires { let a = r.n a > 0 } requires { let a = r.n + 1 a > 0 }";
@@ -902,7 +907,7 @@ fn counted(r: Tally, name: Text) -> Tally
         };
         assert_eq!(
             traversals(&["r.n > 3", "r.n>3", "r.n\n    > 3 // three"]),
-            ["fold(Items, r = counted until r.n > 3)"]
+            ["fold(Items, r = counted(r: r, name: item) until r.n > 3)"]
         );
         assert_eq!(traversals(&["r.n > 3", "r.n > 4"]).len(), 2);
     }
