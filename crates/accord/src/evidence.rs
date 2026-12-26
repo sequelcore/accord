@@ -270,7 +270,7 @@ pub(crate) fn report(
                 }
                 solvers.decide_enumerating(
                     script,
-                    &unit.callee_bodies,
+                    &o.runs(&unit.callee_bodies),
                     &o.params,
                     o.polarity,
                     |model| interpret::replay(o, model),

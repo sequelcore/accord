@@ -9,7 +9,8 @@
 //! conditions around the `fold` and the `requires` of the calls before it.
 //!
 //! None of that is assumed by any other obligation: a `fold` whose input is
-//! empty takes no step.
+//! empty takes no step. An item that is a chunk holds from 1 to [`CHUNK`]
+//! bytes, which its reader is trusted to keep to.
 
 use super::calls::{CallFacts, apply, declarations, requires_of, traversal_of};
 use super::claims::claim_of;
@@ -19,7 +20,8 @@ use super::operations::{
 };
 use super::smt::{all, ending, fits, sort, term};
 use super::{Obligation, Polarity, builds};
-use crate::syntax::{Body, Expr, Function, Program, Traversal, stop_name};
+use crate::syntax::{Body, Expr, Function, ITEM, Program, Traversal, Type, stop_name};
+use accord_runtime::CHUNK;
 
 /// What an obligation of an `until` needs to be replayed.
 #[derive(Clone)]
@@ -27,16 +29,16 @@ pub(crate) struct Stop<'a> {
     /// `until` as a function: its parameters are the state a step takes, the
     /// item it takes and the state it gives, the one its body reads.
     pub until: &'a Function,
-    /// The call of the step, of the first two of those parameters and then of
-    /// `others`.
+    /// The `fold`'s traversal.
+    pub traversal: &'a Function,
+    /// The call of the step, of [`ITEM`] and the traversal's parameters.
     pub call: &'a Expr,
     /// The step, and its name as written.
     pub step: &'a Function,
     pub step_name: &'a str,
-    /// The `fold`'s first state.
-    pub first: &'a Expr,
-    /// The step's other arguments, each with the name `call` gives it.
-    pub others: Vec<(&'a str, &'a Expr)>,
+    /// The `fold`'s first state, what it reads and the step's other
+    /// arguments: the traversal's, in the order of its parameters.
+    pub args: Vec<&'a Expr>,
     /// The `fold` as written.
     pub fold: &'a str,
     /// The conditions under which the `fold` runs.
@@ -55,49 +57,77 @@ impl<'a> Stop<'a> {
         stepped.until.as_ref()?;
         let named = |name: &str| program.functions.iter().find(|f| f.name == name);
         let until = named(&stop_name(name)).expect("a unit holds each `until` of its function");
-        let Expr::Call(step, given, _) = &stepped.call else {
+        let Expr::Call(step, ..) = &stepped.call else {
             unreachable!("`check` makes the step's call")
         };
-        let [(_, first), _, others @ ..] = args.as_slice() else {
-            unreachable!("`check` gives a traversal a state and items")
-        };
-        let others = given
-            .iter()
-            .filter_map(|(_, arg)| match arg {
-                Expr::Name(name, _) => Some(name.as_str()),
-                _ => None,
-            })
-            .filter(|name| !until.params.iter().any(|(param, _)| param == name))
-            .zip(others.iter().map(|(_, arg)| arg))
-            .collect();
         Some(Self {
             until,
+            traversal: named(name).expect("a unit holds each traversal it calls"),
             call: &stepped.call,
             step: named(step).expect("a unit holds the step of each `until`"),
             step_name: &stepped.step,
-            first,
-            others,
+            args: args.iter().map(|(_, arg)| arg).collect(),
             fold: &site.text,
             guards: op.guards.clone(),
         })
     }
 
-    /// `call` as a script reads it: each other argument as the function's
-    /// own term.
+    /// The names the step's call reads, each with what it means there: the
+    /// state `before` the step, `item`, and the step's other arguments, made
+    /// of the `fold`'s by `other`.
+    pub fn bound<T, E>(
+        &self,
+        before: T,
+        item: T,
+        other: impl Fn(&'a Expr) -> Result<T, E>,
+    ) -> Result<Vec<(String, T)>, E> {
+        let name = |index: usize| self.traversal.params[index].0.clone();
+        let mut names = vec![(name(0), before), (ITEM.to_string(), item)];
+        for (index, arg) in self.args.iter().enumerate().skip(2) {
+            names.push((name(index), other(arg)?));
+        }
+        Ok(names)
+    }
+
+    /// `call` as a script reads it: of `until`'s first two parameters and
+    /// the function's own terms.
     fn step_call(&self) -> Expr {
+        let param = |index: usize| Expr::Name(self.until.params[index].0.clone(), 0);
+        let Ok(names) = self.bound(param(0), param(1), |arg| {
+            Ok::<_, std::convert::Infallible>(arg.clone())
+        });
         let mut call = self.call.clone();
         if let Expr::Call(_, args, _) = &mut call {
             for (_, arg) in args {
-                let other = self
-                    .others
-                    .iter()
-                    .find(|(name, _)| matches!(arg, Expr::Name(n, _) if n == name));
-                if let Some((_, other)) = other {
-                    *arg = (*other).clone();
+                if let Expr::Name(name, _) = arg
+                    && let Some((_, value)) = names.iter().find(|(n, _)| n == name)
+                {
+                    *arg = value.clone();
                 }
             }
         }
         call
+    }
+
+    /// The canonical text of what a run of the `fold` reads beside the
+    /// unit's callees: `until`, the `fold`'s arguments, the conditions it
+    /// runs under, and which of `calls`, the script's constants, stands for
+    /// which call.
+    pub fn identity(&self, calls: &[(String, &Expr)]) -> String {
+        let Body::Expr(until) = &self.until.body else {
+            unreachable!("an `until` is an expression")
+        };
+        let mut out = format!(" (until {} {}", self.traversal.name, term(until));
+        for arg in &self.args {
+            out += &format!(" (arg {})", term(arg));
+        }
+        for guard in &self.guards {
+            out += &format!(" (guard {})", guard_term(guard));
+        }
+        for (constant, call) in calls {
+            out += &format!(" (call {constant} {})", term(call));
+        }
+        out + ")"
     }
 }
 
@@ -144,6 +174,11 @@ pub(super) fn stop_obligations<'a>(
     for (name, ty) in &stop.until.params {
         given += &format!("(declare-const {name} {})\n", sort(ty));
         assumed.extend(fits(name, ty, program));
+    }
+    if let [_, (chunk, Type::Bytes), _] = stop.until.params.as_slice() {
+        assumed.push(format!(
+            "(and (<= 1 (seq.len {chunk})) (<= (seq.len {chunk}) {CHUNK}))"
+        ));
     }
     let Expr::Call(_, args, _) = &step_call else {
         unreachable!("the step's call is a call")

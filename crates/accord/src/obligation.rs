@@ -28,6 +28,8 @@
 //! What a `fold`'s `until` evaluates carries its obligations in the function
 //! the `fold` is in (`stops`).
 
+use std::borrow::Cow;
+
 use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
 
 mod builds;
@@ -89,6 +91,19 @@ pub(crate) struct Obligation<'a> {
     pub stop: Option<Stop<'a>>,
     pub script: String,
 }
+
+impl Obligation<'_> {
+    /// What replaying a model of it runs that its script may leave out, for
+    /// the ledger to key the outcome by: `callee_bodies`, its unit's, and
+    /// for one about a `fold`'s `until`, that `fold`.
+    pub fn runs<'b>(&self, callee_bodies: &'b str) -> Cow<'b, str> {
+        match &self.stop {
+            None => Cow::Borrowed(callee_bodies),
+            Some(stop) => Cow::Owned(format!("{callee_bodies}{}", stop.identity(&self.calls))),
+        }
+    }
+}
+
 fn obligations_of<'a>(
     function: &'a Function,
     program: &'a Program,

@@ -229,9 +229,9 @@ state the call returns to the next call.
 
 `until` is evaluated only after a step, never on `first`, so its proofs know
 of the state it reads what the step's `ensures` says, for some state and item
-that the step's `requires` admits. They also know the values the `fold` gives
-the step's other arguments, the function's `requires`, and the conditions
-around the `fold`.
+that the step's `requires` admits. They also know that a chunk holds from 1
+to 65,536 bytes, the values the `fold` gives the step's other arguments, the
+function's `requires`, and the conditions around the `fold`.
 
 For example, when a step ensures `0 <= result.n and result.n <= limit` and
 the `fold` gives it `limit: 100`, `until r.n + 1 > 100` is proved not to
@@ -243,6 +243,15 @@ whatever the step's body does.
   contract allows and no such run reaches gives a
   [weak callee](checking.md#weak-callee): a stronger `ensures` on the step
   can settle it.
+- The item is one the input can give: a chunk of 1 to 65,536 bytes, or a text
+  that holds no `separator` and at most `limit` bytes. A parameter's `Items`
+  can give any text, since the caller chooses them. When the items come from
+  anything but a parameter or a call of `items` in the function itself, their
+  separator and limit aren't known, and nothing is refuted.
+- When the step reads an input itself, the run gives it one that has ended,
+  and stops after that step, since it may be the `fold`'s own. What only the
+  runtime can give, such as a database, or a machine that the step feeds,
+  leaves the obligation undecided.
 - The function isn't verified until its step and every function `until` calls
   are.
 

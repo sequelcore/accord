@@ -109,10 +109,10 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         .collect();
     let folds = renamer.clone().folds(direct);
     let mut stops = Vec::new();
-    for (index, callee) in callees.iter_mut().enumerate() {
+    for (index, callee) in callees.iter().enumerate() {
         let traversal = renamer.functions[index];
         let taken = source.params.len();
-        if let Some((stop, repeated)) = renamer.stop(traversal, callee, taken, numbered) {
+        if let Some((stop, repeated)) = renamer.stop(traversal, &callee.name, taken, numbered) {
             repeated_effect |= repeated;
             stops.push(stop);
         }
@@ -138,13 +138,9 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             callees.push(normalized);
         }
         number_effectful_calls(program, &mut callees[index], &mut 0);
+        // A `fold`'s names its step and what its `until` calls, so they are
+        // callees too: it rests on them.
         renamer.body(&mut callees[index], &callee.params);
-        // A `fold` rests on its step and on what its `until` calls.
-        if matches!(callee.body, Body::Fold(_)) {
-            for name in crate::check::body_callees(callee) {
-                renamer.function_index(&name);
-            }
-        }
         index += 1;
     }
     let enums: Vec<Enum> = (0..visible).map(|i| renamer.enumeration(i)).collect();

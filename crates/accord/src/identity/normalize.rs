@@ -3,8 +3,8 @@
 
 use super::number_effectful_calls;
 use crate::syntax::{
-    Body, ClauseKind, Enum, Expr, Function, ITEM, Ordered, Owner, Program, Record, STATE, Stepped,
-    Traversal, Type, stop_name,
+    Body, CHUNKS_TYPE, ClauseKind, Enum, Expr, Fed, Function, ITEM, Ordered, Owner, Program,
+    Record, STATE, Stepped, Traversal, Type, stop_name,
 };
 
 fn normalized(b: &crate::Binder) -> crate::Binder {
@@ -432,50 +432,34 @@ impl<'a> Renamer<'a> {
     /// follow that function's `taken` parameters, and the numbers of its
     /// effectful calls that function's `numbered` ones.
     ///
-    /// `callee`, the traversal normalized, gets its call of the step
-    /// normalized: of the first two of those names and then, for each other
-    /// argument, a name past the third.
+    /// The traversal is called `callee` in the unit.
     pub(super) fn stop(
         &mut self,
         traversal: &Function,
-        callee: &mut Function,
+        callee: &str,
         taken: usize,
         mut numbered: usize,
     ) -> Option<(Function, bool)> {
-        let (Body::Fold(source), Body::Fold(normalized)) = (&traversal.body, &mut callee.body)
-        else {
+        let Body::Fold(source) = &traversal.body else {
             return None;
         };
-        let (Traversal::State(source), Traversal::State(normalized)) =
-            (&**source, &mut **normalized)
-        else {
+        let Traversal::State(source) = &**source else {
             return None;
         };
         let until = source.until.clone()?;
-        let [state, _, others @ ..] = traversal.params.as_slice() else {
+        let [(_, state), (_, read), ..] = traversal.params.as_slice() else {
             unreachable!("`check` gives a traversal a state and items")
         };
-        let mut names = vec![(String::new(), Type::Bool); taken];
-        names.push(state.clone());
-        names.push((ITEM.to_string(), Type::Bool));
-        names.push((String::new(), Type::Bool));
-        names.extend_from_slice(others);
-        self.expr(&mut normalized.call, &names);
-        let Expr::Call(_, args, _) = &source.call else {
-            unreachable!("`check` makes the step's call")
+        // The scripts that read `until` read the step's contract too.
+        self.function_index(&source.step);
+        let item = match read {
+            Type::Runtime(name) if name == CHUNKS_TYPE => Type::Bytes,
+            _ => Type::Text,
         };
-        let step = self.function_index(&source.step);
-        let step = self.functions[step];
-        let item = args
-            .iter()
-            .zip(&step.params)
-            .find(|((_, arg), _)| matches!(arg, Expr::Name(n, _) if n == ITEM))
-            .map(|(_, (_, ty))| self.ty(ty))
-            .expect("`check` gives the step the item");
-        let state = self.ty(&state.1);
+        let state = self.ty(state);
         let named = |offset: usize| format!("p{}", taken + offset);
         let mut stop = Function {
-            name: stop_name(&callee.name),
+            name: stop_name(callee),
             params: vec![
                 (named(0), state.clone()),
                 (named(1), item),
@@ -493,10 +477,35 @@ impl<'a> Renamer<'a> {
         Some((stop, repeated))
     }
 
+    /// `gives` with its enum, variants and fields normalized.
+    fn gives(&mut self, gives: &mut Fed) {
+        let fields = self
+            .source_enum(&gives.name)
+            .fields_of(&gives.interrupted)
+            .to_vec();
+        for field in [&mut gives.state, &mut gives.message] {
+            *field = field_name(position(&fields, field));
+        }
+        for variant in [&mut gives.ended, &mut gives.interrupted] {
+            self.variant(&mut gives.name.clone(), variant);
+        }
+        gives.name = format!("E{}", self.enum_index(&gives.name));
+    }
+
     /// Normalizes the body of `function`, whose source parameters are `params`.
     pub(super) fn body(&mut self, function: &mut Function, params: &[(String, Type)]) {
         match &mut function.body {
-            Body::Runtime | Body::Fold(_) => {}
+            Body::Runtime => {}
+            // A machine's traversal keeps its names, which are the machine's.
+            Body::Fold(traversal) => {
+                if let Traversal::State(stepped) = &mut **traversal {
+                    self.expr(&mut stepped.call, params);
+                    if let Some(until) = &mut stepped.until {
+                        self.expr(until, params);
+                    }
+                    self.gives(&mut stepped.gives);
+                }
+            }
             Body::Expr(body) => self.expr(body, params),
             Body::Decide(rows, _) => {
                 for row in rows {
@@ -571,7 +580,17 @@ pub(super) fn canonical(function: &Function, with_body: bool) -> String {
         return out;
     }
     match &function.body {
-        Body::Runtime | Body::Fold(_) => {}
+        Body::Runtime => {}
+        // A replay runs the step again and again until `until` holds.
+        Body::Fold(traversal) => {
+            if let Traversal::State(stepped) = &**traversal {
+                out += &format!(" (step {}", crate::obligation::term(&stepped.call));
+                if let Some(until) = &stepped.until {
+                    out += &format!(" (until {})", crate::obligation::term(until));
+                }
+                out += ")";
+            }
+        }
         Body::Expr(body) => out += &format!(" (body {})", crate::obligation::term(body)),
         Body::Decide(rows, _) => {
             out += " (decide";

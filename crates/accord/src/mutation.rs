@@ -179,7 +179,7 @@ fn rejected(scripts: &obligation::MutantScripts, unit: &Unit, solvers: &Solvers)
     obligation::mutant_obligations(scripts).iter().any(|o| {
         let (outcome, _) = solvers.decide_mutant(
             &o.script,
-            &unit.callee_bodies,
+            &o.runs(&unit.callee_bodies),
             &o.params,
             o.polarity,
             |model| interpret::replay(o, model),
