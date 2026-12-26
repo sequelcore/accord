@@ -1,0 +1,129 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// The verdicts of a guard for coding agents, after cc-safety-net
+// (https://github.com/kenryu42/claude-code-safety-net at a4abd5c9, MIT). A rule
+// upstream has one identifier for keeps it; a verdict that joins several
+// upstream rules has its own.
+
+/// What the guard concluded about one command. Only `Allow` lets it run.
+pub enum Verdict {
+    Allow,
+    PushForce,
+    PushMirror,
+    PushDelete,
+    ResetHard,
+    CleanForce,
+    CheckoutDiscard,
+    BranchDeleteForce,
+    StashDestructive,
+    RestoreDiscard,
+    RmRootOrHome,
+    RmOutsideSafe,
+    OpaqueOrTooDeep,
+    MalformedInput,
+}
+
+/// Whether the command must not run.
+pub fn is_blocked(v: Verdict) -> Bool
+    intent "Block on every verdict but Allow."
+    ensures result == (v != Verdict.Allow)
+{
+    v != Verdict.Allow
+}
+
+fn first_blocked(verdicts: List<Verdict>, k: i64) -> Verdict
+    requires 0 <= k and k <= length(verdicts)
+    decreases length(verdicts) - k
+    ensures (result != Verdict.Allow)
+        == (any j in indices(verdicts): k <= j and verdicts[j] != Verdict.Allow)
+    ensures result != Verdict.Allow implies (any v in verdicts: v == result)
+    open when length(verdicts) > 1
+{
+    if k == length(verdicts) {
+        Verdict.Allow
+    } else if verdicts[k] != Verdict.Allow {
+        verdicts[k]
+    } else {
+        first_blocked(verdicts: verdicts, k: k + 1)
+    }
+}
+
+/// The first verdict that blocks, or `Allow` when none does.
+pub fn combine_verdicts(verdicts: List<Verdict>) -> Verdict
+    intent "One blocked part blocks the whole command."
+    ensures (result != Verdict.Allow) == (any v in verdicts: v != Verdict.Allow)
+    ensures result != Verdict.Allow implies (any v in verdicts: v == result)
+    open when length(verdicts) > 1
+{
+    first_blocked(verdicts: verdicts, k: 0)
+}
+
+/// The rule a verdict comes from, for logs; empty for `Allow`.
+pub fn rule_id(v: Verdict) -> Text
+    ensures (result == "") == (v == Verdict.Allow)
+    open when v != Verdict.Allow
+{
+    match v {
+        | Allow             => ""
+        | PushForce         => "git.push-force"
+        | PushMirror        => "git.push-mirror"
+        | PushDelete        => "git.push-delete"
+        | ResetHard         => "git.reset-hard"
+        | CleanForce        => "git.clean-force"
+        | CheckoutDiscard   => "git.checkout-discard"
+        | BranchDeleteForce => "git.branch-force-delete"
+        | StashDestructive  => "git.stash-destructive"
+        | RestoreDiscard    => "git.restore-discard"
+        | RmRootOrHome      => "rm.recursive-force-root-or-home"
+        | RmOutsideSafe     => "rm.recursive-force-outside-cwd"
+        | OpaqueOrTooDeep   => "analysis.opaque"
+        | MalformedInput    => "tool-call.malformed"
+    }
+}
+
+/// Why the command was blocked and what to do instead; empty for `Allow`.
+pub fn reason(v: Verdict) -> Text
+    ensures (result == "") == (v == Verdict.Allow)
+    open when v != Verdict.Allow
+{
+    match v {
+        | Allow => ""
+        | PushForce =>
+            "git push --force destroys remote history. Use --force-with-lease for safer force push."
+        | PushMirror =>
+            "git push --mirror can force-update and delete remote refs. Ask the user to run it manually if mirror push is intended."
+        | PushDelete =>
+            "git push deletes remote refs. Ask the user to run it manually if deletion is intended."
+        | ResetHard =>
+            "git reset --hard and --merge can destroy uncommitted changes permanently. Use 'git stash' first."
+        | CleanForce =>
+            "git clean -f removes untracked files permanently. Use 'git clean -n' to preview first."
+        | CheckoutDiscard =>
+            "git checkout can overwrite uncommitted changes permanently here. Use 'git stash' first, or 'git switch' to change branches."
+        | BranchDeleteForce =>
+            "git branch -D force-deletes without merge check. Use -d for safe delete."
+        | StashDestructive =>
+            "git stash drop and clear permanently delete stashed changes. Use 'git stash list' to review; ask the user to run it manually if intended."
+        | RestoreDiscard =>
+            "git restore discards uncommitted changes. Use 'git stash' first, or use --staged to only unstage."
+        | RmRootOrHome =>
+            "rm -r targeting the root or home directory is extremely dangerous and always blocked."
+        | RmOutsideSafe =>
+            "rm -r is allowed only strictly inside the current directory or the temporary directory. Retry with explicit paths there; ask the user about anything else."
+        | OpaqueOrTooDeep =>
+            "The command could not be analyzed safely. Simplify it into plain, separate commands, or ask the user to run it manually."
+        | MalformedInput =>
+            "The tool call could not be checked because its input is malformed. Send it again with its tool name and complete arguments."
+    }
+}
+
+example is_blocked(Verdict.Allow) == false
+example is_blocked(Verdict.MalformedInput) == true
+example combine_verdicts([]) == Verdict.Allow
+example combine_verdicts([Verdict.Allow, Verdict.Allow]) == Verdict.Allow
+example combine_verdicts([Verdict.Allow, Verdict.ResetHard, Verdict.PushForce]) == Verdict.ResetHard
+example rule_id(Verdict.PushForce) == "git.push-force"
+example rule_id(Verdict.Allow) == ""
+example reason(Verdict.Allow) == ""
+example reason(
+    Verdict.BranchDeleteForce,
+) == "git branch -D force-deletes without merge check. Use -d for safe delete."

@@ -1,0 +1,8 @@
+// expect: error
+import left
+import right
+
+fn uses() -> i32
+{
+    left.one()
+}

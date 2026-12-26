@@ -1,0 +1,5 @@
+[package]
+name = "left"
+
+[dependencies]
+shared = { path = "../shared" }

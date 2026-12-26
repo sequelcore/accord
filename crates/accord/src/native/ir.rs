@@ -64,6 +64,9 @@
 //! count of calls running, `@accord.depth`, is each thread's own. Everything
 //! else the code writes is on the stack or the heap.
 
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use super::flow::{Function as Flow, Operation};
 use crate::syntax::{Function, Program, Type, Width};
 
@@ -428,6 +431,28 @@ fn fault_message(fault: &super::ownership::Fault) -> String {
     )
 }
 
+/// Values each kept once, numbered in the order they are first met.
+struct Numbered<T>(HashMap<T, usize>);
+
+impl<T: Eq + Hash> Numbered<T> {
+    fn new() -> Numbered<T> {
+        Numbered(HashMap::new())
+    }
+
+    /// The number of `value`, the next one if it is new.
+    fn number(&mut self, value: T) -> usize {
+        let next = self.0.len();
+        *self.0.entry(value).or_insert(next)
+    }
+
+    /// The values, each at its number.
+    fn in_order(&self) -> Vec<&T> {
+        let mut all: Vec<(&T, usize)> = self.0.iter().map(|(value, at)| (value, *at)).collect();
+        all.sort_unstable_by_key(|&(_, at)| at);
+        all.into_iter().map(|(value, _)| value).collect()
+    }
+}
+
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
@@ -436,10 +461,10 @@ pub(crate) struct Module<'a> {
     /// `written` are still to write.
     order: Vec<Code>,
     written: usize,
-    messages: Vec<String>,
+    messages: Numbered<String>,
     definitions: Vec<String>,
     /// Constants: each one's type and value.
-    globals: Vec<(String, String)>,
+    globals: Numbered<(String, String)>,
     /// The helpers asked for, each once.
     helpers: Vec<(Helper, Ty)>,
 }
@@ -450,9 +475,9 @@ impl<'a> Module<'a> {
             program,
             order: Vec::new(),
             written: 0,
-            messages: Vec::new(),
+            messages: Numbered::new(),
             definitions: Vec::new(),
-            globals: Vec::new(),
+            globals: Numbered::new(),
             helpers: Vec::new(),
         }
     }
@@ -513,20 +538,15 @@ impl<'a> Module<'a> {
 
     /// A message `accord_stop` writes, as its constant and its length.
     pub(crate) fn message(&mut self, text: &str) -> (String, usize) {
-        let index = match self.messages.iter().position(|m| m == text) {
-            Some(index) => index,
-            None => {
-                self.messages.push(text.to_string());
-                self.messages.len() - 1
-            }
-        };
+        let index = self.messages.number(text.to_string());
         (format!("@accord.message.{index}"), text.len())
     }
 
     /// A constant of LLVM type `ty` with value `value`, as a pointer to it.
+    /// Equal constants are one, which no code can tell from two: nothing
+    /// writes to a constant, and each is `unnamed_addr`.
     pub(crate) fn global(&mut self, ty: String, value: String) -> String {
-        self.globals.push((ty, value));
-        format!("@accord.constant.{}", self.globals.len() - 1)
+        format!("@accord.constant.{}", self.globals.number((ty, value)))
     }
 
     /// A literal on the heap, its count 0, holding `items` of type `of`,
@@ -604,14 +624,14 @@ impl<'a> Module<'a> {
             }
         }
         out.push_str("@accord.depth = internal thread_local global i64 0\n");
-        for (index, text) in self.messages.iter().enumerate() {
+        for (index, text) in self.messages.in_order().into_iter().enumerate() {
             out.push_str(&format!(
                 "@accord.message.{index} = private unnamed_addr constant [{} x i8] c\"{}\"\n",
                 text.len(),
                 c_string(text)
             ));
         }
-        for (index, (ty, value)) in self.globals.iter().enumerate() {
+        for (index, (ty, value)) in self.globals.in_order().into_iter().enumerate() {
             out.push_str(&format!(
                 "@accord.constant.{index} = private unnamed_addr constant {ty} {value}\n"
             ));
@@ -1064,6 +1084,30 @@ mod tests {
             "fn size(t: Text) -> i64 { length(t) }".into(),
         )]);
         crate::package::program_of(&sources).expect("checks").0
+    }
+
+    #[test]
+    fn equal_constants_and_messages_are_written_once() {
+        let program = sized();
+        let mut module = super::Module::new(&program);
+        let words = Ty::List(Box::new(Ty::Text));
+        let of = words.items().expect("a list holds items");
+        let mut list = |text: &str| {
+            let item = module.text(text);
+            module.literal(&of, &[item])
+        };
+        let (one, same, other) = (list("a"), list("a"), list("b"));
+        assert_eq!(one, same);
+        assert_ne!(one, other);
+        assert_eq!(module.message("m"), module.message("m"));
+        assert_ne!(module.message("m"), module.message("n"));
+        let written = module.finish();
+        assert_eq!(written.matches("\n@accord.constant.").count(), 4);
+        assert_eq!(written.matches("\n@accord.message.").count(), 2);
+        // Each is written under the number it was given.
+        assert!(
+            written.contains("@accord.message.1 = private unnamed_addr constant [1 x i8] c\"n\"")
+        );
     }
 
     #[test]

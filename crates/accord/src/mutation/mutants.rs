@@ -267,11 +267,13 @@ fn short(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{count, mutate};
-    use crate::check;
     use crate::identity::units;
     use crate::mutation::CAP;
-    use crate::syntax::{self, Function, Program};
+    use crate::package::{Sources, program_of};
+    use crate::syntax::{Function, Program};
 
     /// How many changes `mutate` makes, built one at a time, up to `limit`.
     fn built(function: &Function, program: &Program, limit: usize) -> usize {
@@ -287,18 +289,16 @@ mod tests {
     #[test]
     fn count_is_the_number_of_changes_mutate_makes() {
         let mut over_the_cap = 0;
-        // `wc` is a program of two files.
-        let wc = [
-            include_str!("../../../../conformance/programs/wc/wc.accord"),
-            include_str!("../../../../conformance/programs/wc/widths.accord"),
-        ]
-        .join("\n");
-        for source in [
-            wc.as_str(),
-            include_str!("../../../../conformance/programs/cedar/partial-decision.accord"),
+        let wc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/programs/wc");
+        let cedar = include_str!("../../../../conformance/programs/cedar/partial-decision.accord");
+        for sources in [
+            crate::load(Path::new(wc)).expect("loads"),
+            Sources::files(vec![(
+                "partial-decision.accord".to_string(),
+                cedar.to_string(),
+            )]),
         ] {
-            let mut program = syntax::parse(source).expect("parses");
-            check::check(&mut program, &[]).expect("checks");
+            let (program, _) = program_of(&sources).expect("checks");
             for unit in units(&program) {
                 let function = unit.program.functions.first().expect("the unit's own");
                 let counted = count(function, &unit.program);

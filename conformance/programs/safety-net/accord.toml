@@ -1,0 +1,11 @@
+[package]
+name = "guard"
+
+[dependencies]
+delete = { path = "../../packages/safety-net/delete" }
+git = { path = "../../packages/safety-net/git" }
+hook = { path = "../../packages/safety-net/hook" }
+json = { path = "../../packages/e2-data/json" }
+shell = { path = "../../packages/safety-net/shell" }
+texts = { path = "../../packages/safety-net/text" }
+verdict = { path = "../../packages/safety-net/verdict" }

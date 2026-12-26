@@ -18,6 +18,7 @@ fn relation(f: &Function, name: &str, acc: usize, op: Arith) -> Expr {
         width: None,
         text: String::new(),
         call: None,
+        origin: 0,
     };
     let args = f
         .params

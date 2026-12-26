@@ -1,0 +1,15 @@
+// expect: proved, proved
+import left
+import right
+
+fn from_left() -> i32
+    ensures result == 1
+{
+    left.value()
+}
+
+fn from_right() -> i32
+    ensures result == 1
+{
+    right.value()
+}

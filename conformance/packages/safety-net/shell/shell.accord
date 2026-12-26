@@ -1,0 +1,2498 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// A POSIX shell script, with the bash and zsh syntax agents write, split into
+// the simple commands it can run. The rules it follows are cc-safety-net's
+// (MIT, commit a4abd5c9). It reads the script without running or expanding
+// anything, and refuses what it can't read: the outcome is then `Opaque`.
+//
+// Nothing here is proved about shell syntax. The proofs cover that reading
+// ends and stays within the script; the examples pin how it splits.
+import texts
+
+/// What reading a script gave: every simple command in it, or why it can't
+/// be read.
+pub enum ParseOutcome { Parsed(commands: List<ShellCommand>), Opaque(reason: Text) }
+
+/// One simple command. Commands inside groups, function bodies, loops and
+/// conditions are listed with the rest, in the order they are written.
+///
+/// `words` are the command's words without their quotes, and `raw_words` the
+/// same words as written, one for each. Expansions stay as written in both,
+/// so `raw_words` tells `$x` from `'$x'` and `~` from `'~'`. Leading
+/// assignments, redirections and reserved words such as `if` aren't words.
+///
+/// `subshells` are the scripts the command runs to expand its words, its
+/// assignments and its redirections, and the text it gives a shell to read
+/// from a here-document. They aren't parsed: `parse_posix` each. `words` is
+/// empty for a command that only holds such scripts, as `x=$(date)` does.
+///
+/// `fed` when the command is a shell that a here-string or a here-document gives
+/// its script. Any other shell without one reads an input nothing here shows.
+pub record ShellCommand {
+    words: List<Text>,
+    raw_words: List<Text>,
+    subshells: List<Text>,
+    fed: Bool,
+}
+
+// `dynamic` when the shell can give the word another text. `parts` counts the
+// quotes, escapes and runs it is made of. Joining them copies the word, so a
+// word of too many is refused.
+record Word { value: Text, raw: Text, dynamic: Bool, parts: i64 }
+
+// What the next word is.
+enum Expect { Argument, Target, HereString, FunctionName }
+
+// The command being read. `fed` holds what its here-strings give it, and
+// `condition` is true between `[[` and `]]`.
+record Line {
+    words: Map<i64, Word>,
+    subshells: Map<i64, Text>,
+    fed: Map<i64, Text>,
+    expect: Expect,
+    condition: Bool,
+}
+
+// A here-document whose body hasn't been read yet, and the position its
+// command takes among the commands.
+record Heredoc { delimiter: Text, quoted: Bool, tabs: Bool, owner: i64 }
+
+// The reader's state before position `at`. `begun` when a word has begun, an
+// empty one included. `nesting` holds a `(` or `{` for each open group, the
+// innermost first. The script is refused once `error` isn't empty.
+record Scan {
+    at: i64,
+    error: Text,
+    begun: Bool,
+    word: Word,
+    line: Line,
+    nesting: Text,
+    heredocs: Map<i64, Heredoc>,
+    commands: Map<i64, ShellCommand>,
+}
+
+// A text read from the script and the position after it, -1 when it can't be
+// read.
+record Piece { next: i64, value: Text }
+
+// The character at `i`, or an empty text outside `t`.
+fn char_at(t: Text, i: i64) -> Text
+    ensures 0 <= i and i < length(t) implies result == t[i]
+    ensures i < 0 or i >= length(t) implies result == ""
+{
+    if i < 0 or i >= length(t) { "" } else { t[i] }
+}
+
+fn cut(t: Text, from: i64, to: i64) -> Text
+{
+    if from < 0 or from > to or to > length(t) { "" } else { slice(t, from, to) }
+}
+
+fn joined(a: Text, b: Text) -> Text
+{
+    if length(a) + length(b) > 9007199254740991 { "" } else { a + b }
+}
+
+fn text_of(m: Map<i64, Text>, k: i64) -> Text
+{
+    if k in m { m[k] } else { "" }
+}
+
+fn added<V>(m: Map<i64, V>, value: V) -> Map<i64, V>
+{
+    if length(m) >= 4294967295 { m } else { insert(m, length(m), value) }
+}
+
+// White space the shells keep in a word, though it looks like a separator.
+fn is_unicode_blank(c: Text) -> Bool
+{
+    c >= "\u{2000}" and c <= "\u{200A}"
+        or c in [
+            "\u{A0}",
+            "\u{1680}",
+            "\u{2028}",
+            "\u{2029}",
+            "\u{202F}",
+            "\u{205F}",
+            "\u{3000}",
+            "\u{FEFF}",
+        ]
+}
+
+fn skip_blanks(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        i
+    } else if t[i] in [" ", "\t"] {
+        skip_blanks(t: t, i: i + 1)
+    } else {
+        i
+    }
+}
+
+fn line_end(t: Text, i: i64) -> i64
+{
+    if i < 0 {
+        length(t)
+    } else {
+        let end = texts.find_from(t: t, pattern: "\n", from: i)
+        if end < 0 { length(t) } else { end }
+    }
+}
+
+// Whether a `#` at `i` begins a comment, by the character before it.
+fn begins_comment(t: Text, i: i64) -> Bool
+{
+    if i <= 0 {
+        true
+    } else {
+        char_at(t: t, i: i - 1) in [" ", "\t", "\n", ";", "&", "|", "(", ")"]
+    }
+}
+
+fn ident_end(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        i
+    } else if texts.is_ident_start(t[i]) or (i > 0 and texts.is_ident_char(t[i])) {
+        ident_end(t: t, i: i + 1)
+    } else {
+        i
+    }
+}
+
+// Whether `raw` is `name=...`, `name+=...` or `name[...]=...`.
+fn is_assignment(raw: Text) -> Bool
+{
+    let name = ident_end(t: raw, i: 0)
+    let rest = cut(t: raw, from: name, to: length(raw))
+    if name <= 0 {
+        false
+    } else if starts_with(rest, "[") {
+        texts.contains(t: rest, pattern: "]=") or texts.contains(t: rest, pattern: "]+=")
+    } else {
+        starts_with(rest, "=") or starts_with(rest, "+=")
+    }
+}
+
+fn is_number(t: Text, i: i64) -> Bool
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        i > 0
+    } else if t[i] >= "0" and t[i] <= "9" {
+        is_number(t: t, i: i + 1)
+    } else {
+        false
+    }
+}
+
+// Quotes and expansions. Each `_end` gives the position after what it reads,
+// or -1 when it isn't closed or can't be read.
+
+// After the `'` that closes the quote whose text begins at `i`.
+fn single_end(t: Text, i: i64) -> i64
+{
+    if i < 0 {
+        -1
+    } else {
+        let close = texts.find_from(t: t, pattern: "'", from: i)
+        if close < 0 { -1 } else { close + 1 }
+    }
+}
+
+// The character `$'\c'` gives, or an empty text for an escape that isn't
+// read.
+fn ansi_escape(c: Text) -> Text
+{
+    if c in ["\\", "'", "\"", "?"] {
+        c
+    } else if c == "n" {
+        "\n"
+    } else if c == "t" {
+        "\t"
+    } else if c == "r" {
+        "\r"
+    } else if c == "a" {
+        "\u{7}"
+    } else if c == "b" {
+        "\u{8}"
+    } else if c == "f" {
+        "\u{C}"
+    } else if c == "v" {
+        "\u{B}"
+    } else if c in ["e", "E"] {
+        "\u{1B}"
+    } else {
+        ""
+    }
+}
+
+// The text of the `$'...'` whose text begins at `i`. A numeric escape is
+// refused, so no name can hide in one, and so is a very long text.
+fn ansi_text(t: Text, i: i64, out: Text) -> Piece
+    decreases length(t) - i
+{
+    let bad = Piece { next: -1, value: "" }
+    if i < 0 or i >= length(t) or length(out) > 8192 {
+        bad
+    } else if t[i] == "'" {
+        Piece { next: i + 1, value: out }
+    } else if t[i] != "\\" {
+        ansi_text(t: t, i: i + 1, out: joined(a: out, b: t[i]))
+    } else {
+        let decoded = ansi_escape(char_at(t: t, i: i + 1))
+        if decoded == "" or i + 2 > length(t) {
+            bad
+        } else {
+            ansi_text(t: t, i: i + 2, out: joined(a: out, b: decoded))
+        }
+    }
+}
+
+// After the backtick that closes the one before `i`. An escape that changes
+// the script inside is refused.
+fn backtick_end(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        -1
+    } else if t[i] == "`" {
+        i + 1
+    } else if t[i] != "\\" {
+        backtick_end(t: t, i: i + 1)
+    } else if char_at(t: t, i: i + 1) in ["\\", "$", "`", "\n", "\"", ""] or i + 2 > length(t) {
+        -1
+    } else {
+        backtick_end(t: t, i: i + 2)
+    }
+}
+
+// The delimiter of a here-document. Quoting any of it makes the body
+// literal.
+record Delimiter { next: i64, value: Text, quoted: Bool }
+
+fn heredoc_delimiter(t: Text, i: i64, value: Text, quoted: Bool) -> Delimiter
+    decreases length(t) - i
+{
+    let bad = Delimiter { next: -1, value: "", quoted: false }
+    if i < 0 or i > length(t) or length(value) > 1024 {
+        bad
+    } else {
+        let c = char_at(t: t, i: i)
+        if c in ["", " ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"] {
+            if value == "" { bad } else { Delimiter { next: i, value: value, quoted: quoted } }
+        } else if c in ["$", "`"] {
+            bad
+        } else if c in ["'", "\""] {
+            let close = texts.find_from(t: t, pattern: c, from: i + 1)
+            let inner = cut(t: t, from: i + 1, to: close)
+            if close <= i
+                or close >= length(t)
+                or texts.contains(t: inner, pattern: "\n")
+                or (c == "\"" and texts.contains(t: inner, pattern: "\\")) {
+                bad
+            } else {
+                heredoc_delimiter(
+                    t: t,
+                    i: close + 1,
+                    value: joined(a: value, b: inner),
+                    quoted: true,
+                )
+            }
+        } else if c == "\\" {
+            let escaped = char_at(t: t, i: i + 1)
+            if escaped in ["", "\n"] or i + 2 > length(t) {
+                bad
+            } else {
+                heredoc_delimiter(t: t, i: i + 2, value: joined(a: value, b: escaped), quoted: true)
+            }
+        } else if i >= length(t) {
+            bad
+        } else {
+            heredoc_delimiter(t: t, i: i + 1, value: joined(a: value, b: c), quoted: quoted)
+        }
+    }
+}
+
+// A here-document and the position after its delimiter.
+record Opening { next: i64, doc: Heredoc }
+
+// The here-document whose operator is at `i`.
+fn heredoc_opening(t: Text, i: i64, owner: i64) -> Opening
+    requires i >= 0 and i <= length(t)
+{
+    let tabs = char_at(t: t, i: i + 2) == "-"
+    let from = skip_blanks(t: t, i: if tabs { i + 3 } else { i + 2 })
+    let d = heredoc_delimiter(t: t, i: from, value: "", quoted: false)
+    Opening {
+        next: d.next,
+        doc: Heredoc { delimiter: d.value, quoted: d.quoted, tabs: tabs, owner: owner },
+    }
+}
+
+fn without_tabs(line: Text, i: i64) -> Text
+    decreases length(line) - i
+{
+    if i < 0 or i >= length(line) {
+        ""
+    } else if line[i] == "\t" {
+        without_tabs(line: line, i: i + 1)
+    } else {
+        slice(line, i, length(line))
+    }
+}
+
+// Whether the line after this one could complete `delimiter`: `line` ends in
+// a backslash and begins it.
+fn may_join(line: Text, delimiter: Text) -> Bool
+{
+    if not texts.ends_with(t: line, suffix: "\\") {
+        false
+    } else {
+        starts_with(delimiter, cut(t: line, from: 0, to: length(line) - 1))
+    }
+}
+
+// Where a here-document's body ends and where what follows its delimiter
+// begins, or -1 for both.
+record Body { end: i64, next: i64 }
+
+// The body, whose next line begins at `i`.
+fn heredoc_body(t: Text, i: i64, doc: Heredoc) -> Body
+    decreases length(t) - i
+{
+    let bad = Body { end: -1, next: -1 }
+    let stop = line_end(t: t, i: i)
+    if i < 0 or stop < i or stop > length(t) {
+        bad
+    } else {
+        let whole = slice(t, i, stop)
+        let line = if doc.tabs { without_tabs(line: whole, i: 0) } else { whole }
+        if line == doc.delimiter {
+            Body { end: i, next: if stop < length(t) { stop + 1 } else { stop } }
+        } else if stop >= length(t) {
+            bad
+        } else if not doc.quoted and may_join(line: line, delimiter: doc.delimiter) {
+            bad
+        } else {
+            heredoc_body(t: t, i: stop + 1, doc: doc)
+        }
+    }
+}
+
+fn skip_bodies(t: Text, i: i64, docs: Map<i64, Heredoc>, k: i64) -> i64
+    decreases length(docs) - k
+{
+    if k < 0 or k >= length(docs) {
+        i
+    } else if not k in docs {
+        -1
+    } else {
+        let body = heredoc_body(t: t, i: i, doc: docs[k])
+        if body.next < 0 { -1 } else { skip_bodies(t: t, i: body.next, docs: docs, k: k + 1) }
+    }
+}
+
+// A step towards the end of an expansion. `stack` holds what is open, the
+// innermost first: `(` a command, `"` a double quote, `{` a parameter
+// expansion, `=` an arithmetic expansion and `-` a parenthesis inside one.
+record Move { at: i64, stack: Text, docs: Map<i64, Heredoc> }
+
+fn go(m: Move, to: i64) -> Move
+{
+    Move { at: to, stack: m.stack, docs: m.docs }
+}
+
+fn opened(m: Move, to: i64, mark: Text) -> Move
+{
+    if length(m.stack) >= 64 {
+        go(m: m, to: -1)
+    } else {
+        Move { at: to, stack: joined(a: mark, b: m.stack), docs: m.docs }
+    }
+}
+
+fn closed(m: Move, to: i64) -> Move
+{
+    Move { at: to, stack: cut(t: m.stack, from: 1, to: length(m.stack)), docs: m.docs }
+}
+
+// What a `$` at `m.at` opens.
+fn dollar(t: Text, m: Move) -> Move
+    requires m.at >= 0 and m.at < length(t)
+{
+    let i = m.at
+    let c = char_at(t: t, i: i + 1)
+    let after = char_at(t: t, i: i + 2)
+    if c == "(" and after == "(" {
+        opened(m: m, to: i + 3, mark: "=")
+    } else if c == "(" {
+        opened(m: m, to: i + 2, mark: "(")
+    } else if c == "{" and after in ["", " ", "\t", "\n", "|", "\\"] {
+        // `${ list; }` and `${|list;}` run commands.
+        go(m: m, to: -1)
+    } else if c == "{" {
+        opened(m: m, to: i + 2, mark: "{")
+    } else if c == "\\" and after == "\n" {
+        go(m: m, to: -1)
+    } else if c == "'" and starts_with(m.stack, "(") {
+        go(m: m, to: ansi_text(t: t, i: i + 2, out: "").next)
+    } else {
+        go(m: m, to: i + 1)
+    }
+}
+
+// A step inside a command substitution, where words, quotes, comments and
+// here-documents are read as in a script.
+fn command_move(t: Text, m: Move) -> Move
+    requires m.at >= 0 and m.at < length(t)
+{
+    let i = m.at
+    let c = char_at(t: t, i: i)
+    if c == "'" {
+        go(m: m, to: single_end(t: t, i: i + 1))
+    } else if c == "\"" {
+        opened(m: m, to: i + 1, mark: "\"")
+    } else if c == "(" {
+        opened(m: m, to: i + 1, mark: "(")
+    } else if c == ")" {
+        closed(m: m, to: i + 1)
+    } else if c == "#" and begins_comment(t: t, i: i) {
+        go(m: m, to: line_end(t: t, i: i))
+    } else if c == "\n" and length(m.docs) > 0 {
+        Move {
+            at: skip_bodies(t: t, i: i + 1, docs: m.docs, k: 0),
+            stack: m.stack,
+            docs: Map.empty,
+        }
+    } else if c == "<" and char_at(t: t, i: i + 1) == "<" {
+        if char_at(t: t, i: i + 2) == "<" {
+            go(m: m, to: i + 3)
+        } else {
+            let opening = heredoc_opening(t: t, i: i, owner: 0)
+            Move { at: opening.next, stack: m.stack, docs: added(m: m.docs, value: opening.doc) }
+        }
+    } else {
+        go(m: m, to: i + 1)
+    }
+}
+
+fn move_on(t: Text, m: Move) -> Move
+    requires m.at >= 0 and m.at < length(t)
+{
+    let i = m.at
+    let c = char_at(t: t, i: i)
+    let following = char_at(t: t, i: i + 1)
+    let top = char_at(t: m.stack, i: 0)
+    if c == "\\" {
+        go(m: m, to: if following == "" { -1 } else { i + 2 })
+    } else if c == "$" {
+        dollar(t: t, m: m)
+    } else if c == "`" {
+        go(m: m, to: backtick_end(t: t, i: i + 1))
+    } else if top == "(" {
+        command_move(t: t, m: m)
+    } else if top == "\"" {
+        if c == "\"" { closed(m: m, to: i + 1) } else { go(m: m, to: i + 1) }
+    } else if c in ["'", "\""] {
+        // Shells disagree on quotes inside `${ }` and `$(( ))`.
+        go(m: m, to: -1)
+    } else if top == "{" {
+        if c == "}" {
+            closed(m: m, to: i + 1)
+        } else if c in ["<", ">"] and following == "(" {
+            opened(m: m, to: i + 2, mark: "(")
+        } else {
+            go(m: m, to: i + 1)
+        }
+    } else if c == "(" {
+        opened(m: m, to: i + 1, mark: "-")
+    } else if c != ")" {
+        go(m: m, to: i + 1)
+    } else if top == "-" {
+        closed(m: m, to: i + 1)
+    } else if following == ")" {
+        closed(m: m, to: i + 2)
+    } else {
+        go(m: m, to: -1)
+    }
+}
+
+// The position after what closes everything open in `m`, or -1.
+fn close_from(t: Text, m: Move) -> i64
+    decreases length(t) - m.at
+{
+    if m.at < 0 or m.at > length(t) {
+        -1
+    } else if m.stack == "" {
+        if length(m.docs) == 0 { m.at } else { -1 }
+    } else if m.at >= length(t) {
+        -1
+    } else {
+        let moved = move_on(t: t, m: m)
+        if moved.at <= m.at or moved.at > length(t) { -1 } else { close_from(t: t, m: moved) }
+    }
+}
+
+fn close_of(t: Text, i: i64, mark: Text) -> i64
+{
+    close_from(t: t, m: Move { at: i, stack: mark, docs: Map.empty })
+}
+
+// The position after the substitution or `${ }` that begins at `i`: 0 when
+// none does, and -1 when it can't be read.
+fn expansion_end(t: Text, i: i64) -> i64
+    requires i >= 0 and i < length(t)
+{
+    let c = char_at(t: t, i: i)
+    let following = char_at(t: t, i: i + 1)
+    if c == "`" {
+        backtick_end(t: t, i: i + 1)
+    } else if c in ["<", ">"] and following == "(" {
+        close_of(t: t, i: i + 2, mark: "(")
+    } else if c == "$" and following in ["(", "{", "\\"] {
+        let m = dollar(t: t, m: Move { at: i, stack: "", docs: Map.empty })
+        if m.stack == "" and m.at == i + 1 { 0 } else { close_from(t: t, m: m) }
+    } else {
+        0
+    }
+}
+
+// The scripts that expanding a text runs. `ok` until one can't be read.
+record Found { scripts: Map<i64, Text>, ok: Bool }
+
+// The scripts in `t` from `i` to `end`, added to `found`. Quotes are read as
+// plain characters, so a script that single quotes hide is listed too, and
+// none is missed. `nested` when `<( )` is a substitution there, as inside
+// `${ }`.
+fn scripts(t: Text, i: i64, end: i64, nested: Bool, found: Found) -> Found
+    decreases end - i
+{
+    let bad = Found { scripts: found.scripts, ok: false }
+    if i < 0 or end > length(t) {
+        bad
+    } else if i >= end or not found.ok {
+        found
+    } else {
+        let c = char_at(t: t, i: i)
+        let following = char_at(t: t, i: i + 1)
+        if c == "\\" {
+            if i + 2 > end {
+                found
+            } else {
+                scripts(t: t, i: i + 2, end: end, nested: nested, found: found)
+            }
+        } else if c == "$" and following == "(" and char_at(t: t, i: i + 2) == "(" {
+            if expansion_end(t: t, i: i) < 0 or i + 3 > end {
+                bad
+            } else {
+                scripts(t: t, i: i + 3, end: end, nested: nested, found: found)
+            }
+        } else if c == "`" or (following == "(" and (c == "$" or (nested and c in ["<", ">"]))) {
+            let close = expansion_end(t: t, i: i)
+            if close <= i or close > end {
+                bad
+            } else {
+                let script = cut(t: t, from: if c == "`" { i + 1 } else { i + 2 }, to: close - 1)
+                let more = Found { scripts: added(m: found.scripts, value: script), ok: true }
+                scripts(t: t, i: close, end: end, nested: nested, found: more)
+            }
+        } else if c == "$" and following in ["{", "\\"] {
+            if expansion_end(t: t, i: i) < 0 {
+                bad
+            } else {
+                scripts(t: t, i: i + 1, end: end, nested: true, found: found)
+            }
+        } else {
+            scripts(t: t, i: i + 1, end: end, nested: nested, found: found)
+        }
+    }
+}
+
+// Where the characters of a double quote that stand for themselves end.
+fn quoted_run(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        i
+    } else if t[i] in ["\\", "$", "`"] {
+        i
+    } else {
+        quoted_run(t: t, i: i + 1)
+    }
+}
+
+// The text a double quote gives, from `i` to `end`, its expansions as
+// written. `tail` is the end of the text read so far. It joins `out` only
+// once it is long, so that an escape doesn't copy the whole text.
+fn unquoted(t: Text, i: i64, end: i64, out: Text, tail: Text) -> Piece
+    decreases end - i
+{
+    let bad = Piece { next: -1, value: "" }
+    if i < 0 or i > end or end > length(t) {
+        bad
+    } else if i == end {
+        Piece { next: end, value: joined(a: out, b: tail) }
+    } else if t[i] == "\\" {
+        let c = char_at(t: t, i: i + 1)
+        let kept = if c == "\n" {
+            ""
+        } else if c in ["\\", "$", "`", "\""] {
+            c
+        } else {
+            joined(a: "\\", b: c)
+        }
+        if i + 2 > end {
+            bad
+        } else if length(tail) > 1024 {
+            unquoted(t: t, i: i + 2, end: end, out: joined(a: out, b: tail), tail: kept)
+        } else {
+            unquoted(t: t, i: i + 2, end: end, out: out, tail: joined(a: tail, b: kept))
+        }
+    } else {
+        let expansion = expansion_end(t: t, i: i)
+        let run = quoted_run(t: t, i: i + 1)
+        let stop = if expansion != 0 { expansion } else if run > end { end } else { run }
+        if stop <= i or stop > end {
+            bad
+        } else if length(tail) > 1024 {
+            unquoted(t: t, i: stop, end: end, out: joined(a: out, b: tail), tail: slice(t, i, stop))
+        } else {
+            unquoted(t: t, i: stop, end: end, out: out, tail: joined(a: tail, b: slice(t, i, stop)))
+        }
+    }
+}
+
+// Which command a line of words runs, past the wrappers that run another.
+
+fn last_slash(t: Text, i: i64) -> i64
+    decreases i
+{
+    if i < 1 or i > length(t) {
+        0
+    } else if t[i - 1] == "/" {
+        i
+    } else {
+        last_slash(t: t, i: i - 1)
+    }
+}
+
+fn basename(t: Text) -> Text
+{
+    cut(t: t, from: last_slash(t: t, i: length(t)), to: length(t))
+}
+
+fn is_wrapper(name: Text) -> Bool
+{
+    name in [
+        "sudo",
+        "doas",
+        "env",
+        "command",
+        "builtin",
+        "exec",
+        "nohup",
+        "setsid",
+        "time",
+        "nice",
+        "timeout",
+        "stdbuf",
+        "caffeinate",
+    ]
+}
+
+// Whether the wrapper's option `w` takes the next word as its value.
+fn takes_value(wrapper: Text, w: Text) -> Bool
+{
+    if wrapper in ["sudo", "doas"] {
+        w in [
+            "-u",
+            "-g",
+            "-C",
+            "-D",
+            "-h",
+            "-p",
+            "-r",
+            "-R",
+            "-t",
+            "-T",
+            "-U",
+            "--user",
+            "--group",
+            "--close-from",
+            "--chdir",
+            "--host",
+            "--prompt",
+            "--role",
+            "--chroot",
+            "--type",
+            "--command-timeout",
+            "--other-user",
+        ]
+    } else if wrapper == "env" {
+        w in ["-u", "--unset", "-C", "--chdir", "-P"]
+    } else if wrapper == "exec" {
+        w == "-a"
+    } else if wrapper == "nice" {
+        w in ["-n", "--adjustment"]
+    } else if wrapper == "timeout" {
+        w in ["-k", "--kill-after", "-s", "--signal"]
+    } else if wrapper == "stdbuf" {
+        w in ["-i", "-o", "-e", "--input", "--output", "--error"]
+    } else if wrapper == "time" {
+        w in ["-f", "--format", "-o", "--output"]
+    } else if wrapper == "caffeinate" {
+        w in ["-t", "-w"]
+    } else {
+        false
+    }
+}
+
+// Whether `w` is an `env` option that splits its value into a command.
+fn splits(w: Text) -> Bool
+{
+    if starts_with(w, "--") { starts_with(w, "--s") } else { texts.contains(t: w, pattern: "S") }
+}
+
+// `wrapper` is the wrapper whose options are being read, or empty where a
+// command's name is due.
+fn head_from(words: List<Text>, i: i64, wrapper: Text) -> i64
+    decreases length(words) - i
+{
+    if i < 0 or i >= length(words) {
+        length(words)
+    } else {
+        let w = words[i]
+        let name = basename(w)
+        let option = wrapper != "" and starts_with(w, "-")
+        if option and wrapper == "env" and splits(w) {
+            -1
+        } else if option and wrapper == "command" and w in ["-v", "-V"] {
+            length(words)
+        } else if option and w == "--" {
+            head_from(words: words, i: i + 1, wrapper: "")
+        } else if option and takes_value(wrapper: wrapper, w: w) {
+            if i + 2 > length(words) {
+                length(words)
+            } else {
+                head_from(words: words, i: i + 2, wrapper: wrapper)
+            }
+        } else if option {
+            head_from(words: words, i: i + 1, wrapper: wrapper)
+        } else if wrapper == "timeout" {
+            head_from(words: words, i: i + 1, wrapper: "")
+        } else if i > 0 and is_assignment(w) {
+            head_from(words: words, i: i + 1, wrapper: wrapper)
+        } else if is_wrapper(name) {
+            head_from(words: words, i: i + 1, wrapper: name)
+        } else {
+            i
+        }
+    }
+}
+
+/// The index of the command that `words` run once wrappers such as `sudo`,
+/// `env` and `timeout` are gone, with their options and assignments:
+/// `length(words)` when they run none, and -1 when `env -S` hides it in a
+/// text. `parse_posix` refuses a script with a hidden one.
+pub fn head_index(words: List<Text>) -> i64
+{
+    head_from(words: words, i: 0, wrapper: "")
+}
+
+// Whether the command can read a script from its input.
+fn reads_script(words: List<Text>) -> Bool
+{
+    let head = head_index(words)
+    if head < 0 or head >= length(words) {
+        false
+    } else {
+        basename(words[head]) in [
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
+            "ksh",
+            "ash",
+            "fish",
+            "csh",
+            "tcsh",
+            "source",
+            ".",
+        ]
+    }
+}
+
+// Changes to the reader's state.
+
+fn no_word() -> Word
+{
+    Word { value: "", raw: "", dynamic: false, parts: 0 }
+}
+
+fn no_line() -> Line
+{
+    Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    }
+}
+
+fn fail(s: Scan, reason: Text) -> Scan
+{
+    Scan {
+        at: s.at,
+        error: reason,
+        begun: s.begun,
+        word: s.word,
+        line: s.line,
+        nesting: s.nesting,
+        heredocs: s.heredocs,
+        commands: s.commands,
+    }
+}
+
+fn move_to(s: Scan, at: i64) -> Scan
+{
+    Scan {
+        at: at,
+        error: s.error,
+        begun: s.begun,
+        word: s.word,
+        line: s.line,
+        nesting: s.nesting,
+        heredocs: s.heredocs,
+        commands: s.commands,
+    }
+}
+
+// `s` with its word closed and `line` in place of its own.
+fn with_line(s: Scan, line: Line) -> Scan
+{
+    Scan {
+        at: s.at,
+        error: s.error,
+        begun: false,
+        word: no_word(),
+        line: line,
+        nesting: s.nesting,
+        heredocs: s.heredocs,
+        commands: s.commands,
+    }
+}
+
+fn with_nesting(s: Scan, nesting: Text) -> Scan
+{
+    if length(nesting) > 64 {
+        fail(s: s, reason: "commands are nested too deeply")
+    } else {
+        Scan {
+            at: s.at,
+            error: s.error,
+            begun: s.begun,
+            word: s.word,
+            line: s.line,
+            nesting: nesting,
+            heredocs: s.heredocs,
+            commands: s.commands,
+        }
+    }
+}
+
+// Closes the innermost group, which `mark` must have opened.
+fn leave(s: Scan, mark: Text) -> Scan
+{
+    if not starts_with(s.nesting, mark) {
+        fail(s: s, reason: "a group is closed that isn't open")
+    } else {
+        with_nesting(s: s, nesting: cut(t: s.nesting, from: 1, to: length(s.nesting)))
+    }
+}
+
+// Adds `w` to the word being read, which it begins if there is none.
+fn grow(s: Scan, w: Word, at: i64) -> Scan
+{
+    if s.word.parts >= 4096 {
+        fail(s: s, reason: "a word has too many parts")
+    } else {
+        let whole = Word {
+            value: joined(a: s.word.value, b: w.value),
+            raw: joined(a: s.word.raw, b: w.raw),
+            dynamic: s.word.dynamic or w.dynamic,
+            parts: s.word.parts + 1,
+        }
+        Scan {
+            at: at,
+            error: s.error,
+            begun: true,
+            word: whole,
+            line: s.line,
+            nesting: s.nesting,
+            heredocs: s.heredocs,
+            commands: s.commands,
+        }
+    }
+}
+
+fn append(base: Map<i64, Text>, more: Map<i64, Text>, k: i64) -> Map<i64, Text>
+    decreases length(more) - k
+{
+    if k < 0 or k >= length(more) {
+        base
+    } else {
+        append(base: added(m: base, value: text_of(m: more, k: k)), more: more, k: k + 1)
+    }
+}
+
+// Adds the scripts of the text from `from` to `to` to the command.
+fn collect(s: Scan, t: Text, from: i64, to: i64, nested: Bool) -> Scan
+{
+    let none = Found { scripts: Map.empty, ok: true }
+    let found = scripts(t: t, i: from, end: to, nested: nested, found: none)
+    let l = s.line
+    if not found.ok {
+        fail(s: s, reason: "an expansion can't be read")
+    } else if length(found.scripts) == 0 {
+        s
+    } else if length(l.subshells) + length(found.scripts) > 16384 {
+        fail(s: s, reason: "a command runs too many scripts")
+    } else {
+        let line = Line {
+            words: l.words,
+            subshells: append(base: l.subshells, more: found.scripts, k: 0),
+            fed: l.fed,
+            expect: l.expect,
+            condition: l.condition,
+        }
+        Scan {
+            at: s.at,
+            error: s.error,
+            begun: s.begun,
+            word: s.word,
+            line: line,
+            nesting: s.nesting,
+            heredocs: s.heredocs,
+            commands: s.commands,
+        }
+    }
+}
+
+fn expecting(l: Line, expect: Expect) -> Line
+{
+    Line {
+        words: l.words,
+        subshells: l.subshells,
+        fed: l.fed,
+        expect: expect,
+        condition: l.condition,
+    }
+}
+
+// Adds the word being read to the command.
+fn add_word(s: Scan, condition: Bool) -> Scan
+{
+    let l = s.line
+    if length(l.words) >= 16384 {
+        fail(s: s, reason: "a command has too many words")
+    } else {
+        with_line(
+            s: s,
+            line: Line {
+                words: added(m: l.words, value: s.word),
+                subshells: l.subshells,
+                fed: l.fed,
+                expect: Argument,
+                condition: condition,
+            },
+        )
+    }
+}
+
+// Ends a word where a command begins. A reserved word opens or closes
+// something, or is dropped so that the command after it stands alone. `-p`
+// and `--` name no command: there they are options of `time`.
+fn first_word(s: Scan) -> Scan
+{
+    let raw = s.word.raw
+    let dropped = with_line(s: s, line: s.line)
+    if raw in [
+        "if",
+        "then",
+        "elif",
+        "else",
+        "fi",
+        "while",
+        "until",
+        "do",
+        "done",
+        "!",
+        "time",
+        "-p",
+        "--",
+    ]
+        or is_assignment(raw) {
+        dropped
+    } else if raw == "{" {
+        with_nesting(s: dropped, nesting: joined(a: "{", b: s.nesting))
+    } else if raw == "}" {
+        leave(s: dropped, mark: "{")
+    } else if raw == "function" {
+        with_line(s: s, line: expecting(l: s.line, expect: FunctionName))
+    } else if raw in ["case", "coproc"] {
+        fail(s: s, reason: "`case` and `coproc` aren't supported")
+    } else {
+        add_word(s: s, condition: raw == "[[")
+    }
+}
+
+// Ends the word being read, if there is one.
+fn end_word(s: Scan) -> Scan
+{
+    let l = s.line
+    if not s.begun {
+        s
+    } else {
+        match l.expect {
+            | Target => with_line(s: s, line: expecting(l: l, expect: Argument))
+            | FunctionName => with_line(s: s, line: expecting(l: l, expect: Argument))
+            | HereString =>
+                with_line(
+                    s: s,
+                    line: Line {
+                        words: l.words,
+                        subshells: l.subshells,
+                        fed: added(m: l.fed, value: s.word.value),
+                        expect: Argument,
+                        condition: l.condition,
+                    },
+                )
+            | Argument => {
+                if length(l.words) == 0 {
+                    first_word(s)
+                } else {
+                    add_word(s: s, condition: l.condition and s.word.raw != "]]")
+                }
+            }
+        }
+    }
+}
+
+fn word_of(words: Map<i64, Word>, k: i64) -> Word
+{
+    if k in words { words[k] } else { no_word() }
+}
+
+fn value_of(words: Map<i64, Word>, k: i64) -> Text
+{
+    if k in words { words[k].value } else { "" }
+}
+
+fn raw_of(words: Map<i64, Word>, k: i64) -> Text
+{
+    if k in words { words[k].raw } else { "" }
+}
+
+fn list_of(m: Map<i64, Text>) -> List<Text>
+{
+    for k in keys(m): text_of(m: m, k: k)
+}
+
+fn add_command(s: Scan, c: ShellCommand) -> Scan
+{
+    if length(s.commands) >= 16384 {
+        fail(s: s, reason: "the script has too many commands")
+    } else {
+        Scan {
+            at: s.at,
+            error: s.error,
+            begun: false,
+            word: no_word(),
+            line: no_line(),
+            nesting: s.nesting,
+            heredocs: s.heredocs,
+            commands: added(m: s.commands, value: c),
+        }
+    }
+}
+
+// Ends the command being read, its last word included.
+fn end_command(before: Scan) -> Scan
+{
+    let s = end_word(before)
+    let words = s.line.words
+    let subshells = s.line.subshells
+    let values = for k in keys(words): value_of(words: words, k: k)
+    let raws = for k in keys(words): raw_of(words: words, k: k)
+    let head = head_index(values)
+    let name = word_of(words: words, k: head)
+    if s.error != "" {
+        s
+    } else if s.line.expect != Argument {
+        fail(s: s, reason: "a redirection or function has no name")
+    } else if s.line.condition {
+        fail(s: s, reason: "`[[` isn't closed")
+    } else if head < 0 {
+        fail(s: s, reason: "`env -S` hides a command in a text")
+    } else if name.dynamic and not name.raw in ["[", "[["] {
+        fail(s: s, reason: "a command's name is only known when it runs")
+    } else if length(words) == 0 and length(subshells) == 0 {
+        with_line(s: s, line: no_line())
+    } else {
+        let held = if reads_script(values) {
+            append(base: subshells, more: s.line.fed, k: 0)
+        } else {
+            subshells
+        }
+        add_command(
+            s: s,
+            c: ShellCommand {
+                words: values,
+                raw_words: raws,
+                subshells: list_of(held),
+                fed: reads_script(values) and length(s.line.fed) > 0,
+            },
+        )
+    }
+}
+
+// The first command from the `k`th on that can read a script from its input,
+// or -1.
+fn fed_shell(commands: Map<i64, ShellCommand>, k: i64) -> i64
+    decreases length(commands) - k
+{
+    if k < 0 or k >= length(commands) {
+        -1
+    } else if not k in commands {
+        -1
+    } else if reads_script(commands[k].words) {
+        k
+    } else {
+        fed_shell(commands: commands, k: k + 1)
+    }
+}
+
+// The commands, the `k`th of them fed.
+fn feeding(commands: Map<i64, ShellCommand>, k: i64) -> Map<i64, ShellCommand>
+{
+    if k in commands {
+        let c = commands[k]
+        insert(
+            commands,
+            k,
+            ShellCommand {
+                words: c.words,
+                raw_words: c.raw_words,
+                subshells: c.subshells,
+                fed: true,
+            },
+        )
+    } else {
+        commands
+    }
+}
+
+// Reads the bodies of the here-documents waiting for this line to end, from
+// the `k`th on. The scripts in a body, and the body itself if a shell can
+// read it, become a command without words.
+fn read_bodies(t: Text, s: Scan, k: i64) -> Scan
+    decreases length(s.heredocs) - k
+{
+    if s.error != "" {
+        s
+    } else if k < 0 or k >= length(s.heredocs) {
+        Scan {
+            at: s.at,
+            error: s.error,
+            begun: s.begun,
+            word: s.word,
+            line: s.line,
+            nesting: s.nesting,
+            heredocs: Map.empty,
+            commands: s.commands,
+        }
+    } else if not k in s.heredocs {
+        fail(s: s, reason: "a here-document can't be read")
+    } else {
+        let doc = s.heredocs[k]
+        let body = heredoc_body(t: t, i: s.at, doc: doc)
+        let none = Found { scripts: Map.empty, ok: true }
+        let from = if doc.quoted { body.end } else { s.at }
+        let found = scripts(t: t, i: from, end: body.end, nested: false, found: none)
+        // One after a group or a loop can feed any command in it.
+        let owner = if doc.owner < length(s.commands) { doc.owner } else { 0 }
+        let script = cut(t: t, from: s.at, to: body.end)
+        let shell = fed_shell(commands: s.commands, k: owner)
+        let held = if shell >= 0 { added(m: found.scripts, value: script) } else { found.scripts }
+        let after = Scan {
+            at: body.next,
+            error: s.error,
+            begun: s.begun,
+            word: s.word,
+            line: s.line,
+            nesting: s.nesting,
+            heredocs: s.heredocs,
+            commands: feeding(commands: s.commands, k: shell),
+        }
+        let listed = if length(held) == 0 {
+            after
+        } else {
+            add_command(
+                s: after,
+                c: ShellCommand { words: [], raw_words: [], subshells: list_of(held), fed: false },
+            )
+        }
+        if body.next < 0 {
+            fail(s: s, reason: "a here-document isn't closed")
+        } else if not found.ok {
+            fail(s: s, reason: "an expansion can't be read")
+        } else if length(listed.heredocs) != length(s.heredocs) {
+            fail(s: s, reason: "a here-document can't be read")
+        } else {
+            read_bodies(t: t, s: listed, k: k + 1)
+        }
+    }
+}
+
+// The steps. Each reads what begins at `s.at` and moves past it.
+
+// A double quote whose text begins at `from`.
+fn read_double(t: Text, s: Scan, from: i64) -> Scan
+{
+    let close = close_of(t: t, i: from, mark: "\"")
+    if from < 0 or close <= from {
+        fail(s: s, reason: "a double quote isn't closed")
+    } else {
+        let inner = cut(t: t, from: from, to: close - 1)
+        let body = unquoted(t: t, i: from, end: close - 1, out: "", tail: "")
+        let dynamic = texts.contains(t: inner, pattern: "$")
+            or texts.contains(t: inner, pattern: "`")
+        let w = Word {
+            value: body.value,
+            raw: cut(t: t, from: s.at, to: close),
+            dynamic: dynamic,
+            parts: 1,
+        }
+        let collected = collect(s: s, t: t, from: from, to: close - 1, nested: false)
+        if body.next < 0 {
+            fail(s: s, reason: "a double quote can't be read")
+        } else {
+            grow(s: collected, w: w, at: close)
+        }
+    }
+}
+
+// A `(` opens an array, a function's `()` or a group.
+fn read_open(t: Text, s: Scan) -> Scan
+    requires s.at >= 0 and s.at < length(t)
+{
+    let i = s.at
+    if s.line.condition {
+        move_to(s: end_word(s), at: i + 1)
+    } else if s.begun
+        and texts.ends_with(t: s.word.raw, suffix: "=")
+        and is_assignment(s.word.raw) {
+        let close = close_of(t: t, i: i + 1, mark: "(")
+        let raw = cut(t: t, from: i, to: close)
+        let collected = collect(s: s, t: t, from: i, to: close, nested: true)
+        if close < 0 {
+            fail(s: s, reason: "an array isn't closed")
+        } else {
+            grow(
+                s: collected,
+                w: Word { value: raw, raw: raw, dynamic: false, parts: 1 },
+                at: close,
+            )
+        }
+    } else {
+        let ended = end_word(s)
+        let words = ended.line.words
+        let close = skip_blanks(t: t, i: i + 1)
+        let empty = char_at(t: t, i: close) == ")"
+        if ended.error != "" {
+            ended
+        } else if ended.line.expect != Argument {
+            fail(s: s, reason: "a redirection has no target")
+        } else if length(words) == 0 {
+            let inside = with_nesting(s: ended, nesting: joined(a: "(", b: ended.nesting))
+            move_to(s: inside, at: i + 1)
+        } else if length(words) == 1 and empty and not word_of(words: words, k: 0).dynamic {
+            move_to(s: with_line(s: ended, line: no_line()), at: close + 1)
+        } else {
+            fail(s: s, reason: "a parenthesis is out of place")
+        }
+    }
+}
+
+fn read_redirect(t: Text, s: Scan) -> Scan
+    requires s.at >= 0 and s.at < length(t)
+{
+    let i = s.at
+    let two = cut(t: t, from: i, to: i + 2)
+    // In `2>file` the number is the redirection's, not a word.
+    let ended = if s.begun and is_number(t: s.word.raw, i: 0) {
+        with_line(s: s, line: s.line)
+    } else {
+        end_word(s)
+    }
+    if ended.error != "" {
+        ended
+    } else if ended.line.condition {
+        move_to(s: ended, at: i + 1)
+    } else if ended.line.expect != Argument {
+        fail(s: s, reason: "a redirection has no target")
+    } else if two == "<<" and char_at(t: t, i: i + 2) == "<" {
+        let line = expecting(l: ended.line, expect: HereString)
+        move_to(s: with_line(s: ended, line: line), at: i + 3)
+    } else if two == "<<" {
+        let opening = heredoc_opening(t: t, i: i, owner: length(ended.commands))
+        if opening.next < 0 or length(ended.heredocs) >= 16384 {
+            fail(s: s, reason: "a here-document's delimiter can't be read")
+        } else {
+            Scan {
+                at: opening.next,
+                error: "",
+                begun: false,
+                word: no_word(),
+                line: ended.line,
+                nesting: ended.nesting,
+                heredocs: added(m: ended.heredocs, value: opening.doc),
+                commands: ended.commands,
+            }
+        }
+    } else {
+        let line = expecting(l: ended.line, expect: Target)
+        let wide = two in [">>", ">&", ">|", "<&", "<>"]
+        move_to(s: with_line(s: ended, line: line), at: if wide { i + 2 } else { i + 1 })
+    }
+}
+
+// Where the characters of a word that stand for themselves end.
+fn plain_end(t: Text, i: i64) -> i64
+    decreases length(t) - i
+{
+    if i < 0 or i >= length(t) {
+        i
+    } else if t[i] in [
+        " ",
+        "\t",
+        "\n",
+        "\\",
+        "'",
+        "\"",
+        "$",
+        "`",
+        ";",
+        "&",
+        "|",
+        "(",
+        ")",
+        "<",
+        ">",
+        "*",
+        "?",
+        "[",
+        "{",
+    ]
+        or is_unicode_blank(t[i]) {
+        i
+    } else {
+        plain_end(t: t, i: i + 1)
+    }
+}
+
+// Adds a text that no expansion changes to the word.
+fn literal(s: Scan, value: Text, raw: Text, at: i64) -> Scan
+{
+    grow(s: s, w: Word { value: value, raw: raw, dynamic: false, parts: 1 }, at: at)
+}
+
+// A step where a quote, an expansion or a plain character begins.
+fn read_word(t: Text, s: Scan) -> Scan
+    requires s.at >= 0 and s.at < length(t)
+{
+    let i = s.at
+    let c = char_at(t: t, i: i)
+    let following = char_at(t: t, i: i + 1)
+    if c == "\\" {
+        if following == "" {
+            fail(s: s, reason: "a backslash escapes nothing")
+        } else if following == "\n" {
+            move_to(s: s, at: i + 2)
+        } else {
+            literal(s: s, value: following, raw: joined(a: c, b: following), at: i + 2)
+        }
+    } else if c == "'" {
+        let close = single_end(t: t, i: i + 1)
+        if close < 1 {
+            fail(s: s, reason: "a single quote isn't closed")
+        } else {
+            let value = cut(t: t, from: i + 1, to: close - 1)
+            literal(s: s, value: value, raw: cut(t: t, from: i, to: close), at: close)
+        }
+    } else if c == "\"" {
+        read_double(t: t, s: s, from: i + 1)
+    } else if c == "$" and following == "\"" {
+        read_double(t: t, s: s, from: i + 2)
+    } else if c == "$" and following == "'" {
+        let body = ansi_text(t: t, i: i + 2, out: "")
+        let raw = cut(t: t, from: i, to: body.next)
+        if body.next < 0 {
+            fail(s: s, reason: "a `$'` quote can't be read")
+        } else {
+            literal(s: s, value: body.value, raw: raw, at: body.next)
+        }
+    } else {
+        let expansion = expansion_end(t: t, i: i)
+        let end = if expansion == 0 { plain_end(t: t, i: i + 1) } else { expansion }
+        let raw = cut(t: t, from: i, to: end)
+        let dynamic = expansion != 0 or c in ["$", "*", "?", "[", "{"]
+        let w = Word { value: raw, raw: raw, dynamic: dynamic, parts: 1 }
+        if expansion < 0 {
+            fail(s: s, reason: "an expansion can't be read")
+        } else if expansion == 0 {
+            grow(s: s, w: w, at: end)
+        } else {
+            // `<(` opens a substitution here, but only shifts in `$((1<<(2)))`.
+            let nested = c in ["<", ">"]
+            grow(s: collect(s: s, t: t, from: i, to: end, nested: nested), w: w, at: end)
+        }
+    }
+}
+
+fn step(t: Text, s: Scan) -> Scan
+    requires s.at >= 0 and s.at < length(t)
+{
+    let i = s.at
+    let c = char_at(t: t, i: i)
+    let following = char_at(t: t, i: i + 1)
+    let separates = c in ["\n", ";", "&", "|", ")"]
+    let in_condition = s.line.condition and c in ["\n", "&", "|", ")"]
+    if c in [" ", "\t"] or in_condition or (c == "&" and following == ">") {
+        move_to(s: end_word(s), at: i + 1)
+    } else if separates {
+        let ended = move_to(s: end_command(s), at: i + 1)
+        if ended.error != "" {
+            ended
+        } else if c == ")" {
+            leave(s: ended, mark: "(")
+        } else if c == "\n" and length(ended.heredocs) > 0 and ended.nesting != "" {
+            // What the end of the group does with it isn't known yet.
+            fail(s: s, reason: "a here-document inside a group isn't supported")
+        } else if c == "\n" {
+            read_bodies(t: t, s: ended, k: 0)
+        } else {
+            ended
+        }
+    } else if c == "#" and not s.begun {
+        move_to(s: s, at: line_end(t: t, i: i))
+    } else if c == "(" {
+        read_open(t: t, s: s)
+    } else if c in ["<", ">"] and following != "(" {
+        read_redirect(t: t, s: s)
+    } else if is_unicode_blank(c) {
+        fail(s: s, reason: "a Unicode space isn't quoted")
+    } else {
+        read_word(t: t, s: s)
+    }
+}
+
+fn read(t: Text, s: Scan) -> Scan
+    decreases length(t) - s.at
+{
+    if s.error != "" {
+        s
+    } else if s.at < 0 or s.at > length(t) {
+        fail(s: s, reason: "the script can't be read")
+    } else if s.at == length(t) {
+        end_command(s)
+    } else {
+        let next = step(t: t, s: s)
+        if next.error != "" {
+            next
+        } else if next.at <= s.at or next.at > length(t) {
+            fail(s: s, reason: "the script can't be read")
+        } else {
+            read(t: t, s: next)
+        }
+    }
+}
+
+fn command_of(commands: Map<i64, ShellCommand>, k: i64) -> ShellCommand
+{
+    if k in commands {
+        commands[k]
+    } else {
+        ShellCommand { words: [], raw_words: [], subshells: [], fed: false }
+    }
+}
+
+fn has_control(script: Text) -> Bool
+{
+    texts.contains(t: script, pattern: "\r")
+        or texts.contains(t: script, pattern: "\u{B}")
+        or texts.contains(t: script, pattern: "\u{C}")
+        or texts.contains(t: script, pattern: "\u{0}")
+}
+
+/// Every simple command `script` can run, or `Opaque` when any part of it
+/// can't be read: it is longer than 131,072 characters, something isn't
+/// closed, or a command's name is itself expanded, as in `$x push`. The
+/// scripts in each command's `subshells` are still to be parsed.
+///
+/// `alias`, `eval`, `sh -c` and a shell that a pipe feeds are commands like
+/// any other here: what they run is for the caller to read from their words.
+pub fn parse_posix(script: Text) -> ParseOutcome
+{
+    if length(script) > 131072 {
+        Opaque(reason: "the script is too long")
+    } else if has_control(script) {
+        Opaque(reason: "the script holds a control character")
+    } else {
+        let end = read(
+            t: script,
+            s: Scan {
+                at: 0,
+                error: "",
+                begun: false,
+                word: no_word(),
+                line: no_line(),
+                nesting: "",
+                heredocs: Map.empty,
+                commands: Map.empty,
+            },
+        )
+        let commands = end.commands
+        if end.error != "" {
+            Opaque(reason: end.error)
+        } else if end.nesting != "" {
+            Opaque(reason: "a group isn't closed")
+        } else if length(end.heredocs) != 0 {
+            Opaque(reason: "a here-document isn't closed")
+        } else {
+            Parsed(commands: for k in keys(commands): command_of(commands: commands, k: k))
+        }
+    }
+}
+
+// How each function below the parser behaves alone.
+example is_unicode_blank("\u{2003}") == true
+example is_unicode_blank("a") == false
+example is_assignment("A_1+=x") == true
+example is_assignment("a[0]=x") == true
+example is_assignment("a[0]") == false
+example is_assignment("1a=x") == false
+example ansi_escape("n") == "\n"
+example ansi_escape("x") == ""
+example basename("/usr/bin/git") == "git"
+example is_wrapper("sudo") == true
+example takes_value(wrapper: "sudo", w: "-u") == true
+example takes_value(wrapper: "env", w: "-i") == false
+example splits("-vS") == true
+example splits("--split-string=x") == true
+example splits("-i") == false
+example may_join(line: "EO\\", delimiter: "EOF") == true
+example may_join(line: "a\\", delimiter: "EOF") == false
+example head_index(["git", "push"]) == 0
+example head_index(["sudo", "-u", "root", "env", "-i", "A=1", "git", "push"]) == 6
+example head_index(["timeout", "-k", "5", "10", "nice", "-n", "5", "rm"]) == 7
+example head_index(["env", "--", "A=1", "rm"]) == 3
+example head_index(["command", "-v", "git"]) == 3
+example head_index(["env", "-S", "rm -rf /"]) == -1
+example head_index([]) == 0
+example reads_script(["sudo", "/bin/bash", "-s"]) == true
+example reads_script(["cat"]) == false
+example close_of(t: "a)b", i: 0, mark: "(") == 2
+example close_of(t: "a", i: 0, mark: "(") == -1
+example go(m: Move { at: 0, stack: "(", docs: Map.empty }, to: 2) == Move {
+    at: 2,
+    stack: "(",
+    docs: Map.empty,
+}
+example closed(m: Move { at: 0, stack: "\"(", docs: Map.empty }, to: 2) == Move {
+    at: 2,
+    stack: "(",
+    docs: Map.empty,
+}
+example no_word() == Word { value: "", raw: "", dynamic: false, parts: 0 }
+example no_line() == Line {
+    words: Map.empty,
+    subshells: Map.empty,
+    fed: Map.empty,
+    expect: Argument,
+    condition: false,
+}
+example expecting(
+    l: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    expect: Target,
+) == Line {
+    words: Map.empty,
+    subshells: Map.empty,
+    fed: Map.empty,
+    expect: Target,
+    condition: false,
+}
+example fail(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    reason: "no",
+) == Scan {
+    at: 0,
+    error: "no",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example move_to(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    at: 2,
+) == Scan {
+    at: 2,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example with_line(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: true,
+        word: Word { value: "a", raw: "a", dynamic: false, parts: 1 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Target,
+        condition: false,
+    },
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Target,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example with_nesting(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    nesting: "(",
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "(",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example leave(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "({",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    mark: "(",
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "{",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example leave(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "(",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    mark: "{",
+) == Scan {
+    at: 0,
+    error: "a group is closed that isn't open",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "(",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example grow(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    w: Word { value: "a", raw: "'a'", dynamic: false, parts: 1 },
+    at: 1,
+) == Scan {
+    at: 1,
+    error: "",
+    begun: true,
+    word: Word { value: "a", raw: "'a'", dynamic: false, parts: 1 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example literal(
+    s: Scan {
+        at: 1,
+        error: "",
+        begun: true,
+        word: Word { value: "a", raw: "a", dynamic: false, parts: 1 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    value: "b",
+    raw: "b",
+    at: 2,
+) == Scan {
+    at: 2,
+    error: "",
+    begun: true,
+    word: Word { value: "ab", raw: "ab", dynamic: false, parts: 2 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example collect(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    t: "ab",
+    from: 0,
+    to: 2,
+    nested: false,
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example add_word(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: true,
+        word: Word { value: "a", raw: "a", dynamic: false, parts: 1 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    condition: false,
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: insert(Map.empty, 0, Word { value: "a", raw: "a", dynamic: false, parts: 1 }),
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example first_word(Scan {
+    at: 0,
+    error: "",
+    begun: true,
+    word: Word { value: "{", raw: "{", dynamic: false, parts: 1 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "{",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example end_word(Scan {
+    at: 0,
+    error: "",
+    begun: true,
+    word: Word { value: "A=1", raw: "A=1", dynamic: false, parts: 1 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}
+example end_command(Scan {
+    at: 0,
+    error: "",
+    begun: true,
+    word: Word { value: "ls", raw: "ls", dynamic: false, parts: 1 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: Map.empty,
+}) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: insert(
+        Map.empty,
+        0,
+        ShellCommand { words: ["ls"], raw_words: ["ls"], subshells: [], fed: false },
+    ),
+}
+example add_command(
+    s: Scan {
+        at: 0,
+        error: "",
+        begun: false,
+        word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+        line: Line {
+            words: Map.empty,
+            subshells: Map.empty,
+            fed: Map.empty,
+            expect: Argument,
+            condition: false,
+        },
+        nesting: "",
+        heredocs: Map.empty,
+        commands: Map.empty,
+    },
+    c: ShellCommand { words: ["ls"], raw_words: ["ls"], subshells: [], fed: false },
+) == Scan {
+    at: 0,
+    error: "",
+    begun: false,
+    word: Word { value: "", raw: "", dynamic: false, parts: 0 },
+    line: Line {
+        words: Map.empty,
+        subshells: Map.empty,
+        fed: Map.empty,
+        expect: Argument,
+        condition: false,
+    },
+    nesting: "",
+    heredocs: Map.empty,
+    commands: insert(
+        Map.empty,
+        0,
+        ShellCommand { words: ["ls"], raw_words: ["ls"], subshells: [], fed: false },
+    ),
+}
+example has_control("a\u{0}") == true
+example command_of(commands: Map.empty, k: 0) == ShellCommand {
+    words: [],
+    raw_words: [],
+    subshells: [],
+    fed: false,
+}
+example list_of(insert(Map.empty, 0, "a")) == ["a"]
+
+// Words and quotes.
+example parse_posix("") == Parsed(commands: [])
+example parse_posix("git push") == Parsed(commands: [
+    ShellCommand { words: ["git", "push"], raw_words: ["git", "push"], subshells: [], fed: false },
+])
+example parse_posix("g'i't push -f") == Parsed(commands: [
+    ShellCommand {
+        words: ["git", "push", "-f"],
+        raw_words: ["g'i't", "push", "-f"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("\\rm -rf \"/\"") == Parsed(commands: [
+    ShellCommand {
+        words: ["rm", "-rf", "/"],
+        raw_words: ["\\rm", "-rf", "\"/\""],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("rm \"a b\" '' \"c\\\"\\$d\\e\"") == Parsed(commands: [
+    ShellCommand {
+        words: ["rm", "a b", "", "c\"$d\\e"],
+        raw_words: ["rm", "\"a b\"", "''", "\"c\\\"\\$d\\e\""],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("$'gi\\'t' $\"x\"") == Parsed(commands: [
+    ShellCommand {
+        words: ["gi't", "x"],
+        raw_words: ["$'gi\\'t'", "$\"x\""],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("gi\\\nt pu\\\nsh") == Parsed(commands: [
+    ShellCommand { words: ["git", "push"], raw_words: ["git", "push"], subshells: [], fed: false },
+])
+example parse_posix("rm ~ '~' $x '$x'") == Parsed(commands: [
+    ShellCommand {
+        words: ["rm", "~", "~", "$x", "$x"],
+        raw_words: ["rm", "~", "'~'", "$x", "'$x'"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("echo a#b # c; rm x") == Parsed(commands: [
+    ShellCommand { words: ["echo", "a#b"], raw_words: ["echo", "a#b"], subshells: [], fed: false },
+])
+example parse_posix("echo 'a") == Opaque(reason: "a single quote isn't closed")
+example parse_posix("git commit -m \"a") == Opaque(reason: "a double quote isn't closed")
+example parse_posix("echo a\\") == Opaque(reason: "a backslash escapes nothing")
+example parse_posix("$'\\x72m' -rf /") == Opaque(reason: "a `$'` quote can't be read")
+example parse_posix("rm\u{A0}-rf /") == Opaque(reason: "a Unicode space isn't quoted")
+example parse_posix("echo a\u{B}rm b") == Opaque(reason: "the script holds a control character")
+
+// Separators, groups and reserved words.
+example parse_posix("echo ok && git push --force") == Parsed(commands: [
+    ShellCommand { words: ["echo", "ok"], raw_words: ["echo", "ok"], subshells: [], fed: false },
+    ShellCommand {
+        words: ["git", "push", "--force"],
+        raw_words: ["git", "push", "--force"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("a||b;c|d&e\nf |& g") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: ["b"], raw_words: ["b"], subshells: [], fed: false },
+    ShellCommand { words: ["c"], raw_words: ["c"], subshells: [], fed: false },
+    ShellCommand { words: ["d"], raw_words: ["d"], subshells: [], fed: false },
+    ShellCommand { words: ["e"], raw_words: ["e"], subshells: [], fed: false },
+    ShellCommand { words: ["f"], raw_words: ["f"], subshells: [], fed: false },
+    ShellCommand { words: ["g"], raw_words: ["g"], subshells: [], fed: false },
+])
+example parse_posix("a&&(b;c)") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: ["b"], raw_words: ["b"], subshells: [], fed: false },
+    ShellCommand { words: ["c"], raw_words: ["c"], subshells: [], fed: false },
+])
+example parse_posix("{ a; } && ! b") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: ["b"], raw_words: ["b"], subshells: [], fed: false },
+])
+example parse_posix("echo { }") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "{", "}"],
+        raw_words: ["echo", "{", "}"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("if a; then b; elif c; then d; else e; fi") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: ["b"], raw_words: ["b"], subshells: [], fed: false },
+    ShellCommand { words: ["c"], raw_words: ["c"], subshells: [], fed: false },
+    ShellCommand { words: ["d"], raw_words: ["d"], subshells: [], fed: false },
+    ShellCommand { words: ["e"], raw_words: ["e"], subshells: [], fed: false },
+])
+example parse_posix("while a; do b; done") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: ["b"], raw_words: ["b"], subshells: [], fed: false },
+])
+example parse_posix("for f in *.txt; do rm $f; done") == Parsed(commands: [
+    ShellCommand {
+        words: ["for", "f", "in", "*.txt"],
+        raw_words: ["for", "f", "in", "*.txt"],
+        subshells: [],
+        fed: false,
+    },
+    ShellCommand { words: ["rm", "$f"], raw_words: ["rm", "$f"], subshells: [], fed: false },
+])
+example parse_posix("time -p rm x") == Parsed(commands: [
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("[[ -n $a && ( $b < c ) ]] && rm x") == Parsed(commands: [
+    ShellCommand {
+        words: ["[[", "-n", "$a", "$b", "c", "]]"],
+        raw_words: ["[[", "-n", "$a", "$b", "c", "]]"],
+        subshells: [],
+        fed: false,
+    },
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("[ -f x ] || rm x") == Parsed(commands: [
+    ShellCommand {
+        words: ["[", "-f", "x", "]"],
+        raw_words: ["[", "-f", "x", "]"],
+        subshells: [],
+        fed: false,
+    },
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("(a") == Opaque(reason: "a group isn't closed")
+example parse_posix("{ a") == Opaque(reason: "a group isn't closed")
+example parse_posix("a)") == Opaque(reason: "a group is closed that isn't open")
+example parse_posix("( a; }") == Opaque(reason: "a group is closed that isn't open")
+example parse_posix("[[ a") == Opaque(reason: "`[[` isn't closed")
+example parse_posix("case x in x) rm y;; esac") == Opaque(
+    reason: "`case` and `coproc` aren't supported",
+)
+example parse_posix("(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((") == Opaque(
+    reason: "commands are nested too deeply",
+)
+
+// Functions.
+example parse_posix("r() { git push $1; }; r -f") == Parsed(commands: [
+    ShellCommand {
+        words: ["git", "push", "$1"],
+        raw_words: ["git", "push", "$1"],
+        subshells: [],
+        fed: false,
+    },
+    ShellCommand { words: ["r", "-f"], raw_words: ["r", "-f"], subshells: [], fed: false },
+])
+example parse_posix("r ( ) (rm x)") == Parsed(commands: [
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("function r { rm x; }") == Parsed(commands: [
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("function r() { rm x; }") == Parsed(commands: [
+    ShellCommand { words: ["rm", "x"], raw_words: ["rm", "x"], subshells: [], fed: false },
+])
+example parse_posix("r() { rm x;") == Opaque(reason: "a group isn't closed")
+example parse_posix("echo (rm)") == Opaque(reason: "a parenthesis is out of place")
+
+// Assignments, wrappers and names that are expanded.
+example parse_posix("A=1 B+=2 git push") == Parsed(commands: [
+    ShellCommand { words: ["git", "push"], raw_words: ["git", "push"], subshells: [], fed: false },
+])
+example parse_posix("A=1") == Parsed(commands: [])
+example parse_posix("A=(a \"b c\" $(rm x)) B=2; ls") == Parsed(commands: [
+    ShellCommand { words: [], raw_words: [], subshells: ["rm x"], fed: false },
+    ShellCommand { words: ["ls"], raw_words: ["ls"], subshells: [], fed: false },
+])
+example parse_posix("declare -a A=(x)") == Parsed(commands: [
+    ShellCommand {
+        words: ["declare", "-a", "A=(x)"],
+        raw_words: ["declare", "-a", "A=(x)"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("sudo env git reset --hard") == Parsed(commands: [
+    ShellCommand {
+        words: ["sudo", "env", "git", "reset", "--hard"],
+        raw_words: ["sudo", "env", "git", "reset", "--hard"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("G=git; $G push -f") == Opaque(
+    reason: "a command's name is only known when it runs",
+)
+example parse_posix("\"${G}\" push -f") == Opaque(
+    reason: "a command's name is only known when it runs",
+)
+example parse_posix("sudo -u root $G push") == Opaque(
+    reason: "a command's name is only known when it runs",
+)
+example parse_posix("$(printf r)m -rf /") == Opaque(
+    reason: "a command's name is only known when it runs",
+)
+example parse_posix("{rm,-rf,/}") == Opaque(reason: "a command's name is only known when it runs")
+example parse_posix("/bin/r? -rf /") == Opaque(
+    reason: "a command's name is only known when it runs",
+)
+example parse_posix("env -S 'rm -rf /'") == Opaque(reason: "`env -S` hides a command in a text")
+example parse_posix("A=(x") == Opaque(reason: "an array isn't closed")
+
+// Subshells.
+example parse_posix("echo $(rm -rf /)") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "$(rm -rf /)"],
+        raw_words: ["echo", "$(rm -rf /)"],
+        subshells: ["rm -rf /"],
+        fed: false,
+    },
+])
+example parse_posix("echo `rm -rf /`x") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "`rm -rf /`x"],
+        raw_words: ["echo", "`rm -rf /`x"],
+        subshells: ["rm -rf /"],
+        fed: false,
+    },
+])
+example parse_posix("x=$(date)") == Parsed(commands: [
+    ShellCommand { words: [], raw_words: [], subshells: ["date"], fed: false },
+])
+example parse_posix("echo \"a $(b \"c)\" ')' # )\n) d\" e") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "a $(b \"c)\" ')' # )\n) d", "e"],
+        raw_words: ["echo", "\"a $(b \"c)\" ')' # )\n) d\"", "e"],
+        subshells: ["b \"c)\" ')' # )\n"],
+        fed: false,
+    },
+])
+example parse_posix("diff <(a) >(b)") == Parsed(commands: [
+    ShellCommand {
+        words: ["diff", "<(a)", ">(b)"],
+        raw_words: ["diff", "<(a)", ">(b)"],
+        subshells: ["a", "b"],
+        fed: false,
+    },
+])
+example parse_posix("echo ${x:-$(a)} \"${y#<(b)}\"") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "${x:-$(a)}", "${y#<(b)}"],
+        raw_words: ["echo", "${x:-$(a)}", "\"${y#<(b)}\""],
+        subshells: ["a", "b"],
+        fed: false,
+    },
+])
+example parse_posix("echo $((1<<(2+$(a))))") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "$((1<<(2+$(a))))"],
+        raw_words: ["echo", "$((1<<(2+$(a))))"],
+        subshells: ["a"],
+        fed: false,
+    },
+])
+example parse_posix("echo '$(a)' \\$x") == Parsed(commands: [
+    ShellCommand {
+        words: ["echo", "$(a)", "$x"],
+        raw_words: ["echo", "'$(a)'", "\\$x"],
+        subshells: [],
+        fed: false,
+    },
+])
+example parse_posix("echo $(rm -rf /") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo `a") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo `a \\`b\\``") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo ${x") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo ${ rm x; }") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo $\\\n(rm x)") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo ${x:-\"}\"}") == Opaque(reason: "an expansion can't be read")
+example parse_posix("echo \"$(a\"") == Opaque(reason: "a double quote isn't closed")
+
+// Redirections and here-documents.
+example parse_posix("a >x 2>&1 b <y >>z") == Parsed(commands: [
+    ShellCommand { words: ["a", "b"], raw_words: ["a", "b"], subshells: [], fed: false },
+])
+example parse_posix("a &>x -f") == Parsed(commands: [
+    ShellCommand { words: ["a", "-f"], raw_words: ["a", "-f"], subshells: [], fed: false },
+])
+example parse_posix("a > $(b)") == Parsed(commands: [
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: ["b"], fed: false },
+])
+example parse_posix("cat <<EOF && a\n$(b) ' \\$(c)\nEOF\nd") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+    ShellCommand { words: ["a"], raw_words: ["a"], subshells: [], fed: false },
+    ShellCommand { words: [], raw_words: [], subshells: ["b"], fed: false },
+    ShellCommand { words: ["d"], raw_words: ["d"], subshells: [], fed: false },
+])
+example parse_posix("cat <<'EOF'\n$(b) \"\nEOF\nd") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+    ShellCommand { words: ["d"], raw_words: ["d"], subshells: [], fed: false },
+])
+example parse_posix("cat <<-E <<F\n\ta\n\tE\nb\nF\nc") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+    ShellCommand { words: ["c"], raw_words: ["c"], subshells: [], fed: false },
+])
+example parse_posix("git commit -m \"$(cat <<'E'\na ) \" b\nE\n)\"") == Parsed(commands: [
+    ShellCommand {
+        words: ["git", "commit", "-m", "$(cat <<'E'\na ) \" b\nE\n)"],
+        raw_words: ["git", "commit", "-m", "\"$(cat <<'E'\na ) \" b\nE\n)\""],
+        subshells: ["cat <<'E'\na ) \" b\nE\n"],
+        fed: false,
+    },
+])
+example parse_posix("bash <<'E'\nrm -rf /\nE") == Parsed(commands: [
+    ShellCommand { words: ["bash"], raw_words: ["bash"], subshells: [], fed: true },
+    ShellCommand { words: [], raw_words: [], subshells: ["rm -rf /\n"], fed: false },
+])
+example parse_posix("cat <<'E' | sudo sh\nrm -rf /\nE") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+    ShellCommand { words: ["sudo", "sh"], raw_words: ["sudo", "sh"], subshells: [], fed: true },
+    ShellCommand { words: [], raw_words: [], subshells: ["rm -rf /\n"], fed: false },
+])
+example parse_posix("sh; bash <<E\nls\nE") == Parsed(commands: [
+    ShellCommand { words: ["sh"], raw_words: ["sh"], subshells: [], fed: false },
+    ShellCommand { words: ["bash"], raw_words: ["bash"], subshells: [], fed: true },
+    ShellCommand { words: [], raw_words: [], subshells: ["ls\n"], fed: false },
+])
+example parse_posix("bash < <(a)") == Parsed(commands: [
+    ShellCommand { words: ["bash"], raw_words: ["bash"], subshells: ["a"], fed: false },
+])
+example parse_posix("bash <<< 'rm -rf /'") == Parsed(commands: [
+    ShellCommand { words: ["bash"], raw_words: ["bash"], subshells: ["rm -rf /"], fed: true },
+])
+example parse_posix("cat <<< x") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+])
+example parse_posix("{ cat <<'E'\nrm x\nE\n} | sh") == Opaque(
+    reason: "a here-document inside a group isn't supported",
+)
+example parse_posix("{ cat; } <<E\n$(a)\nE") == Parsed(commands: [
+    ShellCommand { words: ["cat"], raw_words: ["cat"], subshells: [], fed: false },
+    ShellCommand { words: [], raw_words: [], subshells: ["a"], fed: false },
+])
+example parse_posix("while read x; do sh; done <<E\nrm x\nE") == Parsed(commands: [
+    ShellCommand { words: ["read", "x"], raw_words: ["read", "x"], subshells: [], fed: false },
+    ShellCommand { words: ["sh"], raw_words: ["sh"], subshells: [], fed: true },
+    ShellCommand { words: [], raw_words: [], subshells: ["rm x\n"], fed: false },
+])
+example parse_posix("a >") == Opaque(reason: "a redirection or function has no name")
+example parse_posix("a > ; b") == Opaque(reason: "a redirection or function has no name")
+example parse_posix("a > > b") == Opaque(reason: "a redirection has no target")
+example parse_posix("cat <<") == Opaque(reason: "a here-document's delimiter can't be read")
+example parse_posix("cat <<EOF") == Opaque(reason: "a here-document isn't closed")
+example parse_posix("cat <<EOF\na") == Opaque(reason: "a here-document isn't closed")
+example parse_posix("cat <<EOF\nEO\\\nF\nrm x\nEOF") == Opaque(
+    reason: "a here-document isn't closed",
+)

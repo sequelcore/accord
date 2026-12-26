@@ -1,6 +1,7 @@
 //! The parser: tokens to a [`Program`].
 
 use super::token::{Token, tokenize};
+use super::tree::NodeKind;
 use super::{Program, RuntimeType, Site};
 use crate::Diagnostic;
 
@@ -11,6 +12,17 @@ pub(super) struct Parser<'a> {
     pub(super) pos: usize,
     /// How deep the parser is in nested expressions.
     pub(super) nesting: usize,
+    /// The nodes parsed so far, for a lossless tree; `None` when only the
+    /// program is wanted.
+    pub(super) nodes: Option<Vec<Node>>,
+}
+
+/// A piece of grammar the parser read: tokens `start..end`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Node {
+    pub(super) kind: NodeKind,
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 impl Parser<'_> {
@@ -21,6 +33,15 @@ impl Parser<'_> {
             && let Some((Token::Word(name), line, column)) = self.tokens.get(index)
         {
             names.push((name.clone(), *line, *column));
+        }
+    }
+
+    /// Reports that the tokens from `start` up to the current one are a
+    /// `kind`. It never changes what is parsed.
+    pub(super) fn finish(&mut self, kind: NodeKind, start: usize) {
+        let end = self.pos;
+        if let Some(nodes) = &mut self.nodes {
+            nodes.push(Node { kind, start, end });
         }
     }
 
@@ -70,6 +91,10 @@ impl Parser<'_> {
             Some(Token::Word(w)) if !is_keyword(w) => {
                 let w = w.clone();
                 self.pos += 1;
+                // `imports` joined the package and the declaration.
+                if w.contains('.') {
+                    self.finish(NodeKind::QualifiedName, self.pos - 1);
+                }
                 Ok(w)
             }
             _ => self.error("expected a name"),
@@ -89,12 +114,40 @@ impl Parser<'_> {
 
     /// The source text from token `first` to token `last`, on one line.
     fn on_line(&self, first: &(Token, usize, usize), last: &(Token, usize, usize)) -> &str {
-        let len = match &last.0 {
-            Token::Word(w) => w.len(),
-            Token::Sym(s) => s.len(),
-            Token::Str(_, width) => *width,
-        };
-        &self.source[first.1 - 1][first.2..last.2 + len]
+        &self.source[first.1 - 1][first.2..last.2 + last.0.width()]
+    }
+
+    /// Tokens `start..self.pos` in one spacing, whatever the source's
+    /// spacing, line breaks, comments and trailing commas, so it can name
+    /// what they mean.
+    pub(super) fn canonical_since(&self, start: usize) -> String {
+        let mut out = String::new();
+        // Whether the token before ends a value, so that a `-` after it
+        // subtracts and a `(` or `[` calls or indexes it; and whether the
+        // next token joins the one before.
+        let (mut after_value, mut joined) = (false, true);
+        let tokens = &self.tokens[start..self.pos];
+        for (index, token) in tokens.iter().enumerate() {
+            let next = tokens.get(index + 1).map(|t| &t.0);
+            let (space, value, join) = match &token.0 {
+                Token::Sym(",") if matches!(next, Some(Token::Sym(")" | "]" | "}"))) => continue,
+                Token::Sym("(" | "[") => (!after_value, false, true),
+                Token::Sym(")" | "]") => (false, true, false),
+                Token::Sym("}") => (true, true, false),
+                Token::Sym("," | ":") => (false, false, false),
+                Token::Sym(".") => (false, false, true),
+                Token::Sym("-") => (true, false, !after_value),
+                Token::Sym(_) => (true, false, false),
+                Token::Str(..) => (true, true, false),
+                Token::Word(word) => (true, !is_operator(word), false),
+            };
+            if space && !joined {
+                out.push(' ');
+            }
+            out.push_str(self.on_line(token, token));
+            (after_value, joined) = (value, join);
+        }
+        out
     }
 
     pub(super) fn site(&self, start: usize) -> Site {
@@ -103,8 +156,17 @@ impl Parser<'_> {
             text: self.text_since(start),
             line: self.tokens[start].1,
             call: None,
+            origin: start,
         }
     }
+}
+
+/// Whether an operand, not a call's arguments, follows `word`.
+fn is_operator(word: &str) -> bool {
+    matches!(
+        word,
+        "and" | "or" | "not" | "implies" | "in" | "if" | "else" | "match"
+    )
 }
 
 pub(crate) fn is_keyword(word: &str) -> bool {
@@ -176,7 +238,26 @@ pub(super) fn parse_with_names(
     dependencies: &[String],
     function_names: Option<&mut Vec<(String, usize, usize)>>,
 ) -> Result<(Program, Vec<(String, usize)>), Diagnostic> {
+    parse_with_nodes(source, dependencies, function_names, None)
+}
+
+/// The kind and the bytes of a node in the source.
+pub(super) type Span = (NodeKind, std::ops::Range<usize>);
+
+/// As [`parse_with_names`], and adds the node of each piece of grammar the
+/// parser reads to `spans`; of two that span the same bytes, the inner first.
+pub(super) fn parse_with_nodes(
+    source: &str,
+    dependencies: &[String],
+    function_names: Option<&mut Vec<(String, usize, usize)>>,
+    spans: Option<&mut Vec<Span>>,
+) -> Result<(Program, Vec<(String, usize)>), Diagnostic> {
     let mut tokens = tokenize(source)?;
+    let written = if spans.is_some() {
+        tokens.clone()
+    } else {
+        Vec::new()
+    };
     let imports = imports(&mut tokens, dependencies)?;
     let mut parser = Parser {
         function_names,
@@ -184,6 +265,7 @@ pub(super) fn parse_with_names(
         tokens,
         pos: 0,
         nesting: 0,
+        nodes: spans.is_some().then(Vec::new),
     };
     let mut program = Program {
         runtime_types: Vec::new(),
@@ -201,11 +283,13 @@ pub(super) fn parse_with_names(
         // Within a package every file sees every declaration; `pub` decides
         // what other packages reach and what a file's generated module
         // exports.
+        let start = parser.pos;
         let public = parser.at_word("pub");
         if public {
             parser.pos += 1;
         }
-        if parser.at_word("runtime") {
+        let word = parser.pos;
+        let kind = if parser.at_word("runtime") {
             if public {
                 return parser.error(
                     "a runtime declaration can't be `pub`: the runtime provides it to the program",
@@ -221,21 +305,27 @@ pub(super) fn parse_with_names(
                     line,
                     file: 0,
                 });
+                NodeKind::RuntimeType
             } else {
                 program.functions.push(parser.runtime_function()?);
+                NodeKind::RuntimeFn
             }
         } else if parser.at_word("enum") {
             let mut enumeration = parser.enumeration()?;
             enumeration.public = public;
             program.enums.push(enumeration);
+            NodeKind::Enum
         } else if parser.at_word("record") {
             let mut record = parser.record()?;
             record.public = public;
             program.records.push(record);
+            NodeKind::Record
         } else if parser.at_word("machine") {
             let mut machine = parser.machine()?;
+            parser.finish_members(word);
             machine.public = public;
             program.machines.push(machine);
+            NodeKind::Machine
         } else if parser.at_word("example") {
             // `example f(…) == v` calls a function; `example M` runs a machine.
             if matches!(
@@ -243,20 +333,45 @@ pub(super) fn parse_with_names(
                 Some((Token::Sym("("), ..))
             ) {
                 program.examples.push(parser.example()?);
+                NodeKind::Example
             } else {
-                program.machine_examples.push(parser.machine_example()?);
+                let mut example = parser.machine_example()?;
+                // As a function's example: no comment is part of its text.
+                example.text = parser.text_since(word);
+                program.machine_examples.push(example);
+                NodeKind::MachineExample
             }
-        } else if parser.at_word("spec")
-            && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Word(w), ..)) if w == "fn")
-        {
-            parser.pos += 1;
-            let mut function = parser.function(true)?;
-            function.public = public;
-            program.functions.push(function);
         } else {
-            let mut function = parser.function(false)?;
+            let spec = parser.at_word("spec")
+                && matches!(parser.tokens.get(parser.pos + 1), Some((Token::Word(w), ..)) if w == "fn");
+            if spec {
+                parser.pos += 1;
+            }
+            let mut function = parser.function(spec)?;
             function.public = public;
             program.functions.push(function);
+            if spec {
+                NodeKind::SpecFn
+            } else {
+                NodeKind::Function
+            }
+        };
+        parser.finish(kind, start);
+    }
+    if let Some(spans) = spans {
+        let lines: Vec<usize> = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let bytes = |tokens: &[(Token, usize, usize)], start: usize, end: usize| {
+            let (first, last) = (&tokens[start], &tokens[end - 1]);
+            lines[first.1 - 1] + first.2..lines[last.1 - 1] + last.2 + last.0.width()
+        };
+        // Each import is its word and a name, taken from the start of the file.
+        for at in 0..imports.len() {
+            spans.push((NodeKind::Import, bytes(&written, 2 * at, 2 * at + 2)));
+        }
+        for node in parser.nodes.iter().flatten() {
+            spans.push((node.kind, bytes(&parser.tokens, node.start, node.end)));
         }
     }
     // Bind before package qualification, so a local parameter never names

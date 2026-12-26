@@ -23,11 +23,19 @@ fn trace_text(steps: &[TraceStep]) -> String {
     steps
         .iter()
         .map(|step| match &step.state {
-            Some(state) => format!("             {} leaves {}", step.call, values(state)),
-            None => format!("             {} fails here", step.call),
+            Some(state) => format!("{} leaves {}", step.call, values(state)),
+            None => format!("{} fails here", step.call),
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text` under a line of the receipt, each of its lines indented to follow
+/// the label.
+fn under(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("\n             {line}"))
+        .collect()
 }
 
 /// What exploring the reachable states covered, for an obligation that
@@ -49,27 +57,92 @@ fn exploration_text(verdict: &Verdict) -> Option<String> {
         line = format!("{line}\n             it tried `{sampled}` only on a few samples");
     }
     if let Some(trace) = &exploration.trace {
-        line = format!("{line}\n{}", trace_text(trace));
+        line = format!("{line}{}", under(&trace_text(trace)));
     }
     Some(line)
 }
 
 fn verdict_text(verdict: &Verdict) -> String {
-    if !verdict.stand_in.is_empty() {
-        let args = verdict
+    let outcome = outcome_text(verdict);
+    match exploration_text(verdict).filter(|_| verdict.stand_in.is_empty()) {
+        Some(note) => format!("{outcome}\n{note}"),
+        None => outcome,
+    }
+}
+
+impl Verdict {
+    /// What the receipt says beneath the obligation, unindented: the inputs
+    /// or the run that refute it or reach it, or why it isn't settled.
+    /// `None` for a proof with nothing to show.
+    pub(crate) fn detail(&self) -> Option<String> {
+        let detail = match &self.outcome {
+            Outcome::Proved { witness: None } => return None,
+            Outcome::Proved {
+                witness: Some(inputs),
+            } => format!("reached with {}", values(inputs)),
+            Outcome::Refuted {
+                evidence: Refutation::Counterexample(inputs),
+            } => format!("fails with {}", values(inputs)),
+            Outcome::Refuted {
+                evidence: Refutation::NoSuchInput,
+            } => "no input reaches it".to_string(),
+            Outcome::Refuted {
+                evidence: Refutation::Trace(steps),
+            } => trace_text(steps),
+            Outcome::NotInductive {
+                inputs,
+                unenumerated,
+            } if unenumerated.is_empty() => format!(
+                "not proved from the invariants alone: from {}, which no run from an init was found to reach; a helper invariant may settle it",
+                values(inputs)
+            ),
+            Outcome::NotInductive {
+                inputs,
+                unenumerated,
+            } => {
+                let names = unenumerated
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                format!(
+                    "not proved from the invariants alone: from {}; the explorer couldn't enumerate {names}, so no run tried this step: bound {names} with a `requires`",
+                    values(inputs)
+                )
+            }
+            Outcome::Undecided { reason } | Outcome::Unsupported { reason } => reason.clone(),
+            Outcome::Blocked => review::WITHHELD.to_string(),
+            Outcome::WeakCallee { inputs, calls } => format!(
+                "not proved from the contracts it calls: fails with {} only when {}, which the callee's contract allows and its body doesn't give",
+                values(inputs),
+                calls
+                    .iter()
+                    .map(|(call, value)| format!("`{call}` gives {value}"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+        };
+        if self.stand_in.is_empty() {
+            return Some(detail);
+        }
+        let args = self
             .stand_in
             .iter()
             .map(|(n, t)| format!("{n} = {}", t.name()))
             .collect::<Vec<_>>()
             .join(", ");
-        return format!(
-            "{}\n             concrete stand-in {args}",
-            outcome_text(verdict)
-        );
+        Some(format!("{detail}\nconcrete stand-in {args}"))
     }
-    match exploration_text(verdict) {
-        Some(note) => format!("{}\n{note}", outcome_text(verdict)),
-        None => outcome_text(verdict),
+}
+
+impl ExampleRun {
+    /// What the receipt says beneath an example that failed; `None` for one
+    /// that passed.
+    pub(crate) fn detail(&self) -> Option<&str> {
+        match &self.run {
+            Run::Passed => None,
+            Run::Failed { reason } => Some(reason),
+        }
     }
 }
 
@@ -88,62 +161,17 @@ fn outcome_text(verdict: &Verdict) -> String {
         "{} (line {}): {}{reused}",
         verdict.function, verdict.line, clause
     );
-    match &verdict.outcome {
-        Outcome::Proved { witness: None } => format!("proved       {place}"),
-        Outcome::Proved {
-            witness: Some(inputs),
-        } => format!(
-            "proved       {place}\n             reached with {}",
-            values(inputs)
-        ),
-        Outcome::Refuted {
-            evidence: Refutation::Counterexample(inputs),
-        } => format!(
-            "refuted      {place}\n             fails with {}",
-            values(inputs)
-        ),
-        Outcome::Refuted {
-            evidence: Refutation::NoSuchInput,
-        } => format!("refuted      {place}\n             no input reaches it"),
-        Outcome::Refuted {
-            evidence: Refutation::Trace(steps),
-        } => format!("refuted      {place}\n{}", trace_text(steps)),
-        Outcome::NotInductive {
-            inputs,
-            unenumerated,
-        } if unenumerated.is_empty() => format!(
-            "not inductive {place}\n             not proved from the invariants alone: from {}, which no run from an init was found to reach; a helper invariant may settle it",
-            values(inputs)
-        ),
-        Outcome::NotInductive {
-            inputs,
-            unenumerated,
-        } => {
-            let names = unenumerated
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(" and ");
-            format!(
-                "not inductive {place}\n             not proved from the invariants alone: from {}; the explorer couldn't enumerate {names}, so no run tried this step: bound {names} with a `requires`",
-                values(inputs)
-            )
-        }
-        Outcome::Undecided { reason } => format!("undecided    {place}\n             {reason}"),
-        Outcome::Unsupported { reason } => {
-            format!("unsupported  {place}\n             {reason}")
-        }
-        Outcome::Blocked => format!("blocked      {place}\n             {}", review::WITHHELD),
-        Outcome::WeakCallee { inputs, calls } => format!(
-            "weak callee  {place}\n             not proved from the contracts it calls: fails with {} only when {}, which the callee's contract allows and its body doesn't give",
-            values(inputs),
-            calls
-                .iter()
-                .map(|(call, value)| format!("`{call}` gives {value}"))
-                .collect::<Vec<_>>()
-                .join(" and ")
-        ),
-    }
+    let label = match &verdict.outcome {
+        Outcome::Proved { .. } => "proved",
+        Outcome::Refuted { .. } => "refuted",
+        Outcome::NotInductive { .. } => "not inductive",
+        Outcome::Undecided { .. } => "undecided",
+        Outcome::Unsupported { .. } => "unsupported",
+        Outcome::Blocked => "blocked",
+        Outcome::WeakCallee { .. } => "weak callee",
+    };
+    let detail = verdict.detail().map_or(String::new(), |d| under(&d));
+    format!("{label:<12} {place}{detail}")
 }
 
 fn example_text(example: &ExampleRun) -> String {
@@ -151,9 +179,9 @@ fn example_text(example: &ExampleRun) -> String {
         "{} (line {}): {}",
         example.function, example.line, example.text
     );
-    match &example.run {
-        Run::Passed => format!("passed       {place}"),
-        Run::Failed { reason } => format!("failed       {place}\n             {reason}"),
+    match example.detail() {
+        None => format!("passed       {place}"),
+        Some(reason) => format!("failed       {place}{}", under(reason)),
     }
 }
 
@@ -489,4 +517,105 @@ pub fn text(report: &Report) -> String {
         report.examples.len()
     ));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{example_text, verdict_text};
+    use crate::{
+        ExampleRun, Inputs, ObligationKind, Outcome, Refutation, Run, TraceStep, Type, Verdict,
+        Width,
+    };
+
+    fn verdict(outcome: Outcome) -> Verdict {
+        Verdict {
+            stand_in: Vec::new(),
+            kind: ObligationKind::Postcondition,
+            function: "f".to_string(),
+            clause: "ensures result > 0".to_string(),
+            line: 2,
+            outcome,
+            key: String::new(),
+            definition: String::new(),
+            reused: false,
+            exploration: None,
+            parameters: Vec::new(),
+        }
+    }
+
+    fn input(name: &str, value: &str) -> Inputs {
+        vec![(name.to_string(), value.to_string())]
+    }
+
+    #[test]
+    fn a_detail_is_the_receipts_text_without_its_layout() {
+        let counterexample = Outcome::Refuted {
+            evidence: Refutation::Counterexample(input("n", "-1")),
+        };
+        let refuted = verdict(counterexample.clone());
+        assert_eq!(refuted.detail().as_deref(), Some("fails with n = -1"));
+        assert_eq!(
+            verdict_text(&refuted),
+            "refuted      f (line 2): ensures result > 0\n             fails with n = -1"
+        );
+
+        let mut generic = verdict(counterexample);
+        generic.stand_in = vec![("T".to_string(), Type::Int(Width::I64))];
+        assert_eq!(
+            generic.detail().as_deref(),
+            Some("fails with n = -1\nconcrete stand-in T = i64")
+        );
+
+        let run = verdict(Outcome::Refuted {
+            evidence: Refutation::Trace(vec![
+                TraceStep {
+                    call: "start()".to_string(),
+                    state: Some(input("level", "0")),
+                },
+                TraceStep {
+                    call: "drop()".to_string(),
+                    state: None,
+                },
+            ]),
+        });
+        assert_eq!(
+            run.detail().as_deref(),
+            Some("start() leaves level = 0\ndrop() fails here")
+        );
+        assert_eq!(
+            verdict_text(&run),
+            "refuted      f (line 2): ensures result > 0\n             start() leaves level = 0\n             drop() fails here"
+        );
+
+        let proved = verdict(Outcome::Proved { witness: None });
+        assert_eq!(proved.detail(), None);
+        assert_eq!(
+            verdict_text(&proved),
+            "proved       f (line 2): ensures result > 0"
+        );
+        let stuck = verdict(Outcome::NotInductive {
+            inputs: input("level", "3"),
+            unenumerated: Vec::new(),
+        });
+        assert!(verdict_text(&stuck).starts_with("not inductive f (line 2)"));
+    }
+
+    #[test]
+    fn a_failed_example_gives_its_reason() {
+        let mut example = ExampleRun {
+            function: "f".to_string(),
+            text: "example f(n: 1) == 2".to_string(),
+            line: 5,
+            run: Run::Failed {
+                reason: "it gives 1".to_string(),
+            },
+        };
+        assert_eq!(example.detail(), Some("it gives 1"));
+        assert_eq!(
+            example_text(&example),
+            "failed       f (line 5): example f(n: 1) == 2\n             it gives 1"
+        );
+        example.run = Run::Passed;
+        assert_eq!(example.detail(), None);
+    }
 }

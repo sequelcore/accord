@@ -9,6 +9,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -22,6 +25,130 @@ use crate::interpret::{Enumeration, Replay};
 use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
 use crate::{Inputs, Outcome, Refutation, Standing, parallel};
+
+/// Cancels a check from another thread: every clone is the same token, given
+/// to [`crate::verify_program_cancellable`].
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+    /// Where the token's queries run, for cancelling to kill them.
+    #[cfg(not(target_arch = "wasm32"))]
+    running: Arc<Mutex<Vec<Weak<pool::Schedule>>>>,
+}
+
+impl CancelToken {
+    /// A token that isn't cancelled.
+    pub fn new() -> CancelToken {
+        CancelToken::default()
+    }
+
+    /// Cancels the checks this token was given to, for good. Their solver
+    /// processes that are answering a query are killed and reaped when this
+    /// returns; the checks themselves end soon after.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let running: Vec<_> = self
+                .running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter_map(Weak::upgrade)
+                .collect();
+            for schedule in running {
+                schedule.cancel_active();
+            }
+        }
+    }
+
+    /// Whether it was cancelled.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Unwinds a cancelled check to [`cancellable`], which alone catches it.
+    /// Nothing between them can take a query cut short for an answer.
+    pub(crate) fn checkpoint(&self) {
+        if self.is_cancelled() {
+            std::panic::resume_unwind(Box::new(Unwinding));
+        }
+    }
+
+    /// Has `cancel` kill the token's queries that `schedule` runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn watch(&self, schedule: &Arc<pool::Schedule>) {
+        let schedule = Arc::downgrade(schedule);
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if !running.iter().any(|known| known.ptr_eq(&schedule)) {
+            running.push(schedule);
+        }
+    }
+}
+
+/// A check ended because its [`CancelToken`] was cancelled. It established
+/// nothing, and stored nothing it hadn't settled before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the check was cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// What a cancelled check unwinds with.
+struct Unwinding;
+
+thread_local! {
+    /// The token of the check this thread runs, for work that isn't given
+    /// the solvers.
+    static CURRENT: std::cell::RefCell<Option<CancelToken>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Unwinds if the check this thread runs is cancelled. Only the thread that
+/// called [`cancellable`] knows its check, not those it starts.
+pub(crate) fn checkpoint() {
+    let token = CURRENT.with_borrow(Clone::clone);
+    if let Some(token) = token {
+        token.checkpoint();
+    }
+}
+
+/// `check` with solvers that `cancel` cancels, or that it was cancelled.
+pub(crate) fn cancellable<T>(
+    solvers: &Solvers,
+    cancel: &CancelToken,
+    check: impl FnOnce(&Solvers) -> T,
+) -> Result<T, Cancelled> {
+    /// Puts back the token of the check around this one, however this ends.
+    struct Restore(Option<CancelToken>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.set(self.0.take());
+        }
+    }
+    let _restore = Restore(CURRENT.replace(Some(cancel.clone())));
+    let mut solvers = solvers.clone();
+    solvers.cancel = Some(cancel.clone());
+    // Every lock the unwinding passes is either released first or read
+    // through its poison, so the solvers' shared state stays sound.
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cancel.checkpoint();
+        let done = check(&solvers);
+        cancel.checkpoint();
+        done
+    }));
+    ended.map_err(|panic| {
+        if !panic.is::<Unwinding>() {
+            std::panic::resume_unwind(panic);
+        }
+        Cancelled
+    })
+}
 
 /// The exact query used both for ledger lookup and for the solvers.
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -192,13 +319,35 @@ impl QueryCache {
         }
     }
 
-    fn answers(&self, key: QueryKey, solve: impl FnOnce() -> Answers) -> Answers {
+    fn answers(
+        &self,
+        key: QueryKey,
+        cancel: Option<&CancelToken>,
+        solve: impl FnOnce() -> Answers,
+    ) -> Answers {
+        // How often a waiter looks whether its own check was cancelled: the
+        // query it waits for can be another check's, which goes on.
+        const LOOK: Duration = Duration::from_millis(20);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while let Some(flight) = state.queries.get(&key).cloned() {
-            state = flight
-                .ready
-                .wait_while(state, |_| flight.answers.get().is_none())
-                .unwrap_or_else(|e| e.into_inner());
+            let unanswered = |_: &mut CacheState| flight.answers.get().is_none();
+            state = match cancel {
+                None => flight
+                    .ready
+                    .wait_while(state, unanswered)
+                    .unwrap_or_else(|e| e.into_inner()),
+                Some(cancel) => {
+                    // Unwinding with the lock would poison it.
+                    drop(state);
+                    cancel.checkpoint();
+                    let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    flight
+                        .ready
+                        .wait_timeout_while(state, LOOK, unanswered)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+            };
             if let Some(Some(answers)) = flight.answers.get() {
                 drop(state);
                 return answers.clone();
@@ -247,6 +396,8 @@ pub struct Solvers {
     /// Called once per check, just before judging the first mutant.
     pub(crate) on_strength: Option<fn(Standing)>,
     cross_check: bool,
+    /// Cancels the check these solvers are for.
+    cancel: Option<CancelToken>,
 }
 
 impl Solvers {
@@ -269,6 +420,7 @@ impl Solvers {
             mutate: false,
             on_strength: None,
             cross_check: false,
+            cancel: None,
         }
     }
 
@@ -279,6 +431,13 @@ impl Solvers {
             locate("ACCORD_Z3", "z3")?,
             locate("ACCORD_CVC5", "cvc5")?,
         ))
+    }
+
+    /// Unwinds if the check these solvers are for is cancelled.
+    fn checkpoint(&self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.checkpoint();
+        }
     }
 
     /// The same solvers with a different time limit per query.
@@ -529,6 +688,7 @@ impl Solvers {
         enumerate: Option<&dyn Fn() -> Enumeration>,
         mutant: bool,
     ) -> (Outcome, bool, bool) {
+        self.checkpoint();
         // Every script states the axioms of the spec functions it calls and
         // the trusted limit on the texts it measures, whichever part of the
         // compiler wrote it.
@@ -583,8 +743,11 @@ impl Solvers {
             && let Some(enumerate) = enumerate
         {
             enumerated = true;
+            self.checkpoint();
             outcome = enumerate().outcome(reason, polarity);
         }
+        // Whatever was cut short is never stored.
+        self.checkpoint();
         if let Some(ledger) = &self.ledger {
             let key = if enumerated || rests_on_model(&outcome) {
                 keys[keys.len() - 1]
@@ -654,11 +817,13 @@ impl Solvers {
     }
 
     fn cached_answers(&self, script: &str, params: &[String]) -> Answers {
+        self.checkpoint();
         #[cfg(all(test, not(target_arch = "wasm32")))]
         if self.one_shot {
             return self.pool.answers(self, script, params);
         }
-        self.cache.answers(self.query_key(script, params), || {
+        let key = self.query_key(script, params);
+        self.cache.answers(key, self.cancel.as_ref(), || {
             #[cfg(target_arch = "wasm32")]
             return browser::answers(self, script, params);
             #[cfg(not(target_arch = "wasm32"))]
@@ -913,7 +1078,7 @@ mod tests {
             let (started, wait) = mpsc::channel();
             std::thread::scope(|scope| {
                 let leader = scope.spawn(|| {
-                    cache.answers(key(), || {
+                    cache.answers(key(), None, || {
                         started.send(()).unwrap();
                         let start = Instant::now();
                         // Map, leader, and one waiter, which has released the mutex.
@@ -926,7 +1091,7 @@ mod tests {
                     })
                 });
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
-                let reply = cache.answers(key(), || {
+                let reply = cache.answers(key(), None, || {
                     assert!(panic, "duplicate solver invocation");
                     (Answer::Unsat, Answer::Unsat, false)
                 });
@@ -948,7 +1113,7 @@ mod tests {
         let query = |answer| {
             solvers
                 .cache
-                .answers(solvers.query_key(UNSAT, &[]), || answer)
+                .answers(solvers.query_key(UNSAT, &[]), None, || answer)
         };
         for answer in [
             Answer::Unknown("crash".into()),
@@ -995,7 +1160,7 @@ mod tests {
                 Answer::Unsat,
                 false,
             );
-            assert_eq!(solvers.cache.answers(key, || answer.clone()), answer);
+            assert_eq!(solvers.cache.answers(key, None, || answer.clone()), answer);
         }
     }
 
@@ -1169,9 +1334,9 @@ mod tests {
         let cache = super::QueryCache::with_limits(4, super::QueryCache::MAX_BYTES);
         let active = || solvers.query_key(UNSAT, &[]);
         let definitive = || (Answer::Unsat, Answer::Unsat, false);
-        cache.answers(active(), || {
+        cache.answers(active(), None, || {
             for i in 0..8 {
-                cache.answers(solvers.query_key(&i.to_string(), &[]), definitive);
+                cache.answers(solvers.query_key(&i.to_string(), &[]), None, definitive);
             }
             let state = cache.state.lock().unwrap();
             assert!(state.queries.contains_key(&active()));
@@ -1205,15 +1370,15 @@ mod tests {
             calls.fetch_add(1, Ordering::Relaxed);
             (Answer::Unsat, Answer::Unsat, false)
         };
-        cache.answers(key_a(), solve);
-        cache.answers(key_b(), solve);
-        cache.answers(key_c(), solve);
+        cache.answers(key_a(), None, solve);
+        cache.answers(key_b(), None, solve);
+        cache.answers(key_c(), None, solve);
         assert_eq!(calls.load(Ordering::Relaxed), 3);
         // `b` and `c` stay cached; oldest `a` was evicted by the byte limit.
-        cache.answers(key_b(), solve);
-        cache.answers(key_c(), solve);
+        cache.answers(key_b(), None, solve);
+        cache.answers(key_c(), None, solve);
         assert_eq!(calls.load(Ordering::Relaxed), 3);
-        cache.answers(key_a(), solve);
+        cache.answers(key_a(), None, solve);
         assert_eq!(calls.load(Ordering::Relaxed), 4);
     }
 
@@ -1802,5 +1967,289 @@ mod tests {
                 Outcome::Undecided { .. }
             ));
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cancellation {
+    use super::{Answer, CancelToken, Cancelled, Solvers, cancellable};
+    use crate::{Sources, explore, identity, obligation, syntax, verify_program_cancellable};
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// How long anything here may take to end once it is cancelled. A solver
+    /// left alone would hang until the watchdog's 35 s.
+    const SOON: Duration = Duration::from_secs(5);
+
+    /// A solver that gives its version and then never answers a query. It
+    /// starts no process of its own, so killing it leaves none.
+    fn hanging(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        let (name, text) = (
+            "hangs.cmd",
+            "@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo Z3 version 5.4.1\r\n  exit /b 0\r\n)\r\n:again\r\nset /p line=\r\ngoto again\r\n",
+        );
+        #[cfg(not(windows))]
+        let (name, text) = (
+            "hangs.sh",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"Z3 version 5.4.1\"\n  exit 0\nfi\nwhile read -r line; do :; done\n",
+        );
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    fn runs(process: u32) -> bool {
+        #[cfg(windows)]
+        {
+            let filter = format!("PID eq {process}");
+            let listed = std::process::Command::new("tasklist")
+                .args(["/NH", "/FO", "CSV", "/FI", &filter])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{process}\""))
+        }
+        // A zombie still takes a signal.
+        #[cfg(not(windows))]
+        std::process::Command::new("kill")
+            .args(["-0", &process.to_string()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn cancelling_kills_hanging_solvers_and_leaves_no_evidence() {
+        let dir = std::env::temp_dir().join(format!("accord-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let hangs = hanging(&dir);
+        let solvers = Solvers::new(hangs.clone(), hangs).with_ledger(&dir);
+        assert!(solvers.ledger.is_some());
+        let sources = Sources::files(vec![(
+            "a.accord".to_string(),
+            "fn f(n: i64) -> i64 ensures result == n { n }\nfn g(b: Bool) -> Bool ensures result == b { b }".to_string(),
+        )]);
+        let cancel = CancelToken::new();
+        std::thread::scope(|scope| {
+            let check =
+                scope.spawn(|| verify_program_cancellable(&sources, None, &solvers, &cancel));
+            until("the solvers start", || solvers.pool.active().len() >= 2);
+            let processes = solvers.pool.active();
+            assert!(processes.iter().all(|p| runs(*p)));
+            let start = Instant::now();
+            cancel.cancel();
+            // Killed and reaped already, before the check itself ends.
+            assert!(solvers.pool.active().is_empty());
+            assert_eq!(check.join().unwrap(), Err(Cancelled));
+            assert!(start.elapsed() < SOON, "{:?}", start.elapsed());
+            assert_eq!(processes.iter().find(|p| runs(**p)), None);
+        });
+        assert!(!dir.join("evidence").exists());
+        assert!(solvers.cache.state.lock().unwrap().queries.is_empty());
+        // The token stays cancelled: nothing starts again.
+        let again = verify_program_cancellable(&sources, None, &solvers, &cancel);
+        assert_eq!(again, Err(Cancelled));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_query_is_never_unknown_because_it_was_cancelled() {
+        let dir = std::env::temp_dir().join(format!("accord-unknown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let hangs = hanging(&dir);
+        let solvers = Solvers::new(hangs.clone(), hangs);
+        type Ask = fn(&Solvers) -> Answer;
+        let asks: [Ask; 2] = [
+            |s| s.cached_answers("(check-sat)\n", &[]).0,
+            |s| s.pool.fresh_cvc5(s, "(check-sat)\n", &[]),
+        ];
+        for ask in asks {
+            let cancel = CancelToken::new();
+            std::thread::scope(|scope| {
+                let query = scope.spawn(|| cancellable(&solvers, &cancel, ask));
+                until("a solver starts", || !solvers.pool.active().is_empty());
+                cancel.cancel();
+                assert_eq!(query.join().unwrap(), Err(Cancelled));
+            });
+            assert!(solvers.pool.active().is_empty());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancelling_one_check_leaves_anothers_queries_running() {
+        let dir = std::env::temp_dir().join(format!("accord-others-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let hangs = hanging(&dir);
+        let solvers = Solvers::new(hangs.clone(), hangs);
+        let ask = |s: &Solvers| s.pool.fresh_cvc5(s, "(check-sat)\n", &[]);
+        let (first, second) = (CancelToken::new(), CancelToken::new());
+        std::thread::scope(|scope| {
+            let kept = scope.spawn(|| cancellable(&solvers, &first, ask));
+            until("the first starts", || solvers.pool.active().len() == 1);
+            let running = solvers.pool.active();
+            let ended = scope.spawn(|| cancellable(&solvers, &second, ask));
+            until("the second starts", || solvers.pool.active().len() == 2);
+            second.cancel();
+            assert_eq!(ended.join().unwrap(), Err(Cancelled));
+            assert_eq!(solvers.pool.active(), running);
+            assert!(!kept.is_finished());
+            first.cancel();
+            assert_eq!(kept.join().unwrap(), Err(Cancelled));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Solvers that no test here may start.
+    fn none() -> Solvers {
+        Solvers::new("no-such-solver-z3".into(), "no-such-solver-cvc5".into())
+    }
+
+    #[test]
+    fn a_waiter_outlives_a_cancelled_leader_and_leaves_one_that_goes_on() {
+        let solvers = none();
+        let key = || solvers.query_key("(check-sat)\n", &[]);
+        let unsat = (Answer::Unsat, Answer::Unsat, false);
+        for leader_cancelled in [true, false] {
+            let cancel = CancelToken::new();
+            let (led, leads) = mpsc::channel();
+            let (go, wait) = mpsc::channel::<()>();
+            std::thread::scope(|scope| {
+                let cancelled = cancel.clone();
+                let (cache, unsat) = (&solvers.cache, &unsat);
+                let lead = move |token: Option<&CancelToken>| {
+                    cache.answers(key(), token, || {
+                        led.send(()).unwrap();
+                        wait.recv().unwrap();
+                        if let Some(token) = token {
+                            token.checkpoint();
+                        }
+                        unsat.clone()
+                    })
+                };
+                let follow = move |token: Option<&CancelToken>| {
+                    cache.answers(key(), token, || {
+                        assert!(leader_cancelled, "the leader is still answering");
+                        unsat.clone()
+                    })
+                };
+                let solvers = &solvers;
+                let leader = scope.spawn(move || {
+                    if leader_cancelled {
+                        cancellable(solvers, &cancelled, |s| lead(s.cancel.as_ref()))
+                    } else {
+                        Ok(lead(None))
+                    }
+                });
+                leads.recv().unwrap();
+                let cancelled = cancel.clone();
+                let waiter = scope.spawn(move || {
+                    if leader_cancelled {
+                        Ok(follow(None))
+                    } else {
+                        cancellable(solvers, &cancelled, |s| follow(s.cancel.as_ref()))
+                    }
+                });
+                // The map, the leader and the waiter hold the query.
+                until("the waiter waits", || {
+                    let state = cache.state.lock().unwrap();
+                    std::sync::Arc::strong_count(&state.queries[&key()]) == 3
+                });
+                cancel.cancel();
+                if leader_cancelled {
+                    go.send(()).unwrap();
+                    assert_eq!(leader.join().unwrap(), Err(Cancelled));
+                    assert_eq!(waiter.join().unwrap().as_ref(), Ok(unsat));
+                } else {
+                    // It ends though the leader hasn't.
+                    assert_eq!(waiter.join().unwrap(), Err(Cancelled));
+                    go.send(()).unwrap();
+                    assert_eq!(leader.join().unwrap().as_ref(), Ok(unsat));
+                }
+            });
+            assert!(!solvers.cache.state.is_poisoned());
+            solvers.cache.state.lock().unwrap().queries.clear();
+        }
+    }
+
+    #[test]
+    fn exploring_ends_once_its_check_is_cancelled() {
+        let mut program = syntax::parse(
+            "machine Counter {
+    state {
+        n: i64,
+    }
+
+    init start() {
+        next { n: 0 }
+    }
+
+    event add()
+        requires n < 1000000
+    {
+        next { n: n + 1 }
+    }
+
+    invariant low: n < 1000000
+}
+",
+        )
+        .unwrap();
+        crate::check::check(&mut program, &[]).unwrap();
+        let units: Vec<_> = program.machines[0]
+            .members()
+            .map(|member| identity::unit(&program, member))
+            .collect();
+        let obligations: Vec<_> = units
+            .iter()
+            .map(|unit| obligation::unit_obligations(&unit.program))
+            .collect();
+        let members: Vec<_> = units
+            .iter()
+            .zip(&obligations)
+            .map(|(unit, obligations)| explore::Member { unit, obligations })
+            .collect();
+        // Never answered, so it looks at every state it may.
+        let questions = explore::Questions {
+            allowed: vec![usize::MAX],
+            failures: Vec::new(),
+        };
+        let cancel = CancelToken::new();
+        let ended = cancellable(&none(), &cancel, |_| {
+            cancel.cancel();
+            explore::explore(&members, &questions);
+            panic!("it explored every state")
+        });
+        assert_eq!(ended, Err::<(), _>(Cancelled));
+        // Outside a check there is nothing to cancel.
+        super::checkpoint();
+    }
+
+    #[test]
+    fn a_panic_that_is_no_cancellation_goes_on() {
+        let panicked = std::panic::catch_unwind(|| {
+            cancellable(&none(), &CancelToken::new(), |_| -> () {
+                std::panic::resume_unwind(Box::new("a bug"))
+            })
+        });
+        assert_eq!(panicked.unwrap_err().downcast_ref::<&str>(), Some(&"a bug"));
     }
 }

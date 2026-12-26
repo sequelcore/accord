@@ -1,7 +1,7 @@
 //! Native solver sessions. Each process has its own worker so both solvers
 //! work concurrently and no caller waits on another caller's pipes.
 
-use super::{Answer, Solvers, command, parse_answer};
+use super::{Answer, CancelToken, Solvers, command, parse_answer};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Write};
@@ -165,6 +165,7 @@ struct Query {
     script: Arc<str>,
     params: Arc<[String]>,
     timeout: Duration,
+    cancel: Option<CancelToken>,
     reply: mpsc::Sender<Result<(Answer, usize), String>>,
 }
 
@@ -208,6 +209,17 @@ impl Pool {
             .collect()
     }
 
+    /// The processes answering a query now.
+    #[cfg(test)]
+    pub(super) fn active(&self) -> Vec<u32> {
+        let Some(Ok(watchdog)) = self.watchdog.get() else {
+            return Vec::new();
+        };
+        let active = watchdog.schedule.active.lock().unwrap();
+        let running = active.iter().flat_map(HashMap::values);
+        running.map(|query| query.process.0.id()).collect()
+    }
+
     fn can_reuse_z3(&self, solvers: &Solvers) -> bool {
         if let Some(ledger) = solvers.ledger.as_ref() {
             return is_verified_z3_version(ledger.z3_version());
@@ -249,6 +261,7 @@ impl Pool {
         #[cfg(test)]
         let reuse = reuse && !solvers.one_shot;
         let permit = self.slots.acquire();
+        refuse_cancelled(solvers.cancel.as_ref())?;
         let key = Key::new(solvers, kind, script);
         let worker = if reuse {
             let mut idle = self.idle.lock().unwrap();
@@ -270,16 +283,22 @@ impl Pool {
             reuse.then(|| self.idle.clone()),
             script.clone(),
             params.clone(),
-            solvers.timeout,
+            solvers,
         )
     }
 
-    /// Z3's answer alone.
+    /// Z3's answer alone, or an unwinding once the check is cancelled.
     pub(super) fn z3(&self, solvers: &Solvers, script: &str) -> Answer {
         let reuse = self.can_reuse_z3(solvers);
-        finish(self.start(solvers, Kind::Z3, reuse, &script.into(), &Arc::from([]))).0
+        let pending = self.start(solvers, Kind::Z3, reuse, &script.into(), &Arc::from([]));
+        let answer = finish(pending).0;
+        solvers.checkpoint();
+        answer
     }
 
+    /// Both solvers' answers, and whether cvc5's came from a reused process.
+    /// Every process the query used is reaped or idle again when this
+    /// returns or, once the check is cancelled, unwinds.
     pub(super) fn answers(
         &self,
         solvers: &Solvers,
@@ -297,17 +316,23 @@ impl Pool {
         let cvc5 = start(Kind::Cvc5, reuse_cvc5);
         let (z3, _) = finish(z3);
         let (cvc5, reused) = finish(cvc5);
+        // A cancelled query's answers can be a killed process's silence.
+        solvers.checkpoint();
         (z3, cvc5, reused)
     }
 
     pub(super) fn fresh_cvc5(&self, solvers: &Solvers, script: &str, params: &[String]) -> Answer {
         let permit = self.slots.acquire();
-        let key = Key::new(solvers, Kind::Cvc5, script);
-        let command = key.command();
-        let pending = self
-            .spawn(key, command)
-            .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers.timeout));
-        finish(pending).0
+        let pending = refuse_cancelled(solvers.cancel.as_ref())
+            .and_then(|()| {
+                let key = Key::new(solvers, Kind::Cvc5, script);
+                let command = key.command();
+                self.spawn(key, command)
+            })
+            .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers));
+        let answer = finish(pending).0;
+        solvers.checkpoint();
+        answer
     }
 
     fn spawn(&self, key: Key, mut command: std::process::Command) -> Result<Worker, String> {
@@ -338,7 +363,8 @@ impl Pool {
             .spawn(move || {
                 for (id, query) in queries.into_iter().enumerate() {
                     let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
-                    let result = schedule.guard(&mut process, deadline, &program, || {
+                    let cancel = query.cancel.as_ref();
+                    let result = schedule.guard(&mut process, deadline, &program, cancel, || {
                         exchange(
                             &mut input,
                             &mut output,
@@ -373,6 +399,15 @@ impl Pool {
     }
 }
 
+/// Refuses to start a query of a cancelled check. The reason is never seen:
+/// the caller unwinds at its next [`Solvers::checkpoint`].
+fn refuse_cancelled(cancel: Option<&CancelToken>) -> Result<(), String> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err("the check was cancelled".to_string());
+    }
+    Ok(())
+}
+
 fn finish(pending: Result<Pending, String>) -> (Answer, bool) {
     let reply = match pending {
         Ok(pending) => pending,
@@ -394,7 +429,7 @@ impl Worker {
         recycle: Option<Arc<Mutex<Vec<Worker>>>>,
         script: Arc<str>,
         params: Arc<[String]>,
-        timeout: Duration,
+        solvers: &Solvers,
     ) -> Result<Pending, String> {
         let (reply, receive) = mpsc::channel();
         self.requests
@@ -407,7 +442,8 @@ impl Worker {
                 recycle,
                 script,
                 params,
-                timeout,
+                timeout: solvers.timeout,
+                cancel: solvers.cancel.clone(),
                 reply,
             })
             .map_err(|e| {
@@ -499,10 +535,20 @@ struct Watchdog {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The queries being answered, each by its worker's thread, with their
+/// deadlines, processes and the token that cancels them. Whoever takes a
+/// process out kills and reaps it.
 #[derive(Debug, Default)]
-struct Schedule {
-    active: Mutex<Option<HashMap<ThreadId, (Instant, Process)>>>,
+pub(super) struct Schedule {
+    active: Mutex<Option<HashMap<ThreadId, Active>>>,
     changed: Condvar,
+}
+
+#[derive(Debug)]
+struct Active {
+    deadline: Instant,
+    process: Process,
+    cancel: Option<CancelToken>,
 }
 
 impl Watchdog {
@@ -533,26 +579,56 @@ impl Drop for Watchdog {
 }
 
 impl Schedule {
+    /// Kills and reaps the process of every running query whose check is
+    /// cancelled. Queries of other checks, which may share these processes,
+    /// go on: killing one would leave its obligation undecided.
+    pub(super) fn cancel_active(&self) {
+        let mut active = self.active.lock().unwrap();
+        let cancelled: Vec<Active> = active
+            .iter_mut()
+            .flat_map(|entries| {
+                entries.extract_if(|_, query| {
+                    query.cancel.as_ref().is_some_and(CancelToken::is_cancelled)
+                })
+            })
+            .map(|(_, query)| query)
+            .collect();
+        drop(active);
+        drop(cancelled);
+    }
+
     fn guard(
-        &self,
+        self: &Arc<Self>,
         process: &mut Option<Process>,
         deadline: Instant,
         program: &std::path::Path,
+        cancel: Option<&CancelToken>,
         exchange: impl FnOnce() -> Result<Answer, String>,
     ) -> Result<Answer, String> {
         let id = thread::current().id();
-        self.active
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .insert(id, (deadline, process.take().unwrap()));
+        // Before the lock: a cancellation that doesn't find this schedule yet
+        // has already set the flag read under the lock.
+        if let Some(cancel) = cancel {
+            cancel.watch(self);
+        }
+        let mut active = self.active.lock().unwrap();
+        refuse_cancelled(cancel)?;
+        active.as_mut().unwrap().insert(
+            id,
+            Active {
+                deadline,
+                process: process.take().unwrap(),
+                cancel: cancel.cloned(),
+            },
+        );
+        drop(active);
         self.changed.notify_one();
         let result = exchange();
-        // A timed-out process was removed and killed by the watchdog.
+        // A timed-out process was removed and killed by the watchdog, and a
+        // cancelled one by whoever cancelled it.
         let entry = self.active.lock().unwrap().as_mut().unwrap().remove(&id);
-        if let Some((_, child)) = entry {
-            *process = Some(child);
+        if let Some(query) = entry {
+            *process = Some(query.process);
             if Instant::now() < deadline {
                 return result;
             }
@@ -563,14 +639,14 @@ impl Schedule {
     fn watch(&self) {
         let mut active = self.active.lock().unwrap();
         while let Some(entries) = active.as_mut() {
-            let Some(deadline) = entries.values().map(|(deadline, _)| *deadline).min() else {
+            let Some(deadline) = entries.values().map(|query| query.deadline).min() else {
                 active = self.changed.wait(active).unwrap();
                 continue;
             };
             let now = Instant::now();
             if deadline <= now {
                 let expired: Vec<_> = entries
-                    .extract_if(|_, (deadline, _)| *deadline <= now)
+                    .extract_if(|_, query| query.deadline <= now)
                     .collect();
                 drop(active);
                 drop(expired);
@@ -598,10 +674,11 @@ pub(super) fn run(
         ms: timeout.as_millis(),
         units: super::Z3_UNITS,
     };
+    let solvers = Solvers::new(program.clone(), program.clone()).with_timeout(timeout);
     let permit = pool.slots.acquire();
     let pending = pool
         .spawn(key, command(program, args))
-        .and_then(|w| w.start(permit, None, script.into(), params.into(), timeout));
+        .and_then(|w| w.start(permit, None, script.into(), params.into(), &solvers));
     finish(pending).0
 }
 

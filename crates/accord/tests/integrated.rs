@@ -83,19 +83,26 @@ fn text(path: &Path) -> String {
 /// The conformance program `name`, copied outside the repository and built
 /// for every executor.
 fn built(name: &str) -> Vec<Host> {
-    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/programs")
-        .join(name);
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     let dir = std::env::temp_dir().join(format!("accord-integrated-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let program = dir.join(name);
-    fs::create_dir_all(&program).expect("a temporary folder");
-    for entry in fs::read_dir(from).expect("the program") {
-        let file = entry.expect("readable entry").path();
-        if file.extension().is_some_and(|ext| ext == "accord") {
-            fs::copy(&file, program.join(file.file_name().expect("a name"))).expect("copied");
+    let place = format!("programs/{name}");
+    // The copies keep their places in conformance, since the program's
+    // accord.toml names the widths package by a relative path.
+    for folder in [place.as_str(), "packages/wc-data/widths"] {
+        let to = dir.join(folder);
+        fs::create_dir_all(&to).expect("a temporary folder");
+        for entry in fs::read_dir(from.join(folder)).expect("a package") {
+            let file = entry.expect("readable entry").path();
+            if file
+                .extension()
+                .is_some_and(|ext| ext == "accord" || ext == "toml")
+            {
+                fs::copy(&file, to.join(file.file_name().expect("a name"))).expect("copied");
+            }
         }
     }
+    let program = dir.join(&place);
     let (modules, native, program) = (dir.join("ts"), dir.join("native"), text(&program));
     let build = |flags: &[&str]| -> Output {
         Command::new(env!("CARGO_BIN_EXE_accord"))

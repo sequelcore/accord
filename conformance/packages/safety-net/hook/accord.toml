@@ -1,0 +1,6 @@
+[package]
+name = "hook"
+
+[dependencies]
+json = { path = "../../e2-data/json" }
+verdict = { path = "../verdict" }

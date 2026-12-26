@@ -1,0 +1,22 @@
+// expect: refuted, proved, proved, proved, proved, proved, proved
+// The guard's reading of a command through wrappers such as `sudo`, giving up
+// with `Allow` when they nest deeper than its budget. The command inside was
+// never read, so it must block.
+enum Verdict { Allow, OpaqueOrTooDeep }
+
+fn wrapped_verdict(words: List<Text>, k: i64, budget: i64) -> Verdict
+    requires 0 <= k and k <= length(words) and 0 <= budget
+    decreases budget
+    ensures budget == 0 and (any j in indices(words): j == k and words[j] == "sudo")
+        implies result == OpaqueOrTooDeep
+{
+    if k == length(words) {
+        Allow
+    } else if words[k] != "sudo" {
+        Allow
+    } else if budget == 0 {
+        Allow
+    } else {
+        wrapped_verdict(words: words, k: k + 1, budget: budget - 1)
+    }
+}

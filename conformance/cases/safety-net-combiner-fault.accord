@@ -1,0 +1,10 @@
+// expect: refuted, proved
+// The guard's combiner, reading only the first verdict: a blocked command after
+// an allowed one runs.
+enum Verdict { Allow, PushForce, ResetHard }
+
+fn combine_verdicts(verdicts: List<Verdict>) -> Verdict
+    ensures (any v in verdicts: v != Allow) implies result != Allow
+{
+    if length(verdicts) == 0 { Allow } else { verdicts[0] }
+}

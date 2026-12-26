@@ -514,18 +514,27 @@ fn difference(output: Output, want: &Expected) -> Option<String> {
 
 #[test]
 fn the_wc_port_gives_what_wc_gives() {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/wc");
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     // One copy for every case, so its ledger lands outside the repository
     // and the first run's proofs serve the rest.
-    let program = std::env::temp_dir().join(format!("accord-wc-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&program);
-    fs::create_dir_all(&program).expect("a temporary folder");
-    for file in fs::read_dir(&source).expect("conformance/programs/wc exists") {
-        let file = file.expect("readable entry").path();
-        if file.extension().is_some_and(|ext| ext == "accord") {
-            fs::copy(&file, program.join(file.file_name().expect("a name"))).expect("copied");
+    let dir = std::env::temp_dir().join(format!("accord-wc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    // The copies keep their places in conformance, since the program's
+    // accord.toml names the widths package by a relative path.
+    for folder in ["programs/wc", "packages/wc-data/widths"] {
+        let to = dir.join(folder);
+        fs::create_dir_all(&to).expect("a temporary folder");
+        for entry in fs::read_dir(from.join(folder)).expect("a package") {
+            let file = entry.expect("readable entry").path();
+            if file
+                .extension()
+                .is_some_and(|ext| ext == "accord" || ext == "toml")
+            {
+                fs::copy(&file, to.join(file.file_name().expect("a name"))).expect("copied");
+            }
         }
     }
+    let program = dir.join("programs/wc");
     let out = program.join("ts");
     let built = Command::new(env!("CARGO_BIN_EXE_accord"))
         .arg("build")
@@ -566,6 +575,6 @@ fn the_wc_port_gives_what_wc_gives() {
         }
         let _ = fs::remove_dir_all(&dir);
     }
-    let _ = fs::remove_dir_all(&program);
+    let _ = fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

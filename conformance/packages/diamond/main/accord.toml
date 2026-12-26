@@ -1,0 +1,6 @@
+[package]
+name = "main"
+
+[dependencies]
+left = { path = "../left" }
+right = { path = "../right" }

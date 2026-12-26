@@ -1,6 +1,52 @@
 //! Black-box checks of the `accord` command.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// A temporary folder, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(test: &str) -> Folder {
+        let root = std::env::temp_dir().join(format!("accord-cli-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a temporary folder");
+        Folder(root)
+    }
+
+    /// Writes a file, and the folders it is in.
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("created");
+        std::fs::write(&path, text).expect("written");
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.0.join(name)).expect("a file")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `accord` in `folder`, and gives its exit code, standard output and
+/// standard error.
+fn accord_in(folder: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .expect("the accord binary runs");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).expect("UTF-8"),
+        String::from_utf8(output.stderr).expect("UTF-8"),
+    )
+}
 
 fn accord(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_accord"))
@@ -936,4 +982,189 @@ fn a_native_build_refuses_a_program_that_isn_t_clang_in_range() {
     assert!(stderr.contains("LLVM 20 to 23"), "{stderr}");
     assert!(stderr.contains("[ACC0017]"), "{stderr}");
     assert!(!out.exists());
+}
+
+#[test]
+fn init_writes_a_package_that_checks_and_runs() {
+    let folder = Folder::new("init");
+    let (code, listed, stderr) = accord_in(&folder.0, &["init", "My App-2"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    for file in ["accord.toml", "main.accord", ".gitignore"] {
+        let path = Path::new("My App-2").join(file);
+        assert!(listed.contains(&*path.to_string_lossy()), "{listed}");
+    }
+    assert_eq!(
+        folder.read("My App-2/accord.toml"),
+        "[package]\nname = \"my_app_2\"\n"
+    );
+    assert_eq!(folder.read("My App-2/.gitignore"), ".accord/\n");
+
+    let package = folder.0.join("My App-2");
+    for args in [&["check"][..], &["fmt", "--check"], &["run"]] {
+        let (code, stdout, stderr) = accord_in(&package, args);
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn init_overwrites_nothing() {
+    for (index, file) in ["accord.toml", "main.accord"].iter().enumerate() {
+        let folder = Folder::new(&format!("init-kept-{index}"));
+        folder.write(file, "mine");
+        let (code, stdout, stderr) = accord_in(&folder.0, &["init"]);
+        assert_eq!((code, stdout.as_str()), (Some(4), ""), "{stderr}");
+        assert!(
+            stderr.contains(&format!("{file}: already exists")),
+            "{stderr}"
+        );
+        assert_eq!(folder.read(file), "mine");
+        let files = std::fs::read_dir(&folder.0).expect("a folder").count();
+        assert_eq!(files, 1, "nothing is written beside it");
+    }
+}
+
+#[test]
+fn init_lists_the_ledger_once_in_a_gitignore() {
+    for (index, (before, after)) in [
+        ("/target\n", "/target\n.accord/\n"),
+        ("/target", "/target\n.accord/\n"),
+        ("/target\r\n", "/target\r\n.accord/\r\n"),
+        ("/.accord\n", "/.accord\n"),
+        ("a\n.accord/", "a\n.accord/"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let folder = Folder::new(&format!("init-ignored-{index}"));
+        folder.write(".gitignore", before);
+        let (code, _, stderr) = accord_in(&folder.0, &["init", "."]);
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(folder.read(".gitignore"), *after);
+        // `.` has the name of the folder it is.
+        let name = format!("name = \"accord_cli_init_ignored_{index}_");
+        assert!(folder.read("accord.toml").contains(&name));
+    }
+}
+
+#[test]
+fn init_refuses_a_folder_that_can_t_name_a_package() {
+    let folder = Folder::new("init-name");
+    for name in ["2nd", "std", "fn"] {
+        let (code, _, stderr) = accord_in(&folder.0, &["init", name]);
+        assert_eq!(code, Some(4), "{stderr}");
+        assert!(stderr.contains("can't be made a package's"), "{stderr}");
+        assert!(!folder.0.join(name).exists());
+    }
+    for args in [&["init", "--bogus"][..], &["init", "a", "b"]] {
+        assert_eq!(accord_in(&folder.0, args).0, Some(2), "{args:?}");
+    }
+}
+
+#[test]
+fn a_command_without_a_path_takes_the_package_it_is_run_in() {
+    let folder = Folder::new("default");
+    let toml = "[package]\nname = \"app\"\n";
+    folder.write("accord.toml", toml);
+    folder.write(
+        "main.accord",
+        "fn main(args: List<Text>) -> i32\n    ensures result == 0\n{\n    0\n}\n",
+    );
+    folder.write("below/notes.txt", "");
+    for args in [
+        &["check"][..],
+        &["check", "--cross-check"],
+        &["fmt"],
+        &["fmt", "--check"],
+        &["build", "--out", "built"],
+        &["run"],
+    ] {
+        let (code, stdout, stderr) = accord_in(&folder.0, args);
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+    }
+    assert!(folder.0.join("built/main.ts").is_file());
+    let (code, stdout, stderr) = accord_in(&folder.0, &["check", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let receipt: serde_json::Value = serde_json::from_str(&stdout).expect("the receipt is JSON");
+    assert_eq!(receipt["standing"], "verified");
+    // It is found, and has no `handle`.
+    let (code, _, stderr) = accord_in(&folder.0, &["serve", "--once"]);
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(stderr.contains("handle"), "{stderr}");
+    for args in [&["check", "--bogus"][..], &["build"], &["serve", "--bogus"]] {
+        assert_eq!(accord_in(&folder.0, args).0, Some(2), "{args:?}");
+    }
+
+    // A folder without its own `accord.toml` isn't one, whatever is above it.
+    for args in [
+        &["check"][..],
+        &["check", "--json"],
+        &["fmt"],
+        &["fmt", "--check"],
+        &["build", "--out", "built"],
+        &["run"],
+        &["serve"],
+        &["serve", "--once"],
+    ] {
+        let (code, stdout, stderr) = accord_in(&folder.0.join("below"), args);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("the current folder has no `accord.toml`"),
+            "{args:?}: {stderr}"
+        );
+        assert!(stderr.contains("usage"), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn a_problem_in_a_dependency_is_reported_where_the_file_is() {
+    let folder = Folder::new("dependency");
+    let listing = |name: &str, dependency: &str, path: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\n[dependencies]\n{dependency} = {{ path = \"{path}\" }}\n"
+        )
+    };
+    folder.write("app/accord.toml", &listing("app", "lib", "../deps/lib"));
+    folder.write("app/main.accord", "fn two() -> i64 { 2 }\n");
+    let manifest = folder.write("deps/lib/accord.toml", &listing("lib", "base", "../base"));
+    folder.write("deps/lib/lib.accord", "pub fn one() -> i64 { 1 }\n");
+    folder.write("deps/base/accord.toml", "[package]\nname = \"base\"\n");
+    let source = folder.write("deps/base/base.accord", "\nfn f(a: Missing) -> i64 { 1 }\n");
+
+    // The path before the message, and the message with its line.
+    let rejected = || {
+        let (code, _, stderr) = accord_in(&folder.0, &["check", "app"]);
+        assert_eq!(code, Some(4), "{stderr}");
+        let at = stderr
+            .find(".accord:")
+            .map(|at| at + ".accord".len())
+            .or_else(|| stderr.find(".toml:").map(|at| at + ".toml".len()))
+            .unwrap_or_else(|| panic!("no file is named: {stderr}"));
+        let (path, message) = stderr.split_at(at);
+        let path = std::fs::canonicalize(folder.0.join(path));
+        (
+            path.unwrap_or_else(|error| panic!("{error}: {stderr}")),
+            message.to_string(),
+        )
+    };
+    let real = |path: &Path| std::fs::canonicalize(path).expect("a file");
+
+    let (path, message) = rejected();
+    assert_eq!(path, real(&source), "{message}");
+    assert!(message.starts_with(":2: "), "{message}");
+    let (_, stdout, _) = accord_in(&folder.0, &["check", "app", "--json"]);
+    let receipt: serde_json::Value = serde_json::from_str(&stdout).expect("the receipt is JSON");
+    let file = receipt["diagnostics"][0]["file"].as_str().expect("a file");
+    assert_eq!(real(&folder.0.join(file)), real(&source));
+
+    // A dependency's own dependency is missing.
+    std::fs::remove_dir_all(folder.0.join("deps/base")).expect("removed");
+    let (path, message) = rejected();
+    assert_eq!(path, real(&manifest), "{message}");
+    assert!(message.contains("the dependency `base`"), "{message}");
+
+    // Its manifest doesn't parse.
+    folder.write("deps/lib/accord.toml", "[package]\n!\n");
+    let (path, message) = rejected();
+    assert_eq!(path, real(&manifest), "{message}");
+    assert!(message.starts_with(":2: "), "{message}");
 }

@@ -46,6 +46,7 @@ in the browser, or export the static site, see
 
 ## Commands
 
+- [Start a package](docs/packages.md#accordtoml) with `accord init`.
 - [Check a program](docs/receipt.md) with `accord check <file or folder>`.
   Read what the compiler proved and what remains unproved.
 - [Run a program](docs/run.md) with `accord run <file or folder>`.
@@ -54,6 +55,10 @@ in the browser, or export the static site, see
   `accord build <file or folder> --out <folder>`. Add `--target native`
   to [build an executable](docs/native.md) for a program with a `main`.
 - [Compare contracts](docs/diff.md) to see what changed between revisions.
+- [Format code](docs/fmt.md) with `accord fmt <file or folder>`. Add `--check`
+  to find unformatted files without writing them.
+- [Use it in your editor](docs/lsp.md) with `accord lsp`, a language server
+  for diagnostics, proofs on save, hover and navigation.
 
 To report a vulnerability, follow the [security policy](SECURITY.md).
 See the [roadmap](ROADMAP.md) for progress and planned work. The

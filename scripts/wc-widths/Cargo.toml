@@ -8,6 +8,6 @@ publish = false
 [workspace]
 
 [dependencies]
-# The version uutils' `wc` locks; conformance/programs/wc/widths.accord must
-# be generated again when uutils moves to another.
+# The version uutils' `wc` locks; conformance/packages/wc-data/widths/widths.accord
+# must be generated again when uutils moves to another.
 unicode-width = "=0.2.3"
