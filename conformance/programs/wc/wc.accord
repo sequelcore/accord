@@ -12,7 +12,7 @@
 // With `POSIXLY_CORRECT` set, only ASCII white space separates words. Names
 // are written as they are in every locale, where uutils writes a byte
 // outside ASCII in octal in a single-byte one. A line's columns are
-// uutils': each character's width in widths.accord, a tab to the next
+// uutils': each character's width in the widths package, a tab to the next
 // multiple of 8, and a line feed, carriage return or form feed ending the
 // line. `--files0-from` reads the names from a file, or from standard input
 // for `-`, each ended by a zero byte, and counts each as it arrives; as in
@@ -22,6 +22,8 @@
 // as an argument that isn't does. `--debug`, `--help` and `--version` are
 // unknown options. A write that fails stops the run, saying for which input,
 // without a reason, since the runtime gives none.
+import widths
+
 runtime type Chunks
 runtime type Items
 
@@ -545,7 +547,7 @@ fn step(p: Partial, b: u8) -> Partial
     if p.need > 0 and p.lo <= b and b <= p.hi {
         if p.need == 1 {
             let space = not p.posix and (two_byte_space(lead: p.lead, last: b) or three_byte_space(lead: p.lead, second: p.second, last: b))
-            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
+            after_character(p: p, space: space, newline: false, ends: false, tab: false, w: widths.display_width(c: point(lead: p.lead, second: p.second, third: p.third, last: b)))
         } else {
             Partial {
                 lines: p.lines,

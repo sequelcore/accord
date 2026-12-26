@@ -1,0 +1,280 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// Text and path helpers for the command guard. Paths are read as written:
+// nothing here touches the file system or follows a link.
+
+/// The first position at or after `from` where `pattern` starts, or -1.
+pub spec fn first_from(t: Text, pattern: Text, from: i64) -> i64
+    decreases length(t) - from
+{
+    if from < 0 or from > length(t) - length(pattern) {
+        -1
+    } else if slice(t, from, from + length(pattern)) == pattern {
+        from
+    } else {
+        first_from(t: t, pattern: pattern, from: from + 1)
+    }
+}
+
+/// The first position at or after `from` where `pattern` starts, or -1.
+pub fn find_from(t: Text, pattern: Text, from: i64) -> i64
+    requires 0 <= from
+    decreases length(t) - from
+    ensures result == first_from(t: t, pattern: pattern, from: from)
+    ensures result == -1 or (from <= result and result <= length(t) - length(pattern))
+{
+    if from > length(t) - length(pattern) {
+        -1
+    } else if slice(t, from, from + length(pattern)) == pattern {
+        from
+    } else {
+        find_from(t: t, pattern: pattern, from: from + 1)
+    }
+}
+
+pub fn contains(t: Text, pattern: Text) -> Bool
+{
+    find_from(t: t, pattern: pattern, from: 0) >= 0
+}
+
+pub fn ends_with(t: Text, suffix: Text) -> Bool
+{
+    if length(suffix) > length(t) {
+        false
+    } else {
+        slice(t, length(t) - length(suffix), length(t)) == suffix
+    }
+}
+
+pub fn is_ascii_space(c: Text) -> Bool
+{
+    c in [" ", "\t", "\n", "\r", "\u{B}", "\u{C}"]
+}
+
+/// Whether `c` is one character that can begin a shell variable's name.
+pub fn is_ident_start(c: Text) -> Bool
+{
+    length(c) == 1 and (c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z"))
+}
+
+/// Whether `c` is one character that can continue a shell variable's name.
+pub fn is_ident_char(c: Text) -> Bool
+{
+    is_ident_start(c) or (length(c) == 1 and c >= "0" and c <= "9")
+}
+
+fn trimmed(t: Text, from: i64, to: i64) -> Text
+    requires 0 <= from and from <= to and to <= length(t)
+    decreases to - from
+{
+    if from == to {
+        ""
+    } else if is_ascii_space(t[from]) {
+        trimmed(t: t, from: from + 1, to: to)
+    } else if is_ascii_space(t[to - 1]) {
+        trimmed(t: t, from: from, to: to - 1)
+    } else {
+        slice(t, from, to)
+    }
+}
+
+/// `t` without the ASCII white space around it.
+pub fn trim(t: Text) -> Text
+{
+    trimmed(t: t, from: 0, to: length(t))
+}
+
+fn piece(pieces: Map<i64, Text>, k: i64) -> Text
+{
+    if k in pieces { pieces[k] } else { "" }
+}
+
+fn split_from(t: Text, c: Text, from: i64, out: Map<i64, Text>) -> Map<i64, Text>
+    requires 0 <= from and from <= length(t)
+    requires length(c) == 1
+    decreases length(t) - from
+{
+    let end = find_from(t: t, pattern: c, from: from)
+    if length(out) >= 4294967295 {
+        out
+    } else if end < 0 {
+        insert(out, length(out), slice(t, from, length(t)))
+    } else {
+        split_from(t: t, c: c, from: end + 1, out: insert(out, length(out), slice(t, from, end)))
+    }
+}
+
+/// The parts of `t` between each `c`, empty ones included, or `t` whole when
+/// `c` isn't one character.
+pub fn split_char(t: Text, c: Text) -> List<Text>
+{
+    if length(c) != 1 {
+        [t]
+    } else {
+        let pieces = split_from(t: t, c: c, from: 0, out: Map.empty)
+        for k in keys(pieces): piece(pieces: pieces, k: k)
+    }
+}
+
+/// `t` without one pair of matching quotes around it, or without one leading
+/// backslash.
+pub fn strip_quotes_or_backslash(t: Text) -> Text
+{
+    if length(t) == 0 {
+        t
+    } else if t[0] == "\\" {
+        slice(t, 1, length(t))
+    } else if length(t) >= 2 and t[0] in ["'", "\""] and t[0] == t[length(t) - 1] {
+        slice(t, 1, length(t) - 1)
+    } else {
+        t
+    }
+}
+
+fn contains_any(t: Text, patterns: List<Text>, i: i64) -> Bool
+    decreases length(patterns) - i
+{
+    if i < 0 or i >= length(patterns) {
+        false
+    } else if contains(t: t, pattern: patterns[i]) {
+        true
+    } else {
+        contains_any(t: t, patterns: patterns, i: i + 1)
+    }
+}
+
+// Whether the shell can replace a segment with others, so that a `..` after
+// it can't be resolved.
+fn is_dynamic(segment: Text) -> Bool
+{
+    contains_any(t: segment, patterns: ["~", "$", "`", "*", "?", "[", "{"], i: 0)
+}
+
+// The segments are those whose key is below `depth`.
+record Resolved { segments: Map<i64, Text>, depth: i64 }
+
+fn resolve(parts: List<Text>, i: i64, r: Resolved) -> Resolved
+    decreases length(parts) - i
+{
+    if i < 0
+        or i >= length(parts)
+        or r.depth < 0
+        or r.depth >= 4294967295
+        or length(r.segments) >= 4294967295 {
+        r
+    } else {
+        let part = parts[i]
+        let above = piece(pieces: r.segments, k: r.depth - 1)
+        let next = if part == "" or part == "." {
+            r
+        } else if part == ".." and r.depth > 0 and above != ".." and not is_dynamic(above) {
+            Resolved { segments: r.segments, depth: r.depth - 1 }
+        } else {
+            Resolved { segments: insert(r.segments, r.depth, part), depth: r.depth + 1 }
+        }
+        resolve(parts: parts, i: i + 1, r: next)
+    }
+}
+
+fn under(base: List<Text>, rest: Text) -> List<Text>
+{
+    let start = resolve(parts: base, i: 0, r: Resolved { segments: Map.empty, depth: 0 })
+    let end = resolve(parts: split_char(t: rest, c: "/"), i: 0, r: start)
+    let found = keys(end.segments)
+    for k in found where k < end.depth: piece(pieces: end.segments, k: k)
+}
+
+// What follows `name` in `path` when `path` is `name` or a path under it.
+fn after(path: Text, name: Text) -> List<Text>
+{
+    if path == name {
+        [""]
+    } else if length(path) <= length(name) {
+        []
+    } else if starts_with(path, name) and path[length(name)] == "/" {
+        [slice(path, length(name), length(path))]
+    } else {
+        []
+    }
+}
+
+fn first_match(path: Text, names: List<Text>, i: i64) -> List<Text>
+    decreases length(names) - i
+{
+    if i < 0 or i >= length(names) {
+        []
+    } else {
+        let rest = after(path: path, name: names[i])
+        if length(rest) == 1 { rest } else { first_match(path: path, names: names, i: i + 1) }
+    }
+}
+
+/// The segments, from the root, of what `path` names. `path` is a shell word
+/// without its quotes, and `cwd` and `home` are segments from the root too.
+/// `.` and empty segments go, and `..` takes the segment before it. A `..`
+/// stays when there is no segment before it or when the shell can replace
+/// that one with others, as it can `$x` or `*`. A path that begins with
+/// another variable, a command's output or another user's home starts with
+/// that segment instead of `cwd`. An empty path gives `cwd`.
+pub fn normalize_path_segments(path: Text, cwd: List<Text>, home: List<Text>) -> List<Text>
+{
+    let in_home = first_match(path: path, names: ["~", "$HOME", "${HOME}"], i: 0)
+    let in_cwd = first_match(path: path, names: ["$PWD", "${PWD}"], i: 0)
+    if length(in_home) == 1 {
+        under(base: home, rest: in_home[0])
+    } else if length(in_cwd) == 1 {
+        under(base: cwd, rest: in_cwd[0])
+    } else if starts_with(path, "/")
+        or starts_with(path, "~")
+        or starts_with(path, "$")
+        or starts_with(path, "`") {
+        under(base: [], rest: path)
+    } else {
+        under(base: cwd, rest: path)
+    }
+}
+
+example find_from(t: "banana", pattern: "an", from: 0) == 1
+example find_from(t: "banana", pattern: "an", from: 2) == 3
+example find_from(t: "ab", pattern: "abc", from: 0) == -1
+example find_from(t: "ab", pattern: "", from: 2) == 2
+example contains(t: "xab", pattern: "ab") == true
+example contains(t: "", pattern: "a") == false
+example ends_with(t: "a.git", suffix: ".git") == true
+example ends_with(t: "git", suffix: ".git") == false
+example is_ascii_space("\t") == true
+example is_ascii_space("") == false
+example is_ident_start("9") == false
+example is_ident_start("ab") == false
+example is_ident_char("9") == true
+example is_ident_char("_") == true
+example is_ident_char("-") == false
+example trim(" \ta b\n") == "a b"
+example trim(" \n ") == ""
+example split_char(t: "a//b/", c: "/") == ["a", "", "b", ""]
+example split_char(t: "", c: "/") == [""]
+example split_char(t: "ab", c: "") == ["ab"]
+example strip_quotes_or_backslash("'rm'") == "rm"
+example strip_quotes_or_backslash("\"rm\"") == "rm"
+example strip_quotes_or_backslash("\\rm") == "rm"
+example strip_quotes_or_backslash("'rm") == "'rm"
+example strip_quotes_or_backslash("'") == "'"
+example is_dynamic("a*") == true
+example is_dynamic("a.b") == false
+example under(base: ["a", "b"], rest: "../c") == ["a", "c"]
+example normalize_path_segments(path: "/", cwd: ["w"], home: ["h"]) == []
+example normalize_path_segments(path: "//usr/./lib//", cwd: ["w"], home: ["h"]) == ["usr", "lib"]
+example normalize_path_segments(path: "~", cwd: ["w"], home: ["home", "me"]) == ["home", "me"]
+example normalize_path_segments(path: "~/a", cwd: ["w"], home: ["h"]) == ["h", "a"]
+example normalize_path_segments(path: "$HOME", cwd: ["w"], home: ["h"]) == ["h"]
+example normalize_path_segments(path: "${HOME}/a", cwd: ["w"], home: ["h"]) == ["h", "a"]
+example normalize_path_segments(path: "$HOMER/a", cwd: ["w"], home: ["h"]) == ["$HOMER", "a"]
+example normalize_path_segments(path: "$PWD/..", cwd: ["w", "x"], home: ["h"]) == ["w"]
+example normalize_path_segments(path: "~bob/a", cwd: ["w"], home: ["h"]) == ["~bob", "a"]
+example normalize_path_segments(path: "./a", cwd: ["w", "x"], home: ["h"]) == ["w", "x", "a"]
+example normalize_path_segments(path: ".", cwd: ["w", "x"], home: ["h"]) == ["w", "x"]
+example normalize_path_segments(path: "", cwd: ["w", "x"], home: ["h"]) == ["w", "x"]
+example normalize_path_segments(path: "../b", cwd: ["w", "x"], home: ["h"]) == ["w", "b"]
+example normalize_path_segments(path: "../../..", cwd: ["w", "x"], home: ["h"]) == [".."]
+example normalize_path_segments(path: "/../../etc", cwd: ["w"], home: ["h"]) == ["..", "..", "etc"]
+example normalize_path_segments(path: "$x/../a", cwd: ["w"], home: ["h"]) == ["$x", "..", "a"]
+example normalize_path_segments(path: "*/../a", cwd: ["w"], home: ["h"]) == ["w", "*", "..", "a"]

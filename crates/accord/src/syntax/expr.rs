@@ -4,6 +4,7 @@
 
 use super::parser::Parser;
 use super::token::Token;
+use super::tree::NodeKind;
 use super::{
     Arith, Arm, Binding, Build, Expr, Fold, Form, MAX_NESTING, Op, Quantifier, Range, Start,
 };
@@ -46,30 +47,36 @@ impl Parser<'_> {
     }
 
     fn implication(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
         let left = self.or()?;
         if self.at_word("implies") {
             self.pos += 1;
             let right = self.expr()?;
+            self.finish(NodeKind::BinaryExpr, start);
             return Ok(Expr::Binary(Op::Implies, Box::new(left), Box::new(right)));
         }
         Ok(left)
     }
 
     fn or(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
         let mut left = self.and()?;
         while self.at_word("or") {
             self.pos += 1;
             let right = self.and()?;
+            self.finish(NodeKind::BinaryExpr, start);
             left = self.within(Expr::Binary(Op::Or, Box::new(left), Box::new(right)))?;
         }
         Ok(left)
     }
 
     fn and(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
         let mut left = self.not()?;
         while self.at_word("and") {
             self.pos += 1;
             let right = self.not()?;
+            self.finish(NodeKind::BinaryExpr, start);
             left = self.within(Expr::Binary(Op::And, Box::new(left), Box::new(right)))?;
         }
         Ok(left)
@@ -78,19 +85,21 @@ impl Parser<'_> {
     /// Any `not`s in a row are read in a loop, so they never deepen the
     /// parser's own recursion; each is a level of the expression.
     fn not(&mut self) -> Result<Expr, Diagnostic> {
-        let mut nots = 0;
+        let first = self.pos;
         while self.at_word("not") {
             self.pos += 1;
-            nots += 1;
         }
+        let nots = first..self.pos;
         let mut expr = self.comparison()?;
-        for _ in 0..nots {
+        for start in nots.rev() {
+            self.finish(NodeKind::UnaryExpr, start);
             expr = self.within(Expr::Not(Box::new(expr)))?;
         }
         Ok(expr)
     }
 
     fn comparison(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
         let left = self.additive()?;
         let ops = [
             ("==", Op::Eq),
@@ -108,7 +117,9 @@ impl Parser<'_> {
             return Ok(left);
         };
         self.pos += 1;
-        Ok(Expr::Binary(op, Box::new(left), Box::new(self.additive()?)))
+        let right = self.additive()?;
+        self.finish(NodeKind::BinaryExpr, start);
+        Ok(Expr::Binary(op, Box::new(left), Box::new(right)))
     }
 
     fn additive(&mut self) -> Result<Expr, Diagnostic> {
@@ -124,6 +135,7 @@ impl Parser<'_> {
             };
             self.pos += 1;
             let right = self.multiplicative()?;
+            self.finish(NodeKind::BinaryExpr, start);
             left = self.within(Expr::Arith(
                 op,
                 Box::new(left),
@@ -144,6 +156,7 @@ impl Parser<'_> {
             };
             self.pos += 1;
             let right = self.negation()?;
+            self.finish(NodeKind::BinaryExpr, start);
             left = self.within(Expr::Arith(
                 op,
                 Box::new(left),
@@ -163,6 +176,7 @@ impl Parser<'_> {
         }
         let mut expr = self.primary()?;
         for start in starts.into_iter().rev() {
+            self.finish(NodeKind::UnaryExpr, start);
             expr = self.within(Expr::Neg(Box::new(expr), self.site(start)))?;
         }
         Ok(expr)
@@ -177,6 +191,7 @@ impl Parser<'_> {
                 self.pos += 1;
                 let index = self.expr()?;
                 self.expect_sym("]")?;
+                self.finish(NodeKind::IndexExpr, start);
                 expr = self.within(Expr::Index(
                     Box::new(expr),
                     Box::new(index),
@@ -186,6 +201,7 @@ impl Parser<'_> {
                 let line = self.line();
                 self.pos += 1;
                 let field = self.name()?;
+                self.finish(NodeKind::FieldExpr, start);
                 expr = self.within(Expr::Field(Box::new(expr), None, field, line))?;
             } else {
                 return Ok(expr);
@@ -196,20 +212,23 @@ impl Parser<'_> {
     /// `{ let name = value ... result }`: each `let` names a value for the
     /// rest of the block, and the block's value is its last expression.
     pub(super) fn block(&mut self) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
         self.expect_sym("{")?;
         let mut lets = Vec::new();
         while self.at_word("let") {
-            let line = self.line();
+            let (from, line) = (self.pos, self.line());
             self.pos += 1;
             let name = self.name()?;
             self.expect_sym("=")?;
             lets.push((name, self.expr()?, line));
+            self.finish(NodeKind::Let, from);
         }
         if self.at_sym("}") {
             return self.error("a block ends in its value, after its `let`s");
         }
         let mut out = self.expr()?;
         self.expect_sym("}")?;
+        self.finish(NodeKind::Block, start);
         for (name, value, line) in lets.into_iter().rev() {
             out = Expr::Let(name, None, Box::new(value), Box::new(out), line);
         }
@@ -218,14 +237,15 @@ impl Parser<'_> {
 
     /// `match value { | Pattern => result ... }`.
     fn matched(&mut self) -> Result<Expr, Diagnostic> {
-        let line = self.line();
+        let (start, line) = (self.pos, self.line());
         self.expect_word("match")?;
         let value = self.expr()?;
         self.expect_sym("{")?;
         let mut arms = Vec::new();
         while self.at_sym("|") {
+            let arm = self.pos;
             self.pos += 1;
-            let arm_line = self.line();
+            let (pattern, arm_line) = (self.pos, self.line());
             if self.at_word("_") {
                 return self.error("a `match` has no catch-all: name every variant");
             }
@@ -235,6 +255,7 @@ impl Parser<'_> {
             } else {
                 Vec::new()
             };
+            self.finish(NodeKind::Pattern, pattern);
             self.expect_sym("=>")?;
             arms.push(Arm {
                 variant,
@@ -243,11 +264,13 @@ impl Parser<'_> {
                 result: self.expr()?,
                 line: arm_line,
             });
+            self.finish(NodeKind::MatchArm, arm);
         }
         if arms.is_empty() {
             return self.error("expected a row starting with `|`");
         }
         self.expect_sym("}")?;
+        self.finish(NodeKind::Match, start);
         Ok(Expr::Match(Box::new(value), arms, line))
     }
 
@@ -257,6 +280,7 @@ impl Parser<'_> {
         self.expect_sym("(")?;
         let mut bindings = Vec::new();
         while !self.at_sym(")") {
+            let start = self.pos;
             let labelled = matches!(self.tokens.get(self.pos + 1), Some((Token::Sym(":"), ..)));
             let label = if labelled {
                 let label = self.name()?;
@@ -267,6 +291,7 @@ impl Parser<'_> {
             };
             let name = self.name()?;
             bindings.push((label, (name != "_").then_some(name)));
+            self.finish(NodeKind::Binding, start);
             if !self.at_sym(")") {
                 self.expect_sym(",")?;
             }
@@ -288,9 +313,11 @@ impl Parser<'_> {
         self.expect_sym("{")?;
         let mut fields = Vec::new();
         while !self.at_sym("}") {
+            let start = self.pos;
             let field = self.name()?;
             self.expect_sym(":")?;
             fields.push((field, self.expr()?));
+            self.finish(NodeKind::FieldInit, start);
             if !self.at_sym("}") {
                 self.expect_sym(",")?;
             }
@@ -299,24 +326,48 @@ impl Parser<'_> {
         Ok(Expr::Record(name, fields, line))
     }
 
+    /// What a quantifier or a value-building form ranges over.
+    fn range(&mut self) -> Result<Range, Diagnostic> {
+        if self.at_word("indices") {
+            let [list] = self.operands()?;
+            return Ok(Range::Indices(Box::new(list)));
+        }
+        Ok(Range::Elements(Box::new(self.additive()?)))
+    }
+
+    /// The `N` operands of a built-in operation, from the word that names it.
+    fn operands<const N: usize>(&mut self) -> Result<[Expr; N], Diagnostic> {
+        let start = self.pos;
+        self.pos += 1;
+        self.finish(NodeKind::NameExpr, start);
+        let list = self.pos;
+        self.expect_sym("(")?;
+        let mut operands = Vec::with_capacity(N);
+        for index in 0..N {
+            if index > 0 {
+                self.expect_sym(",")?;
+            }
+            let from = self.pos;
+            operands.push(self.expr()?);
+            self.finish(NodeKind::Arg, from);
+        }
+        self.expect_sym(")")?;
+        self.finish(NodeKind::ArgList, list);
+        self.finish(NodeKind::Call, start);
+        Ok(operands.try_into().expect("one operand per turn"))
+    }
+
     /// `all name in range: condition`, `any …` or `count …`: the condition
     /// extends as far as an expression does.
     fn quantified(&mut self, quantifier: Quantifier) -> Result<Expr, Diagnostic> {
-        let line = self.line();
+        let (start, line) = (self.pos, self.line());
         self.pos += 1;
         let name = self.name()?;
         self.expect_word("in")?;
-        let range = if self.at_word("indices") {
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let list = self.expr()?;
-            self.expect_sym(")")?;
-            Range::Indices(Box::new(list))
-        } else {
-            Range::Elements(Box::new(self.additive()?))
-        };
+        let range = self.range()?;
         self.expect_sym(":")?;
         let condition = self.expr()?;
+        self.finish(NodeKind::Quantifier, start);
         Ok(Expr::Quantified(
             quantifier,
             name,
@@ -337,26 +388,31 @@ impl Parser<'_> {
         self.expect_word("in")?;
         let source = self.additive()?;
         self.expect_word("from")?;
+        let target = self.pos;
         let machine = self.name()?;
         if self.at_sym("=") {
             self.pos += 1;
             let first = self.expr()?;
             self.expect_sym(":")?;
+            let called = self.pos;
             let step = self.name()?;
+            self.finish(NodeKind::NameExpr, called);
             if !self.at_sym("(") {
                 return self.error(format!(
                     "expected `(`: `{step}(…)` takes each item and the state"
                 ));
             }
             let step_args = self.arguments()?;
+            self.finish(NodeKind::Call, called);
             let (until, until_text) = if self.at_word("until") {
                 self.pos += 1;
                 let from = self.pos;
                 let condition = self.expr()?;
-                (Some(condition), self.site(from).text)
+                (Some(condition), self.canonical_since(from))
             } else {
                 (None, String::new())
             };
+            self.finish(NodeKind::Fold, start);
             return Ok(Expr::Fold(Box::new(Fold {
                 chunk,
                 source,
@@ -372,20 +428,27 @@ impl Parser<'_> {
                 site: self.site(start),
             })));
         }
+        self.finish(NodeKind::NameExpr, target);
         self.expect_sym(".")?;
         let init = self.name()?;
+        self.finish(NodeKind::FieldExpr, target);
         if !self.at_sym("(") {
             return self.error(format!(
                 "expected `(`: `{machine}.{init}(…)` starts the machine"
             ));
         }
         let init_args = self.arguments()?;
+        self.finish(NodeKind::Call, target);
         self.expect_sym(":")?;
+        let called = self.pos;
         let event = self.name()?;
+        self.finish(NodeKind::NameExpr, called);
         if !self.at_sym("(") {
             return self.error(format!("expected `(`: `{event}(…)` takes each chunk"));
         }
         let event_args = self.arguments()?;
+        self.finish(NodeKind::Call, called);
+        self.finish(NodeKind::Fold, start);
         Ok(Expr::Fold(Box::new(Fold {
             chunk,
             source,
@@ -420,15 +483,7 @@ impl Parser<'_> {
         self.pos += 1;
         let name = self.name()?;
         self.expect_word("in")?;
-        let range = if self.at_word("indices") {
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let list = self.expr()?;
-            self.expect_sym(")")?;
-            Range::Indices(Box::new(list))
-        } else {
-            Range::Elements(Box::new(self.additive()?))
-        };
+        let range = self.range()?;
         let filter = if self.at_word("where") {
             self.pos += 1;
             Some(self.expr()?)
@@ -441,6 +496,7 @@ impl Parser<'_> {
             self.expect_sym(":")?;
         }
         let body = self.expr()?;
+        self.finish(NodeKind::Build, start);
         Ok(Expr::Build(Box::new(Build {
             form,
             name,
@@ -452,6 +508,32 @@ impl Parser<'_> {
             order: None,
             site: self.site(start),
         })))
+    }
+
+    /// `if condition { … } else { … }`, or `else if` in place of the last
+    /// block, whose `if` is a [`NodeKind::ElseIf`].
+    fn conditional(&mut self, kind: NodeKind) -> Result<Expr, Diagnostic> {
+        let start = self.pos;
+        self.pos += 1;
+        let condition = self.expr()?;
+        let then = self.block()?;
+        self.expect_word("else")?;
+        let otherwise = if self.at_word("if") {
+            self.conditional(NodeKind::ElseIf)?
+        } else {
+            let line = self.line();
+            let block = self.block()?;
+            if matches!(block, Expr::If(..)) {
+                return Err(Diagnostic::new(line, ELSE_IF));
+            }
+            block
+        };
+        self.finish(kind, start);
+        Ok(Expr::If(
+            Box::new(condition),
+            Box::new(then),
+            Box::new(otherwise),
+        ))
     }
 
     fn atom(&mut self) -> Result<Expr, Diagnostic> {
@@ -471,32 +553,17 @@ impl Parser<'_> {
         if self.at_word("match") {
             return self.matched();
         }
+        let (start, line) = (self.pos, self.line());
         if self.at_word("length") {
-            let line = self.line();
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let list = self.expr()?;
-            self.expect_sym(")")?;
+            let [list] = self.operands()?;
             return Ok(Expr::Length(Box::new(list), line));
         }
         if self.at_word("decimal") {
-            let start = self.pos;
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let value = self.expr()?;
-            self.expect_sym(")")?;
+            let [value] = self.operands()?;
             return Ok(Expr::Decimal(Box::new(value), self.site(start)));
         }
         if self.at_word("slice") {
-            let start = self.pos;
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let text = self.expr()?;
-            self.expect_sym(",")?;
-            let from = self.expr()?;
-            self.expect_sym(",")?;
-            let to = self.expr()?;
-            self.expect_sym(")")?;
+            let [text, from, to] = self.operands()?;
             return Ok(Expr::Slice(
                 Box::new(text),
                 Box::new(from),
@@ -505,41 +572,18 @@ impl Parser<'_> {
             ));
         }
         if self.at_word("starts_with") {
-            let line = self.line();
-            self.pos += 1;
-            self.expect_sym("(")?;
-            let text = self.expr()?;
-            self.expect_sym(",")?;
-            let prefix = self.expr()?;
-            self.expect_sym(")")?;
+            let [text, prefix] = self.operands()?;
             return Ok(Expr::StartsWith(Box::new(text), Box::new(prefix), line));
         }
         if self.at_sym("(") {
             self.pos += 1;
             let inner = self.expr()?;
             self.expect_sym(")")?;
+            self.finish(NodeKind::ParenExpr, start);
             return Ok(inner);
         }
         if self.at_word("if") {
-            self.pos += 1;
-            let condition = self.expr()?;
-            let then = self.block()?;
-            self.expect_word("else")?;
-            let otherwise = if self.at_word("if") {
-                self.atom()?
-            } else {
-                let line = self.line();
-                let block = self.block()?;
-                if matches!(block, Expr::If(..)) {
-                    return Err(Diagnostic::new(line, ELSE_IF));
-                }
-                block
-            };
-            return Ok(Expr::If(
-                Box::new(condition),
-                Box::new(then),
-                Box::new(otherwise),
-            ));
+            return self.conditional(NodeKind::If);
         }
         if self.at_sym("{") {
             return self.block();
@@ -547,9 +591,9 @@ impl Parser<'_> {
         if self.at_word("true") || self.at_word("false") {
             let value = self.at_word("true");
             self.pos += 1;
+            self.finish(NodeKind::Literal, start);
             return Ok(Expr::Bool(value));
         }
-        let line = self.line();
         if self.at_sym("[") {
             self.pos += 1;
             let mut items = Vec::new();
@@ -560,11 +604,13 @@ impl Parser<'_> {
                 }
             }
             self.expect_sym("]")?;
+            self.finish(NodeKind::ListLit, start);
             return Ok(Expr::List(items, None, line));
         }
         if let Some(Token::Str(text, _)) = self.peek() {
             let text = text.clone();
             self.pos += 1;
+            self.finish(NodeKind::Literal, start);
             return Ok(Expr::Text(text, line));
         }
         if let Some(Token::Word(word)) = self.peek()
@@ -577,6 +623,7 @@ impl Parser<'_> {
             return match value {
                 Some(value) => {
                     self.pos += 1;
+                    self.finish(NodeKind::Literal, start);
                     Ok(Expr::Int(value, line))
                 }
                 None => self.error(format!("`{word}` isn't an integer Accord can read")),
@@ -584,27 +631,33 @@ impl Parser<'_> {
         }
         if self.at_word("result") {
             self.pos += 1;
+            self.finish(NodeKind::NameExpr, start);
             return Ok(Expr::Name("result".to_string(), line));
         }
-        let start = self.pos;
         let name = self.name()?;
+        self.finish(NodeKind::NameExpr, start);
         if self.at_sym(".") {
             // `Type.Variant`, or a value's field, which the checker tells
             // apart.
             self.pos += 1;
             let variant = self.name()?;
+            self.finish(NodeKind::FieldExpr, start);
             if self.at_sym("(") {
                 let args = self.arguments()?;
+                self.finish(NodeKind::Call, start);
                 return Ok(Expr::Construct(name, variant, args, line));
             }
             return Ok(Expr::Variant(name, variant, line));
         }
         if self.at_record() {
-            return self.record_value(name, line);
+            let value = self.record_value(name, line)?;
+            self.finish(NodeKind::RecordLit, start);
+            return Ok(value);
         }
         if self.at_sym("(") {
             self.record_function(start);
             let args = self.arguments()?;
+            self.finish(NodeKind::Call, start);
             return Ok(Expr::Call(name, args, self.site(start)));
         }
         Ok(Expr::Name(name, line))

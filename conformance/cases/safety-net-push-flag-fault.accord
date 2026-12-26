@@ -1,0 +1,12 @@
+// expect: proved, refuted, proved, proved, proved
+// The guard's push rule, reading a lease as if it undid `--force`: git still
+// forces `git push --force --force-with-lease`.
+enum Verdict { Allow, PushForce }
+
+fn push_verdict(args: List<Text>) -> Verdict
+    ensures not "--force" in args implies result == Allow
+    ensures "--force" in args implies result == PushForce
+decide {
+    | "--force" in args and not "--force-with-lease" in args => PushForce
+    | otherwise                                              => Allow
+}

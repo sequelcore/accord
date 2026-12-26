@@ -68,19 +68,28 @@ impl Host {
 /// for every executor. `verb` is how `accord` runs it, `module` the file Node
 /// runs, and `entry` where the native executable starts.
 fn built(name: &str, verb: &str, module: &str, entry: &str) -> Vec<Host> {
-    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../conformance/programs")
-        .join(name);
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     let dir = std::env::temp_dir().join(format!("accord-service-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let program = dir.join(name);
-    fs::create_dir_all(&program).expect("a temporary folder");
-    for entry in fs::read_dir(from).expect("the program") {
-        let file = entry.expect("readable entry").path();
-        if file.extension().is_some_and(|ext| ext == "accord") {
-            fs::copy(&file, program.join(file.file_name().expect("a name"))).expect("copied");
+    let place = format!("programs/{name}");
+    let mut folders = vec![place.as_str()];
+    if name == "serve-wc" {
+        folders.push("packages/wc-data/widths");
+    }
+    for folder in folders {
+        let to = dir.join(folder);
+        fs::create_dir_all(&to).expect("a temporary folder");
+        for entry in fs::read_dir(from.join(folder)).expect("the program") {
+            let file = entry.expect("readable entry").path();
+            if file
+                .extension()
+                .is_some_and(|ext| ext == "accord" || ext == "toml")
+            {
+                fs::copy(&file, to.join(file.file_name().expect("a name"))).expect("copied");
+            }
         }
     }
+    let program = dir.join(&place);
     let text = |path: PathBuf| path.to_str().expect("a Unicode path").to_string();
     let (modules, native, program) = (dir.join("ts"), dir.join("native"), text(program));
     let build = |flags: &[&str]| {

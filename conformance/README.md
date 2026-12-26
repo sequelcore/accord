@@ -203,7 +203,8 @@ commit `2a072db2938ee1b697459886ffd171a0f5fd064c`. Its proofs cover the
 counting (a machine over the bytes of each chunk, whose invariants bound
 every count by the bytes read) and the quoting of file names; examples pin
 the column width and the quoting to what uutils' `wc` writes. The columns
-`-L` counts come from [`programs/wc/widths.accord`](programs/wc/widths.accord),
+`-L` counts come from
+[`packages/wc-data/widths/widths.accord`](packages/wc-data/widths/widths.accord),
 generated from the `unicode-width` version uutils locks by
 `cargo run --manifest-path scripts/wc-widths/Cargo.toml`.
 

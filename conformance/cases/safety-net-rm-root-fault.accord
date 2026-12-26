@@ -1,0 +1,19 @@
+// expect: refuted, proved, proved
+// The guard's rule for one target of a recursive `rm`, without its check for the
+// root. A path is the list of its segments, so `/` is `[]`: it names no segment
+// to object to, and is allowed.
+enum Verdict { Allow, RmRootOrHome, RmOutsideSafe }
+
+fn target_verdict(path: List<Text>, home: List<Text>) -> Verdict
+    ensures length(path) == 0 implies result == RmRootOrHome
+    ensures path == home and length(home) > 0 implies result == RmRootOrHome
+    ensures ".." in path and path != home implies result == RmOutsideSafe
+{
+    if path == home and length(home) > 0 {
+        RmRootOrHome
+    } else if ".." in path {
+        RmOutsideSafe
+    } else {
+        Allow
+    }
+}

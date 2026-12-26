@@ -12,9 +12,13 @@ mod machines;
 mod parser;
 mod text;
 mod token;
+pub(crate) mod tree;
 
 pub(crate) use parser::{is_keyword, parse, parse_file};
 pub(crate) use text::{literal, quoted};
+pub(crate) use tree::{
+    NodeKind, SyntaxElement, SyntaxNode, SyntaxToken, SyntaxTree, TokenKind, parse_tree,
+};
 
 /// The closed comparison capabilities of a type parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,6 +243,10 @@ pub(crate) struct Site {
     /// The call's place among potentially effectful calls, assigned before
     /// normalization so copies of a `let` binding keep the same number.
     pub call: Option<usize>,
+    /// The token the operation starts at, so a copy of a `let`'s value is
+    /// told from the same operation written again, on its line or another;
+    /// 0 for one the checker writes.
+    pub origin: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -463,6 +471,10 @@ pub(crate) struct Fold {
 
 /// What a `fold` hands each item to.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "each `Fold` holds one and is boxed, so no larger value carries its size"
+)]
 pub(crate) enum Start {
     /// `Machine.init(…): event(…)`: the machine, started with `init`, applies
     /// `event` to each chunk.
@@ -482,7 +494,8 @@ pub(crate) enum Start {
         step: String,
         step_args: Vec<(Option<String>, Expr)>,
         until: Option<Expr>,
-        /// The text of `until` as written.
+        /// The text of `until` in one spacing, whatever the source's: it is
+        /// part of the traversal's name, which hashes read.
         until_text: String,
     },
 }

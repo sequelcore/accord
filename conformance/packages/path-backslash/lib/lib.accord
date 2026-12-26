@@ -1,0 +1,6 @@
+// expect: proved
+pub fn one() -> i32
+    ensures result == 1
+{
+    1
+}

@@ -1,0 +1,392 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
+// What a recursive `rm` may delete, after cc-safety-net's rm-flags.ts, rm.ts
+// and recursive-delete-targets.ts at a4abd5c9. A path is the list of its
+// segments from the root, so `/` is `[]` and `/a/b` is `["a", "b"]`. The caller
+// makes paths absolute and resolves links; a segment it left unresolved blocks.
+import verdict
+
+/// The index of the first `--` at or after `k`, or the number of arguments.
+pub spec fn options_end(args: List<Text>, k: i64) -> i64
+    decreases length(args) - k
+{
+    if k < 0 or k >= length(args) {
+        length(args)
+    } else if args[k] == "--" {
+        k
+    } else {
+        options_end(args: args, k: k + 1)
+    }
+}
+
+fn find_options_end(args: List<Text>, k: i64) -> i64
+    requires 0 <= k and k <= length(args)
+    decreases length(args) - k
+    ensures k <= result and result <= length(args)
+    ensures result == options_end(args: args, k: k)
+{
+    if k == length(args) {
+        k
+    } else if args[k] == "--" {
+        k
+    } else {
+        find_options_end(args: args, k: k + 1)
+    }
+}
+
+/// Whether `r` or `R` is among the characters of `t` from `k`.
+pub spec fn recursive_letter(t: Text, k: i64) -> Bool
+    decreases length(t) - k
+{
+    if k < 0 or k >= length(t) {
+        false
+    } else if t[k] in ["r", "R"] {
+        true
+    } else {
+        recursive_letter(t: t, k: k + 1)
+    }
+}
+
+fn has_recursive_letter(t: Text, k: i64) -> Bool
+    requires 0 <= k and k <= length(t)
+    decreases length(t) - k
+    ensures result == recursive_letter(t: t, k: k)
+{
+    if k == length(t) {
+        false
+    } else if t[k] in ["r", "R"] {
+        true
+    } else {
+        has_recursive_letter(t: t, k: k + 1)
+    }
+}
+
+/// `-r`, `-R`, a cluster holding either, or `--recursive` and its abbreviations.
+pub spec fn recursive_flag(t: Text) -> Bool
+{
+    (length(t) > 2 and starts_with("--recursive", t))
+        or (starts_with(t, "-") and not starts_with(t, "--") and recursive_letter(t: t, k: 1))
+}
+
+fn is_recursive_flag(t: Text) -> Bool
+    ensures result == recursive_flag(t)
+{
+    if starts_with(t, "-") and not starts_with(t, "--") {
+        has_recursive_letter(t: t, k: 1)
+    } else {
+        length(t) > 2 and starts_with("--recursive", t)
+    }
+}
+
+/// Whether some option before `--` makes the deletion recursive.
+pub spec fn recursive(args: List<Text>) -> Bool
+{
+    any k in indices(args): k < options_end(args: args, k: 0) and recursive_flag(args[k])
+}
+
+/// Reads the arguments of `rm`, with or without the command word.
+pub fn has_recursive_flag(args: List<Text>) -> Bool
+    intent "Recognize a recursive rm by its options, never by an operand after --."
+    ensures result == recursive(args)
+{
+    let end = find_options_end(args: args, k: 0)
+    any k in indices(args): k < end and is_recursive_flag(args[k])
+}
+
+/// Whether `path` has the segments of `root` from `k`, each in its place.
+pub spec fn follows(path: List<Text>, root: List<Text>, k: i64) -> Bool
+    decreases length(root) - k
+{
+    if k < 0 or k >= length(root) {
+        true
+    } else if k >= length(path) {
+        false
+    } else if path[k] != root[k] {
+        false
+    } else {
+        follows(path: path, root: root, k: k + 1)
+    }
+}
+
+fn does_follow(path: List<Text>, root: List<Text>, k: i64) -> Bool
+    requires 0 <= k and k <= length(root)
+    decreases length(root) - k
+    ensures result == follows(path: path, root: root, k: k)
+{
+    if k == length(root) {
+        true
+    } else if k >= length(path) {
+        false
+    } else if path[k] != root[k] {
+        false
+    } else {
+        does_follow(path: path, root: root, k: k + 1)
+    }
+}
+
+/// Whether `path` is `root` or lies under it.
+pub spec fn within(path: List<Text>, root: List<Text>) -> Bool
+{
+    path == root or follows(path: path, root: root, k: 0)
+}
+
+fn is_within(path: List<Text>, root: List<Text>) -> Bool
+    ensures result == within(path: path, root: root)
+{
+    path == root or does_follow(path: path, root: root, k: 0)
+}
+
+/// Whether a segment is one that normalizing a path removes.
+pub spec fn unresolved(path: List<Text>) -> Bool
+{
+    any s in path: s in ["..", ".", ""]
+}
+
+/// Whether deleting under `root` is allowed: a root holding the home directory never is.
+pub spec fn safe_under(path: List<Text>, root: List<Text>, home: List<Text>) -> Bool
+{
+    length(path) > length(root)
+        and within(path: path, root: root)
+        and not within(path: home, root: root)
+}
+
+fn is_safe_under(path: List<Text>, root: List<Text>, home: List<Text>) -> Bool
+    ensures result == safe_under(path: path, root: root, home: home)
+{
+    length(path) > length(root)
+        and is_within(path: path, root: root)
+        and not is_within(path: home, root: root)
+}
+
+/// Whether a recursive deletion of `path` is allowed.
+pub spec fn safe_target(
+    path: List<Text>,
+    cwd: List<Text>,
+    home: List<Text>,
+    temp: List<Text>,
+) -> Bool
+{
+    not unresolved(path)
+        and not within(path: home, root: path)
+        and not within(path: cwd, root: path)
+        and (safe_under(path: path, root: cwd, home: home)
+            or safe_under(path: path, root: temp, home: home))
+}
+
+/// What deleting `path` recursively would do. A directory that holds the home
+/// or the current directory is blocked like that directory itself.
+pub fn target_verdict(
+    path: List<Text>,
+    cwd: List<Text>,
+    home: List<Text>,
+    temp: List<Text>,
+) -> verdict.Verdict
+    intent "Delete recursively only strictly inside the current or the temporary directory, never the root, the home or the current directory."
+    ensures length(path) == 0 implies result == verdict.Verdict.RmRootOrHome
+    ensures path == home implies result == verdict.Verdict.RmRootOrHome
+    ensures path == cwd implies result != verdict.Verdict.Allow
+    ensures ".." in path implies result != verdict.Verdict.Allow
+    ensures not within(path: path, root: cwd) and not within(path: path, root: temp)
+        implies result != verdict.Verdict.Allow
+    ensures (result == verdict.Verdict.RmRootOrHome) == within(path: home, root: path)
+    ensures (result == verdict.Verdict.Allow) == safe_target(
+        path: path,
+        cwd: cwd,
+        home: home,
+        temp: temp,
+    )
+    ensures result in [
+        verdict.Verdict.Allow,
+        verdict.Verdict.RmRootOrHome,
+        verdict.Verdict.RmOutsideSafe,
+    ]
+{
+    if length(path) == 0 or is_within(path: home, root: path) {
+        verdict.Verdict.RmRootOrHome
+    } else if (any s in path: s in ["..", ".", ""]) or is_within(path: cwd, root: path) {
+        verdict.Verdict.RmOutsideSafe
+    } else if is_safe_under(path: path, root: cwd, home: home)
+        or is_safe_under(path: path, root: temp, home: home) {
+        verdict.Verdict.Allow
+    } else {
+        verdict.Verdict.RmOutsideSafe
+    }
+}
+
+fn verdict_from(
+    targets: List<List<Text>>,
+    cwd: List<Text>,
+    home: List<Text>,
+    temp: List<Text>,
+    k: i64,
+) -> verdict.Verdict
+    requires 0 <= k and k <= length(targets)
+    decreases length(targets) - k
+    ensures (result != verdict.Verdict.Allow)
+        == (any j in indices(targets):
+            k <= j and not safe_target(path: targets[j], cwd: cwd, home: home, temp: temp))
+    ensures result in [
+        verdict.Verdict.Allow,
+        verdict.Verdict.RmRootOrHome,
+        verdict.Verdict.RmOutsideSafe,
+    ]
+    open when length(targets) > 0
+{
+    if k == length(targets) {
+        verdict.Verdict.Allow
+    } else {
+        let first = target_verdict(path: targets[k], cwd: cwd, home: home, temp: temp)
+        if verdict.is_blocked(first) {
+            first
+        } else {
+            verdict_from(targets: targets, cwd: cwd, home: home, temp: temp, k: k + 1)
+        }
+    }
+}
+
+/// `args` are the arguments of `rm` and `targets` the paths they name, absolute
+/// and split into segments. The `ensures` is an equivalence over `any`, so
+/// adding a target never unblocks a command.
+pub fn analyze_rm(
+    args: List<Text>,
+    targets: List<List<Text>>,
+    cwd: List<Text>,
+    home: List<Text>,
+    temp: List<Text>,
+) -> verdict.Verdict
+    intent "Block a recursive rm when any one of its targets is unsafe."
+    ensures (result != verdict.Verdict.Allow)
+        == (recursive(args)
+            and (any t in targets: not safe_target(path: t, cwd: cwd, home: home, temp: temp)))
+    ensures result in [
+        verdict.Verdict.Allow,
+        verdict.Verdict.RmRootOrHome,
+        verdict.Verdict.RmOutsideSafe,
+    ]
+    open when length(targets) > 0
+{
+    if has_recursive_flag(args) {
+        verdict_from(targets: targets, cwd: cwd, home: home, temp: temp, k: 0)
+    } else {
+        verdict.Verdict.Allow
+    }
+}
+
+example has_recursive_flag(["-r"]) == true
+example has_recursive_flag(["-R", "x"]) == true
+example has_recursive_flag(["-rf", "x"]) == true
+example has_recursive_flag(["-fr", "x"]) == true
+example has_recursive_flag(["x", "--recursive"]) == true
+example has_recursive_flag(["--rec", "x"]) == true
+example has_recursive_flag(["-f", "rar"]) == false
+example has_recursive_flag(["--force", "--preserve-root"]) == false
+example has_recursive_flag(["--", "-r"]) == false
+
+example target_verdict(
+    path: [],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmRootOrHome
+example target_verdict(
+    path: ["home", "u"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmRootOrHome
+example target_verdict(
+    path: ["home"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmRootOrHome
+example target_verdict(
+    path: ["work"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+example target_verdict(
+    path: ["work", "build"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.Allow
+example target_verdict(
+    path: ["work", "..", "etc"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+example target_verdict(
+    path: ["work", "."],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+example target_verdict(
+    path: ["workshop", "x"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+example target_verdict(
+    path: ["tmp", "x"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.Allow
+example target_verdict(
+    path: ["tmp"],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+// Deleting a parent of the current directory deletes the current directory.
+example target_verdict(
+    path: ["tmp", "a"],
+    cwd: ["tmp", "a", "b"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+// Working in the home directory, or in one that holds it, makes nothing under it safe.
+example target_verdict(
+    path: ["home", "u", "docs"],
+    cwd: ["home", "u"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+example target_verdict(
+    path: ["etc"],
+    cwd: [],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe
+
+example analyze_rm(
+    args: ["-rf", "build"],
+    targets: [["work", "build"]],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.Allow
+example analyze_rm(
+    args: ["-rf", "build", "/"],
+    targets: [["work", "build"], []],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmRootOrHome
+example analyze_rm(
+    args: ["/etc/x"],
+    targets: [["etc", "x"]],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.Allow
+example analyze_rm(
+    args: ["-r", "/etc/x"],
+    targets: [["etc", "x"]],
+    cwd: ["work"],
+    home: ["home", "u"],
+    temp: ["tmp"],
+) == verdict.Verdict.RmOutsideSafe

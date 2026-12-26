@@ -1,0 +1,30 @@
+// expect: proved, refuted, proved, proved
+// Two `requires` with the same first line, each wrapped before `and`, are two
+// clauses, and a `fold` needs its step's result to meet both: `counted` can
+// give 500, which meets the first and breaks the second.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Tally {
+    names: i32,
+}
+
+fn counted(r: Tally, name: Text) -> Tally
+    requires 0 <= r.names
+        and r.names < 1000
+    requires 0 <= r.names
+        and r.names < 500
+{
+    Tally { names: r.names + 1 }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin } {
+    let first = Tally { names: 0 }
+    match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: counted(r: r, name: name) {
+        | Ended(last)                         => last.names
+        | Interrupted(state: last, message: _) => last.names
+    }
+}

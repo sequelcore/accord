@@ -33,18 +33,23 @@ git -C "$repo" -c core.autocrlf=false checkout --quiet "$commit"
 
 (cd "$root" && cargo build --release --quiet)
 accord="${CARGO_TARGET_DIR:-$root/target}/release/accord"
+# The copies keep their places in conformance, since wc's accord.toml names
+# the widths package by a relative path.
+port="$work/programs/wc"
+widths=packages/wc-data/widths
+mkdir -p "$port" "$work/$widths"
+cp "$root"/conformance/programs/wc/{accord.toml,*.accord} "$port/"
+cp "$root/conformance/$widths"/{accord.toml,*.accord} "$work/$widths/"
 # Prime the interpreter's proof ledger on empty input before the tests run
 # concurrently. This needs the proofs for execution, without the separate
 # mutation analysis that `accord check` performs.
-mkdir -p "$work/port"
-cp "$root"/conformance/programs/wc/*.accord "$work/port/"
-"$accord" run "$work/port" -c </dev/null > "$work/empty.out"
+"$accord" run "$port" -c </dev/null > "$work/empty.out"
 if [ "$(cat "$work/empty.out")" != 0 ]; then
   echo "wc -c on empty input must print 0" >&2
   exit 1
 fi
-"$accord" build "$work/port" --out "$work/generated"
-"$accord" build "$work/port" --target native --out "$work/native"
+"$accord" build "$port" --out "$work/generated"
+"$accord" build "$port" --target native --out "$work/native"
 
 # uutils' tests run `<binary> wc <arguments>` in a folder of their own, the
 # binary named by UUTESTS_BINARY_PATH, with an environment they clear, so the
@@ -59,10 +64,10 @@ stand_in() { # name command...
   } > "$work/$1/coreutils"
   chmod +x "$work/$1/coreutils"
 }
-stand_in interpreter "'$accord' run '$work/port'"
+stand_in interpreter "'$accord' run '$port'"
 node="$(command -v node)" || { echo "node: not on the PATH" >&2; exit 2; }
 stand_in node "'$node' --experimental-strip-types --disable-warning=ExperimentalWarning '$work/generated/accord-main.ts'"
-stand_in native "'$work/native/port'"
+stand_in native "'$work/native/wc'"
 
 run() { # label [binary]
   local log="$work/$1.log" status=0

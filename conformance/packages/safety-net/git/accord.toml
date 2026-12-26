@@ -1,0 +1,5 @@
+[package]
+name = "git"
+
+[dependencies]
+verdict = { path = "../verdict" }

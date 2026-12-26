@@ -2,7 +2,7 @@
   "../../../conformance/packages/e2-data/csv/accord.toml": "c0b1bf98903b8566a8ee75da83657c3f0913c3a7b8c1c956dc6ec23568ceee2e",
   "../../../conformance/packages/e2-data/csv/csv.accord": "6c70e58a336f940027529d70a287802944f45d2d2a163f8aeb47a5517538baa9",
   "../../../conformance/packages/e2-data/json/accord.toml": "35f9b2807538310740ea552e3913a474fb054618fa1d18858cde053ebb720998",
-  "../../../conformance/packages/e2-data/json/json.accord": "c4846f39af2ffd02d838d0feeafac7472e1434235392e0abe03a9a3c99c6b5d2",
+  "../../../conformance/packages/e2-data/json/json.accord": "070e9011857348b8ecf186b113db9f2d398b54d8ac51d0632dab2b64c0e2bdb4",
   "../../../conformance/packages/e2-data/json/scalars.accord": "b2ad6646afdb2847b5659885e81dd81fc4b813ab0acc71cf74cbc46ba438ed46",
   "../../../conformance/packages/e2-data/rng/accord.toml": "da126386bc37a449db76763e584ee8a6bc6af6dd379743f33043f06d679e092b",
   "../../../conformance/packages/e2-data/rng/rng.accord": "42be18662928868029a622aad108f06fbca974b20c6b04a15d24f44dcbce6038",

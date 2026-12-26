@@ -3,6 +3,7 @@
 
 use super::parser::Parser;
 use super::token::Token;
+use super::tree::NodeKind;
 use super::{Body, Clause, ClauseKind, Effect, Enum, Example, Function, Record, Row, Type, Width};
 use crate::Diagnostic;
 
@@ -13,8 +14,10 @@ impl Parser<'_> {
         if !self.at_sym("<") {
             return Ok(generic);
         }
+        let start = self.pos;
         self.pos += 1;
         loop {
+            let param = self.pos;
             let name = self.name()?;
             if matches!(
                 name.as_str(),
@@ -41,18 +44,21 @@ impl Parser<'_> {
                 owner: owner.to_owned(),
                 index: generic.params.len(),
             });
+            self.finish(NodeKind::TypeParam, param);
             if !self.at_sym(",") {
                 break;
             }
             self.pos += 1;
         }
         self.expect_sym(">")?;
+        self.finish(NodeKind::TypeParamList, start);
         Ok(generic)
     }
 
     pub(super) fn ty(&mut self) -> Result<Type, Diagnostic> {
+        let start = self.pos;
         let name = self.name()?;
-        Ok(match name.as_str() {
+        let ty = match name.as_str() {
             "Bool" => Type::Bool,
             "u8" => Type::Int(Width::U8),
             "i32" => Type::Int(Width::I32),
@@ -108,7 +114,9 @@ impl Parser<'_> {
                 Type::Apply(name, args)
             }
             _ => Type::Enum(name),
-        })
+        };
+        self.finish(NodeKind::Type, start);
+        Ok(ty)
     }
 
     pub(super) fn enumeration(&mut self) -> Result<Enum, Diagnostic> {
@@ -119,6 +127,7 @@ impl Parser<'_> {
         self.expect_sym("{")?;
         let (mut variants, mut values, mut fields) = (Vec::new(), Vec::new(), Vec::new());
         while !self.at_sym("}") {
+            let start = self.pos;
             variants.push(self.name()?);
             fields.push(if self.at_sym("(") {
                 self.parameters()?
@@ -137,6 +146,7 @@ impl Parser<'_> {
             } else {
                 None
             });
+            self.finish(NodeKind::EnumVariant, start);
             if !self.at_sym("}") {
                 self.expect_sym(",")?;
             }
@@ -179,33 +189,41 @@ impl Parser<'_> {
 
     /// `{ field: Type, ... }`, as a record or a machine's state declares them.
     pub(super) fn fields(&mut self) -> Result<Vec<(String, Type)>, Diagnostic> {
+        let start = self.pos;
         self.expect_sym("{")?;
         let mut fields = Vec::new();
         while !self.at_sym("}") {
+            let from = self.pos;
             let field = self.name()?;
             self.expect_sym(":")?;
             fields.push((field, self.ty()?));
+            self.finish(NodeKind::Field, from);
             if !self.at_sym("}") {
                 self.expect_sym(",")?;
             }
         }
         self.expect_sym("}")?;
+        self.finish(NodeKind::FieldList, start);
         Ok(fields)
     }
 
     /// `(name: Type, ...)`.
     pub(super) fn parameters(&mut self) -> Result<Vec<(String, Type)>, Diagnostic> {
+        let start = self.pos;
         self.expect_sym("(")?;
         let mut params = Vec::new();
         while !self.at_sym(")") {
+            let from = self.pos;
             let param = self.name()?;
             self.expect_sym(":")?;
             params.push((param, self.ty()?));
+            self.finish(NodeKind::Param, from);
             if !self.at_sym(")") {
                 self.expect_sym(",")?;
             }
         }
         self.expect_sym(")")?;
+        self.finish(NodeKind::ParamList, start);
         Ok(params)
     }
 
@@ -214,10 +232,12 @@ impl Parser<'_> {
         if !self.at_word("intent") {
             return Ok(None);
         }
+        let start = self.pos;
         self.pos += 1;
         match self.peek().cloned() {
             Some(Token::Str(text, _)) => {
                 self.pos += 1;
+                self.finish(NodeKind::Intent, start);
                 Ok(Some(text))
             }
             _ => self.error("expected the intent as a string"),
@@ -228,27 +248,28 @@ impl Parser<'_> {
     pub(super) fn clauses(&mut self, words: &[&str]) -> Result<Vec<Clause>, Diagnostic> {
         let mut clauses = Vec::new();
         while words.iter().any(|word| self.at_word(word)) {
-            let kind = if self.at_word("requires") {
-                ClauseKind::Requires
+            let (kind, node) = if self.at_word("requires") {
+                (ClauseKind::Requires, NodeKind::Requires)
             } else if self.at_word("ensures") {
-                ClauseKind::Ensures
+                (ClauseKind::Ensures, NodeKind::Ensures)
             } else if self.at_word("decreases") {
-                ClauseKind::Decreases
+                (ClauseKind::Decreases, NodeKind::Decreases)
             } else {
-                ClauseKind::Open
+                (ClauseKind::Open, NodeKind::OpenWhen)
             };
-            let (first_line, line) = self.rest_of_line();
+            let line = self.line();
             let start = self.pos;
             self.pos += 1;
             if kind == ClauseKind::Open {
                 self.expect_word("when")?;
             }
             let expr = self.expr()?;
+            self.finish(node, start);
             clauses.push(Clause {
                 kind,
                 helper: false,
                 expr,
-                text: self.clause_text(start, first_line),
+                text: self.text_since(start),
                 line,
             });
         }
@@ -261,6 +282,7 @@ impl Parser<'_> {
         if !self.at_sym("/") {
             return Ok(Vec::new());
         }
+        let start = self.pos;
         self.pos += 1;
         self.expect_sym("{")?;
         let mut effects = Vec::new();
@@ -292,6 +314,7 @@ impl Parser<'_> {
             return self.error("a pure function has no effect list, not an empty one");
         }
         self.expect_sym("}")?;
+        self.finish(NodeKind::EffectList, start);
         Ok(effects)
     }
 
@@ -374,39 +397,30 @@ impl Parser<'_> {
     }
 
     pub(super) fn example(&mut self) -> Result<Example, Diagnostic> {
-        let (text, line) = self.rest_of_line();
+        let (start, line) = (self.pos, self.line());
         self.expect_word("example")?;
         self.record_function(self.pos);
         let function = self.name()?;
         let args = self.arguments()?;
         self.expect_sym("==")?;
         let expected = self.expr()?;
-        // A call written over several lines reads as one.
-        let last = self.tokens[self.pos - 1].1;
-        let text = if last == line {
-            text
-        } else {
-            self.source[line - 1..last]
-                .iter()
-                .map(|l| l.trim())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
         Ok(Example {
             function,
             file: 0,
             args,
             expected,
-            text,
+            text: self.text_since(start),
             line,
         })
     }
 
     /// A call's parenthesized arguments, each with its label where written.
     pub(super) fn arguments(&mut self) -> Result<Vec<(Option<String>, super::Expr)>, Diagnostic> {
+        let start = self.pos;
         self.expect_sym("(")?;
         let mut args = Vec::new();
         while !self.at_sym(")") {
+            let from = self.pos;
             let labelled = matches!(self.tokens.get(self.pos + 1), Some((Token::Sym(":"), ..)));
             let label = if labelled {
                 let label = self.name()?;
@@ -416,11 +430,13 @@ impl Parser<'_> {
                 None
             };
             args.push((label, self.expr()?));
+            self.finish(NodeKind::Arg, from);
             if !self.at_sym(")") {
                 self.expect_sym(",")?;
             }
         }
         self.expect_sym(")")?;
+        self.finish(NodeKind::ArgList, start);
         Ok(args)
     }
 
@@ -429,7 +445,7 @@ impl Parser<'_> {
         &mut self,
         result: fn(&mut Self) -> Result<super::Expr, Diagnostic>,
     ) -> Result<Body, Diagnostic> {
-        let line = self.line();
+        let (start, line) = (self.pos, self.line());
         self.expect_word("decide")?;
         self.expect_sym("{")?;
         let mut rows: Vec<Row> = Vec::new();
@@ -437,7 +453,7 @@ impl Parser<'_> {
             if rows.last().is_some_and(|row| row.condition.is_none()) {
                 return self.error("`otherwise` must be the last row");
             }
-            let (text, row_line) = self.rest_of_line();
+            let (row, row_line) = (self.pos, self.line());
             self.pos += 1;
             let condition = if self.at_word("otherwise") {
                 self.pos += 1;
@@ -446,10 +462,12 @@ impl Parser<'_> {
                 Some(self.expr()?)
             };
             self.expect_sym("=>")?;
+            let result = result(self)?;
+            self.finish(NodeKind::DecideRow, row);
             rows.push(Row {
                 condition,
-                result: result(self)?,
-                text,
+                result,
+                text: self.text_since(row),
                 line: row_line,
             });
         }
@@ -457,6 +475,7 @@ impl Parser<'_> {
             return self.error("expected a row starting with `|`");
         }
         self.expect_sym("}")?;
+        self.finish(NodeKind::Decide, start);
         Ok(Body::Decide(rows, line))
     }
 }

@@ -767,8 +767,6 @@ fn lower_expr(expr: &mut Expr, machines: &[Machine], functions: &[Function], mad
             for (index, clause) in kept(found, &item).filter(|(_, c)| mentions(&c.expr, &state)) {
                 // A clause can read two parameters that `fold`s pass the
                 // state as, and says another thing of the result as each.
-                // Its text doesn't tell it from the others: two that span
-                // lines can share the first, which is all their text holds.
                 let need = (step.clone(), state.clone(), index);
                 if made.ensures.iter().any(|(made, _)| *made == need) {
                     continue;
@@ -834,4 +832,83 @@ pub(super) fn lower(program: &mut Program) {
         }
     }
     program.functions.extend(made.traversals);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::syntax::{ClauseKind, Function, is_traversal, parse};
+
+    /// The functions of a program whose step `counted` has the clauses
+    /// `requires`, and whose `fold`s stop at each of `untils`.
+    fn lowered(requires: &str, untils: &[&str]) -> Vec<Function> {
+        let mut source = format!(
+            "runtime type Items
+runtime fn items() -> Items / {{ stdin }}
+record Tally {{ n: i64 }}
+fn counted(r: Tally, name: Text) -> Tally
+{requires}
+{{ r }}
+"
+        );
+        for (index, until) in untils.iter().enumerate() {
+            source += &format!(
+                "fn f{index}() -> Fed<Tally> / {{ stdin }} {{
+    let first = Tally {{ n: 0 }}
+    fold name in items() from r = first: counted(r: r, name: name) until {until}
+}}
+"
+            );
+        }
+        let mut program = parse(&source).expect("parses");
+        crate::check::check(&mut program, &[]).expect("checks");
+        program.functions
+    }
+
+    fn ensures(functions: &[Function]) -> usize {
+        let step = functions.iter().find(|f| f.name == "counted");
+        let clauses = &step.expect("the step").clauses;
+        clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Ensures)
+            .count()
+    }
+
+    #[test]
+    fn a_step_keeps_each_clause_once_whatever_its_layout() {
+        let wrapped = "requires r.n >= 0\n and r.n < 9\nrequires r.n >= 0\n and r.n < 5";
+        assert_eq!(ensures(&lowered(wrapped, &["r.n > 3"])), 2);
+        // Two `fold`s over a step need the same of it.
+        assert_eq!(ensures(&lowered(wrapped, &["r.n > 3", "r.n > 4"])), 2);
+        // Two written clauses keep both obligations, on one line or two,
+        // and aren't duplicated across two `fold`s.
+        for again in [
+            "requires r.n >= 0 requires r.n >= 0",
+            "requires r.n >= 0\nrequires r.n\n>=0",
+        ] {
+            assert_eq!(
+                ensures(&lowered(again, &["r.n > 3", "r.n > 4"])),
+                2,
+                "{again}"
+            );
+        }
+        // A block's `let` is part of what a clause says.
+        let lets = "requires { let a = r.n a > 0 } requires { let a = r.n + 1 a > 0 }";
+        assert_eq!(ensures(&lowered(lets, &["r.n > 3"])), 2);
+    }
+
+    #[test]
+    fn one_until_makes_one_traversal_however_it_is_spaced() {
+        let traversals = |untils: &[&str]| -> Vec<String> {
+            lowered("", untils)
+                .into_iter()
+                .map(|f| f.name)
+                .filter(|name| is_traversal(name))
+                .collect()
+        };
+        assert_eq!(
+            traversals(&["r.n > 3", "r.n>3", "r.n\n    > 3 // three"]),
+            ["fold(Items, r = counted(r: r, name: item) until r.n > 3)"]
+        );
+        assert_eq!(traversals(&["r.n > 3", "r.n > 4"]).len(), 2);
+    }
 }

@@ -1,9 +1,9 @@
-//! Writes conformance/programs/wc/widths.accord on standard output: the
-//! columns `unicode-width` gives each code point, as uutils' `wc -L` reads
-//! them, as an Accord function.
+//! Writes conformance/packages/wc-data/widths/widths.accord on standard
+//! output: the columns `unicode-width` gives each code point, as uutils'
+//! `wc -L` reads them, as an Accord function.
 //!
 //! ```text
-//! cargo run --manifest-path scripts/wc-widths/Cargo.toml > conformance/programs/wc/widths.accord
+//! cargo run --manifest-path scripts/wc-widths/Cargo.toml > conformance/packages/wc-data/widths/widths.accord
 //! ```
 use unicode_width::UnicodeWidthChar;
 
@@ -76,7 +76,7 @@ fn main() {
         "/// The columns code point `c` takes, from 0 to {widest}. A value that is no\n\
          /// code point takes as many as the code point nearest below it, or 0\n\
          /// below 0.\n\
-         fn display_width(c: i64) -> i64\n    ensures 0 <= result and result <= {widest}\n{{\n"
+         pub fn display_width(c: i64) -> i64\n    ensures 0 <= result and result <= {widest}\n{{\n"
     ));
     tree(&runs, 0, runs.len() - 1, 1, &mut out);
     out.push_str("}\n\n");

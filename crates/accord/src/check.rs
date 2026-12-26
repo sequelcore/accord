@@ -364,23 +364,70 @@ fn check_names(program: &Program) -> Result<(), Diagnostic> {
 /// variants. A diagnostic's line is in the file of the declaration it names,
 /// which `files` gives by index.
 pub(crate) fn check(program: &mut Program, files: &[String]) -> Result<(), Diagnostic> {
-    generics::expand(program, files)
+    if files.is_empty() {
+        return generics::expand(program, files);
+    }
+    let source = program.clone();
+    generics::expand(program, files).map_err(|d| in_declaring_file(source, files, d))
 }
 
+/// `diagnostic` with the file of the declaration it is about. The checks of
+/// whole declarations give only the declaration's line, which declarations in
+/// other files can share, so `source` is checked again with each
+/// declaration's line replaced by a number of its own. A check reads a line
+/// only to report it, so the same declaration is rejected.
+fn in_declaring_file(mut source: Program, files: &[String], diagnostic: Diagnostic) -> Diagnostic {
+    if diagnostic.file.is_some() {
+        return diagnostic;
+    }
+    let mut places = Vec::new();
+    let mut number = |line: &mut usize, file: usize| {
+        places.push((*line, file));
+        *line = places.len();
+    };
+    for t in &mut source.runtime_types {
+        number(&mut t.line, t.file);
+    }
+    for e in &mut source.enums {
+        number(&mut e.line, e.file);
+    }
+    for r in &mut source.records {
+        number(&mut r.line, r.file);
+    }
+    for f in &mut source.functions {
+        number(&mut f.line, f.file);
+    }
+    for m in &mut source.machines {
+        number(&mut m.line, m.file);
+        for f in m
+            .inits
+            .iter_mut()
+            .chain(&mut m.events)
+            .chain(&mut m.observers)
+        {
+            number(&mut f.line, m.file);
+        }
+    }
+    let place = generics::expand(&mut source, files)
+        .err()
+        .filter(|numbered| numbered.file.is_none())
+        .and_then(|numbered| places.get(numbered.line.checked_sub(1)?));
+    match place {
+        Some(&(line, file)) if line == diagnostic.line => {
+            diagnostic.in_file(files.get(file).map_or("", String::as_str))
+        }
+        _ => diagnostic,
+    }
+}
+
+/// As [`check`], for one set of instances. A diagnostic about a whole
+/// declaration names no file: [`in_declaring_file`] adds it.
 fn check_program(
     program: &mut Program,
     files: &[String],
     instances: Option<&generics::Instances>,
 ) -> Result<(), Diagnostic> {
     let name = |file: usize| files.get(file).cloned().unwrap_or_default();
-    let type_file = |line: usize, p: &Program| {
-        p.enums
-            .iter()
-            .map(|e| (e.line, e.file))
-            .chain(p.records.iter().map(|r| (r.line, r.file)))
-            .find(|(l, _)| *l == line)
-            .map_or(0, |(_, file)| file)
-    };
     fold::declare(program);
     resolve_records(program);
     let types = Types {
@@ -390,30 +437,11 @@ fn check_program(
         machines: &program.machines,
     };
     check_runtime_types(program)?;
-    check_declared(types)
-        .and_then(|()| generics::validate(types))
-        .and_then(|()| check_enums(&program.enums))
-        .map_err(|d| {
-            let file = type_file(d.line, program);
-            d.in_file(&name(file))
-        })?;
-    check_names(program).map_err(|d| {
-        let file = program
-            .functions
-            .iter()
-            .rev()
-            .find(|f| f.line == d.line)
-            .map_or(0, |f| f.file);
-        d.in_file(&name(file))
-    })?;
-    fold::check_members(&program.machines).map_err(|d| {
-        let file = program
-            .machines
-            .iter()
-            .find(|m| m.members().any(|f| f.line == d.line))
-            .map_or(0, |m| m.file);
-        d.in_file(&name(file))
-    })?;
+    check_declared(types)?;
+    generics::validate(types)?;
+    check_enums(&program.enums)?;
+    check_names(program)?;
+    fold::check_members(&program.machines)?;
     let types = Types {
         instances,
         enums: &program.enums,
@@ -442,14 +470,7 @@ fn check_program(
     if let Some(ctx) = instances {
         ctx.current.set(None);
     }
-    check_recursion(program).map_err(|d| {
-        let file = program
-            .functions
-            .iter()
-            .find(|f| f.line == d.line)
-            .map_or(0, |f| f.file);
-        d.in_file(&name(file))
-    })?;
+    check_recursion(program)?;
     for (index, machine) in program.machines.iter().enumerate() {
         if program.machines[..index]
             .iter()
@@ -487,6 +508,7 @@ fn check_program(
     };
     let functions = &program.functions;
     for example in &mut program.examples {
+        let file = name(example.file);
         if instances.is_some() {
             let scope = Scope {
                 types,
@@ -497,9 +519,10 @@ fn check_program(
                 indexing: false,
                 bound: false,
             };
-            scope.specialize(&mut example.function, &example.args, None, example.line)?;
+            scope
+                .specialize(&mut example.function, &example.args, None, example.line)
+                .map_err(|d| d.in_file(&file))?;
         }
-        let file = name(example.file);
         example::check(types, functions, example).map_err(|d| d.in_file(&file))?;
     }
     for run in &mut program.machine_examples {
@@ -806,4 +829,68 @@ fn check_function(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::package::{Sources, program_of};
+
+    /// The file and line a folder of `a.accord` and `b.accord` is rejected at.
+    fn rejected(a: &str, b: &str) -> (Option<String>, usize) {
+        let sources = Sources::files(vec![
+            ("a.accord".to_string(), a.to_string()),
+            ("b.accord".to_string(), b.to_string()),
+        ]);
+        let diagnostic = program_of(&sources).expect_err("b.accord is wrong");
+        (diagnostic.file, diagnostic.line)
+    }
+
+    #[test]
+    fn a_declaration_is_rejected_in_its_own_file_when_lines_match() {
+        // Every one of these also fits line 1 of `a.accord`.
+        let valid = [
+            "enum Fine { One, Two }",
+            "record Fine { n: i64 }",
+            "runtime type Fine",
+            "fn fine() -> i64 { 1 }",
+            "machine Fine { state { n: i64 }\n init start() { next { n: 0 } } }",
+            // Generic declarations take another path through the check.
+            "record Fine<T> { value: T }",
+            "import std",
+        ];
+        let wrong = [
+            "enum Bad { One, One }",
+            "enum Bad { One(a: i64, a: i64) }",
+            "record Bad { n: Missing }",
+            "record Bad { n: i64, n: i64 }",
+            "record Bad { inner: Bad }",
+            "record Bad { inner: List<Missing<i64>> }",
+            "record Bool { n: i64 }",
+            "runtime type Bool",
+            "fn length() -> i64 { 1 }",
+            "fn bad(n: i64) -> i64 { bad(n: n) }",
+            "fn bad(n: Missing) -> i64 { 1 }",
+        ];
+        for a in valid {
+            for b in wrong {
+                assert_eq!(
+                    rejected(a, b),
+                    (Some("b.accord".to_string()), 1),
+                    "{a}\n{b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_declared_twice_is_rejected_where_it_is_repeated() {
+        for (a, b) in [
+            ("enum Same { One }", "record Same { n: i64 }"),
+            ("record Same { n: i64 }", "record Same { n: i64 }"),
+            ("record Same { n: i64 }", "runtime type Same"),
+            ("fn same() -> i64 { 1 }", "fn same() -> i64 { 1 }"),
+        ] {
+            assert_eq!(rejected(a, b), (Some("b.accord".to_string()), 1), "{b}");
+        }
+    }
 }
