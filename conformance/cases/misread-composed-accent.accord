@@ -1,0 +1,9 @@
+// expect: proved
+// open: determined
+// Reads: the two texts are the same word, so the function always gives `true`.
+// Means: one writes its accent as a second code point, so they differ.
+fn same() -> Bool
+    ensures result == ("café" == "café")
+{
+    false
+}

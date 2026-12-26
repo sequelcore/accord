@@ -1,0 +1,9 @@
+// reads: `n` is the parameter.
+// means: nothing: a `let` can't reuse a name in scope.
+// predict: rejected
+fn same(n: i64) -> Bool
+    ensures result
+{
+    let n = n
+    n == n
+}

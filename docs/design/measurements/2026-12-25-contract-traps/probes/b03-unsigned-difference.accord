@@ -1,0 +1,8 @@
+// reads: a difference of two `u8`s is never negative, so `result` is always `true`.
+// means: the mathematical difference can be negative.
+// predict: failed (postcondition refuted)
+fn enough(a: u8, b: u8) -> Bool
+    ensures result == (a - b >= 0)
+{
+    true
+}

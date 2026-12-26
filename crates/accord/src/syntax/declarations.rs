@@ -257,8 +257,7 @@ impl Parser<'_> {
             } else {
                 (ClauseKind::Open, NodeKind::OpenWhen)
             };
-            let line = self.line();
-            let start = self.pos;
+            let (start, line) = (self.pos, self.line());
             self.pos += 1;
             if kind == ClauseKind::Open {
                 self.expect_word("when")?;

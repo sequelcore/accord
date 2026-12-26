@@ -7,10 +7,11 @@ mod standing;
 
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
+use crate::syntax::{Clause, ClauseKind, Expr};
 use crate::{
-    Definition, DefinitionKind, Determinacy, ExampleRun, Inputs, ObligationKind, Outcome,
-    Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation, obligation,
-    openness, syntax,
+    Definition, DefinitionKind, Determinacy, ExampleRun, IdleEnsures, Inputs, ObligationKind,
+    Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation,
+    obligation, openness, syntax,
 };
 
 /// The value a model gives each runtime call of `o`, named by the call as
@@ -549,7 +550,7 @@ pub(crate) fn empty_domains(
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .collect();
     crate::parallel::with_solver_pairs(&units, |unit| {
-        let mut outcome = admission(unit, &solvers)?;
+        let mut outcome = admission(&unit.program, &solvers)?;
         if definitions
             .iter()
             .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
@@ -569,11 +570,91 @@ pub(crate) fn empty_domains(
     .collect()
 }
 
-/// Whether some input meets every `requires` of `unit`'s function, when it
+/// The `ensures` that hold an `implies` whose left side both solvers find
+/// true of no admitted input, in source order, of the functions declared in
+/// file `target`, or in every file. A function whose `requires` admit no
+/// input is left out, since [`empty_domains`] names it. So is one whose
+/// definition among `definitions` rests on a spec function not proved
+/// defined.
+pub(crate) fn idle_ensures(
+    program: &syntax::Program,
+    target: Option<usize>,
+    definitions: &[Definition],
+    solvers: &Solvers,
+) -> Vec<IdleEnsures> {
+    let solvers = solvers.for_check();
+    let units: Vec<_> = identity::units(program)
+        .into_iter()
+        .filter(|unit| target.is_none_or(|t| unit.source.file == t))
+        .filter(|unit| {
+            !definitions
+                .iter()
+                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
+        })
+        .collect();
+    let none = |program: &syntax::Program| {
+        obligation::admission(program).is_some_and(|o| solvers.find_no_input(&o.script))
+    };
+    // Each left side is a question of its own, so that a function with many
+    // doesn't ask them in turn. The normalized clauses keep the source's
+    // order.
+    let mut premises = Vec::new();
+    for unit in &units {
+        let Some(function) = unit.program.functions.first() else {
+            continue;
+        };
+        for (clause, written) in function.clauses.iter().zip(&unit.source.clauses) {
+            if clause.kind == ClauseKind::Ensures {
+                let found = obligation::premises(&clause.expr);
+                premises.extend(found.into_iter().map(|premise| (unit, written, premise)));
+            }
+        }
+    }
+    let idle = crate::parallel::with_solver_pairs(&premises, |(unit, _, premise)| {
+        none(&assuming(unit, premise))
+    });
+    let mut found: Vec<IdleEnsures> = premises
+        .iter()
+        .zip(idle)
+        .filter(|(_, idle)| *idle)
+        .map(|((unit, written, _), _)| IdleEnsures {
+            function: unit.source.name.clone(),
+            clause: written.text.clone(),
+            line: written.line,
+        })
+        .collect();
+    // A clause with several such left sides is named once.
+    found.dedup();
+    let admits_none: Vec<&str> = units
+        .iter()
+        .filter(|unit| found.iter().any(|i| i.function == unit.source.name))
+        .filter(|unit| none(&unit.program))
+        .map(|unit| unit.source.name.as_str())
+        .collect();
+    found.retain(|i| !admits_none.contains(&i.function.as_str()));
+    found
+}
+
+/// `unit`'s program with `premise` one more `requires` of its function.
+fn assuming(unit: &identity::Unit, premise: &Expr) -> syntax::Program {
+    let mut program = unit.program.clone();
+    if let Some(function) = program.functions.first_mut() {
+        function.clauses.push(Clause {
+            kind: ClauseKind::Requires,
+            helper: false,
+            expr: premise.clone(),
+            text: String::new(),
+            line: 0,
+        });
+    }
+    program
+}
+
+/// Whether some input meets every `requires` of a unit's function, when it
 /// has one. It is refuted only when both solvers find none; an unknown, a
 /// disagreement or a solver that didn't answer leaves it undecided.
-fn admission(unit: &identity::Unit, solvers: &Solvers) -> Option<Outcome> {
-    let o = obligation::admission(&unit.program)?;
+fn admission(program: &syntax::Program, solvers: &Solvers) -> Option<Outcome> {
+    let o = obligation::admission(program)?;
     let replay = |model: &Inputs| interpret::replay(&o, model);
     Some(
         solvers
@@ -592,7 +673,7 @@ mod tests {
         let mut program = syntax::parse(source).expect("parses");
         check::check(&mut program, &[]).expect("checks");
         let units = identity::units(&program);
-        super::admission(&units[0], solvers)
+        super::admission(&units[0].program, solvers)
     }
 
     fn solvers() -> Solvers {

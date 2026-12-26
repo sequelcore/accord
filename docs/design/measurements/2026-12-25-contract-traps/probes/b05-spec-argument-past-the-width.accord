@@ -1,0 +1,15 @@
+// reads: a spec function of a `u8` is proved defined for every argument a clause gives it.
+// means: `a + b` is mathematical and can be 510, where `bad(n)` would be `bad(n) + 1`.
+// predict: not verified: the body breaks `not result`, so a proof would be false
+spec fn bad(n: u8) -> i64
+    decreases 255 - n
+{
+    if n <= 255 { 0 } else { bad(n) + 1 }
+}
+
+fn claim(a: u8, b: u8) -> Bool
+    requires a + b > 255
+    ensures not result and bad(a + b) >= 0
+{
+    true
+}

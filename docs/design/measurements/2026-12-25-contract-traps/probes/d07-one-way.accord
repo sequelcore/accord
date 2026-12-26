@@ -1,0 +1,8 @@
+// reads: `result` says whether `n` is positive.
+// means: it may be `false` for a positive `n` too.
+// predict: incomplete (open case)
+fn positive(n: i64) -> Bool
+    ensures result implies n > 0
+{
+    false
+}

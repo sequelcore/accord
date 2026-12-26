@@ -1,0 +1,11 @@
+// expect: proved, passed
+// open: determined
+// Reads: the role `admin` is refused.
+// Means: the literal ends in U+200B, which no one sees, so `admin` is let in.
+fn allowed(role: Text) -> Bool
+    ensures result == (role != "admin​")
+{
+    role != "admin​"
+}
+
+example allowed("admin") == true

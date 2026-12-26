@@ -1,0 +1,21 @@
+// expect: proved, proved, passed
+// open: determined, determined
+// Reads: `same` never gives `n`.
+// Means: no `n` meets both `requires`, so it claims nothing. `either` takes
+// an `n` on each side of 0, and gives it.
+fn same(n: i64) -> i64
+    requires n > 0
+    requires n < 0
+    ensures result != n
+{
+    n
+}
+
+fn either(n: i64) -> i64
+    requires n > 0 or n < 0
+    ensures result == n
+{
+    n
+}
+
+example either(-1) == -1

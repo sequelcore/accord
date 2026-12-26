@@ -101,25 +101,6 @@ impl Parser<'_> {
         }
     }
 
-    /// The source text from the current token to the last token on its
-    /// line, with the token's line.
-    pub(super) fn rest_of_line(&self) -> (String, usize) {
-        let first = &self.tokens[self.pos];
-        let last = self.tokens[self.pos..]
-            .iter()
-            .take_while(|token| token.1 == first.1)
-            .last()
-            .unwrap_or(first);
-        (self.on_line(first, last).to_string(), first.1)
-    }
-
-    /// A clause's text, from token `start` to the end of the expression just
-    /// parsed, however many lines it takes. Its first line alone would make
-    /// two clauses that start alike look the same.
-    pub(super) fn clause_text(&self, start: usize, _first_line: String) -> String {
-        self.text_since(start)
-    }
-
     /// The source text of tokens `start..self.pos`: on each of their lines,
     /// from its first token to its last, so comments are left out, and the
     /// lines joined by spaces.

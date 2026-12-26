@@ -1,0 +1,16 @@
+// reads: `result` says whether `bound` is `Below(limit)` for the `limit` given.
+// means: nothing: a pattern can't reuse a name in scope.
+// predict: rejected
+enum Bound { Unbounded, Below(value: i64) }
+
+fn is_limit(bound: Bound, limit: i64) -> Bool
+    ensures result == match bound {
+        | Unbounded    => false
+        | Below(limit) => true
+    }
+{
+    match bound {
+        | Unbounded => false
+        | Below(_)  => true
+    }
+}

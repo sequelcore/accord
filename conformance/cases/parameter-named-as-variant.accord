@@ -1,0 +1,12 @@
+// expect: error
+// Would read: the function always gives the variant `Passed`.
+// Would mean: `Passed` is the parameter, so it gives back whatever it was given.
+enum Outcome { Passed, Failed }
+
+fn grade(Passed: Outcome) -> Outcome
+    ensures result == Passed
+{
+    Passed
+}
+
+example grade(Outcome.Failed) == Failed

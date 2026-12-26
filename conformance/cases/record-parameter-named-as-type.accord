@@ -1,0 +1,12 @@
+// expect: error
+// Would read: each field is a `Light`, `On` or `Off`.
+// Would mean: `Light` is a type parameter, so each can be any value.
+enum Light { On, Off }
+
+record Pair<Light> { a: Light, b: Light }
+
+fn fives() -> Pair<i64>
+    ensures result.a == 5
+{
+    Pair { a: 5, b: 5 }
+}

@@ -1,0 +1,18 @@
+// expect: proved, proved, proved, proved, proved, proved
+// Reads: `cancel` stops the job.
+// Means: an invariant says what every state meets, not what an event does.
+machine Job {
+    state { running: Bool, calls: i32 }
+
+    init start() { next { running: true, calls: 0 } }
+
+    event call()
+        requires running and calls < 3
+    { next { calls: calls + 1 } }
+
+    event cancel()
+        requires running
+    { next { } }
+
+    invariant bounded: 0 <= calls and calls <= 3
+}

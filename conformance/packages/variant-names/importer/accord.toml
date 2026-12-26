@@ -1,0 +1,5 @@
+[package]
+name = "importer"
+
+[dependencies]
+direct = { path = "../direct" }

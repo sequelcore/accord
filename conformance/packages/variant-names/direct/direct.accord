@@ -1,0 +1,10 @@
+// expect: error
+// Would read: `mode == Fast` asks whether the mode is `Fast`.
+// Would mean: it compares the two parameters.
+import deep
+
+pub fn fast(mode: deep.Mode, Fast: deep.Mode) -> Bool
+    ensures result == (mode == Fast)
+{
+    mode == Fast
+}

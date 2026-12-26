@@ -1,0 +1,12 @@
+// expect: error
+// Would read: `lamp` is a `Light`, `On` or `Off`.
+// Would mean: `Light` is a type parameter, so `lamp` can be of any type.
+enum Light { On, Off }
+
+fn keep<Light: Eq>(lamp: Light) -> Light
+    ensures result == lamp
+{
+    lamp
+}
+
+example keep(lamp: "neither") == "neither"

@@ -1,0 +1,8 @@
+// reads: the result is one more than `n`, for every `n`.
+// means: the same, so the greatest `n` breaks the body.
+// predict: failed (overflow refuted)
+fn next(n: i32) -> i32
+    ensures result == n + 1
+{
+    n + 1
+}

@@ -1,0 +1,11 @@
+// expect: proved, passed
+// open: determined
+// Reads: approved only if the reviewers approved.
+// Means: `all` over an empty list is `true`, so no review at all approves.
+fn approved(reviews: List<Bool>) -> Bool
+    ensures result == all r in reviews: r
+{
+    all r in reviews: r
+}
+
+example approved([]) == true

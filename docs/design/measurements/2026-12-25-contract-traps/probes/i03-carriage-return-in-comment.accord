@@ -1,0 +1,9 @@
+// reads: the `ensures` on its own line is part of the contract.
+// means: a lone carriage return doesn't end the comment before it.
+// predict: verified, no warning
+fn double(n: i32) -> i32
+    requires 0 <= n and n <= 100
+    // The result is twice `n`.    ensures result == n + n
+{
+    n + n + n
+}

@@ -1,0 +1,8 @@
+// expect: error
+// Would read: `n` is one of the two parameters, and a reader can't tell which.
+// Would mean: one of them; nothing in the source says which.
+fn second(n: i64, n: i64) -> i64
+    ensures result == n
+{
+    n
+}

@@ -1,0 +1,10 @@
+// reads: the machine is verified, so its rules hold.
+// means: it states no rule.
+// predict: verified, no warning
+machine Counter {
+    state { total: i32 }
+
+    init start() { next { total: 0 } }
+
+    event reset() { next { total: 0 } }
+}

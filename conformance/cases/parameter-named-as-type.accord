@@ -1,0 +1,13 @@
+// expect: error
+// Would read: `Outcome.Passed` is the variant `Passed` of `Outcome`.
+// Would mean: the field `Passed` of the parameter `Outcome`.
+enum Outcome { Passed, Failed }
+record Row { Passed: Outcome }
+
+fn grade(Outcome: Row) -> Outcome
+    ensures result == Outcome.Passed
+{
+    Outcome.Passed
+}
+
+example grade(Row { Passed: Failed }) == Failed

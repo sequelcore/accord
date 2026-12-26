@@ -1,0 +1,8 @@
+// reads: the two texts are the same word, so the function always gives `true`.
+// means: one writes its accent as a second code point, so they differ.
+// predict: verified, no warning
+fn same() -> Bool
+    ensures result == ("café" == "café")
+{
+    false
+}

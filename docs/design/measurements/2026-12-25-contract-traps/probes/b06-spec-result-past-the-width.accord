@@ -1,0 +1,10 @@
+// reads: a spec function that gives a `u8` gives at most 255.
+// means: its value is mathematical, and 256 at 255.
+// predict: failed (postcondition refuted)
+spec fn next(n: u8) -> u8 { n + 1 }
+
+fn claim(n: u8) -> Bool
+    ensures result == (next(n) <= 255)
+{
+    true
+}

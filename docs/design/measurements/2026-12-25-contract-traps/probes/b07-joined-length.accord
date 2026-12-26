@@ -1,0 +1,8 @@
+// reads: a text holds at most 2^53 - 1 code points, a joined one in a clause included.
+// means: a join in a clause has no limit.
+// predict: not verified
+fn claim(t: Text) -> Bool
+    ensures result == (length(t + t) <= 9007199254740991)
+{
+    true
+}

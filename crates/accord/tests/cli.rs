@@ -298,6 +298,126 @@ fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
     assert!(!control.1.contains("warning"), "{}", control.1);
 }
 
+/// An `implies` whose left side no input meets says nothing, whether the
+/// `requires`, the type or the left side itself rules the input out. The
+/// proof stands, so only the text view warns.
+#[test]
+fn check_warns_of_an_implies_no_input_reaches_and_changes_nothing_else() {
+    for (name, line, clause) in [
+        (
+            "misread-premise-excluded",
+            8,
+            "ensures quantity == 0 implies result == 0",
+        ),
+        (
+            "misread-premise-width",
+            6,
+            "ensures reading > 3000000000 implies result == 0",
+        ),
+        (
+            "misread-premise-contradiction",
+            8,
+            "ensures state == Paid and state == Refunded implies result",
+        ),
+    ] {
+        let output = accord(&["check", &case(name)]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{name}: {stdout}");
+        assert_eq!(stdout.matches("warning      ").count(), 1, "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                ": no input satisfies the left side of an `implies`\n             \
+                 line {line}: {clause}\n             \
+                 That part of the clause claims nothing. Check its condition.\n"
+            )),
+            "{stdout}"
+        );
+        let json = accord(&["check", &case(name), "--json"]);
+        assert_eq!(json.status.code(), Some(0));
+        assert!(!String::from_utf8_lossy(&json.stdout).contains("warning"));
+    }
+}
+
+/// A left side some input meets, or one that reads `result`, isn't warned
+/// of; nor is one that only a function no input reaches makes idle, which
+/// has its own warning; nor is one that a solver leaves open.
+#[test]
+fn check_warns_of_no_implies_that_can_claim_something() {
+    let dir = std::env::temp_dir().join(format!("accord-idle-ensures-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("a new temporary folder");
+    let file = dir.join("live.accord");
+    let source = "fn sign(n: i64, on: Bool) -> i64
+    requires n >= 0
+    ensures n == 0 implies on implies result == 0
+    ensures result < 0 implies n > 5
+    ensures (n > 0 implies result == 1) and (not on implies result >= 0)
+{
+    if n == 0 { 0 } else { 1 }
+}
+
+fn never(n: i64) -> i64
+    requires n > 0 and n < 0
+    ensures n == 4 implies result == 9
+{
+    n
+}
+";
+    std::fs::write(&file, source).expect("written");
+    let output = accord(&["check", &file.to_string_lossy()]);
+    let nested = source.replace("implies on implies", "implies n > 3 implies");
+    std::fs::write(&file, nested).expect("written");
+    let nested = accord(&["check", &file.to_string_lossy()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.matches("warning      ").count(), 1, "{stdout}");
+    assert!(
+        stdout.starts_with("warning      never: no input satisfies all its `requires` clauses\n"),
+        "{stdout}"
+    );
+    let stdout = String::from_utf8_lossy(&nested.stdout);
+    assert!(
+        stdout.contains("line 3: ensures n == 0 implies n > 3 implies result == 0\n"),
+        "{stdout}"
+    );
+}
+
+/// Each name a contract would misread is rejected with what it is taken for.
+#[test]
+fn check_says_what_a_rejected_name_would_be_taken_for() {
+    for (name, message) in [
+        ("parameter-twice", "`second` has the parameter `n` twice"),
+        (
+            "machine-parameter-twice",
+            "`turn` has the parameter `to` twice",
+        ),
+        (
+            "parameter-named-as-variant",
+            "`Passed` is a variant of `Outcome`: a value needs another name",
+        ),
+        (
+            "parameter-named-as-type",
+            "`Outcome` is a type: a value needs another name",
+        ),
+        (
+            "type-parameter-named-as-type",
+            "the type `Light` is already defined",
+        ),
+        (
+            "function-named-as-variant",
+            "`Below` is a variant of `Bound`: a function needs another name",
+        ),
+        (
+            "match-binder-named-as-function",
+            "`cap` names a field here and isn't compared with `cap()`: give it another name, or `_`",
+        ),
+    ] {
+        let output = accord(&["check", &case(name)]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{name}: {stderr}");
+        assert!(stderr.contains(message), "{name}: {stderr}");
+    }
+}
+
 /// Both solvers find no input meets `choose`'s `requires` only through a spec
 /// function that contradicts itself, so the warning is withheld, as the
 /// receipt's conclusions are.

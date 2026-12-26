@@ -1,0 +1,2073 @@
+{
+  "a01-pattern-names-function": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`cap` names a field here and isn't compared with `cap()`: give it another name, or `_`"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a02-pattern-hides-parameter": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`limit` is already a name here"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a03-quantifier-hides-parameter": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`x` is already a name here"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a04-let-hides-parameter": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`n` is already a name here"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a05-parameter-named-result": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "expected a name"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a06-parameter-twice": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`second` has the parameter `n` twice"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a07-parameter-named-as-variant": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`Passed` is a variant of `Outcome`: a value needs another name"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a08-variant-of-two-enums": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "lit": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (light == On and power == On)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "a09-function-named-as-variant-right": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`Below` is a variant of `Bound`: a function needs another name"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a10-function-named-as-variant-left": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`Below` is a variant of `Bound`: a function needs another name"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a11-parameter-named-as-type": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`Outcome` is a type: a value needs another name"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a12-function-named-as-built-in": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`insert` is a built-in function"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a13-look-alike-parameters": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "first": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == \u0430"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "a14-pattern-swaps-names": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "ordered": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == match range { | Empty                         => true | Between(low: high, high: low) => low <= high }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "a15-type-parameter-named-as-type": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "the type `Light` is already defined"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a16-import": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [
+      "ACC0008"
+    ],
+    "warnings": [],
+    "definitions": {
+      "find": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == n"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      },
+      "seen": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (k in m)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "a17-import-named-parameter": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`std` names a package this package depends on; its declarations are written `std.name`"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "a18-event-parameter-twice": {
+    "exit": 4,
+    "standing": null,
+    "rejected": [
+      "`turn` has the parameter `to` twice"
+    ],
+    "codes": [
+      "ACC0001"
+    ],
+    "warnings": [],
+    "definitions": {}
+  },
+  "b01-wraparound-test": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "wraps": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (a + b < a)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "b02-overflow-guard-in-requires": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "next": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: proved",
+          "overflow: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires n + 1 > n",
+          "ensures result == n + 1"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "admitted_domain",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b03-unsigned-difference": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "enough": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (a - b >= 0)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b04-result-past-the-width": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "next": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: proved",
+          "overflow: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == n + 1"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b05-spec-argument-past-the-width": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002",
+      "ACC0014"
+    ],
+    "warnings": [],
+    "definitions": {
+      "bad": {
+        "standing": "failed",
+        "obligations": [
+          "termination: refuted"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "decreases 255 - n",
+          "{ if n <= 255 { 0 } else { bad(n) + 1 } }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "spec_unfolding"
+        ]
+      },
+      "claim": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: blocked"
+        ],
+        "examples": [],
+        "openness": "blocked",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires a + b > 255",
+          "ensures not result and bad(a + b) >= 0"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "unverified_spec",
+          "no_examples",
+          "admitted_domain",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b06-spec-result-past-the-width": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "next": {
+        "standing": "verified",
+        "obligations": [],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "{ n + 1 }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "claim": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (next(n) <= 255)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b07-joined-length": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0003"
+    ],
+    "warnings": [],
+    "definitions": {
+      "claim": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: undecided"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (length(t + t) <= 9007199254740991)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "text_assumptions",
+          "undecided_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b08-decimal-of-a-product": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "claim": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (length(decimal(a * b)) <= 3)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "text_assumptions",
+          "refuted_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "b09-map-past-the-limit": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0003"
+    ],
+    "warnings": [],
+    "definitions": {
+      "claim": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: undecided"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (length(insert(m, k, 0)) <= 4294967295)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "undecided_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "c01-later-row-alone": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "payment": {
+        "standing": "verified",
+        "obligations": [
+          "coverage: proved",
+          "row_reachability: proved",
+          "row_reachability: proved",
+          "row_reachability: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "c02-later-row-with-ensures": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002",
+      "ACC0006"
+    ],
+    "warnings": [],
+    "definitions": {
+      "payment": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted",
+          "coverage: proved",
+          "row_reachability: proved",
+          "row_reachability: proved",
+          "row_reachability: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures blocked implies result == Deny"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "open_case",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "c03-row-out-of-reach": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "payment": {
+        "standing": "failed",
+        "obligations": [
+          "coverage: proved",
+          "row_reachability: proved",
+          "row_reachability: proved",
+          "row_reachability: refuted",
+          "row_reachability: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "c04-row-for-one-input": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "payment": {
+        "standing": "verified",
+        "obligations": [
+          "coverage: proved",
+          "row_reachability: proved",
+          "row_reachability: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "d01-premise-against-requires": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [
+      "warning      price: no input satisfies the left side of an `implies`"
+    ],
+    "definitions": {
+      "price": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved",
+          "overflow: proved",
+          "overflow: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires quantity >= 1",
+          "requires quantity <= 100",
+          "ensures quantity == 0 implies result == 0",
+          "ensures quantity != 0 implies result == quantity * 7 + 3"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d02-premise-past-the-width": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [
+      "warning      clamp: no input satisfies the left side of an `implies`"
+    ],
+    "definitions": {
+      "clamp": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures reading > 3000000000 implies result == 0",
+          "ensures reading <= 3000000000 implies result == reading"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d03-premise-alone": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0006"
+    ],
+    "warnings": [
+      "warning      price: no input satisfies the left side of an `implies`"
+    ],
+    "definitions": {
+      "price": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires quantity >= 1",
+          "ensures quantity == 0 implies result == 0"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "open_case",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d04-premise-contradicts-itself": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [
+      "warning      flagged: no input satisfies the left side of an `implies`"
+    ],
+    "definitions": {
+      "flagged": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures state == Paid and state == Refunded implies result",
+          "ensures state == Paid implies not result",
+          "ensures state == Refunded implies not result"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d05-machine-premise-never-holds": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "Door": {
+        "standing": "verified",
+        "obligations": [
+          "invariant: proved",
+          "invariant: proved",
+          "allowed: proved",
+          "invariant: proved",
+          "allowed: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "invariant locked_stays_shut: locked implies not opened"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "exploration",
+          "no_examples"
+        ]
+      }
+    }
+  },
+  "d06-requires-contradict": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [
+      "warning      same: no input satisfies all its `requires` clauses"
+    ],
+    "definitions": {
+      "same": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires n > 0",
+          "requires n < 0",
+          "ensures result != n"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d07-one-way": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0006"
+    ],
+    "warnings": [],
+    "definitions": {
+      "positive": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result implies n > 0"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "open_case",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "d08-chain-groups-right": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0006",
+      "ACC0007"
+    ],
+    "warnings": [],
+    "definitions": {
+      "chain": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 1,
+        "specification": [
+          "ensures a implies b implies result"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "open_case",
+          "mutation_sample",
+          "surviving_mutants"
+        ]
+      }
+    }
+  },
+  "e01-quantifier-takes-the-rest": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "passes": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == all n in scores: n > 50 and signed"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "list_assumptions",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "e02-quantifier-takes-the-implies": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "alarm": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires 7 in codes",
+          "ensures any n in codes: n == 0 implies result",
+          "ensures not result"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "list_assumptions",
+          "admitted_domain",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "e03-all-of-the-result": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0006"
+    ],
+    "warnings": [],
+    "definitions": {
+      "over": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures all r in result: r > limit and r in xs"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "list_assumptions",
+          "no_examples",
+          "open_case",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "e04-all-of-an-empty-list": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "approved": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == all r in reviews: r"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "list_assumptions",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "e05-same-members": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0006"
+    ],
+    "warnings": [],
+    "definitions": {
+      "reorder": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures length(result) == 3",
+          "ensures all r in result: r in [a, a, b]",
+          "ensures all x in [a, a, b]: x in result"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "open_case",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "f01-claim-needs-more-unfolding": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [
+      "ACC0008"
+    ],
+    "warnings": [],
+    "definitions": {
+      "count_to": {
+        "standing": "verified",
+        "obligations": [
+          "termination: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "decreases n",
+          "{ if n <= 0 { 0 } else { count_to(n - 1) + 1 } }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "five": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == count_to(5)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample",
+          "mutation_incomplete"
+        ]
+      }
+    }
+  },
+  "f02-false-claim-past-one-unfolding": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "count_to": {
+        "standing": "verified",
+        "obligations": [
+          "termination: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "decreases n",
+          "{ if n <= 0 { 0 } else { count_to(n - 1) + 1 } }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "five": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == count_to(5)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "f03-claim-needs-induction": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0003"
+    ],
+    "warnings": [],
+    "definitions": {
+      "count_to": {
+        "standing": "verified",
+        "obligations": [
+          "termination: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "decreases n",
+          "{ if n <= 0 { 0 } else { count_to(n - 1) + 1 } }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "same": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: undecided"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires n >= 0",
+          "ensures result == count_to(n)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "undecided_obligation",
+          "no_examples",
+          "admitted_domain",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "f04-name-says-more-than-body": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "is_sorted": {
+        "standing": "verified",
+        "obligations": [],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "{ a <= b }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "keep": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires a <= b",
+          "ensures result == [a, b, c]",
+          "ensures is_sorted(a: a, b: b, c: c)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "admitted_domain",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "f05-default-outside-the-domain": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "at": {
+        "standing": "verified",
+        "obligations": [
+          "bounds: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "{ if 0 <= k and k < length(xs) { xs[k] } else { 0 } }"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "spec_unfolding"
+        ]
+      },
+      "read": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "bounds: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == at(xs: xs, k: k)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "list_assumptions",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "g01-verified-without-ensures": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "double": {
+        "standing": "verified",
+        "obligations": [
+          "overflow: proved",
+          "overflow: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires 0 <= n and n <= 100"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "g02-nothing-to-check": {
+    "exit": 3,
+    "standing": "unverified",
+    "rejected": [],
+    "codes": [
+      "ACC0012"
+    ],
+    "warnings": [],
+    "definitions": {
+      "same": {
+        "standing": "unverified",
+        "obligations": [],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "g03-intent-contradicts": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "largest": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result <= a and result <= b",
+          "ensures result == a or result == b"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "g04-example-past-the-contract": {
+    "exit": 3,
+    "standing": "incomplete",
+    "rejected": [],
+    "codes": [
+      "ACC0007",
+      "ACC0013"
+    ],
+    "warnings": [],
+    "definitions": {
+      "pick": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [
+          "open when true"
+        ],
+        "survivors": 3,
+        "specification": [
+          "ensures result >= n",
+          "open when true"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "declared_freedoms",
+          "mutation_sample",
+          "surviving_mutants"
+        ]
+      },
+      "five": {
+        "standing": "incomplete",
+        "obligations": [
+          "postcondition: weak_callee"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == 5"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "weak_callee_contract",
+          "no_examples",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "g05-freedom-hides-the-gap": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "positive": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [
+          "open when n >= 0"
+        ],
+        "survivors": 0,
+        "specification": [
+          "ensures result implies n > 0",
+          "open when n >= 0"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "declared_freedoms",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "g06-freedom-keeps-ensures": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002",
+      "ACC0006"
+    ],
+    "warnings": [],
+    "definitions": {
+      "next": {
+        "standing": "failed",
+        "obligations": [
+          "postcondition: refuted",
+          "overflow: proved"
+        ],
+        "examples": [],
+        "openness": "open",
+        "free": [
+          "open when n < 0"
+        ],
+        "survivors": 0,
+        "specification": [
+          "requires n < 100",
+          "ensures result > n",
+          "open when n < 0"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "no_examples",
+          "admitted_domain",
+          "open_case",
+          "declared_freedoms",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "h01-machine-without-invariants": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "Counter": {
+        "standing": "verified",
+        "obligations": [
+          "invariant: proved",
+          "invariant: proved",
+          "allowed: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "exploration",
+          "no_examples"
+        ]
+      }
+    }
+  },
+  "h02-event-does-nothing": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "Job": {
+        "standing": "verified",
+        "obligations": [
+          "invariant: proved",
+          "invariant: proved",
+          "allowed: proved",
+          "overflow: proved",
+          "invariant: proved",
+          "allowed: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "invariant bounded: 0 <= calls and calls <= 3"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "exploration",
+          "no_examples"
+        ]
+      }
+    }
+  },
+  "h03-event-never-allowed": {
+    "exit": 1,
+    "standing": "failed",
+    "rejected": [],
+    "codes": [
+      "ACC0002"
+    ],
+    "warnings": [],
+    "definitions": {
+      "Door": {
+        "standing": "failed",
+        "obligations": [
+          "invariant: proved",
+          "invariant: proved",
+          "allowed: refuted"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "invariant open_door: not shut"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "refuted_obligation",
+          "exploration",
+          "no_examples"
+        ]
+      }
+    }
+  },
+  "i01-unseen-character": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "allowed": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (role != \"admin\u200b\")"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "i02-composed-accent": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "same": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (\"caf\u00e9\" == \"cafe\u0301\")"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "i03-carriage-return-in-comment": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "double": {
+        "standing": "verified",
+        "obligations": [
+          "overflow: proved",
+          "overflow: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires 0 <= n and n <= 100"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "i04-direction-in-comment": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "double": {
+        "standing": "verified",
+        "obligations": [
+          "overflow: proved",
+          "overflow: proved"
+        ],
+        "examples": [],
+        "openness": null,
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "requires 0 <= n and n <= 100"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "admitted_domain",
+          "no_postcondition",
+          "mutation_not_run"
+        ]
+      }
+    }
+  },
+  "i05-text-order": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "before": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [
+          "passed"
+        ],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (a < b)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "j01-clause-over-two-lines": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "read": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [
+          "open when true"
+        ],
+        "survivors": 0,
+        "specification": [
+          "ensures result == n or result == 0",
+          "open when true"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "declared_freedoms",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "j02-slashes-in-a-text": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "local": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == (url == \"http://localhost\" or url == \"\")"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "k01-effect-not-used": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "save": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  },
+  "k02-exact-thirds": {
+    "exit": 0,
+    "standing": "verified",
+    "rejected": [],
+    "codes": [],
+    "warnings": [],
+    "definitions": {
+      "whole": {
+        "standing": "verified",
+        "obligations": [
+          "postcondition: proved",
+          "bounds: proved"
+        ],
+        "examples": [],
+        "openness": "determined",
+        "free": [],
+        "survivors": 0,
+        "specification": [
+          "ensures result == rat(1)"
+        ],
+        "not_proved": [
+          "intent_alignment",
+          "integration",
+          "trusted_components",
+          "no_examples",
+          "mutation_sample"
+        ]
+      }
+    }
+  }
+}

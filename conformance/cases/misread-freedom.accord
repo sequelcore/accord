@@ -1,0 +1,10 @@
+// expect: proved
+// open: determined
+// Reads: `result` says whether `n` is positive, and either answer will do at 0.
+// Means: the `ensures` runs one way and the freedom covers every gap it leaves.
+fn positive(n: i64) -> Bool
+    ensures result implies n > 0
+    open when n >= 0
+{
+    false
+}

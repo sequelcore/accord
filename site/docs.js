@@ -52,6 +52,8 @@ const pages = {
     'Accord files, folders and packages: what a package sees, accord.toml dependencies, and import.'],
   '/semantics': ['Semantics and limits', 'docs/semantics.md',
     'What an Accord proof relies on: size limits, what the solvers assume, where an obligation can stay undecided, and nesting limits.'],
+  '/misreadings': ['Contracts that say less than they read', 'docs/misreadings.md',
+    'Accord clauses that read as one promise and mean a weaker one: what each means, what to write instead and what the check reports.'],
   '/diff': ['Compare contracts', 'docs/diff.md',
     'Compare two versions of an Accord program with accord diff and see whether each contract became stronger or weaker.'],
   '/fmt': ['Format code', 'docs/fmt.md',

@@ -1,0 +1,17 @@
+// expect: proved
+// open: determined
+// Reads: `low <= high` compares the fields `low` and `high`.
+// Means: the labels bind them the other way round, so it compares `high <= low`.
+enum Range { Empty, Between(low: i64, high: i64) }
+
+fn ordered(range: Range) -> Bool
+    ensures result == match range {
+        | Empty                         => true
+        | Between(low: high, high: low) => low <= high
+    }
+{
+    match range {
+        | Empty                    => true
+        | Between(low: a, high: b) => b <= a
+    }
+}

@@ -36,8 +36,8 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 **The checker owns the meaning of a query.** [Obligations](../../crates/accord/src/obligation.rs)
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
-or ask Z3 and cvc5. Each check, including each call to `empty_domains`,
-indexes the ledger afresh and shares parsed entries across workers.
+or ask Z3 and cvc5. Each check, including each call to `empty_domains` or
+`idle_ensures`, indexes the ledger afresh and shares parsed entries across workers.
 Only ledger hits count as reuse in the receipt.
 
 Callers sharing a solver pair can share raw replies when the script,

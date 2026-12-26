@@ -515,3 +515,41 @@ pub fn empty_domains(
         solvers,
     ))
 }
+
+/// An `ensures` with an `implies` whose left side no admitted input meets,
+/// so that part of it claims nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdleEnsures {
+    /// The function.
+    pub function: String,
+    /// The clause as written.
+    pub clause: String,
+    /// The clause's line, in the file that declares the function.
+    pub line: usize,
+}
+
+/// The `ensures` that hold an `implies` whose left side no admitted input
+/// meets, in source order, among the functions [`verify_program`] decides.
+/// One is named only when both solvers find no such input within a small part
+/// of their usual limits, so a hard question names none. A function that
+/// [`empty_domains`] names is left out, and so is one whose definition in
+/// `report`, the check of the same `sources`, rests on a spec function not
+/// proved defined. It changes no report.
+pub fn idle_ensures(
+    sources: &Sources,
+    only: Option<&str>,
+    report: &Report,
+    solvers: &Solvers,
+) -> Result<Vec<IdleEnsures>, Diagnostic> {
+    let (program, names) = package::program_of(sources)?;
+    let target = only.and_then(|name| names.iter().position(|n| n == name));
+    if only.is_some() && target.is_none() {
+        return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
+    }
+    Ok(evidence::idle_ensures(
+        &program,
+        target,
+        &report.definitions,
+        solvers,
+    ))
+}

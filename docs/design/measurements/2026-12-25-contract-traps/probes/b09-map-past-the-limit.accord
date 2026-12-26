@@ -1,0 +1,8 @@
+// reads: a map holds at most 4294967295 keys, one with a key inserted in a clause included.
+// means: an insert in a clause has no limit.
+// predict: not verified
+fn claim(m: Map<i64, i64>, k: i64) -> Bool
+    ensures result == (length(insert(m, k, 0)) <= 4294967295)
+{
+    true
+}

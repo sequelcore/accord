@@ -1,0 +1,13 @@
+// expect: proved, proved, proved, proved, passed
+// Reads: the second row sends every blocked payment to `Deny`.
+// Means: a row holds only where no row above does, so a blocked payment over 100 is reviewed.
+enum Decision { Allow, Review, Deny }
+
+fn payment(amount: i64, blocked: Bool) -> Decision
+decide {
+    | amount > 100 => Review
+    | blocked      => Deny
+    | otherwise    => Allow
+}
+
+example payment(amount: 200, blocked: true) == Review

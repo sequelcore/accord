@@ -1,0 +1,8 @@
+// expect: error
+// `direct`, imported here, names a parameter as a variant it can use.
+import direct
+
+fn one() -> i64
+{
+    1
+}

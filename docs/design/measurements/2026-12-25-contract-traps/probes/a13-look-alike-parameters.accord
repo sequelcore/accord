@@ -1,0 +1,10 @@
+// reads: the result is the first parameter, `a`.
+// means: the clause and the body name the second, a Cyrillic letter that looks the same.
+// predict: verified, determined, no warning
+fn first(a: i64, а: i64) -> i64
+    ensures result == а
+{
+    а
+}
+
+example first(a: 1, а: 2) == 2

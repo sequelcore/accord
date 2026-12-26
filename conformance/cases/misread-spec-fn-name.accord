@@ -1,0 +1,15 @@
+// expect: proved, proved, passed
+// open: determined
+// Reads: the result is sorted.
+// Means: `is_sorted` is what its body says, and its body compares only the first two.
+spec fn is_sorted(a: i64, b: i64, c: i64) -> Bool { a <= b }
+
+fn keep(a: i64, b: i64, c: i64) -> List<i64>
+    requires a <= b
+    ensures result == [a, b, c]
+    ensures is_sorted(a: a, b: b, c: c)
+{
+    [a, b, c]
+}
+
+example keep(a: 1, b: 2, c: 0) == [1, 2, 0]

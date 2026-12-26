@@ -1,0 +1,11 @@
+// expect: proved, passed
+// open: determined
+// Reads: `(all n in scores: n > 50) and signed`: every score passes, and it is signed.
+// Means: `signed` is inside the `all`, so with no scores the result is `true`, signed or not.
+fn passes(scores: List<i64>, signed: Bool) -> Bool
+    ensures result == all n in scores: n > 50 and signed
+{
+    all n in scores: n > 50 and signed
+}
+
+example passes(scores: [], signed: false) == true

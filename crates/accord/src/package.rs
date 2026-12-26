@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::check::{Reach, check_packages};
 use crate::syntax::{self, Body, Expr, Function, Program, Start, Type};
 use crate::{Diagnostic, DiagnosticCode};
 
@@ -693,6 +694,7 @@ fn valid_name(name: &str) -> Result<(), Diagnostic> {
 pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Diagnostic> {
     let mut names = Vec::new();
     let mut parsed = Vec::new();
+    let mut reach = Vec::new();
     if sources.packages.iter().any(|p| p.name == STANDARD) {
         return Err(Diagnostic::new(0, standard_name_taken()));
     }
@@ -703,6 +705,7 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
     let mut index = 0;
     while let Some(&package) = packages.get(index) {
         let mut part = empty();
+        let mut uses = package.dependencies.clone();
         for (name, source) in &package.files {
             let file = if index == 0 {
                 name.clone()
@@ -711,10 +714,13 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
             };
             let (mut declared, imports) =
                 syntax::parse_file(source, &package.dependencies).map_err(|d| d.in_file(&file))?;
-            if imports.iter().any(|(import, _)| import == STANDARD)
-                && !packages.iter().any(|p| p.name == STANDARD)
-            {
-                packages.push(&standard);
+            if imports.iter().any(|(import, _)| import == STANDARD) {
+                if !packages.iter().any(|p| p.name == STANDARD) {
+                    packages.push(&standard);
+                }
+                if !uses.iter().any(|u| u == STANDARD) {
+                    uses.push(STANDARD.to_string());
+                }
             }
             if let Some((import, line)) = imports
                 .iter()
@@ -751,6 +757,14 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
             names.push(file);
             append(&mut part, declared);
         }
+        reach.push(Reach {
+            package: if index == 0 {
+                String::new()
+            } else {
+                package.name.clone()
+            },
+            uses,
+        });
         parsed.push(part);
         index += 1;
     }
@@ -766,7 +780,7 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
         }
         append(&mut program, part);
     }
-    crate::check::check(&mut program, &names)?;
+    check_packages(&mut program, &names, &reach)?;
     Ok((program, names))
 }
 

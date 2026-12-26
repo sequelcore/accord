@@ -1,0 +1,13 @@
+// expect: proved, proved, proved
+// open: determined
+// Reads: an order both paid and refunded is flagged.
+// Means: `state` has one value, so the clause claims nothing.
+enum State { Paid, Refunded }
+
+fn flagged(state: State) -> Bool
+    ensures state == Paid and state == Refunded implies result
+    ensures state == Paid implies not result
+    ensures state == Refunded implies not result
+{
+    false
+}

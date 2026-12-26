@@ -1,0 +1,8 @@
+// reads: the decimal text of a `u8` holds at most 3 characters.
+// means: `a * b` is mathematical, up to 65025, so it can hold 5.
+// predict: failed (postcondition refuted)
+fn claim(a: u8, b: u8) -> Bool
+    ensures result == (length(decimal(a * b)) <= 3)
+{
+    true
+}

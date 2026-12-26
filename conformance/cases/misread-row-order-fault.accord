@@ -1,0 +1,12 @@
+// expect: refuted, proved, proved, proved, proved
+// Reads: the second row sends every blocked payment to `Deny`.
+// Means: the `ensures` says it for every input, so the table breaks it.
+enum Decision { Allow, Review, Deny }
+
+fn payment(amount: i64, blocked: Bool) -> Decision
+    ensures blocked implies result == Deny
+decide {
+    | amount > 100 => Review
+    | blocked      => Deny
+    | otherwise    => Allow
+}

@@ -1,0 +1,12 @@
+// reads: the same claim as a09, with its sides exchanged.
+// means: on the left of `==`, the function, so the result is `Unbounded`.
+// predict: verified, no warning
+enum Bound { Unbounded, Below(limit: i64) }
+
+spec fn Below(limit: i64) -> Bound { Unbounded }
+
+fn bound() -> Bound
+    ensures Below(limit: 5) == result
+{
+    Unbounded
+}

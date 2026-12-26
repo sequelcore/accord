@@ -1,0 +1,8 @@
+// reads: the function gives the values over the limit.
+// means: whatever it gives is over the limit, which an empty list meets.
+// predict: incomplete (open case)
+fn over(xs: List<i64>, limit: i64) -> List<i64>
+    ensures all r in result: r > limit and r in xs
+{
+    []
+}

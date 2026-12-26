@@ -1,0 +1,9 @@
+// reads: readings over 3000000000 are clamped to 0.
+// means: no `i32` is that large, so the clause claims nothing.
+// predict: verified, determined, no warning
+fn clamp(reading: i32) -> i32
+    ensures reading > 3000000000 implies result == 0
+    ensures reading <= 3000000000 implies result == reading
+{
+    reading
+}

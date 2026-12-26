@@ -1,0 +1,9 @@
+// expect: proved
+// open: open
+// Reads: `(a implies b) implies result`.
+// Means: `a implies (b implies result)`, so with `a` false `result` is free.
+fn chain(a: Bool, b: Bool) -> Bool
+    ensures a implies b implies result
+{
+    a and b
+}

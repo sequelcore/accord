@@ -1,0 +1,20 @@
+// expect: error
+// Would read: `result` says whether `bound` is the cap that `cap()` names, 5.
+// Would mean: `cap` in the pattern is a new name for the field, so any `Below` counts.
+enum Bound { Unbounded, Below(limit: i64) }
+
+spec fn cap() -> i64 { 5 }
+
+fn is_cap(bound: Bound) -> Bool
+    ensures result == match bound {
+        | Unbounded  => false
+        | Below(cap) => true
+    }
+{
+    match bound {
+        | Unbounded => false
+        | Below(_)  => true
+    }
+}
+
+example is_cap(Below(limit: 999)) == true

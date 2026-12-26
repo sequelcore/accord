@@ -1,0 +1,12 @@
+// reads: `(any n in codes: n == 0) implies result`: one zero is enough for `true`.
+// means: `any n in codes: (n == 0 implies result)`, which any nonzero code meets.
+// predict: verified, determined, no warning
+fn alarm(codes: List<i64>) -> Bool
+    requires 7 in codes
+    ensures any n in codes: n == 0 implies result
+    ensures not result
+{
+    false
+}
+
+example alarm([0, 7]) == false

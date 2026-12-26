@@ -1,0 +1,10 @@
+// expect: proved, proved
+// open: determined
+// Reads: readings over 3000000000 are clamped to 0.
+// Means: no `i32` is that large, so the clause claims nothing.
+fn clamp(reading: i32) -> i32
+    ensures reading > 3000000000 implies result == 0
+    ensures reading <= 3000000000 implies result == reading
+{
+    reading
+}

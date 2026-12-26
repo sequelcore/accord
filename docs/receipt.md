@@ -109,6 +109,18 @@ no standing, exit code, JSON receipt, build or run. A machine's members are not 
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
+It warns in the same way of an `ensures` with an `implies` whose left side no
+admitted input meets, with the clause and its line:
+``warning      f: no input satisfies the left side of an `implies` ``. That
+part of the clause promises nothing. The question is asked for each
+`implies` that stands at the top of the clause, beside an `and` or to the
+right of another `implies`, unless its left side reads `result`. Z3 is asked
+first, and cvc5 only where Z3 finds no input. Each has a fiftieth of its
+usual resource limit, so a hard question gives no warning and no long wait.
+A function already warned of for its `requires` isn't named again.
+[Contracts that say less than they read](misreadings.md) lists the gaps no
+warning covers.
+
 ## What a verified result relies on
 
 Version 18 of the [JSON receipt](receipt-json.md) does not give a complete

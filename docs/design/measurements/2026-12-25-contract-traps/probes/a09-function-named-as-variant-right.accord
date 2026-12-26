@@ -1,0 +1,12 @@
+// reads: `Below(limit: 5)` is one thing wherever it is written.
+// means: on the right of `==`, the variant.
+// predict: verified
+enum Bound { Unbounded, Below(limit: i64) }
+
+spec fn Below(limit: i64) -> Bound { Unbounded }
+
+fn bound() -> Bound
+    ensures result == Below(limit: 5)
+{
+    Bound.Below(limit: 5)
+}

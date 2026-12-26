@@ -1,0 +1,8 @@
+// expect: proved, proved
+// Reads: `double` is verified, so it doubles.
+// Means: only that nothing overflows; no clause says what it gives.
+fn double(n: i32) -> i32
+    requires 0 <= n and n <= 100
+{
+    n + n + n
+}

@@ -1,0 +1,18 @@
+// expect: proved, proved, proved, proved, proved
+// Reads: once locked, the door opens no more.
+// Means: no event sets `locked`, so the invariant claims nothing.
+machine Door {
+    state { locked: Bool, opened: Bool }
+
+    init start() { next { locked: false, opened: false } }
+
+    event open_door()
+        requires not opened and not locked
+    { next { opened: true } }
+
+    event close_door()
+        requires opened
+    { next { opened: false } }
+
+    invariant locked_stays_shut: locked implies not opened
+}

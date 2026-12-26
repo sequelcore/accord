@@ -1,0 +1,13 @@
+// expect: proved, proved, proved, passed, passed
+// Reads: the second row denies every amount from 0.
+// Means: it denies only 5, the one amount the row above leaves to it.
+enum Decision { Allow, Deny }
+
+fn payment(amount: i64) -> Decision
+decide {
+    | amount != 5 => Allow
+    | amount >= 0 => Deny
+}
+
+example payment(amount: 4) == Allow
+example payment(amount: 5) == Deny

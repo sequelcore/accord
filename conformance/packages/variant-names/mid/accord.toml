@@ -1,0 +1,5 @@
+[package]
+name = "mid"
+
+[dependencies]
+deep = { path = "../deep" }

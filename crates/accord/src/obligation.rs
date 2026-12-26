@@ -30,7 +30,7 @@
 
 use std::borrow::Cow;
 
-use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Program, Role};
+use crate::syntax::{Body, ClauseKind, Expr, Function, MAX_DEPTH, Op, Program, Role};
 
 mod builds;
 mod calls;
@@ -425,6 +425,39 @@ pub(crate) fn mutant_obligations<'a>(scripts: &MutantScripts<'a>) -> Vec<Obligat
         false,
     )
 }
+
+/// The left side of each `implies` that `ensures`, a clause's condition,
+/// states of its own: at its top, on either side of an `and`, or to the
+/// right of another `implies`, whose left side it then takes with its own.
+/// One that reads `result` is left out: whether it can hold is the body's
+/// question, not the inputs'.
+pub(crate) fn premises(ensures: &Expr) -> Vec<Expr> {
+    fn reads_result(expr: &Expr) -> bool {
+        matches!(expr, Expr::Name(name, _) if name == "result")
+            || expr.children().into_iter().any(reads_result)
+    }
+    let mut found = Vec::new();
+    let mut pending = vec![(ensures, None::<Expr>)];
+    while let Some((expr, before)) = pending.pop() {
+        match expr {
+            Expr::Binary(Op::And, left, right) => {
+                pending.push((right, before.clone()));
+                pending.push((left, before));
+            }
+            Expr::Binary(Op::Implies, left, right) if !reads_result(left) => {
+                let premise = match before {
+                    Some(before) => Expr::Binary(Op::And, Box::new(before), left.clone()),
+                    None => (**left).clone(),
+                };
+                found.push(premise.clone());
+                pending.push((right, Some(premise)));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Whether some input meets every `requires` of a unit's function, the first
 /// in its program, as its parameters' types allow: an existential question
 /// whose answer, when no input does, makes each universal obligation of the

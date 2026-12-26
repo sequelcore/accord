@@ -1,0 +1,12 @@
+// reads: an order both paid and refunded is flagged.
+// means: `state` has one value, so the clause claims nothing.
+// predict: verified, determined, no warning
+enum State { Paid, Refunded }
+
+fn flagged(state: State) -> Bool
+    ensures state == Paid and state == Refunded implies result
+    ensures state == Paid implies not result
+    ensures state == Refunded implies not result
+{
+    false
+}
