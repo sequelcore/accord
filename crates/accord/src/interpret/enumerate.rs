@@ -103,7 +103,7 @@ fn product(parts: &[Vec<Value>], cap: usize) -> Vec<Vec<Value>> {
 }
 
 /// A few values of `ty`, the simplest first.
-fn values(ty: &Type, program: &Program) -> Vec<Value> {
+pub(super) fn values(ty: &Type, program: &Program) -> Vec<Value> {
     let fields = |fields: &[(String, Type)]| {
         let parts: Vec<Vec<Value>> = fields
             .iter()
@@ -234,7 +234,7 @@ fn values(ty: &Type, program: &Program) -> Vec<Value> {
 
 /// Each way to choose an index for every quantifier `count` deep, each below
 /// the longest list tried.
-fn indices(count: usize) -> Vec<Vec<usize>> {
+pub(super) fn indices(count: usize) -> Vec<Vec<usize>> {
     let mut out = vec![Vec::new()];
     for _ in 0..count {
         out = out
@@ -255,11 +255,13 @@ fn indices(count: usize) -> Vec<Vec<usize>> {
 /// with the types it uses, replaying each as a solver's model.
 pub(crate) fn enumerate(obligation: &Obligation, program: &Program) -> Enumeration {
     let function = obligation.function;
-    let parts: Vec<Vec<Value>> = function
+    // An `until`'s claim is also about the states and the item of a step.
+    let params: Vec<&(String, Type)> = function
         .params
         .iter()
-        .map(|(_, ty)| values(ty, program))
+        .chain(obligation.stop.iter().flat_map(|stop| &stop.until.params))
         .collect();
+    let parts: Vec<Vec<Value>> = params.iter().map(|(_, ty)| values(ty, program)).collect();
     let bound: Vec<&String> = obligation.bound.iter().map(|(index, _)| index).collect();
     let mut enumeration = Enumeration {
         found: None,
@@ -268,8 +270,7 @@ pub(crate) fn enumerate(obligation: &Obligation, program: &Program) -> Enumerati
     };
     for combination in product(&parts, MAX_INPUTS) {
         enumeration.tried += 1;
-        let inputs: Inputs = function
-            .params
+        let inputs: Inputs = params
             .iter()
             .map(|(name, _)| name.clone())
             .zip(combination.iter().map(Value::source))

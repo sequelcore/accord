@@ -26,7 +26,9 @@ pub(crate) struct Unit<'a> {
     /// The normalized function first, then every function it calls, directly
     /// or not, as `f0`, `f1`, ...; its direct callees come first among them.
     /// Its enums are those the function and its direct callees' contracts
-    /// use, the only ones a script declares.
+    /// use, the only ones a script declares. After the callees comes the
+    /// `until` of each `fold` it holds, as a function of its own
+    /// ([`Renamer::stop`]): the function's obligations read it.
     pub program: Program,
     /// The function as written.
     pub source: &'a Function,
@@ -82,7 +84,8 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
         functions: Vec::new(),
     };
     let mut function = renamer.contract(source);
-    let repeated_effect = number_effectful_calls(program, &mut function);
+    let mut numbered = 0;
+    let mut repeated_effect = number_effectful_calls(program, &mut function, &mut numbered);
     renamer.body(&mut function, &source.params);
     // A function that calls itself takes the name its calls give it, so
     // they name it rather than a copy of its contract.
@@ -104,9 +107,28 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized
         })
         .collect();
+    let folds = renamer.clone().folds(direct);
+    let mut stops = Vec::new();
+    for (index, callee) in callees.iter().enumerate() {
+        let traversal = renamer.functions[index];
+        let taken = source.params.len();
+        if let Some((stop, repeated)) = renamer.stop(traversal, &callee.name, taken, numbered) {
+            repeated_effect |= repeated;
+            stops.push(stop);
+        }
+    }
+    // A script that reads an `until` declares its step and what it calls, so
+    // the types their contracts use are declared too.
+    if !stops.is_empty() {
+        while callees.len() < renamer.functions.len() {
+            let index = callees.len();
+            let mut normalized = renamer.contract(renamer.functions[index]);
+            normalized.name = format!("f{index}");
+            callees.push(normalized);
+        }
+    }
     let visible = renamer.enums.len();
     let visible_records = renamer.records.len();
-    let folds = renamer.clone().folds(direct);
     let mut index = 0;
     while index < renamer.functions.len() {
         let callee = renamer.functions[index];
@@ -115,7 +137,9 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized.name = format!("f{index}");
             callees.push(normalized);
         }
-        number_effectful_calls(program, &mut callees[index]);
+        number_effectful_calls(program, &mut callees[index], &mut 0);
+        // A `fold`'s names its step and what its `until` calls, so they are
+        // callees too: it rests on them.
         renamer.body(&mut callees[index], &callee.params);
         index += 1;
     }
@@ -155,6 +179,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     };
     let mut functions = vec![function];
     functions.extend(callees);
+    functions.extend(stops);
     Unit {
         program: Program {
             runtime_types: program.runtime_types.clone(),
@@ -195,10 +220,11 @@ pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
     false
 }
 
-/// Number before inlining so copies of a binding share one evaluation.
+/// Number before inlining so copies of a binding share one evaluation,
+/// from `next`, which becomes the number after the last.
 /// Detect repeated calls here too: a binding outside a quantifier can be
 /// read inside it without repeating the call.
-fn number_effectful_calls(program: &Program, function: &mut Function) -> bool {
+fn number_effectful_calls(program: &Program, function: &mut Function, next: &mut usize) -> bool {
     fn number(program: &Program, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
         if let Expr::Quantified(_, _, range, condition, _) = expr {
             number(program, range.list_mut(), next, repeated);
@@ -220,9 +246,8 @@ fn number_effectful_calls(program: &Program, function: &mut Function) -> bool {
             number(program, child, next, repeated);
         }
     }
-    let mut next = 0;
     let mut repeated = false;
-    let mut visit = |expr: &mut Expr| number(program, expr, &mut next, &mut repeated);
+    let mut visit = |expr: &mut Expr| number(program, expr, next, &mut repeated);
     match &mut function.body {
         Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => visit(body),

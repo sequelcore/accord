@@ -535,6 +535,14 @@ pub(crate) fn stepped_name(
 /// What stands before `until`'s condition, as written, in a traversal's name.
 pub(crate) const UNTIL: &str = " until ";
 
+/// The name, in a normalized unit, of the function whose body is the `until`
+/// of the traversal `traversal`, which no declaration can have.
+pub(crate) fn stop_name(traversal: &str) -> String {
+    format!("{traversal}{STOP}")
+}
+
+const STOP: &str = ".until";
+
 /// Whether `name` is a `fold`'s traversal.
 pub(crate) fn is_traversal(name: &str) -> bool {
     name.starts_with("fold(")
@@ -561,15 +569,29 @@ pub(crate) struct Feed {
 /// the step's other arguments, each named after the step's parameter.
 #[derive(Clone, Debug)]
 pub(crate) struct Stepped {
-    /// The step's name.
+    /// The step's name in the source; `call` names it as the program does.
     pub step: String,
-    /// The call of the step, of the names [`STATE`] and [`ITEM`] and the
-    /// traversal's other parameters.
+    /// The call of the step, of [`ITEM`] and the traversal's parameters but
+    /// the items, each by its name.
     pub call: Expr,
-    /// The condition that stops the traversal after a step, of [`STATE`].
+    /// The condition that stops the traversal after a step, of its first
+    /// parameter, the state.
     pub until: Option<Expr>,
-    /// The record the state is.
-    pub record: String,
+    /// What it gives.
+    pub gives: Fed,
+}
+
+/// The `Fed<R>` a traversal gives, by the names its values have, which a
+/// normalized unit writes otherwise.
+#[derive(Clone, Debug)]
+pub(crate) struct Fed {
+    pub name: String,
+    pub ended: String,
+    pub interrupted: String,
+    /// The field of both variants that holds the state.
+    pub state: String,
+    /// The field of `interrupted` that says why a read failed.
+    pub message: String,
 }
 
 /// The names a traversal gives the state, the items and the item: a keyword
@@ -577,6 +599,13 @@ pub(crate) struct Stepped {
 pub(crate) const STATE: &str = "$state";
 pub(crate) const ITEMS: &str = "in";
 pub(crate) const ITEM: &str = "$item";
+
+/// The runtime type whose items, each a `Text`, a `fold` over a state reads.
+pub(crate) const ITEMS_TYPE: &str = "Items";
+
+/// The runtime type whose chunks, each a `Bytes`, a `fold` over a machine or
+/// a state reads.
+pub(crate) const CHUNKS_TYPE: &str = "Chunks";
 
 /// What a field belongs to.
 #[derive(Clone, Debug, PartialEq)]
@@ -986,6 +1015,11 @@ impl Function {
     /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
         matches!(self.body, Body::Runtime | Body::Fold(_))
+    }
+
+    /// Whether it is an `until` of a normalized unit ([`stop_name`]).
+    pub fn is_stop(&self) -> bool {
+        self.name.ends_with(STOP)
     }
 
     /// The expressions whose value is the function's value: its body, or

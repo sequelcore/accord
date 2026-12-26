@@ -196,7 +196,11 @@ state the call returns to the next call.
   returns.
 - `until`, which may be left out, is checked after each step, and a
   traversal it stops gives `Ended` with that state. It reads only the
-  state, so it can't touch the world.
+  state, not a parameter or a name around the `fold`, and can't touch the
+  world.
+- Arithmetic, a division, an index or a call in `until` has the obligations
+  it would have anywhere else in the function the `fold` is in
+  ([below](#what-a-proof-knows-in-until)).
 - It gives a `Fed<R>`, `R` the record the step returns: `Ended(state: R)`
   when the input ended or `until` held, or
   `Interrupted(state: R, message: Text)` when a read failed or an item was
@@ -208,10 +212,10 @@ state the call returns to the next call.
   [`Chunks`](#passing-chunks-to-a-step-function).
 - The step's `requires` on the state must hold of `first`, an obligation of
   the function the `fold` is in. Its `ensures` must give them again, an
-  obligation of the step. That is all a proof knows of the state the `fold`
-  gives. When several `fold`s pass the state to one step as different
-  parameters, each `fold` has its own obligation, and the step must give its
-  `requires` again for each of those parameters.
+  obligation of the step. Outside `until`, that is all a proof knows of the
+  state the `fold` gives. When several `fold`s pass the state to one step as
+  different parameters, each `fold` has its own obligation, and the step must
+  give its `requires` again for each of those parameters.
 - The step's contract, its parameters that take the state and the item, and
   `until` are part of the identity of the function that writes the `fold`:
   changing one changes its hash. The step's body isn't.
@@ -220,6 +224,36 @@ state the call returns to the next call.
   takes it; an item that breaks it stops the run. The receipt lists each
   function that holds such a `fold` as `fold_trusted`, as it lists a
   machine's.
+
+### What a proof knows in `until`
+
+`until` is evaluated only after a step, never on `first`, so its proofs know
+of the state it reads what the step's `ensures` says, for some state and item
+that the step's `requires` admits. They also know that a chunk holds from 1
+to 65,536 bytes, the values the `fold` gives the step's other arguments, the
+function's `requires`, and the conditions around the `fold`.
+
+For example, when a step ensures `0 <= result.n and result.n <= limit` and
+the `fold` gives it `limit: 100`, `until r.n + 1 > 100` is proved not to
+overflow. Without that `ensures`, a proof would know nothing of `r.n`,
+whatever the step's body does.
+
+- An obligation is refuted only by a run of the `fold` from `first`, over one
+  item given again and again, in which `until` fails. A state that the step's
+  contract allows and no such run reaches gives a
+  [weak callee](checking.md#weak-callee): a stronger `ensures` on the step
+  can settle it.
+- The item is one the input can give: a chunk of 1 to 65,536 bytes, or a text
+  that holds no `separator` and at most `limit` bytes. A parameter's `Items`
+  can give any text, since the caller chooses them. When the items come from
+  anything but a parameter or a call of `items` in the function itself, their
+  separator and limit aren't known, and nothing is refuted.
+- When the step reads an input itself, the run gives it one that has ended,
+  and stops after that step, since it may be the `fold`'s own. What only the
+  runtime can give, such as a database, or a machine that the step feeds,
+  leaves the obligation undecided.
+- The function isn't verified until its step and every function `until` calls
+  are.
 
 ### Limiting an item's length
 

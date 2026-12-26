@@ -171,7 +171,8 @@ spec function it rests on isn't proved defined.
 The same input can show that a row is
 reachable in one table and that another table misses a case. A script holds a
 callee's contract, never its body; an outcome resting on a replayed model, which
-runs the body, is also keyed by every callee's body. An unreadable or nonmatching entry
+runs the body, is also keyed by every callee's body, and one about the `until`
+of a `fold` by that whole `fold`. An unreadable or nonmatching entry
 is recomputed; undecided checks run again. Examples always execute. Deleting
 the ledger costs time only.
 
