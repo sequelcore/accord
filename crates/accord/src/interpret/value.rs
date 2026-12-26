@@ -347,15 +347,8 @@ impl Value {
 /// Reads a solver's value for a parameter of type `ty`, written as
 /// [`Value::source`] writes it.
 pub(crate) fn read(value: &str, ty: &Type) -> Option<Value> {
-    // A text is everything between its quotes, whatever it holds.
     if *ty == Type::Rat {
         return crate::rat::Rat::parse(value).map(Value::Rat);
-    }
-    if *ty == Type::Text {
-        return value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .map(|v| Value::Text(v.to_string()));
     }
     // A runtime type's value is whatever the solver calls it.
     if let Type::Runtime(name) = ty {

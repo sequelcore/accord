@@ -198,9 +198,9 @@ programs of `conformance/programs`: `axios-retry`, `cedar`, `db-counts`,
 solvers' usual limits and with the smaller ones below. It gave no warning
 either. The faulty copies weren't scanned.
 
-Once `main` at `c98e5c6` was merged, the packages and programs in
+Once `main` at `550fa04` was merged, the packages and programs in
 `conformance` were scanned again with the smaller limits, `safety-net` and the
-faulty copies included. The 209 that are accepted get no warning. The only
+faulty copies included. The 210 that are accepted get no warning. The only
 names rejected are the two that `packages/variant-names` is there to reject.
 
 ### Cost of the warning

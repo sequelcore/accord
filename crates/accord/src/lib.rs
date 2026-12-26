@@ -121,6 +121,7 @@ pub enum Outcome {
         /// The counterexample's inputs.
         inputs: Inputs,
         /// Each call as written, with the result the counterexample gives it.
+        /// For a `fold`'s `until`, its step by name, with the state it gives.
         calls: Inputs,
     },
     /// Not proved from the invariants alone, though the machine may be right:

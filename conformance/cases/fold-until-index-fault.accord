@@ -1,0 +1,25 @@
+// expect: proved, refuted, refuted, refuted
+// The state the step gives breaks an index inside a quantifier, an index and
+// a divisor that `until` evaluates.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Words {
+    seen: List<i64>,
+    at: i64,
+    of: Rat,
+}
+
+fn noted(w: Words, chunk: Bytes) -> Words
+{
+    Words { seen: [1], at: 1, of: rat(0) }
+}
+
+fn read() -> Fed<Words> / { stdin }
+{
+    let first = Words { seen: [], at: 0, of: rat(1) }
+    fold chunk in stdin_chunks() from w = first: noted(w: w, chunk: chunk) until (any i in indices(w.seen): w.seen[i + 1] < 0) or w.seen[w.at] > 0 or rat(1) / w.of > rat(1)
+}

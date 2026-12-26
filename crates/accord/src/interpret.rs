@@ -15,6 +15,7 @@ mod enumerate;
 mod eval;
 mod machine;
 mod replay;
+mod stops;
 mod value;
 
 pub(crate) use enumerate::{Enumeration, enumerate};

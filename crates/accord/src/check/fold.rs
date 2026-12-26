@@ -26,21 +26,14 @@ use super::expr::Scope;
 use super::type_name;
 use crate::Diagnostic;
 use crate::syntax::{
-    Body, Clause, ClauseKind, ENDED, Enum, Expr, Feed, Fold, Function, INTERRUPTED, ITEM, ITEMS,
-    Machine, Op, Owner, Program, Record, STATE, Start, Stepped, Traversal, Type, fed, stepped_name,
-    traversal_name,
+    Body, CHUNKS_TYPE, Clause, ClauseKind, ENDED, Enum, Expr, Fed, Feed, Fold, Function,
+    INTERRUPTED, ITEM, ITEMS, ITEMS_TYPE, Machine, Op, Owner, Program, Record, STATE, Start,
+    Stepped, Traversal, Type, fed, stepped_name, traversal_name,
 };
 
 /// The parameter of a traversal that holds the chunks: a keyword, so no
 /// init's parameter has its name.
 const CHUNKS: &str = ITEMS;
-
-/// The runtime type whose items, each a `Text`, a `fold` over a state reads.
-const ITEMS_TYPE: &str = "Items";
-
-/// The runtime type whose chunks, each a `Bytes`, a `fold` over a machine or
-/// a state reads.
-const CHUNKS_TYPE: &str = "Chunks";
 
 /// The machine a `Fed<M>` names.
 fn fed_machine(name: &str) -> Option<&str> {
@@ -671,14 +664,20 @@ fn stepped_traversal(
         line,
         file: step.file,
         params,
-        ret: Type::Enum(fed),
+        ret: Type::Enum(fed.clone()),
         effects: Vec::new(),
         clauses,
         body: Body::Fold(Box::new(Traversal::State(Stepped {
             step: step.name.clone(),
             call: Expr::Call(step.name.clone(), args, site),
             until: until.map(|u| substituted(u, binder, &first)),
-            record: record.clone(),
+            gives: Fed {
+                name: fed,
+                ended: ENDED.to_string(),
+                interrupted: INTERRUPTED.to_string(),
+                state: "state".to_string(),
+                message: "message".to_string(),
+            },
         }))),
         written: None,
         machine: None,

@@ -1,0 +1,28 @@
+// expect: proved, proved, proved, proved, proved, proved
+// An index, a divisor, an index inside a quantifier and a sum under an `if`,
+// in the `until` of a `fold` over chunks. The first state would break them,
+// but `until` reads only a state the step gave.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+
+record Words {
+    seen: List<i64>,
+    at: i64,
+    of: Rat,
+}
+
+fn noted(w: Words, chunk: Bytes) -> Words
+    ensures 0 <= result.at and result.at < length(result.seen)
+    ensures result.of != rat(0)
+{
+    Words { seen: [length(chunk), 0], at: 1, of: rat(2) }
+}
+
+fn read() -> Fed<Words> / { stdin }
+{
+    let first = Words { seen: [], at: 5, of: rat(0) }
+    fold chunk in stdin_chunks() from w = first: noted(w: w, chunk: chunk) until w.seen[w.at] > 0 or rat(1) / w.of > rat(1) or (any i in indices(w.seen): w.seen[i] < 0) or (if w.at < 100 { w.at + 1 > 5 } else { false })
+}

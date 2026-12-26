@@ -8,8 +8,8 @@ use super::value::insert;
 use super::{Host, Value, broken_requires, meets};
 use crate::obligation::{Guard, MAX_LENGTH, MAX_TEXT_LENGTH, term};
 use crate::syntax::{
-    Arith, Body, Build, ClauseKind, ENDED, Expr, Form, Function, INTERRUPTED, ITEM, Keyed,
-    MAX_DEPTH, Op, Ordered, Owner, Quantifier, Range, STATE, Site, Stepped, Traversal, Type, fed,
+    Arith, Body, Build, ClauseKind, Expr, Form, Function, ITEM, Keyed, MAX_DEPTH, Op, Ordered,
+    Owner, Quantifier, Range, Site, Stepped, Traversal, Type,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -149,19 +149,20 @@ impl Env<'_> {
         host: &dyn Host,
         written: &str,
     ) -> Result<Value, String> {
-        let [(_, first), (_, items), others @ ..] = names else {
+        let [(named, first), (_, items), others @ ..] = names else {
             return Err(format!("`{written}` reads a state and items"));
         };
-        let Some(step) = self.functions.iter().find(|f| f.name == stepped.step) else {
-            return Err(format!("`{}` can't be run here", stepped.step));
-        };
-        let Expr::Call(_, args, _) = &stepped.call else {
+        let Expr::Call(step, args, _) = &stepped.call else {
             return Err(format!("`{written}` calls its step"));
         };
+        let Some(step) = self.functions.iter().find(|f| f.name == *step) else {
+            return Err(format!("`{}` can't be run here", stepped.step));
+        };
+        let gives = &stepped.gives;
         let at = |why: String| format!("`{written}`: {why}");
         let give = |variant: &str, state: Value, mut fields: Vec<(String, Value)>| {
-            fields.insert(0, ("state".to_string(), state));
-            Value::Variant(fed(&stepped.record), variant.to_string(), fields)
+            fields.insert(0, (gives.state.clone(), state));
+            Value::Variant(gives.name.clone(), variant.to_string(), fields)
         };
         let mut state = first.clone();
         let chunked = matches!(items, Value::Runtime(ty, _) if ty == "Chunks");
@@ -175,12 +176,12 @@ impl Env<'_> {
             };
             let bytes = match next {
                 Ok(Some(bytes)) => bytes,
-                Ok(None) => return Ok(give(ENDED, state, Vec::new())),
+                Ok(None) => return Ok(give(&gives.ended, state, Vec::new())),
                 Err(message) => {
                     return Ok(give(
-                        INTERRUPTED,
+                        &gives.interrupted,
                         state,
-                        vec![("message".to_string(), Value::Text(message))],
+                        vec![(gives.message.clone(), Value::Text(message))],
                     ));
                 }
             };
@@ -191,7 +192,7 @@ impl Env<'_> {
                 Value::Text(accord_runtime::item_text(read, bytes).map_err(at)?)
             };
 
-            let mut bound = vec![(STATE.to_string(), state), (ITEM.to_string(), item)];
+            let mut bound = vec![(named.clone(), state), (ITEM.to_string(), item)];
             bound.extend(others.iter().cloned());
             let env = Env {
                 names: &bound,
@@ -217,14 +218,14 @@ impl Env<'_> {
             }
             state = env.eval(&stepped.call)?;
             if let Some(until) = &stepped.until {
-                let names = [(STATE.to_string(), state.clone())];
+                let names = [(named.clone(), state.clone())];
                 let stops = Env {
                     names: &names,
                     ..env
                 }
                 .boolean(until)?;
                 if stops {
-                    return Ok(give(ENDED, state, Vec::new()));
+                    return Ok(give(&gives.ended, state, Vec::new()));
                 }
             }
         }

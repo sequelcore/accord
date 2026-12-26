@@ -4,7 +4,7 @@ use crate::{
     Inputs, Type, Width,
     identity::Unit,
     interpret, obligation,
-    syntax::{Body, Expr},
+    syntax::{Body, Expr, Traversal},
 };
 
 pub(super) struct Witness {
@@ -86,7 +86,15 @@ pub(super) fn search(unit: &Unit, index: usize) -> Option<Witness> {
                         expression(&mut r.result, &args);
                     }
                 }
-                Body::Runtime | Body::Fold(_) => {}
+                Body::Fold(traversal) => {
+                    if let Traversal::State(stepped) = &mut **traversal {
+                        expression(&mut stepped.call, &args);
+                        if let Some(until) = &mut stepped.until {
+                            expression(until, &args);
+                        }
+                    }
+                }
+                Body::Runtime => {}
             }
         }
         // Substitution changes no expression, clause or guard, so the
@@ -103,11 +111,13 @@ pub(super) fn search(unit: &Unit, index: usize) -> Option<Witness> {
                 .iter()
                 .map(|(name, t)| (name.clone(), unit.instantiated(t, &args)))
                 .collect();
+            let item = super::fold_input(unit, claim, &inputs);
             let inputs = inputs
                 .into_iter()
                 .filter(|(name, _)| claim.function.params.iter().any(|(n, _)| n == name))
                 .collect();
-            let inputs = unit.inputs_at(&inputs, &claim.function.params);
+            let mut inputs = unit.inputs_at(&inputs, &claim.function.params);
+            inputs.extend(item);
             let substitution = unit
                 .source
                 .generic

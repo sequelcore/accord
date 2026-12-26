@@ -744,3 +744,161 @@ fn uses_bad_spec(x: List<i32>) -> List<i32>
     );
     assert_matches_empty(source, &warm, &cold, "blocked vs verified collision");
 }
+
+// ---------------------------------------------------------------------------
+// A `fold`'s `until`, whose replay reads more than its script does
+// ---------------------------------------------------------------------------
+
+/// `name`, which starts a `fold` at `first`, with `limit` for its step, and
+/// stops it at `until`.
+fn stopping(name: &str, first: &str, limit: &str, until: &str) -> String {
+    format!(
+        "
+fn {name}() -> Bool / {{ stdin }}
+{{
+    let first = Tally {{ n: {first} }}
+    match fold chunk in stdin_chunks() from r = first: step(r: r, chunk: chunk, limit: {limit}) until {until} {{
+        | Ended(last)                          => last.n == 0
+        | Interrupted(state: last, message: _) => last.n == 0
+    }}
+}}
+"
+    )
+}
+
+/// Each step adds one, up to `limit`, which its contract doesn't say.
+const COUNTING: &str = "runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+record Tally {
+    n: i64,
+}
+
+fn step(r: Tally, chunk: Bytes, limit: i64) -> Tally
+    requires 0 <= r.n and 0 <= limit
+    ensures 0 <= result.n
+{
+    Tally { n: if r.n < limit { r.n + 1 } else { r.n } }
+}
+";
+
+/// The outcomes of `name`'s obligation that a denominator isn't zero.
+fn denominator<'a>(report: &'a Report, name: &str) -> &'a Outcome {
+    let found: Vec<_> = report
+        .verdicts
+        .iter()
+        .filter(|v| v.function == name && v.clause.contains("nonzero denominator"))
+        .collect();
+    let [verdict] = found[..] else {
+        panic!("`{name}` divides once: {:?}", report.verdicts);
+    };
+    &verdict.outcome
+}
+
+/// Pairs of folds, as [`stopping`] takes them, that ask the solvers one
+/// question about a step that gives 3: a run of the first `fold` gets there,
+/// and none of the second does.
+const REACHING: [[(&str, &str, &str); 2]; 3] = [
+    [
+        ("0", "9", "r.n == 9 or ratio(1, r.n - 3) == rat(5)"),
+        ("0", "9", "r.n == 1 or ratio(1, r.n - 3) == rat(5)"),
+    ],
+    [
+        ("0", "9", "ratio(1, r.n - 3) == rat(5)"),
+        ("4", "9", "ratio(1, r.n - 3) == rat(5)"),
+    ],
+    [
+        ("0", "9", "ratio(1, r.n - 3) == rat(5)"),
+        ("0", "2", "ratio(1, r.n - 3) == rat(5)"),
+    ],
+];
+
+#[test]
+fn an_edit_to_a_folds_until_first_or_arguments_invalidates_its_replay() {
+    for (case, [failing, safe]) in REACHING.into_iter().enumerate() {
+        for order in [[failing, safe], [safe, failing]] {
+            let dir = TempDir::new("until-edit");
+            let warm = solvers().with_ledger(dir.path());
+            for (first, limit, until) in order {
+                let source = format!("{COUNTING}{}", stopping("held", first, limit, until));
+                let report = verify(&source, &warm).expect("checked");
+                let outcome = denominator(&report, "held");
+                assert_eq!(
+                    matches!(outcome, Outcome::Refuted { .. }),
+                    (first, limit, until) == failing,
+                    "case {case}, {first} {limit} {until}: {outcome:?}"
+                );
+                assert_matches_empty(&source, &warm, &solvers(), until);
+            }
+        }
+    }
+}
+
+#[test]
+fn two_folds_that_ask_the_solvers_one_question_keep_their_own_outcomes() {
+    for (case, [failing, safe]) in REACHING.into_iter().enumerate() {
+        for order in [
+            [("fails", failing), ("holds", safe)],
+            [("holds", safe), ("fails", failing)],
+        ] {
+            let mut source = COUNTING.to_string();
+            for (name, (first, limit, until)) in order {
+                source += &stopping(name, first, limit, until);
+            }
+            let dir = TempDir::new("until-twins");
+            let warm = solvers().with_ledger(dir.path());
+            for run in ["empty", "filled"] {
+                let report = verify(&source, &warm).expect("checked");
+                let (fails, holds) = (denominator(&report, "fails"), denominator(&report, "holds"));
+                assert!(
+                    matches!(fails, Outcome::Refuted { .. })
+                        && matches!(holds, Outcome::WeakCallee { .. }),
+                    "case {case}, {run} ledger: {fails:?}, {holds:?}"
+                );
+            }
+            assert_matches_empty(&source, &warm, &solvers(), "two folds");
+        }
+    }
+}
+
+#[test]
+fn an_edit_inside_a_nested_fold_invalidates_what_a_run_gave() {
+    let nested = |until: &str| {
+        format!(
+            "{COUNTING}
+fn inner(q: Tally, chunk: Bytes) -> Tally
+{{
+    Tally {{ n: 1 }}
+}}
+
+fn outer(r: Tally, chunk: Bytes, limit: i64) -> Tally / {{ stdin }}
+    ensures 0 <= result.n
+{{
+    match fold piece in stdin_chunks() from q = r: inner(q: q, chunk: piece) until {until} {{
+        | Ended(last)                          => Tally {{ n: 3 }}
+        | Interrupted(state: last, message: _) => Tally {{ n: 0 }}
+    }}
+}}
+{}",
+            stopping("held", "0", "9", "ratio(1, r.n - 3) == rat(5)")
+                .replace("step(r: r", "outer(r: r")
+        )
+    };
+    let dir = TempDir::new("until-nested");
+    let warm = solvers().with_ledger(dir.path());
+    for until in ["q.n == 1", "q.n == 2"] {
+        let source = nested(until);
+        let report = verify(&source, &warm).expect("checked");
+        let verdict = report
+            .verdicts
+            .iter()
+            .find(|v| v.function == "held" && v.clause.contains("nonzero denominator"))
+            .expect("`held` divides");
+        assert!(
+            matches!(verdict.outcome, Outcome::Refuted { .. }),
+            "{until}: {:?}",
+            verdict.outcome
+        );
+        assert!(!verdict.reused, "a run reads the inner `until`: {until}");
+    }
+}

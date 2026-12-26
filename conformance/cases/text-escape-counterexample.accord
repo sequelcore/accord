@@ -1,0 +1,7 @@
+// expect: refuted
+// The counterexample holds a newline, which a replay reads as one character.
+fn unbroken(name: Text) -> Bool
+    ensures result
+{
+    name != "a\nb"
+}

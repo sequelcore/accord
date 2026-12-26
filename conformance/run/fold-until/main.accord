@@ -1,0 +1,51 @@
+// A `fold` whose `until` indexes a list, adds and calls a function with a
+// `requires`. The step's `ensures` proves the index and, with `counted`'s
+// `requires` on `limit`, the sum and the call. The first state would break the
+// index, but `until` is evaluated only after a step.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+/// The names seen so far, and the length of the last one.
+record Seen {
+    names: i64,
+    last: List<i64>,
+}
+
+fn seen(r: Seen, name: Text, limit: i64) -> Seen / { stdout }
+    requires 0 <= r.names and r.names <= limit
+    ensures 0 <= result.names and result.names <= limit
+    ensures length(result.last) == 1
+{
+    let written = if length(name) <= 100 { write_stdout(text: name + "\n") } else { false }
+    Seen { names: if r.names < limit { r.names + 1 } else { r.names }, last: [length(name)] }
+}
+
+/// Whether `next`, the place of the next name, is past the third.
+fn past(next: i64) -> Bool
+    requires 1 <= next and next <= 101
+{
+    next > 3
+}
+
+fn counted(names: Items, limit: i64) -> i64 / { input, stdout }
+    requires 0 <= limit and limit <= 100
+{
+    let first = Seen { names: 0, last: [] }
+    match fold name in names from r = first: seen(r: r, name: name, limit: limit) until r.last[0] < 1 or past(next: r.names + 1) {
+        | Ended(last)                       => last.names
+        | Interrupted(state: _, message: _) => 0
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { stdin, input, stdout }
+{
+    let names = items(chunks: stdin_chunks(), separator: 10, limit: 100)
+    let empty = counted(names: names, limit: 100)
+    let third = counted(names: names, limit: 100)
+    let ended = counted(names: names, limit: 1)
+    if empty == 2 and third == 3 and ended == 1 { 0 } else { 1 }
+}

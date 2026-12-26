@@ -1,0 +1,50 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved
+// `until` has the obligations it would have anywhere else in the function its
+// `fold` is in. `r.n + 1` and `small`'s `requires` hold of the state the step
+// gives: its `ensures` bounds `r.n` by `limit`, which `bounded`'s `requires`
+// bounds, and in `guarded` the `if` around the `fold`.
+runtime type Chunks
+runtime type Items
+
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn items(chunks: Chunks, separator: u8, limit: i64) -> Items
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+record Tally {
+    n: i64,
+}
+
+/// `r` after one more name, which it writes, counted up to `limit`.
+fn counted(r: Tally, name: Text, limit: i64) -> Tally / { stdout }
+    requires 0 <= r.n and r.n <= limit
+    ensures 0 <= result.n and result.n <= limit
+{
+    let written = if length(name) <= 100 { write_stdout(text: name) } else { false }
+    Tally { n: if written and r.n < limit { r.n + 1 } else { r.n } }
+}
+
+fn small(n: i64) -> Bool
+    requires n <= 100
+{
+    n > 50
+}
+
+fn bounded(limit: i64) -> Fed<Tally> / { stdin, stdout }
+    requires 0 <= limit and limit < 100
+{
+    let first = Tally { n: 0 }
+    fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: counted(r: r, name: name, limit: limit) until small(n: r.n + 1)
+}
+
+fn guarded(limit: i64) -> Bool / { stdin, stdout }
+{
+    let first = Tally { n: 0 }
+    if 0 <= limit and limit < 100 {
+        match fold name in items(chunks: stdin_chunks(), separator: 0, limit: 65536) from r = first: counted(r: r, name: name, limit: limit) until small(n: r.n + 1) {
+            | Ended(last)                       => last.n < 100
+            | Interrupted(state: _, message: _) => false
+        }
+    } else {
+        false
+    }
+}
