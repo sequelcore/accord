@@ -1,9 +1,13 @@
 name: CI
 
-# Linux runs on every pull request, in the merge queue and on main; `linux`,
-# which passes only when every Linux job passed, is the required check.
-# Windows and macOS run when a pull request gets the `full-ci` label, or by
-# hand: once before merging, rather than on every push.
+# Linux runs on every pull request, in the merge queue and on main. Windows,
+# macOS and the browser run when a pull request gets the `full-ci` label, in
+# the merge queue, or by hand: once before merging, rather than on every push.
+#
+# `linux` and `full-ci` each pass only when all of their jobs passed, and are
+# the checks to require. GitHub counts a skipped check as passing, so neither
+# is ever skipped: a run that didn't ask for its jobs reports it under another
+# name, and the required one stays missing, which blocks the merge.
 #
 # All three platforms use the same Rust test groups. Running the workspace
 # serially exceeded the 30-minute limit on both Windows and macOS.
@@ -20,7 +24,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event.action == 'labeled' && 'platforms' || 'linux' }}
+  # A label has its own group, so adding another doesn't cancel `full-ci`.
+  group: ci-${{ github.ref }}-${{ github.event.label.name || 'linux' }}
   cancel-in-progress: true
 
 jobs:
@@ -131,13 +136,16 @@ jobs:
         env:
           ACCORD_CLANG: /usr/bin/clang-20
 
-  # The required check. A job that was skipped or cancelled fails it too.
+  # A required check. A job that was cancelled, or skipped alone, fails it.
   linux:
-    if: always() && github.event.action != 'labeled'
+    if: always()
+    name: ${{ needs.lint.result == 'skipped' && 'linux (not requested)' || 'linux' }}
     needs: [lint, test]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every Linux job to pass
+        if: needs.lint.result != 'skipped'
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
@@ -153,6 +161,7 @@ jobs:
   browser:
     if: >-
       github.event_name == 'workflow_dispatch'
+      || github.event_name == 'merge_group'
       || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -196,6 +205,7 @@ jobs:
   platforms:
     if: >-
       github.event_name == 'workflow_dispatch'
+      || github.event_name == 'merge_group'
       || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')
     strategy:
       fail-fast: false
@@ -235,3 +245,22 @@ jobs:
       - name: Run Rust tests
         shell: bash
         run: bash scripts/test-shard.sh "${{ matrix.shard }}"
+
+  # A required check, like `linux`. A push gives the pull request a commit
+  # without it, so the label is added again.
+  full-ci:
+    if: always()
+    name: ${{ needs.platforms.result == 'skipped' && 'full-ci (not requested)' || 'full-ci' }}
+    needs: [browser, platforms]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every Windows, macOS and browser job to pass
+        if: needs.platforms.result != 'skipped'
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Browser and platform jobs: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
