@@ -144,8 +144,6 @@ fn write_all(mut writer: impl Write, outbox: &Receiver<Message>) {
 struct Job {
     id: u64,
     root: PathBuf,
-    /// The folder of its `.accord`.
-    folder: PathBuf,
     sources: Arc<Sources>,
     paths: BTreeMap<String, PathBuf>,
     cancel: CancelToken,
@@ -202,7 +200,7 @@ fn prove(job: &Job) -> Option<Result<Proof, Unproved>> {
         return None;
     }
     let solvers = match Solvers::from_env() {
-        Ok(solvers) => solvers.with_ledger(&job.folder.join(".accord")),
+        Ok(solvers) => solvers.with_shared_ledger(),
         Err(reason) => return Some(Err(Unproved::NoSolvers(reason))),
     };
     let checked = guarded(|| verify_program_cancellable(&job.sources, None, &solvers, &job.cancel));
@@ -436,7 +434,6 @@ impl Document {
 struct Program {
     /// Its folder, or its only file where the folder isn't one package.
     root: PathBuf,
-    folder: PathBuf,
     /// The files of its root package.
     members: BTreeSet<PathBuf>,
     /// None when it couldn't be loaded.
@@ -793,8 +790,7 @@ impl Server {
     fn check(&mut self, path: &Path) -> Program {
         let folder = path.parent().unwrap_or(path).to_path_buf();
         let mut program = Program {
-            root: folder.clone(),
-            folder,
+            root: folder,
             members: BTreeSet::from([path.to_path_buf()]),
             sources: None,
             paths: BTreeMap::new(),
@@ -918,7 +914,6 @@ impl Server {
                 let job = Job {
                     id: running.id,
                     root: program.root.clone(),
-                    folder: program.folder.clone(),
                     sources: Arc::clone(sources),
                     paths: program.paths.clone(),
                     cancel: running.cancel.clone(),

@@ -5,9 +5,8 @@
 //! program again each time it starts. `scripts/check-safety-net.sh`
 //! compares the native one with upstream on many more commands.
 //!
-//! The program is copied to a folder that stays in Cargo's target folder
-//! between runs, so its proofs are reused from the ledger there. The first run
-//! proves the whole program, which takes minutes.
+//! The first run proves the whole program, which takes minutes. Later
+//! runs can reuse proofs from the user's shared ledger.
 //!
 //! The native executable needs clang, as in `native.rs`: without one it is
 //! skipped, except in CI.

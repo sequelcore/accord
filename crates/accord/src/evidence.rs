@@ -549,7 +549,7 @@ pub(crate) fn empty_domains(
         .into_iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .collect();
-    crate::parallel::with_solver_pairs(&units, |unit| {
+    crate::parallel::in_parallel(&units, solvers.batch_workers(), |unit| {
         let mut outcome = admission(&unit.program, &solvers)?;
         if definitions
             .iter()
@@ -610,9 +610,10 @@ pub(crate) fn idle_ensures(
             }
         }
     }
-    let idle = crate::parallel::with_solver_pairs(&premises, |(unit, _, premise)| {
-        none(&assuming(unit, premise))
-    });
+    let idle =
+        crate::parallel::in_parallel(&premises, solvers.batch_workers(), |(unit, _, premise)| {
+            none(&assuming(unit, premise))
+        });
     let mut found: Vec<IdleEnsures> = premises
         .iter()
         .zip(idle)
@@ -723,7 +724,13 @@ fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
         check::check(&mut program, &[]).unwrap();
         let domains = || super::empty_domains(&program, None, &[], &solvers);
         assert_eq!(domains(), ["identity"]);
-        let entry = std::fs::read_dir(dir.join("evidence"))
+        let shard = std::fs::read_dir(dir.join("evidence"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let entry = std::fs::read_dir(shard)
             .unwrap()
             .next()
             .unwrap()

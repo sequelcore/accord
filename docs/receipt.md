@@ -10,6 +10,23 @@ performed; neither records human approval.
 See [what Accord can prove](checking.md#what-accord-can-prove) to tell
 which questions a check, a contract comparison or a test can answer.
 
+## Limit concurrent checks
+
+Use `accord check app --jobs 2` to let this check run up to two solver
+queries at once. Set `ACCORD_JOBS` to apply a limit across invocations.
+Both take a positive integer. The flag takes precedence.
+
+Native processes sharing the same user profile compete for one slot per
+available logical CPU. Each active Z3 or cvc5 query takes one slot. With
+one slot they take turns. A higher jobs setting cannot raise this ceiling.
+Waiting for a slot uses none of the query's time budget. Idle workers can
+still hold memory. Separate OS accounts have separate budgets.
+
+Native checks need a writable directory with file locking at
+`%LOCALAPPDATA%\accord\slots` on Windows or `~/.cache/accord/slots`
+on Linux and macOS. If Accord cannot initialize it, check the profile
+path and its permissions. Changing the ledger location does not move it.
+
 ## Generic proofs
 
 Accord checks a generic function once. Each type parameter denotes a fresh
@@ -171,7 +188,21 @@ For example, `4 reused from the ledger (3 blocked, 1 refuted)` counts
 zero proofs. A blocked line marked `[ledger result withheld]` means
 Accord read a conclusion but could not use it as evidence.
 
-The ledger in `.accord/` caches only `proved`, `refuted` and `weak_callee`
+Native checks share a proof cache across projects and worktrees for the
+same OS user. Windows uses `%LOCALAPPDATA%\accord\cache`. Linux and macOS
+use `$XDG_CACHE_HOME/accord` or `~/.cache/accord`. To isolate a project,
+set `ACCORD_LEDGER_DIR` to an absolute local directory you control. A
+relative path or unavailable cache disables disk reuse. Keep this directory
+private because cached evidence can include input values. The cache targets
+1 GiB, evicting older entries in each shard after writes. Changing the
+cache directory does not change the solver budget.
+
+On Linux and macOS, Accord skips disk reuse if the cache or key directory
+is writable by the group or other users. If an older installation created
+such a directory, verify that you own it and remove group and other write
+access before checking again.
+
+The ledger caches only `proved`, `refuted` and `weak_callee`
 outcomes. The key holds the normalized script, whether the claim is
 universal or existential, and the compiler and solver builds.
 

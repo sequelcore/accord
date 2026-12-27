@@ -37,7 +37,7 @@ to [`evidence::report`](../../crates/accord/src/evidence.rs).
 express what Accord must prove. [Solver code](../../crates/accord/src/solver.rs)
 can reuse an eligible [cached result](../receipt.md#cache-and-freshness)
 or ask Z3 and cvc5. Each check, including each call to `empty_domains` or
-`idle_ensures`, indexes the ledger afresh and shares parsed entries across workers.
+`idle_ensures`, looks up evidence on demand and shares parsed entries across workers.
 Only ledger hits count as reuse in the receipt.
 
 Callers sharing a solver pair can share raw replies when the script,
@@ -53,10 +53,54 @@ time. If either stamp has changed since the solver pair was created or
 cannot be read, the check starts with a new pool and cache and skips the
 ledger. A host that replaces a binary during a check or preserves both
 stamps must recreate the solver pair. The disk ledger identifies solver
-builds by their reported versions.
+builds by their reported versions and executable hashes. Length-prefixed
+fields bind the tools, polarity and normalized query to the evidence.
+Each check authenticates disk hits with a local key outside the project.
+The first byte of the digest selects one of 256 shards. A writer publishes
+a complete file without replacing a winner. To repair a malformed entry it
+locks and rechecks before removing the bad file. Each changed shard has a
+4 MiB target and a nonblocking collection lock. Each file counts for at
+least 4 KiB to bound the number of small entries. Busy shards defer
+cleanup until a later write.
+
+On a shared cache miss, a checker tries to take the shard's pending
+lock before asking the solvers. It checks for authenticated evidence
+again under the lock and holds it through publication. If the lock is
+unavailable or still busy after 128 ms, the checker proceeds independently.
+Unrelated queries in the same shard can incur this delay too.
+
+If the second lookup finds authenticated evidence, the check limits
+its subsequent mutation batch to two workers. This reduces competing
+solver launches when several checks start with the same cold cache.
+A hit on the first lookup leaves the batch width unchanged. The hint
+expires with the check and never changes the active query limit.
+
+When another process holds a solver slot that a native check tries to
+take, that check limits new solver batches to two workers for 128 ms
+after the last conflict. If a scan encounters such a conflict and finds
+no free slot, the check uses one worker for the next 128 ms. A mutation
+batch following a concurrent cache hit can still use two workers to
+look up evidence in parallel. Each worker can submit both solvers.
+Skipping a slot held by the same process does not extend either window.
+Running batches keep their workers. Checks sharing a pool keep separate
+records of contention.
 
 Native code submits both queries together. Each solver
 takes a slot independently, and waiting for a slot costs no query time.
+At startup each process opens and tests each slot once. A busy slot
+passes this check. A file or locking error prevents solver setup.
+The process retains one handle per slot. A worker has
+exclusive use of the handle while it holds the file lock for a query.
+It releases the lock before returning the handle for reuse. The kernel
+releases locks on process exit. The slot files stay in the user profile
+independently of the [cache location](../receipt.md#cache-and-freshness).
+One waiter per pool scans the slot files. The first Z3 and cvc5
+processes can start immediately. Before starting another process, a
+query waits up to 32 ms per active worker of the same solver. A matching
+idle worker can take the query immediately when a slot is available.
+This keeps short bursts from repeatedly starting and retiring processes.
+Each pool retains at most four idle workers so a burst of queries cannot
+leave one process per solver and CPU resident in every worktree.
 The [native pool](../../crates/accord/src/solver/pool.rs) resets each
 solver between queries and reapplies its resource limit. Each reply ends
 with an echo containing a pool-specific random value and a query number.

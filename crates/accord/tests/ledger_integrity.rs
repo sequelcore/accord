@@ -76,6 +76,8 @@ fn evidence_files(ledger_dir: &Path) -> Vec<PathBuf> {
     };
     entries
         .flatten()
+        .filter(|e| e.path().is_dir())
+        .flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
         .collect()
@@ -338,6 +340,7 @@ fn copying_project_with_ledger_to_another_path_matches_empty_ledger() {
     let bin = env!("CARGO_BIN_EXE_accord");
     let run_check = |dir: &Path| -> Value {
         let out = Command::new(bin)
+            .env("ACCORD_LEDGER_DIR", dir.join(".accord"))
             .args(["check", &dir.to_string_lossy(), "--json"])
             .output()
             .expect("run accord check");
@@ -377,6 +380,7 @@ fn copying_project_with_ledger_to_another_path_matches_empty_ledger() {
 
     let run_check_any_status = |dir: &Path| -> (Option<i32>, Value) {
         let out = Command::new(bin)
+            .env("ACCORD_LEDGER_DIR", dir.join(".accord"))
             .args(["check", &dir.to_string_lossy(), "--json"])
             .output()
             .expect("run accord check");
@@ -438,6 +442,65 @@ fn write_z3_wrapper(
 }
 
 #[test]
+fn default_cache_reuses_proofs_across_worktrees_without_solver_queries() {
+    let temp = TempDir::new("user-cache");
+    let ticks = temp.path().join("queries");
+    let wrap = |name: &str, variable: &str| {
+        let real = std::env::var_os(variable)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| name.into());
+        #[cfg(windows)]
+        let path = {
+            let path = temp.path().join(format!("count-{name}.cmd"));
+            std::fs::write(&path, format!("@echo off\r\nif not \"%~1\"==\"--version\" echo query>>\"{}\"\r\n\"{}\" %*\r\n",ticks.display(),real.display())).unwrap();
+            path
+        };
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = temp.path().join(format!("count-{name}"));
+            std::fs::write(&path, format!("#!/bin/sh\nif [ \"$1\" != --version ]; then echo query >> '{}' ; fi\nexec '{}' \"$@\"\n",ticks.display(),real.display())).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        path
+    };
+    let z3 = wrap("z3", "ACCORD_Z3");
+    let cvc5 = wrap("cvc5", "ACCORD_CVC5");
+    let check = |name: &str| {
+        let dir = temp.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("main.accord"),
+            "fn same(x: i32) -> i32 ensures result == x { x }",
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_accord"))
+            .env_remove("ACCORD_LEDGER_DIR")
+            .env("LOCALAPPDATA", temp.path())
+            .env("XDG_CACHE_HOME", temp.path())
+            .env("ACCORD_Z3", &z3)
+            .env("ACCORD_CVC5", &cvc5)
+            .arg("check")
+            .arg(&dir)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(!dir.join(".accord").exists());
+        let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+        receipt["definitions"][0]["obligations"][0]["reused"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!check("first"));
+    let cold = std::fs::read(&ticks).unwrap();
+    assert!(!cold.is_empty());
+    assert!(check("second"));
+    assert_eq!(std::fs::read(&ticks).unwrap(), cold);
+}
+
+#[test]
 fn changing_solver_version_or_binary_invalidates_ledger() {
     let temp = TempDir::new("solver-change");
     let ledger = temp.path().join("ledger");
@@ -482,8 +545,9 @@ fn changing_solver_version_or_binary_invalidates_ledger() {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.accord"), source).unwrap();
 
-    // Warm the CLI's own `.accord/` ledger with the original solvers.
+    // Isolate this run from earlier checks using the same wrappers.
     let init = Command::new(bin)
+        .env("ACCORD_LEDGER_DIR", temp.path().join("cli-cache"))
         .args(["check", &project.to_string_lossy(), "--json"])
         .output()
         .expect("initial cli check");
@@ -494,6 +558,7 @@ fn changing_solver_version_or_binary_invalidates_ledger() {
         ("different solver binary with same version", same_ver),
     ] {
         let out = Command::new(bin)
+            .env("ACCORD_LEDGER_DIR", temp.path().join("cli-cache"))
             .env("ACCORD_Z3", &wrapper)
             .args(["check", &project.to_string_lossy(), "--json"])
             .output()

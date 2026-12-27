@@ -7,6 +7,8 @@ mod browser;
 mod contain;
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
+#[cfg(not(target_arch = "wasm32"))]
+mod slots;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
@@ -395,6 +397,10 @@ pub struct Solvers {
     rewrites: Arc<Mutex<Rewrites>>,
     #[cfg(not(target_arch = "wasm32"))]
     pool: Arc<pool::Pool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pressure: Arc<slots::Pressure>,
+    #[cfg(not(target_arch = "wasm32"))]
+    jobs: usize,
     pub(crate) z3: PathBuf,
     cvc5: PathBuf,
     timeout: Duration,
@@ -420,6 +426,10 @@ impl Solvers {
             rewrites: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pool: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pressure: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            jobs: parallel::threads(),
             z3,
             cvc5,
             timeout: TIME_LIMIT,
@@ -436,10 +446,34 @@ impl Solvers {
     /// Finds Z3 and cvc5 from `ACCORD_Z3` and `ACCORD_CVC5`, or as `z3` and
     /// `cvc5` on the `PATH`.
     pub fn from_env() -> Result<Solvers, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self::from_env_with_jobs(None);
+        #[cfg(target_arch = "wasm32")]
         Ok(Self::new(
             locate("ACCORD_Z3", "z3")?,
             locate("ACCORD_CVC5", "cvc5")?,
         ))
+    }
+
+    /// Limit active queries in this pool. An explicit limit takes precedence
+    /// over ACCORD_JOBS. Neither can raise the user's shared ceiling.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_env_with_jobs(jobs: Option<std::num::NonZeroUsize>) -> Result<Self, String> {
+        let limit = parallel::threads();
+        let jobs = match (jobs, std::env::var_os("ACCORD_JOBS")) {
+            (Some(n), _) => n.get(),
+            (None, None) => limit,
+            (None, Some(raw)) => raw
+                .to_str()
+                .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+                .ok_or("ACCORD_JOBS must be a positive integer")?
+                .get(),
+        };
+        let mut solvers = Self::new(locate("ACCORD_Z3", "z3")?, locate("ACCORD_CVC5", "cvc5")?);
+        slots::initialize()?;
+        solvers.jobs = jobs.min(limit);
+        solvers.pool.set_slots(solvers.jobs);
+        Ok(solvers)
     }
 
     /// Unwinds if the check these solvers are for is cancelled.
@@ -474,6 +508,15 @@ impl Solvers {
         self
     }
 
+    /// Reuse authenticated evidence across native invocations by this user.
+    /// If the local cache is unavailable, check without disk reuse.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_shared_ledger(mut self) -> Self {
+        self.ledger = Ledger::shared(&self.z3, &self.cvc5);
+        self
+    }
+
     /// Ends the solver processes that wait for a query, before a program runs
     /// for as long as it likes and would otherwise hold them and their
     /// handles.
@@ -490,9 +533,12 @@ impl Solvers {
             if binaries.is_none() || binaries != self.binaries {
                 // Neither an idle process nor the ledger's version keys
                 // can be trusted after a replacement.
+                let pool = Arc::new(pool::Pool::default());
+                pool.set_slots(self.jobs);
                 return Self {
                     binaries,
-                    pool: Arc::default(),
+                    pool,
+                    pressure: Arc::default(),
                     cache: Arc::default(),
                     rewrites: Arc::default(),
                     ledger: None,
@@ -501,6 +547,8 @@ impl Solvers {
             }
         }
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            pressure: Arc::default(),
             ledger: self.ledger.as_ref().map(Ledger::for_check),
             rewrites: Arc::default(),
             ..self.clone()
@@ -545,6 +593,25 @@ impl Solvers {
 
     pub(crate) fn mutates(&self) -> bool {
         self.mutate
+    }
+
+    /// Sample once per outer batch. Never preempt a running solver.
+    pub(crate) fn batch_workers(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.pressure.workers(parallel::threads());
+        #[cfg(target_arch = "wasm32")]
+        return 1;
+    }
+
+    /// After a concurrent publication, other checks may be starting the
+    /// same mutants. Limit the race to launch new solver processes.
+    pub(crate) fn mutation_workers(&self) -> usize {
+        if self.ledger.as_ref().is_some_and(Ledger::saw_concurrent_hit) {
+            // Keep two lookups moving when another check is publishing.
+            parallel::threads().min(2)
+        } else {
+            self.batch_workers()
+        }
     }
 
     /// The same solvers, with each machine also run from its inits against
@@ -608,7 +675,7 @@ impl Solvers {
         decide: impl Fn(&T, &Script) -> R + Sync,
     ) -> Vec<R> {
         if self.ledger.is_none() {
-            return parallel::with_solver_pairs(items, |item| {
+            return parallel::in_parallel(items, self.batch_workers(), |item| {
                 decide(item, &self.script(query(item).1))
             });
         }
@@ -622,12 +689,13 @@ impl Solvers {
         }
         let mut groups: Vec<_> = groups.into_iter().collect();
         groups.sort_unstable_by_key(|(_, indices)| indices[0]);
-        let results = parallel::with_solver_pairs(&groups, |((_, script), indices)| {
-            indices
-                .iter()
-                .map(|&i| (i, decide(&items[i], script)))
-                .collect::<Vec<_>>()
-        });
+        let results =
+            parallel::in_parallel(&groups, self.batch_workers(), |((_, script), indices)| {
+                indices
+                    .iter()
+                    .map(|&i| (i, decide(&items[i], script)))
+                    .collect::<Vec<_>>()
+            });
         let mut ordered: Vec<_> = results.into_iter().flatten().collect();
         ordered.sort_unstable_by_key(|(i, _)| *i);
         ordered.into_iter().map(|(_, result)| result).collect()
@@ -731,15 +799,23 @@ impl Solvers {
                     | Outcome::WeakCallee { .. }
             )
         };
-        for (index, key) in keys.iter().enumerate() {
-            if let Some(outcome) = self.ledger.as_ref().and_then(|l| l.get(polarity, key)) {
+        let lookup = || {
+            let ledger = self.ledger.as_ref()?;
+            keys.iter().enumerate().find_map(|(index, key)| {
+                let outcome = ledger.get(polarity, key)?;
                 // Mutant queries only share model-free `unsat` outcomes from
                 // the ordinary script key, never model-dependent outcomes.
-                if mutant && index == 0 && rests_on_model(&outcome) {
-                    continue;
-                }
-                return (outcome, true, false);
-            }
+                (!(mutant && index == 0 && rests_on_model(&outcome))).then_some(outcome)
+            })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (cached, _claim) = self.ledger.as_ref().map_or((None, None), |ledger| {
+            ledger.lookup_or_claim(polarity, script, lookup, || self.checkpoint())
+        });
+        #[cfg(target_arch = "wasm32")]
+        let cached = lookup();
+        if let Some(outcome) = cached {
+            return (outcome, true, false);
         }
         #[cfg(target_arch = "wasm32")]
         let (z3, cvc5) = self.cached_answers(script, params);
@@ -972,6 +1048,23 @@ mod tests {
     #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::Duration;
+
+    #[test]
+    fn scheduling_state_follows_the_check_not_the_pool() {
+        use std::sync::Arc;
+        let solvers = Solvers::from_env().unwrap();
+        let a = solvers.for_check();
+        let b = solvers.for_check();
+        assert!(Arc::ptr_eq(&a.pool, &b.pool));
+        assert!(Arc::ptr_eq(&a.pressure, &a.clone().pressure));
+        assert!(!Arc::ptr_eq(&a.pressure, &b.pressure));
+        let mut changed = a.clone();
+        changed.binaries = None;
+        assert!(!Arc::ptr_eq(
+            &changed.pressure,
+            &changed.for_check().pressure
+        ));
+    }
 
     /// Exercise the actual generated comparisons. A two-field product is
     /// the induction step for lexicographic order. The sum also tests the

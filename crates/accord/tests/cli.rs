@@ -56,6 +56,89 @@ fn accord(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn unavailable_slot_directory_is_a_setup_error() {
+    let folder = Folder::new("blocked-slots");
+    folder.write("accord/slots", "not a directory");
+    folder.write(".cache/accord/slots", "not a directory");
+    assert_slot_setup_error(&folder);
+}
+
+#[test]
+fn unavailable_slot_file_is_a_setup_error() {
+    let folder = Folder::new("blocked-slot-file");
+    folder.write("accord/slots/slot-00.lock/child", "");
+    folder.write(".cache/accord/slots/slot-00.lock/child", "");
+    assert_slot_setup_error(&folder);
+}
+
+fn assert_slot_setup_error(folder: &Folder) {
+    let source = folder.write(
+        "main.accord",
+        "fn same(x: i32) -> i32 ensures result == x { x }",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .env("LOCALAPPDATA", &folder.0)
+        .env("HOME", &folder.0)
+        .arg("check")
+        .arg(source)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("solver slots")
+    );
+}
+
+#[test]
+fn concurrent_check_settings_and_worktree_reuse() {
+    let folder = Folder::new("shared-check");
+    let source = "fn same(x: i32) -> i32 ensures result == x { x }";
+    let a = folder.write("a/main.accord", source);
+    let b = folder.write("b/main.accord", source);
+    let run = |path: &Path, cache: &str, jobs: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_accord"))
+            .env("ACCORD_LEDGER_DIR", folder.0.join(cache))
+            .env("ACCORD_JOBS", jobs)
+            .arg("check")
+            .arg(path)
+            .arg("--json")
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    for flags in [
+        &["--jobs", "0"][..],
+        &["--jobs", "-1"],
+        &["--jobs"],
+        &["--jobs", "1", "--jobs", "2"],
+    ] {
+        assert_eq!(run(&a, "shared", "1", flags).status.code(), Some(2));
+    }
+    assert_eq!(run(&a, "shared", "bad", &[]).status.code(), Some(2));
+    for (path, cache, expected) in [
+        (&a, "shared", false),
+        (&b, "shared", true),
+        (&b, "isolated", false),
+    ] {
+        let out = run(path, cache, "bad", &["--jobs", "1"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            receipt["definitions"][0]["obligations"][0]["reused"],
+            expected
+        );
+        assert!(!path.parent().unwrap().join(".accord").exists());
+    }
+}
+
+#[test]
 fn version_prints_the_package_version() {
     let output = accord(&["--version"]);
     assert!(output.status.success());

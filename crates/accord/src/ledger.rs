@@ -13,6 +13,9 @@
 //! Outcomes are stored as the normalized function's, so a rename still finds
 //! them and they read back in the new names.
 
+mod collect;
+mod publish;
+use publish::publish;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::hash_map::RandomState;
@@ -20,14 +23,14 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::identity::{hash, hash_bytes};
+use crate::identity::hash_bytes;
 use crate::obligation::Polarity;
 use crate::{Inputs, Outcome, Refutation};
 
@@ -42,14 +45,34 @@ pub(crate) struct Ledger {
     /// The first line of `z3 --version` read when the ledger opened.
     #[cfg(not(target_arch = "wasm32"))]
     z3_version: String,
-    state: Arc<OnceLock<State>>,
+    state: Arc<State>,
+    managed: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    dir_ready: Mutex<bool>,
-    /// A listed file starts with no parsed outcome. Missing keys need no I/O.
-    entries: RwLock<HashMap<String, Option<Outcome>>>,
+    entries: RwLock<HashMap<String, Outcome>>,
+    changed: Mutex<std::collections::HashSet<PathBuf>>,
+    concurrent_hit: AtomicBool,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Ok(shards) = self.changed.get_mut() {
+            for dir in shards.iter() {
+                let _ = collect::trim(dir, collect::LIMIT);
+            }
+        }
+    }
+}
+
+fn digest(parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for part in parts {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part.as_bytes());
+    }
+    hex_encode(&h.finalize())
 }
 
 fn first_line(program: &Path) -> Option<String> {
@@ -95,7 +118,11 @@ fn secret_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")));
-    Some(base?.join("accord").join("ledger.key"))
+    Some(
+        base.filter(|p| p.is_absolute())?
+            .join("accord")
+            .join("ledger.key"),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -118,12 +145,31 @@ fn generate_secret() -> [u8; 32] {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn local_secret() -> Option<[u8; 32]> {
-    let path = secret_path()?;
-    if let Ok(bytes) = std::fs::read(&path) {
-        return bytes.try_into().ok();
-    }
+    load_or_create_secret(&secret_path()?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_or_create_secret(path: &Path) -> Option<[u8; 32]> {
+    let read = || {
+        crate::local::check(path, false).ok()?;
+        let metadata = path.metadata().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.mode() & 0o077 != 0 {
+                return None;
+            }
+        }
+        if metadata.len() != 32 {
+            return None;
+        }
+        std::fs::read(path).ok()?.try_into().ok()
+    };
     let parent = path.parent()?;
-    std::fs::create_dir_all(parent).ok()?;
+    crate::local::directory(parent).ok()?;
+    if path.try_exists().ok()? {
+        return read();
+    }
     let candidate = generate_secret();
     static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
     let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
@@ -135,24 +181,24 @@ fn local_secret() -> Option<[u8; 32]> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let written = opts.open(&tmp).and_then(|mut file| {
+    let mut file = opts.open(&tmp).ok()?;
+    let written = (|| {
         use std::io::Write;
         file.write_all(&candidate)?;
         file.sync_all()
-    });
+    })();
+    drop(file);
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
-    // `hard_link` publishes the complete 32-byte file atomically without
-    // overwriting an existing key if another process raced us.
-    let published = std::fs::hard_link(&tmp, &path);
-    let _ = std::fs::remove_file(&tmp);
+    let published = publish(&tmp, path);
+    if published.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
     match published {
         Ok(()) => Some(candidate),
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            std::fs::read(&path).ok()?.try_into().ok()
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => read(),
         Err(_) => None,
     }
 }
@@ -225,25 +271,37 @@ impl Ledger {
     /// identified: then nothing is reused.
     pub fn open(dir: &Path, z3: &Path, cvc5: &Path) -> Option<Ledger> {
         let secret = local_secret()?;
-        let program_hash = binary_hash(&std::env::current_exe().ok()?)?;
-        let z3_hash = binary_hash(z3)?;
-        let cvc5_hash = binary_hash(cvc5)?;
-        let z3_version = first_line(z3)?;
-        let tools = format!(
-            "accord {} {}\nz3 {} {}\ncvc5 {} {}\n",
+        // The probes need no hash results. Run them while reading the
+        // executables, still requiring all identities before any lookup.
+        let (program_hash, z3_hash, cvc5_hash, z3_version, cvc5_version) =
+            std::thread::scope(|scope| {
+                let versions = std::thread::Builder::new()
+                    .spawn_scoped(scope, || (first_line(z3), first_line(cvc5)))
+                    .ok()?;
+                let program_hash = binary_hash(&std::env::current_exe().ok()?)?;
+                let z3_hash = binary_hash(z3)?;
+                let cvc5_hash = binary_hash(cvc5)?;
+                let (z3_version, cvc5_version) = versions.join().ok()?;
+                Some((program_hash, z3_hash, cvc5_hash, z3_version?, cvc5_version?))
+            })?;
+        let tools = digest(&[
+            "accord-ledger-v2",
             env!("CARGO_PKG_VERSION"),
-            program_hash,
-            z3_version,
-            z3_hash,
-            first_line(cvc5)?,
-            cvc5_hash,
-        );
+            &program_hash,
+            "z3",
+            &z3_version,
+            &z3_hash,
+            "cvc5",
+            &cvc5_version,
+            &cvc5_hash,
+        ]);
         Some(Ledger {
             dir: dir.join("evidence"),
             tools,
             secret,
             #[cfg(not(target_arch = "wasm32"))]
             z3_version,
+            managed: false,
             state: Arc::default(),
         })
     }
@@ -253,68 +311,153 @@ impl Ledger {
         &self.z3_version
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shared(z3: &Path, cvc5: &Path) -> Option<Self> {
+        let dir = match std::env::var_os("ACCORD_LEDGER_DIR") {
+            Some(path) => PathBuf::from(path),
+            None => {
+                #[cfg(windows)]
+                let path = crate::local::home()?.join("cache");
+                #[cfg(unix)]
+                let path = std::env::var_os("XDG_CACHE_HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("accord"))
+                    .or_else(crate::local::home)?;
+                path
+            }
+        };
+        if !dir.is_absolute() {
+            return None;
+        }
+        crate::local::directory(&dir).ok()?;
+        let mut ledger = Self::open(&dir, z3, cvc5)?;
+        ledger.managed = true;
+        Some(ledger)
+    }
+
     pub fn for_check(&self) -> Self {
         Self {
             dir: self.dir.clone(),
             tools: self.tools.clone(),
             secret: self.secret,
+            managed: self.managed,
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: self.z3_version.clone(),
             state: Arc::default(),
         }
     }
 
-    fn state(&self) -> &State {
-        self.state.get_or_init(|| {
-            let mut entries = HashMap::new();
-            if let Ok(files) = std::fs::read_dir(&self.dir) {
-                for file in files.flatten() {
-                    if let Some(key) = file
-                        .file_name()
-                        .to_str()
-                        .and_then(|n| n.strip_suffix(".json"))
-                    {
-                        entries.insert(key.to_owned(), None);
-                    }
-                }
-            }
-            State {
-                dir_ready: Mutex::new(false),
-                entries: RwLock::new(entries),
-            }
-        })
+    fn path(&self, key: &str) -> PathBuf {
+        self.dir.join(&key[..2]).join(format!("{key}.json"))
     }
 
     fn key(&self, polarity: Polarity, script: &str) -> String {
         // The same unsatisfiable query proves a universal claim and
         // refutes an existential one. We store that verdict, not the reply.
-        hash(&format!("{}{polarity:?}\n{script}", self.tools))
+        digest(&[&self.tools, &format!("{polarity:?}"), script])
+    }
+
+    pub(crate) fn saw_concurrent_hit(&self) -> bool {
+        self.state.concurrent_hit.load(Ordering::Relaxed)
+    }
+
+    /// Keep a miss claimed through publication. Only the caller's usual
+    /// authenticated lookup can turn a miss into a hit, never the lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn lookup_or_claim(
+        &self,
+        polarity: Polarity,
+        script: &str,
+        lookup: impl Fn() -> Option<Outcome>,
+        checkpoint: impl FnMut(),
+    ) -> (Option<Outcome>, Option<std::fs::File>) {
+        if let Some(outcome) = lookup() {
+            return (Some(outcome), None);
+        }
+        let claim = self.claim(polarity, script, checkpoint);
+        if claim.is_some()
+            && let Some(outcome) = lookup()
+        {
+            self.state.concurrent_hit.store(true, Ordering::Relaxed);
+            return (Some(outcome), None);
+        }
+        (None, claim)
+    }
+
+    /// Give a concurrent check a chance to publish before we start the
+    /// same work. One lock per shard bounds the file count. A slow query
+    /// or a collision can only defer a new decision briefly.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn claim(
+        &self,
+        polarity: Polarity,
+        script: &str,
+        mut checkpoint: impl FnMut(),
+    ) -> Option<std::fs::File> {
+        use std::time::{Duration, Instant};
+        if !self.managed {
+            return None;
+        }
+        let key = self.key(polarity, script);
+        let shard = self.dir.join(&key[..2]);
+        crate::local::directory(&self.dir).ok()?;
+        crate::local::directory(&shard).ok()?;
+        let path = shard.join("pending.lock");
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .ok()?;
+        crate::local::check(&path, false).ok()?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(std::fs::TryLockError::WouldBlock)
+                    if start.elapsed() < Duration::from_millis(128) =>
+                {
+                    checkpoint();
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                Err(_) => return None,
+            }
+        }
     }
 
     /// The stored outcome of `script`, if there is one and it can be read.
     pub fn get(&self, polarity: Polarity, script: &str) -> Option<Outcome> {
         let key = self.key(polarity, script);
-        let entries = &self.state().entries;
-        if let Some(outcome) = entries.read().ok()?.get(&key)? {
+        let entries = &self.state.entries;
+        if let Some(outcome) = entries.read().ok()?.get(&key) {
             return Some(outcome.clone());
         }
-        let path = self.dir.join(format!("{key}.json"));
-        let outcome = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .and_then(|value| verify_entry(&self.secret, &key, polarity, &value));
-        let mut entries = entries.write().ok()?;
-        // A concurrent put may already have replaced a corrupt file.
-        let slot = entries.get_mut(&key)?;
-        if slot.is_some() {
-            return slot.clone();
+        let path = self.path(&key);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::local::check(&self.dir, true).ok()?;
+            crate::local::check(path.parent()?, true).ok()?;
+            crate::local::check(&path, false).ok()?;
         }
-        if outcome.is_some() {
-            *slot = outcome.clone();
-        } else {
-            entries.remove(&key);
+        if path.metadata().ok()?.len() > collect::LIMIT {
+            return None;
         }
-        outcome
+        let bytes = std::fs::read(path).ok()?;
+        let outcome = verify_entry(
+            &self.secret,
+            &key,
+            polarity,
+            &serde_json::from_slice(&bytes).ok()?,
+        )?;
+        entries.write().ok()?.insert(key, outcome.clone());
+        Some(outcome)
     }
 
     /// Stores `outcome` for `script` if it's evidence. A failure to write is
@@ -323,35 +466,87 @@ impl Ledger {
         let Some(value) = to_json(outcome) else {
             return;
         };
-        let state = self.state();
-        {
-            let Ok(mut ready) = state.dir_ready.lock() else {
-                return;
-            };
-            if !*ready {
-                if std::fs::create_dir_all(&self.dir).is_err() {
-                    return;
-                }
-                *ready = true;
-            }
-        }
         let key = self.key(polarity, script);
-        let signed = sign_entry(&self.secret, &key, &value);
-        let path = self.dir.join(format!("{key}.json"));
+        let signed = sign_entry(&self.secret, &key, &value).to_string();
+        if signed.len() as u64 > collect::LIMIT {
+            return;
+        }
+        let path = self.path(&key);
+        let Some(shard) = path.parent() else { return };
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::local::directory(&self.dir).is_err() || crate::local::directory(shard).is_err() {
+            return;
+        }
         // Unique to this write: obligations are decided on several threads,
         // and two may store the same script at once.
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let write = WRITES.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_extension(format!("{}.{write}.tmp", std::process::id()));
-        // Publish in rename order even when two writers target the same key.
-        if std::fs::write(&temporary, signed.to_string()).is_ok()
-            && let Ok(mut entries) = state.entries.write()
-            && std::fs::rename(&temporary, &path).is_ok()
-        {
-            entries.insert(key, from_json(&value, polarity));
-        } else {
+        use std::io::Write;
+        let written = {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let Ok(mut file) = options.open(&temporary) else {
+                return;
+            };
+            file.write_all(signed.as_bytes())
+        };
+        if written.is_err() || self.install(&temporary, &path, &key, polarity).is_err() {
             let _ = std::fs::remove_file(&temporary);
+            return;
         }
+        if self.managed
+            && let Ok(mut changed) = self.state.changed.lock()
+        {
+            changed.insert(shard.to_owned());
+        }
+        if let Some(saved) = from_json(&value, polarity)
+            && let Ok(mut entries) = self.state.entries.write()
+        {
+            entries.insert(key, saved);
+        }
+    }
+
+    fn install(
+        &self,
+        tmp: &Path,
+        path: &Path,
+        key: &str,
+        polarity: Polarity,
+    ) -> std::io::Result<()> {
+        match publish(tmp, path) {
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            result => return result,
+        }
+        // Serialize repairs only. Re-read under the lock so a late writer
+        // never removes another process's successful repair.
+        if !path.symlink_metadata()?.is_file() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join("repair.lock"))?;
+        lock.try_lock()?;
+        if path.metadata()?.len() > collect::LIMIT {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let bytes = std::fs::read(path)?;
+        if serde_json::from_slice(&bytes)
+            .ok()
+            .and_then(|value| verify_entry(&self.secret, key, polarity, &value))
+            .is_some()
+        {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        std::fs::remove_file(path)?;
+        publish(tmp, path)
     }
 }
 
@@ -451,12 +646,135 @@ mod tests {
             secret: [0x5au8; 32],
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: String::new(),
+            managed: false,
             state: Default::default(),
         }
     }
 
     #[test]
-    fn a_check_indexes_files_once_and_caches_only_the_stored_evidence() {
+    fn only_evidence_published_after_a_miss_signals_competing_checks() {
+        let mut writer = ledger("competing");
+        writer.managed = true;
+        let reader = writer.for_check();
+        let proof = Outcome::Proved { witness: None };
+        let mut first = Some(writer.claim(Universal, "query", || {}).unwrap());
+        let (found, claim) = reader.lookup_or_claim(
+            Universal,
+            "query",
+            || reader.get(Universal, "query"),
+            || {
+                writer.put(Universal, "query", &proof);
+                drop(first.take());
+            },
+        );
+        assert_eq!(found, Some(proof.clone()));
+        assert!(claim.is_none());
+        assert!(reader.clone().saw_concurrent_hit());
+        assert!(!writer.saw_concurrent_hit());
+
+        let warm = reader.for_check();
+        let (found, claim) = warm.lookup_or_claim(
+            Universal,
+            "query",
+            || warm.get(Universal, "query"),
+            || panic!("warm hits need no claim"),
+        );
+        assert_eq!(found, Some(proof));
+        assert!(claim.is_none());
+        assert!(!warm.saw_concurrent_hit());
+        let (found, claim) = warm.lookup_or_claim(Universal, "other", || None, || {});
+        assert!(found.is_none());
+        assert!(claim.is_some());
+        assert!(!warm.saw_concurrent_hit());
+        drop(claim);
+        drop(writer);
+        std::fs::remove_dir_all(reader.dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_miss_waits_for_publication_and_checks_the_evidence() {
+        let mut writer = ledger("pending");
+        assert!(writer.claim(Universal, "query", || {}).is_none());
+        writer.managed = true;
+        let reader = writer.for_check();
+        let mut first = Some(writer.claim(Universal, "query", || {}).unwrap());
+        assert_eq!(reader.get(Universal, "query"), None);
+        let proof = Outcome::Proved { witness: None };
+        let second = reader.claim(Universal, "query", || {
+            writer.put(Universal, "query", &proof);
+            drop(first.take());
+        });
+        assert!(first.is_none());
+        assert!(second.is_some());
+        assert_eq!(reader.get(Universal, "query"), Some(proof));
+        let mut wrong_key = reader.for_check();
+        wrong_key.secret = [0; 32];
+        assert_eq!(wrong_key.get(Universal, "query"), None);
+        drop(second);
+        drop(writer);
+        std::fs::remove_dir_all(reader.dir).unwrap();
+    }
+
+    #[test]
+    fn busy_shard_does_not_require_the_writer_to_finish() {
+        let mut writer = ledger("busy");
+        writer.managed = true;
+        let held = writer.claim(Universal, "query", || {}).unwrap();
+        let reader = writer.for_check();
+        assert!(reader.claim(Universal, "query", || {}).is_none());
+        assert_eq!(reader.get(Universal, "query"), None);
+        drop(held);
+        assert!(reader.claim(Universal, "query", || {}).is_some());
+        std::fs::remove_dir_all(reader.dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_first_use_shares_one_complete_secret() {
+        let dir = ledger("key-race").dir;
+        let path = dir.join("ledger.key");
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        super::load_or_create_secret(&path).unwrap()
+                    })
+                })
+                .collect();
+            for reader in readers {
+                assert_eq!(
+                    reader.join().unwrap().as_slice(),
+                    std::fs::read(&path).unwrap()
+                );
+            }
+        });
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::write(&path, b"short").unwrap();
+        assert_eq!(super::load_or_create_secret(&path), None);
+        assert_eq!(std::fs::read(&path).unwrap(), b"short");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn another_writer_cannot_replace_published_evidence() {
+        let first = ledger("publish");
+        let second = first.for_check();
+        assert_eq!(second.get(Universal, "query"), None);
+        let proved = Outcome::Proved { witness: None };
+        first.put(Universal, "query", &proved);
+        let other = Outcome::WeakCallee {
+            inputs: vec![("x".into(), "1".into())],
+            calls: vec![],
+        };
+        second.put(Universal, "query", &other);
+        let saved = first.for_check().get(Universal, "query");
+        std::fs::remove_dir_all(&first.dir).unwrap();
+        assert_eq!(saved, Some(proved));
+    }
+
+    #[test]
+    fn a_check_caches_only_the_stored_evidence() {
         let cold = ledger("cache");
         assert_eq!(cold.get(Universal, "query"), None);
         assert!(!cold.dir.exists());
@@ -476,9 +794,7 @@ mod tests {
         assert_eq!(cold.clone().get(Universal, "query"), expected);
         let warm = cold.for_check();
         assert_eq!(warm.get(Universal, "query"), expected);
-        let path = cold
-            .dir
-            .join(format!("{}.json", cold.key(Universal, "query")));
+        let path = cold.path(&cold.key(Universal, "query"));
         std::fs::write(&path, "corrupt").unwrap();
         assert_eq!(warm.clone().get(Universal, "query"), expected);
         let next = warm.for_check();
@@ -490,7 +806,7 @@ mod tests {
         );
         std::fs::remove_file(path).unwrap();
         assert_eq!(next.for_check().get(Universal, "query"), None);
-        std::fs::remove_dir(cold.dir).unwrap();
+        std::fs::remove_dir_all(cold.dir).unwrap();
     }
 
     #[test]
@@ -501,17 +817,15 @@ mod tests {
         ledger.put(Universal, "query", &evidence);
         assert_eq!(ledger.get(Universal, "query"), None);
         std::fs::remove_file(&ledger.dir).unwrap();
-        let path = ledger
-            .dir
-            .join(format!("{}.json", ledger.key(Universal, "query")));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = ledger.path(&ledger.key(Universal, "query"));
+        crate::local::directory(&path).unwrap();
         ledger.put(Universal, "query", &evidence);
         assert_eq!(ledger.get(Universal, "query"), None);
         std::fs::remove_dir(&path).unwrap();
         ledger.put(Universal, "query", &evidence);
         assert_eq!(ledger.get(Universal, "query"), Some(evidence));
         std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(ledger.dir).unwrap();
+        std::fs::remove_dir_all(ledger.dir).unwrap();
     }
 
     #[test]
@@ -586,6 +900,7 @@ mod tests {
             secret: first.secret,
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: String::new(),
+            managed: false,
             state: Default::default(),
         };
         assert_eq!(other_compiler.get(Universal, "query"), None);
@@ -597,6 +912,7 @@ mod tests {
             secret: [0xa5u8; 32],
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: String::new(),
+            managed: false,
             state: Default::default(),
         };
         assert_eq!(other_machine.get(Universal, "query"), None);

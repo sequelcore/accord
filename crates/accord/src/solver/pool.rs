@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 // files.
 pub(super) const QUERIES: usize = 150;
 
+// Keep at most two pairs between bursts. A smaller cache would displace
+// the normal pair each time a query runs under the advice budget.
+const MAX_IDLE: usize = 4;
+
 /// Z3's options beyond its resource limit: one thread and fixed seeds, so
 /// that the limit cuts the same work on every run. A reset keeps them.
 pub(super) const Z3_OPTIONS: [&str; 5] = [
@@ -55,34 +59,97 @@ pub(super) struct Pool {
 /// without waiting for the caller to dispatch or collect the other solver.
 #[derive(Debug)]
 struct Slots {
-    available: Mutex<usize>,
+    capacity: Mutex<Capacity>,
     ready: Condvar,
+}
+
+#[derive(Debug)]
+struct Capacity {
+    limit: usize,
+    active: [usize; 2],
+    polling: bool,
+}
+
+// A short query often returns a reusable worker sooner than starting
+// another process. A sustained queue can still use the entire budget.
+const REUSE_WINDOW: Duration = Duration::from_millis(32);
+
+impl Capacity {
+    fn wait(&self, kind: Kind, waited: Duration, reusable: impl Fn() -> bool) -> Option<Duration> {
+        if self.polling || self.active.iter().sum::<usize>() >= self.limit {
+            return Some(REUSE_WINDOW);
+        }
+        // Every caller submits Z3 first. Avoid filling both places with
+        // Z3 launches before the first caller can dispatch cvc5.
+        let delay = REUSE_WINDOW * self.active[kind as usize] as u32;
+        delay
+            .checked_sub(waited)
+            .filter(|d| !d.is_zero() && !reusable())
+    }
 }
 
 impl Default for Slots {
     fn default() -> Self {
         Self {
-            available: Mutex::new(crate::parallel::threads().max(2)),
+            capacity: Mutex::new(Capacity {
+                limit: crate::parallel::threads(),
+                active: [0; 2],
+                polling: false,
+            }),
             ready: Condvar::new(),
         }
     }
 }
 
 impl Slots {
-    fn acquire(self: &Arc<Self>) -> Permit {
-        let available = self.available.lock().unwrap();
-        let mut available = self.ready.wait_while(available, |n| *n == 0).unwrap();
-        *available -= 1;
-        Permit(self.clone())
+    fn acquire(
+        self: &Arc<Self>,
+        kind: Kind,
+        cancel: Option<&CancelToken>,
+        pressure: &super::slots::Pressure,
+        reusable: impl Fn() -> bool,
+    ) -> Result<Permit, String> {
+        let start = Instant::now();
+        let mut capacity = self.capacity.lock().unwrap();
+        while let Some(wait) = capacity.wait(kind, start.elapsed(), &reusable) {
+            refuse_cancelled(cancel)?;
+            capacity = self
+                .ready
+                .wait_timeout(capacity, wait.min(REUSE_WINDOW))
+                .unwrap()
+                .0;
+        }
+        capacity.polling = true;
+        capacity.active[kind as usize] += 1;
+        drop(capacity);
+        let mut permit = Permit {
+            slots: self.clone(),
+            kind,
+            lease: None,
+        };
+        // Only one waiter per pool needs to scan the shared files.
+        permit.lease = Some(super::slots::acquire(cancel, pressure)?);
+        self.capacity.lock().unwrap().polling = false;
+        self.ready.notify_all();
+        Ok(permit)
     }
 }
 
-struct Permit(Arc<Slots>);
+struct Permit {
+    slots: Arc<Slots>,
+    kind: Kind,
+    lease: Option<super::slots::Lease<'static>>,
+}
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        *self.0.available.lock().unwrap() += 1;
-        self.0.ready.notify_one();
+        let polling = self.lease.take().is_none();
+        let mut capacity = self.slots.capacity.lock().unwrap();
+        if polling {
+            capacity.polling = false;
+        }
+        capacity.active[self.kind as usize] -= 1;
+        self.slots.ready.notify_all();
     }
 }
 
@@ -221,9 +288,8 @@ impl Drop for Worker {
 }
 
 impl Pool {
-    #[cfg(test)]
     pub(super) fn set_slots(&self, slots: usize) {
-        *self.slots.available.lock().unwrap() = slots;
+        self.slots.capacity.lock().unwrap().limit = slots;
     }
 
     /// Ends the processes that wait for a query. A later query starts others.
@@ -299,14 +365,18 @@ impl Pool {
     ) -> Result<Pending, String> {
         #[cfg(test)]
         let reuse = reuse && !solvers.one_shot;
-        let permit = self.slots.acquire();
-        refuse_cancelled(solvers.cancel.as_ref())?;
         let key = Key::new(solvers, kind, script);
+        let permit =
+            self.slots
+                .acquire(kind, solvers.cancel.as_ref(), &solvers.pressure, || {
+                    reuse && self.idle.lock().unwrap().iter().any(|w| w.key == key)
+                })?;
+        refuse_cancelled(solvers.cancel.as_ref())?;
         let worker = if reuse {
             let mut idle = self.idle.lock().unwrap();
             idle.iter()
                 .position(|w| w.key == key)
-                .map(|i| idle.swap_remove(i))
+                .map(|i| idle.remove(i))
         } else {
             None
         };
@@ -361,14 +431,26 @@ impl Pool {
     }
 
     pub(super) fn fresh_cvc5(&self, solvers: &Solvers, script: &str, params: &[String]) -> Answer {
-        let permit = self.slots.acquire();
-        let pending = refuse_cancelled(solvers.cancel.as_ref())
-            .and_then(|()| {
+        let pending = self
+            .slots
+            .acquire(
+                Kind::Cvc5,
+                solvers.cancel.as_ref(),
+                &solvers.pressure,
+                || false,
+            )
+            .and_then(|permit| {
+                refuse_cancelled(solvers.cancel.as_ref())?;
                 let key = Key::new(solvers, Kind::Cvc5, script);
                 let command = key.command();
-                self.spawn(key, command, MEMORY)
-            })
-            .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers));
+                self.spawn(key, command, MEMORY)?.start(
+                    permit,
+                    None,
+                    script.into(),
+                    params.into(),
+                    solvers,
+                )
+            });
         let answer = finish(pending).0;
         solvers.checkpoint();
         answer
@@ -427,7 +509,15 @@ impl Pool {
                     let clean = result.as_ref().is_ok_and(|reply| reply.clean);
                     let reusable = clean && id + 1 < QUERIES;
                     if let Some(idle) = query.recycle.filter(|_| reusable) {
-                        idle.lock().unwrap().push(query.worker);
+                        let retired = {
+                            let mut idle = idle.lock().unwrap();
+                            let retired = (idle.len() == MAX_IDLE).then(|| idle.remove(0));
+                            idle.push(query.worker);
+                            retired
+                        };
+                        // Joining a worker while holding the pool lock would
+                        // block checkout and other workers returning replies.
+                        drop(retired);
                     } else {
                         drop(process.take());
                         drop(query.worker);
@@ -716,11 +806,84 @@ pub(super) fn run(
         units: super::Z3_UNITS,
     };
     let solvers = Solvers::new(program.clone(), program.clone()).with_timeout(timeout);
-    let permit = pool.slots.acquire();
+    let permit = pool
+        .slots
+        .acquire(Kind::Z3, None, &solvers.pressure, || false)
+        .unwrap();
     let pending = pool
         .spawn(key, command(program, args), memory)
         .and_then(|w| w.start(permit, None, script.into(), params.into(), &solvers));
     finish(pending).0
+}
+
+#[cfg(test)]
+#[test]
+fn a_burst_starts_one_pair_then_uses_spare_capacity_if_still_waiting() {
+    let mut capacity = Capacity {
+        limit: 6,
+        active: [1, 0],
+        polling: false,
+    };
+    assert_eq!(capacity.wait(Kind::Cvc5, Duration::ZERO, || false), None);
+    // With one Z3 query active another Z3 should give it a chance to
+    // finish, leaving the next slot available for its cvc5 counterpart.
+    assert_eq!(
+        capacity.wait(Kind::Z3, Duration::ZERO, || false),
+        Some(REUSE_WINDOW)
+    );
+    assert_eq!(capacity.wait(Kind::Z3, Duration::ZERO, || true), None);
+    assert_eq!(capacity.wait(Kind::Z3, REUSE_WINDOW, || false), None);
+    capacity.active = [2, 2];
+    assert_eq!(
+        capacity.wait(Kind::Z3, REUSE_WINDOW, || false),
+        Some(REUSE_WINDOW)
+    );
+    assert_eq!(capacity.wait(Kind::Z3, REUSE_WINDOW * 2, || false), None);
+    capacity.active = [3, 3];
+    assert!(
+        capacity
+            .wait(Kind::Cvc5, REUSE_WINDOW * 4, || true)
+            .is_some()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn cancelled_slot_polling_returns_capacity_and_allows_the_next_waiter() {
+    let slots = Arc::new(Slots::default());
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(
+        slots
+            .acquire(
+                Kind::Z3,
+                Some(&cancel),
+                &super::slots::Pressure::default(),
+                || false
+            )
+            .is_err()
+    );
+    let mut state = slots.capacity.lock().unwrap();
+    assert_eq!(state.active, [0; 2]);
+    assert_eq!(state.wait(Kind::Z3, Duration::ZERO, || false), None);
+    state.polling = true;
+    assert!(state.wait(Kind::Z3, REUSE_WINDOW * 4, || true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn idle_workers_stay_bounded_across_resource_limits() {
+    let solvers = Solvers::from_env().unwrap();
+    for n in 1..=6 {
+        let pair = solvers
+            .clone()
+            .with_resource_limits(100_000 * n, 100_000 * n);
+        let _ = pair
+            .pool
+            .answers(&pair, "(set-logic ALL)\n(assert false)\n(check-sat)\n", &[]);
+        assert!(pair.pool.idle.lock().unwrap().len() <= MAX_IDLE);
+    }
+    assert_eq!(solvers.pool.idle.lock().unwrap().len(), MAX_IDLE);
 }
 
 #[cfg(test)]
@@ -751,7 +914,7 @@ fn concurrent_pairs_make_progress_even_with_one_slot() {
     for caller in callers {
         caller.join().unwrap();
     }
-    assert_eq!(*solvers.pool.slots.available.lock().unwrap(), 1);
+    assert_eq!(solvers.pool.slots.capacity.lock().unwrap().active, [0; 2]);
     for kind in [Kind::Z3, Kind::Cvc5] {
         assert_eq!(solvers.pool.workers(kind).len(), 1);
     }
