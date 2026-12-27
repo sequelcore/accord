@@ -26,6 +26,8 @@ export async function check(source, disconnect) {
     await writeFile(file, source)
     signal.throwIfAborted()
     const child = spawn(binary, ['check', file, '--json'], {
+      // Match the browser's fresh receipt and discard evidence with the source.
+      env: { ...process.env, ACCORD_LEDGER_DIR: join(dir, 'ledger') },
       detached: !windows, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
     })
     const abort = () => stop(child)
