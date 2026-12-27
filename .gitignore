@@ -1,4 +1,4 @@
-/target
+target/
 .accord/
 __pycache__/
 node_modules/
