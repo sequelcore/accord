@@ -6,6 +6,8 @@ use crate::syntax::quoted;
 pub(super) const RESOURCE_LIMIT: &str = "the solver reached its resource limit";
 pub(super) const NO_ANSWER: &str = "the solver gave no answer";
 pub(super) const TIMEOUT: &str = "the solver ran out of time";
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const MEMORY: &str = "the solver ran out of memory";
 
 /// What one solver said about one obligation.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +44,7 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
                 .map(|r| r.trim().trim_matches('"'));
             let reason = match reason {
                 Some("timeout") => TIMEOUT.to_string(),
-                Some("canceled" | "resourceout") => RESOURCE_LIMIT.to_string(),
+                Some("canceled" | "push canceled" | "resourceout") => RESOURCE_LIMIT.to_string(),
                 Some(reason) if !reason.is_empty() => {
                     format!("the solver answered unknown ({reason})")
                 }
@@ -59,6 +61,37 @@ pub(crate) fn parse_answer(output: &str, params: &[String]) -> Answer {
         Some("timeout") => Answer::Unknown(TIMEOUT.to_string()),
         _ => Answer::Unknown(NO_ANSWER.to_string()),
     }
+}
+
+/// What the solvers print where a script asks an `unsat` for values, or a
+/// `sat` or `unsat` why it is unknown, as every obligation's does. Neither
+/// disturbs the solver. Any other wording only costs the process.
+#[cfg(not(target_arch = "wasm32"))]
+const EXPECTED_ERRORS: [&str; 3] = [
+    "model is not available\")",
+    "(error \"cannot get value unless after a SAT or UNKNOWN response.\")",
+    "(error \"Can't get-info :reason-unknown when the last result wasn't unknown!\")",
+];
+
+/// Whether the solver finished the script behind `output`, which reads as
+/// `answer`: with `sat` or `unsat`, and with no error but the expected ones.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn is_clean(output: &str, answer: &Answer) -> bool {
+    matches!(answer, Answer::Sat(_) | Answer::Unsat)
+        && output
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("(error"))
+            .all(|line| EXPECTED_ERRORS.iter().any(|end| line.ends_with(end)))
+}
+
+/// Whether cvc5, having ended before its reply did, says that it was refused
+/// memory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn out_of_memory(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.trim() == "(error \"std::bad_alloc\")")
 }
 
 /// The value of every one of `params` in `text`, or `None` if one is
@@ -292,7 +325,34 @@ mod tests {
         let cvc5 = "unknown\n(:reason-unknown resourceout)\n";
         let limit = Answer::Unknown("the solver reached its resource limit".to_string());
         assert_eq!(parse_answer(z3, &names(&["a"])), limit);
+        let push = z3.replace("canceled", "push canceled");
+        assert_eq!(parse_answer(&push, &names(&["a"])), limit);
         assert_eq!(parse_answer(cvc5, &[]), limit);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_finished_answer_without_a_real_error_is_clean() {
+        let clean = |output: &str| super::is_clean(output, &parse_answer(output, &[]));
+        for output in [
+            "sat\n((a 1))\n",
+            "unsat\n(error \"line 5 column 14: model is not available\")\n(:reason-unknown \"\")\n",
+            "unsat\n(error \"cannot get value unless after a SAT or UNKNOWN response.\")\n(error \"Can't get-info :reason-unknown when the last result wasn't unknown!\")\n",
+        ] {
+            assert!(clean(output), "{output}");
+        }
+        for output in [
+            "",
+            "timeout\n",
+            "unknown\n(:reason-unknown \"canceled\")\n",
+            "unknown\n(:reason-unknown resourceout)\n",
+            "unknown\n(:reason-unknown incomplete)\n",
+            "unsat\n(error \"canceled\")\n",
+            "sat\n(error \"line 8 column 10: an invalid model was generated\")\n",
+            "(error \"line 1 column 9: unknown constant\")\nunsat\n",
+        ] {
+            assert!(!clean(output), "{output}");
+        }
     }
 
     #[test]

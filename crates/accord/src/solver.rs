@@ -4,6 +4,8 @@
 mod browser;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod contain;
+#[cfg(not(target_arch = "wasm32"))]
 mod pool;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -177,8 +179,15 @@ const CVC5_UNITS: u64 = 1_000_000;
 /// keep their warnings at a tenth of it.
 const ADVICE_Z3_UNITS: u64 = 300_000;
 const ADVICE_CVC5_UNITS: u64 = 20_000;
-/// The time limit per query, which stops a solver that stalls without
-/// spending resources. The resource limits end a query first.
+/// The time limit per query, after which the watchdog kills a solver that
+/// hangs. The solvers aren't told of it. It must outlast every proof on a
+/// busy machine: with every processor taken, the slowest in the conformance
+/// suite took 58 s. A longer limit only prolongs the few queries that never
+/// settle and spend their units too slowly to reach the resource limit.
+#[cfg(not(target_arch = "wasm32"))]
+const TIME_LIMIT: Duration = Duration::from_secs(120);
+/// The time limit per query, which the browser's solvers keep themselves.
+#[cfg(target_arch = "wasm32")]
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -440,7 +449,8 @@ impl Solvers {
         }
     }
 
-    /// The same solvers with a different time limit per query.
+    /// The same solvers with a different time limit per query, after which
+    /// its process is killed and the obligation is undecided.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Solvers {
         self.timeout = timeout;
@@ -462,6 +472,14 @@ impl Solvers {
     pub fn with_ledger(mut self, dir: &std::path::Path) -> Solvers {
         self.ledger = Ledger::open(dir, &self.z3, &self.cvc5);
         self
+    }
+
+    /// Ends the solver processes that wait for a query, before a program runs
+    /// for as long as it likes and would otherwise hold them and their
+    /// handles.
+    pub(crate) fn end_idle(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pool.end_idle();
     }
 
     /// A new check must see evidence edited or removed since the last one.
@@ -843,7 +861,8 @@ impl Solvers {
 fn needs_fresh_answer(answer: &Answer) -> bool {
     match answer {
         Answer::Guess(..) => true,
-        Answer::Unknown(reason) => reason != reply::NO_ANSWER,
+        // A process that ran out of time already took all that a query may.
+        Answer::Unknown(reason) => ![reply::NO_ANSWER, reply::TIMEOUT].contains(&reason.as_str()),
         _ => false,
     }
 }
@@ -913,19 +932,20 @@ pub(crate) fn locate(variable: &str, program: &str) -> Result<PathBuf, String> {
 const STACK_KIB: u32 = 256 * 1024;
 
 /// The command that runs `program` with `args`: on Linux and macOS through
-/// `/bin/sh`, which lowers its stack limit to the cap and then becomes it,
-/// so the solver keeps its process and its arguments are passed as they
-/// are. A hard limit already below the cap, as macOS's is, stays: raising
+/// `/bin/sh`, which enters the solver's cgroup if it has one, lowers its
+/// stack limit to the cap and then becomes it, so the solver keeps its
+/// process and its arguments are passed as they are. A hard limit already below the cap, as macOS's is, stays: raising
 /// it would fail, and the solver runs either way.
 #[cfg(not(target_arch = "wasm32"))]
 fn command(program: &PathBuf, args: &[&str]) -> Command {
     #[cfg(unix)]
     {
+        use contain::CGROUP;
         let mut command = Command::new("/bin/sh");
         command
             .arg("-c")
             .arg(format!(
-                "h=$(ulimit -Hs); if [ \"$h\" = unlimited ] || [ \"$h\" -gt {STACK_KIB} ]; then ulimit -s {STACK_KIB}; fi; exec \"$0\" \"$@\""
+                "if [ -n \"${CGROUP}\" ]; then {{ echo $$ > \"${CGROUP}/cgroup.procs\"; }} 2>/dev/null; fi; h=$(ulimit -Hs); if [ \"$h\" = unlimited ] || [ \"$h\" -gt {STACK_KIB} ]; then ulimit -s {STACK_KIB}; fi; exec \"$0\" \"$@\""
             ))
             .arg(program)
             .args(args);
@@ -944,6 +964,7 @@ use pool::run;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use super::contain::MEMORY;
     use super::pool::Kind::{Cvc5, Z3};
     use super::{Answer, Replay, Solvers, settle_reused};
     use crate::Outcome;
@@ -1215,28 +1236,86 @@ mod tests {
     }
 
     #[test]
-    fn cvc5_workers_retire_after_a_bounded_number_of_queries() {
+    fn workers_retire_after_a_bounded_number_of_queries() {
         let solvers = Solvers::from_env().unwrap();
-        for i in 0..=super::pool::CVC5_QUERIES {
+        for i in 0..=super::pool::QUERIES {
             let (z3, cvc5, reused) = solvers.pool.answers(&solvers, UNSAT, &[]);
             assert_eq!((z3, cvc5), (Answer::Unsat, Answer::Unsat));
-            assert_eq!(reused, i != 0 && i != super::pool::CVC5_QUERIES);
+            assert_eq!(reused, i != 0 && i != super::pool::QUERIES);
+            // The last query a process may take leaves none idle.
+            let idle = usize::from(i + 1 != super::pool::QUERIES);
+            assert_eq!(solvers.pool.workers(Z3).len(), idle, "{i}");
+            assert_eq!(solvers.pool.workers(Cvc5).len(), idle, "{i}");
+        }
+    }
+
+    /// Both solvers' idle workers after `UNSAT`, which each must have reused
+    /// if it had one.
+    fn settled_workers(solvers: &Solvers) -> [Vec<std::thread::ThreadId>; 2] {
+        let workers = || [solvers.pool.workers(Z3), solvers.pool.workers(Cvc5)];
+        let before = workers();
+        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
+        let after = workers();
+        assert!(after.iter().all(|ids| ids.len() == 1), "{after:?}");
+        for (before, after) in before.iter().zip(&after) {
+            assert!(before.is_empty() || before == after);
+        }
+        after
+    }
+
+    /// Asserts that neither worker of `before` was used again: both are gone
+    /// once their query is answered, and the next query gets new ones.
+    fn assert_retired(solvers: &Solvers, before: &[Vec<std::thread::ThreadId>; 2]) {
+        assert!(solvers.pool.workers(Z3).is_empty());
+        assert!(solvers.pool.workers(Cvc5).is_empty());
+        for (before, after) in before.iter().zip(&settled_workers(solvers)) {
+            assert_ne!(before, after);
         }
     }
 
     #[test]
-    fn resource_exhaustion_leaves_a_fresh_budget_after_reset() {
+    fn a_reached_resource_limit_retires_both_workers() {
         let solvers = Solvers::from_env().unwrap().with_resource_limits(50, 50);
+        // Z3 gives the reason `canceled`, cvc5 `resourceout`.
         let hard = "(set-logic ALL)\n(declare-const x Int)\n(assert (= (* x x) 1234567890))\n(check-sat)\n(get-info :reason-unknown)\n";
-        let limit = Answer::Unknown("the solver reached its resource limit".into());
-        let exhausted = (limit.clone(), limit);
-        assert_eq!(solvers.answers(hard, &[]), exhausted);
-        let z3 = solvers.pool.workers(Z3);
-        let cvc5 = solvers.pool.workers(Cvc5);
-        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
-        assert_eq!(solvers.answers(hard, &[]), exhausted);
-        assert_eq!(solvers.pool.workers(Z3), z3);
-        assert_eq!(solvers.pool.workers(Cvc5), cvc5);
+        let limit = Answer::Unknown(super::reply::RESOURCE_LIMIT.into());
+        let before = settled_workers(&solvers);
+        assert_eq!(solvers.answers(hard, &[]), (limit.clone(), limit));
+        assert_retired(&solvers, &before);
+    }
+
+    #[test]
+    fn an_error_retires_the_worker_even_after_a_proof() {
+        let solvers = Solvers::from_env().unwrap();
+        for script in [
+            format!("{UNSAT}(assert undeclared)\n"),
+            format!("(set-logic ALL)\n(assert undeclared)\n{UNSAT}"),
+        ] {
+            let before = settled_workers(&solvers);
+            solvers.answers(&script, &[]);
+            assert_retired(&solvers, &before);
+        }
+    }
+
+    /// Every obligation asks for values and for why the answer is unknown,
+    /// which a proof answers with errors. Were those to retire the worker, no
+    /// proof would ever reuse one.
+    #[test]
+    fn asking_a_proof_for_its_model_keeps_both_workers() {
+        let solvers = Solvers::from_env().unwrap();
+        let before = settled_workers(&solvers);
+        for assertion in ["false", "(= x 7)"] {
+            let script = format!(
+                "(set-option :produce-models true)\n(set-logic ALL)\n(declare-const x Int)\n(assert {assertion})\n(check-sat)\n(get-value (x))\n(get-info :reason-unknown)\n"
+            );
+            let answer = match assertion {
+                "false" => Answer::Unsat,
+                _ => Answer::Sat(vec![("x".into(), "7".into())]),
+            };
+            let expected = (answer.clone(), answer);
+            assert_eq!(solvers.answers(&script, &["x".into()]), expected);
+            assert_eq!(settled_workers(&solvers), before);
+        }
     }
 
     #[test]
@@ -1255,30 +1334,31 @@ mod tests {
     fn watchdog_discards_a_reused_solver_that_stops_answering() {
         let solvers = Solvers::from_env()
             .unwrap()
-            .with_timeout(Duration::from_millis(100));
+            .with_timeout(Duration::from_secs(5));
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
         let before = solvers.pool.workers(Z3);
         // The open string swallows the framing echo. Z3 waits for more
         // input even though it has already printed an apparent proof.
         let (z3, _) = solvers.answers(&format!("{UNSAT}(echo \"unfinished"), &[]);
-        assert_eq!(
-            z3,
-            Answer::Unknown(format!("{} ran out of time", solvers.z3.display()))
-        );
+        assert_eq!(z3, Answer::Unknown(super::reply::TIMEOUT.into()));
         assert!(solvers.pool.workers(Z3).is_empty());
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
         assert_ne!(solvers.pool.workers(Z3), before);
     }
 
     #[test]
-    fn a_changed_program_or_limit_cannot_borrow_an_incompatible_worker() {
+    fn only_the_same_program_and_resource_limit_share_a_worker() {
         let solvers = Solvers::from_env().unwrap();
         let check = |s: &Solvers| assert_eq!(s.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
         check(&solvers);
+        // The watchdog keeps the time, so a process serves any time limit.
         check(&solvers.clone().with_timeout(Duration::from_secs(10)));
+        for kind in [Z3, Cvc5] {
+            assert_eq!(solvers.pool.workers(kind).len(), 1);
+        }
         check(&solvers.clone().with_resource_limits(5000, 5000));
         for kind in [Z3, Cvc5] {
-            assert_eq!(solvers.pool.workers(kind).len(), 3);
+            assert_eq!(solvers.pool.workers(kind).len(), 2);
         }
         let mut changed = solvers.clone();
         changed.z3 = "no-such-solver-z3".into();
@@ -1291,8 +1371,8 @@ mod tests {
         assert_eq!(z3, Answer::Unsat);
         assert!(matches!(cvc5, Answer::Unknown(_)));
         check(&solvers);
-        assert_eq!(solvers.pool.workers(Z3).len(), 3);
-        assert_eq!(solvers.pool.workers(Cvc5).len(), 3);
+        assert_eq!(solvers.pool.workers(Z3).len(), 2);
+        assert_eq!(solvers.pool.workers(Cvc5).len(), 2);
     }
 
     #[test]
@@ -1409,26 +1489,25 @@ mod tests {
     fn watchdog_discards_a_wedged_cvc5_worker() {
         let solvers = Solvers::from_env()
             .unwrap()
-            .with_timeout(Duration::from_millis(100));
+            .with_timeout(Duration::from_secs(5));
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
         let before = solvers.pool.workers(Cvc5);
         // An unterminated quoted symbol consumes the closing echo.
         let (_, reply) = solvers.answers(&format!("{UNSAT}(echo |"), &[]);
-        assert_eq!(
-            reply,
-            Answer::Unknown(format!("{} ran out of time", solvers.cvc5.display()))
-        );
+        assert_eq!(reply, Answer::Unknown(super::reply::TIMEOUT.into()));
         assert!(solvers.pool.workers(Cvc5).is_empty());
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
         assert_ne!(solvers.pool.workers(Cvc5), before);
     }
 
     #[test]
-    fn solver_reported_timeouts_leave_both_workers_reusable() {
+    fn a_time_limit_that_ends_a_search_retires_both_workers() {
         use std::fmt::Write;
         let solvers = Solvers::from_env()
             .unwrap()
-            .with_timeout(Duration::from_millis(50));
+            .with_resource_limits(u64::from(u32::MAX), u64::from(u32::MAX));
+        let before = settled_workers(&solvers);
+        let hurried = solvers.clone().with_timeout(Duration::from_millis(200));
         // Sixteen distinct integers in fifteen places.
         let mut script = String::from("(set-logic ALL)\n");
         for n in 0..16 {
@@ -1448,12 +1527,8 @@ mod tests {
         )
         .unwrap();
         let timeout = Answer::Unknown(super::reply::TIMEOUT.into());
-        assert_eq!(solvers.answers(&script, &[]), (timeout.clone(), timeout));
-        let workers = || [solvers.pool.workers(Z3), solvers.pool.workers(Cvc5)];
-        let before = workers();
-        assert!(before.iter().all(|ids| ids.len() == 1));
-        assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
-        assert_eq!(workers(), before);
+        assert_eq!(hurried.answers(&script, &[]), (timeout.clone(), timeout));
+        assert_retired(&solvers, &before);
     }
 
     #[test]
@@ -1474,14 +1549,14 @@ mod tests {
             (assert (forall ((i Int)) (=> (and (<= 0 i) (< i (seq.len s))) (= (seq.nth s i) T1))))\n\
             (check-sat)\n(get-value (u s))\n";
         let run_session = |input: &str, units: u64| {
-            let mut child = super::command(
-                &solvers.z3,
-                &["-in", "-smt2", "-t:30000", &format!("rlimit={units}")],
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            let limit = format!("rlimit={units}");
+            let mut args = super::pool::Z3_OPTIONS.to_vec();
+            args.push(&limit);
+            let mut child = super::command(&solvers.z3, &args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
             writeln!(child.stdin.take().unwrap(), "{input}").unwrap();
             let output = child.wait_with_output().unwrap();
             let text = String::from_utf8(output.stdout).unwrap();
@@ -1571,12 +1646,8 @@ mod tests {
             let script = format!(
                 "(set-option :produce-models true)\n{preamble}(set-logic ALL)\n{declarations}\n(check-sat)\n{tail}\n(echo \"stats\")\n(get-info :all-statistics)\n"
             );
-            let reset_for_b = format!(
-                "(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {})\n",
-                super::Z3_UNITS
-            );
-            let reset_for_a =
-                format!("(reset)\n(set-option :timeout 30000)\n(set-option :rlimit {units})\n");
+            let reset_for_b = format!("(reset)\n(set-option :rlimit {})\n", super::Z3_UNITS);
+            let reset_for_a = format!("(reset)\n(set-option :rlimit {units})\n");
             // Run fresh A in its own process, and A -> reset -> B -> reset -> A in one process.
             let fresh_text = run_session(&script, units);
             let sequence = format!(
@@ -1707,8 +1778,7 @@ mod tests {
         for mut answer in [
             super::parse_answer("unknown", &[]),
             super::parse_answer("sat", &["missing".into()]),
-            Answer::Guess("the solver ran out of time".into(), vec![]),
-            Answer::Unknown("the solver ran out of time".into()),
+            Answer::Unknown(super::reply::MEMORY.into()),
             Answer::Unknown(super::reply::RESOURCE_LIMIT.into()),
             Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]),
         ] {
@@ -1724,12 +1794,35 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_process_that_ran_out_of_time_or_crashed_is_not_asked_again() {
+        for reason in [super::reply::TIMEOUT, super::reply::NO_ANSWER] {
+            let outcome = settle_reused(
+                &Answer::Unsat,
+                &mut Answer::Unknown(reason.into()),
+                Universal,
+                |_| panic!("no model"),
+                || panic!("asked again after: {reason}"),
+            );
+            let reason = format!("cvc5: {reason}");
+            assert_eq!(outcome, Outcome::Undecided { reason });
+        }
+    }
+
+    #[test]
+    fn ending_idle_workers_leaves_the_pool_usable() {
+        let solvers = Solvers::from_env().unwrap();
+        let before = settled_workers(&solvers);
+        solvers.end_idle();
+        assert_retired(&solvers, &before);
+    }
+
+    #[test]
     fn a_fresh_timeout_or_disagreement_stays_undecided() {
         for fresh in [
             Answer::Unknown("the solver ran out of time".into()),
             Answer::Sat(vec![]),
         ] {
-            let mut answer = Answer::Guess("the solver ran out of time".into(), vec![]);
+            let mut answer = Answer::Guess(super::reply::RESOURCE_LIMIT.into(), vec![]);
             let outcome = settle_reused(
                 &Answer::Unsat,
                 &mut answer,
@@ -1845,11 +1938,66 @@ mod tests {
     fn a_solver_that_crashes_is_undecided() {
         let this = std::env::current_exe().expect("the test binary's path");
         let args = ["--ignored", "--exact", "solver::tests::crashes"];
-        let answer = super::run(&this, &args, "(check-sat)\n", Duration::from_secs(10), &[]);
+        let limit = Duration::from_secs(10);
+        let answer = super::run(&this, &args, "(check-sat)\n", limit, &[], MEMORY);
         assert_eq!(
             answer,
             Answer::Unknown("the solver gave no answer".to_string())
         );
+    }
+
+    /// Products of 64-bit numbers, which take a solver far more memory than
+    /// the tests below allow.
+    fn hungry() -> String {
+        use std::fmt::Write;
+        let mut script = String::from("(set-logic ALL)\n");
+        for n in 0..2000 {
+            writeln!(script, "(declare-const x{n} (_ BitVec 64))").unwrap();
+        }
+        for n in 0..1998 {
+            let (next, sum, other) = (n + 1, n + 2, n * 7 % 2000);
+            writeln!(
+                script,
+                "(assert (= (bvmul x{n} x{next}) (bvadd x{sum} x{other})))"
+            )
+            .unwrap();
+        }
+        script + "(check-sat)\n"
+    }
+
+    #[test]
+    fn a_solver_that_ends_itself_out_of_memory_is_undecided() {
+        let solvers = Solvers::from_env().unwrap();
+        let args = ["-in", "-smt2", "memory_max_size=60"];
+        let limit = Duration::from_secs(60);
+        assert_eq!(
+            super::run(&solvers.z3, &args, &hungry(), limit, &[], MEMORY),
+            Answer::Unknown(super::reply::MEMORY.into())
+        );
+    }
+
+    /// On Linux only where a cgroup is delegated to the tests.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_solver_that_takes_more_than_its_memory_is_undecided() {
+        #[cfg(target_os = "linux")]
+        if !super::contain::limits_memory() {
+            eprintln!("skipped: no cgroup is delegated to this process");
+            return;
+        }
+        let solvers = Solvers::from_env().unwrap();
+        for (solver, args) in [
+            (&solvers.z3, &["-in", "-smt2"][..]),
+            (&solvers.cvc5, &["--lang", "smt2", "-"]),
+        ] {
+            let limit = Duration::from_secs(60);
+            assert_eq!(
+                super::run(solver, args, &hungry(), limit, &[], 100 << 20),
+                Answer::Unknown(super::reply::MEMORY.into()),
+                "{}",
+                solver.display()
+            );
+        }
     }
 
     /// The hard limit on the stack of `program` run with `args`, as
@@ -1890,7 +2038,7 @@ mod tests {
 ";
 
     #[test]
-    fn a_sequence_quantifier_stays_undecided_and_keeps_cvc5_reusable() {
+    fn a_sequence_quantifier_stays_undecided_and_retires_cvc5() {
         let limit = Duration::from_secs(30);
         let solvers = Solvers::from_env()
             .expect("Z3 and cvc5 are available (see conformance/README.md)")
@@ -1902,10 +2050,9 @@ mod tests {
         let elapsed = start.elapsed();
         assert!(matches!(outcome, Outcome::Undecided { .. }), "{outcome:?}");
         assert!(elapsed < limit / 2, "{elapsed:?}");
-        let before = solvers.pool.workers(Cvc5);
-        assert_eq!(before.len(), 1);
+        // Any `unknown` retires it, even one no limit caused.
+        assert!(solvers.pool.workers(Cvc5).is_empty());
         assert_eq!(solvers.answers(UNSAT, &[]), (Answer::Unsat, Answer::Unsat));
-        assert_eq!(solvers.pool.workers(Cvc5), before);
     }
 
     #[test]
@@ -1915,13 +2062,9 @@ mod tests {
         let timeout = Duration::from_millis(100);
         let start = std::time::Instant::now();
         // More than a pipeful, so writing also stalls until the child dies.
-        let answer = super::run(&this, &args, &" ".repeat(1 << 20), timeout, &[]);
+        let answer = super::run(&this, &args, &" ".repeat(1 << 20), timeout, &[], MEMORY);
         let elapsed = start.elapsed();
-        assert_eq!(
-            answer,
-            Answer::Unknown(format!("{} ran out of time", this.display()))
-        );
-        // The backstop waits five seconds past the limit, then kills it.
+        assert_eq!(answer, Answer::Unknown(super::reply::TIMEOUT.into()));
         assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
     }
 
@@ -1949,8 +2092,9 @@ mod tests {
                 &solvers.z3,
                 &["-in", "-smt2"],
                 &script,
-                Duration::from_secs(2),
-                &[]
+                Duration::from_secs(10),
+                &[],
+                MEMORY,
             ),
             Answer::Unsat
         );
@@ -1979,7 +2123,7 @@ mod cancellation {
     use std::time::{Duration, Instant};
 
     /// How long anything here may take to end once it is cancelled. A solver
-    /// left alone would hang until the watchdog's 35 s.
+    /// left alone would hang until the watchdog's limit.
     const SOON: Duration = Duration::from_secs(5);
 
     /// A solver that gives its version and then never answers a query. It
@@ -2005,7 +2149,7 @@ mod cancellation {
         path
     }
 
-    fn runs(process: u32) -> bool {
+    pub(super) fn runs(process: u32) -> bool {
         #[cfg(windows)]
         {
             let filter = format!("PID eq {process}");
@@ -2025,7 +2169,7 @@ mod cancellation {
             .success()
     }
 
-    fn until(what: &str, done: impl Fn() -> bool) {
+    pub(super) fn until(what: &str, done: impl Fn() -> bool) {
         let start = Instant::now();
         while !done() {
             assert!(start.elapsed() < Duration::from_secs(20), "{what}");

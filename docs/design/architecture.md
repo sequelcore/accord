@@ -58,9 +58,55 @@ builds by their reported versions.
 Native code submits both queries together. Each solver
 takes a slot independently, and waiting for a slot costs no query time.
 The [native pool](../../crates/accord/src/solver/pool.rs) resets each
-solver between queries and reapplies its limits. Each reply ends with
-an echo containing a pool-specific random value and a query number.
+solver between queries and reapplies its resource limit. Each reply ends
+with an echo containing a pool-specific random value and a query number.
 A missing end marker invalidates the reply and retires the process.
+
+**A resource limit ends a query, and a watchdog ends a hang.** The only
+limit Accord gives a native solver is a count of the solver's own work
+(`rlimit` for Z3, `--rlimit-per` for cvc5), which is the same on every run
+of one build on one platform. Z3 also runs with one thread and fixed seeds.
+The solvers get no time limit, because on a busy machine it would turn a
+proof into an undecided obligation. Instead, a watchdog in Accord kills a
+process that hasn't answered after 120 seconds, or after the time set with
+`Solvers::with_timeout`. The reasons differ: a solver "reached its resource
+limit" or "ran out of time". A killed process gives no input to replay.
+A few queries that never settle spend their units so slowly that
+the watchdog ends them first.
+
+**Only a process that finished cleanly is used again.** A process returns to
+the pool after `sat` or `unsat` with no error, and takes at most 150
+queries. The errors that both solvers print when a script asks an `unsat`
+for its model don't count, because every proof prints them. Any other ending
+retires the process: `unknown` for any reason, an error, the watchdog, a
+cancellation or a closed pipe. Accord kills it and starts another for the
+next query. Interrupted solvers have
+[answered a later query wrongly](https://github.com/Z3Prover/z3/issues/12188)
+or [crashed on it](https://github.com/cvc5/cvc5/issues/13345), and nothing
+shows that a reset always prevents that. The bound of 150 limits what
+builds up across resets, such as the memory cvc5 retains.
+
+**The system contains each process.** [Containment](../../crates/accord/src/solver/contain.rs)
+bounds a solver whose own limits fail:
+
+| System | Memory | What ends the solver and anything it started |
+| --- | --- | --- |
+| Windows | 2 GiB per process | A job object, when Accord ends the solver or dies itself |
+| Linux | 2 GiB per solver and no swap, where a cgroup is delegated. Otherwise no limit | Its process group, and its cgroup if it has one |
+| macOS | No limit | Its process group |
+
+On Windows a solver starts suspended and runs only once it is in its job, and
+no child inherits the job's handle. On Linux and macOS one helper process per
+pool kills the remaining process groups, and removes their cgroups, if Accord
+dies, however it dies. `accord run` and `accord serve` end the idle solvers
+before the program starts, so it holds none of their processes or handles.
+
+On Linux, Accord creates cgroups beside its own when the cgroup around them
+lets it limit their memory and is neither a systemd slice nor the root. A
+systemd service with `Delegate=yes` and `DelegateSubgroup=` provides that.
+Accord never moves itself to another cgroup. It sets no address-space limit
+instead, because that would count memory a solver reserves without using.
+When a solver is refused memory, the reason is that it "ran out of memory".
 
 Accord reuses Z3 processes and uses their reset replies directly only when
 `z3 --version` reports `5.4.1`; any other Z3 version falls back to a fresh
@@ -68,28 +114,29 @@ process per query. The [solver tests](../../crates/accord/src/solver.rs)
 compare fresh and post-reset (`A`, reset, `B`, reset, `A`) models and
 `:rlimit-count` for integers, strings, sequences, datatypes, quantifiers,
 uninterpreted functions, `unknown`-with-model replies and the resource
-cutoff with a small budget. A wall-clock timeout can interrupt the same
-work at different counts. It cannot establish a proof.
+cutoff with a small budget.
 
-Accord retires cvc5
-after 150 queries to bound memory growth across resets. A reset can
+A reset can
 change cvc5's choice of model and the time and resources it spends.
 For recursive specification queries with unfolding axioms, Accord
 starts a fresh cvc5 process to avoid spending the query budget twice.
 Other open-case searches use a separate set of pooled cvc5 processes
 so the first search starts without a reset.
 Accord asks a fresh cvc5 process once with the same limits before using
-a reused process's model, solver-reported `unknown` (including a timeout
-or resource limit), or unreadable counterexample. A `sat` model needs
+a reused process's model, `unknown` (including a reached resource or
+memory limit), or unreadable counterexample. It doesn't ask again after
+the watchdog ends a reused process, since the query already took all the
+time it may. A `sat` model needs
 no replay if Z3's input already reproduced the result. The same retry
 rules apply to mutants; model-dependent mutant outcomes use a separate
 ledger key so they cannot supply an ordinary receipt, while `unsat`
-proofs remain shared. Transport failures and `sat`/`unsat` disagreements
+proofs remain shared. Crashes and `sat`/`unsat` disagreements
 do not trigger retries.
 
 The [Wasm adapter](../../crates/accord/src/solver/browser.rs) asks the
 workers in sequence. The browser build currently runs cvc5 1.4.2 while
-native checks run cvc5 1.5.0 (both run Z3 5.4.1). Both paths use the same
+native checks run cvc5 1.5.0 (both run Z3 5.4.1). The browser's solvers
+keep a 30-second time limit themselves. Both paths use the same
 [reply parser](../../crates/accord/src/solver/reply.rs) and
 [decision rules](../../crates/accord/src/solver/combine.rs). A transport
 failure, timeout or disagreement cannot establish a proof.

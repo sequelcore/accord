@@ -1255,6 +1255,7 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     if !report.permits_execution() {
         return Ok(Execution::NotRun(report));
     }
+    solvers.end_idle();
     for (index, arg) in args.iter().enumerate() {
         if let Err(reason) = accord_runtime::holdable(index, arg) {
             return Ok(Execution::Stopped(reason));
@@ -1319,10 +1320,12 @@ pub fn serve(
     if let Some(misfit) = options.misfit(spec.has_db) {
         return Ok(Execution::Misused(misfit.to_string()));
     }
-    let report = crate::report(&program, None, &names, &solvers()?);
+    let solvers = solvers()?;
+    let report = crate::report(&program, None, &names, &solvers);
     if !report.permits_execution() {
         return Ok(Execution::NotRun(report));
     }
+    solvers.end_idle();
     let HandlerSpec { index, headers, .. } = spec;
     let ended = net::serve(options, &headers, name, move |request| {
         replied(&program, index, request)

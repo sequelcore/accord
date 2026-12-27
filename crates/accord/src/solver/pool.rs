@@ -1,19 +1,31 @@
 //! Native solver sessions. Each process has its own worker so both solvers
 //! work concurrently and no caller waits on another caller's pipes.
 
-use super::{Answer, CancelToken, Solvers, command, parse_answer};
+use super::contain::{Keeper, MEMORY, Process};
+use super::{Answer, CancelToken, Solvers, command, parse_answer, reply};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{ChildStdin, ChildStdout};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-// cvc5 retains memory across resets. Bound that growth even when
-// a long-lived Solvers handles many files.
-pub(super) const CVC5_QUERIES: usize = 150;
+// cvc5 retains memory across resets. Bound what a process of either solver
+// can carry from query to query even when a long-lived Solvers handles many
+// files.
+pub(super) const QUERIES: usize = 150;
+
+/// Z3's options beyond its resource limit: one thread and fixed seeds, so
+/// that the limit cuts the same work on every run. A reset keeps them.
+pub(super) const Z3_OPTIONS: [&str; 5] = [
+    "-in",
+    "-smt2",
+    "parallel.enable=false",
+    "smt.random_seed=0",
+    "sat.random_seed=0",
+];
 
 // Only reuse Z3 workers whose reset equivalence against fresh processes has
 // been established. Any other build falls back to a fresh process per query.
@@ -25,12 +37,17 @@ pub(super) fn is_verified_z3_version(line: &str) -> bool {
         == Some(VERIFIED_Z3_VERSION)
 }
 
+/// Z3's exit code when it is refused memory, which it says on stderr alone.
+/// cvc5 says so in its reply.
+const Z3_OUT_OF_MEMORY: i32 = 101;
+
 #[derive(Debug, Default)]
 pub(super) struct Pool {
     nonce: RandomState,
     slots: Arc<Slots>,
     idle: Arc<Mutex<Vec<Worker>>>,
     z3_reusable: Mutex<HashMap<PathBuf, bool>>,
+    keeper: Arc<Keeper>,
     watchdog: OnceLock<Result<Watchdog, String>>,
 }
 
@@ -73,7 +90,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         // Disconnect and join the workers (reaping their processes) before
         // shutting down the thread that guards their pipes.
-        self.idle.lock().unwrap().clear();
+        self.end_idle();
         self.watchdog.take();
     }
 }
@@ -89,7 +106,6 @@ struct Key {
     kind: Kind,
     open_case: bool,
     program: PathBuf,
-    ms: u128,
     units: u64,
 }
 
@@ -106,29 +122,27 @@ impl Key {
             // then reuse that worker for subsequent open cases.
             open_case: kind == Kind::Cvc5 && script.contains("(define-fun contract "),
             program: program.clone(),
-            ms: solvers.timeout.as_millis().max(1),
             units,
         }
     }
 
+    /// Only the resource limit ends a query in the solver. A time limit there
+    /// would leave a proof undecided on a busy machine; the watchdog alone
+    /// watches the time.
     fn command(&self) -> std::process::Command {
         let Self {
             kind,
             program,
-            ms,
             units,
             ..
         } = self;
         match kind {
-            Kind::Z3 => command(
-                program,
-                &[
-                    "-in",
-                    "-smt2",
-                    &format!("-t:{ms}"),
-                    &format!("rlimit={units}"),
-                ],
-            ),
+            Kind::Z3 => {
+                let limit = format!("rlimit={units}");
+                let mut args = Z3_OPTIONS.to_vec();
+                args.push(&limit);
+                command(program, &args)
+            }
             // Model-based quantifier instantiation finds inputs for claims
             // with quantifiers. Keep cvc5's non-incremental preprocessing.
             Kind::Cvc5 => command(
@@ -137,7 +151,6 @@ impl Key {
                     "--lang",
                     "smt2",
                     "--mbqi",
-                    &format!("--tlimit-per={ms}"),
                     &format!("--rlimit-per={units}"),
                     "-",
                 ],
@@ -146,14 +159,33 @@ impl Key {
     }
 
     fn options(&self) -> String {
-        let Self {
-            kind, ms, units, ..
-        } = self;
+        let Self { kind, units, .. } = self;
         match kind {
-            Kind::Z3 => format!("(set-option :timeout {ms})\n(set-option :rlimit {units})\n"),
-            Kind::Cvc5 => format!(
-                "(set-option :mbqi true)\n(set-option :tlimit-per {ms})\n(set-option :rlimit-per {units})\n"
-            ),
+            Kind::Z3 => format!("(set-option :rlimit {units})\n"),
+            Kind::Cvc5 => {
+                format!("(set-option :mbqi true)\n(set-option :rlimit-per {units})\n")
+            }
+        }
+    }
+}
+
+/// What a process said to a query.
+struct Reply {
+    answer: Answer,
+    /// Whether it can take another query. An interruption or an error can
+    /// leave either solver in a state that makes its next answer wrong or
+    /// crashes it (Z3Prover/z3#12188 and #12131, cvc5/cvc5#13345 and #13328).
+    /// Nothing shows that a reset always clears such a state, so only a
+    /// finished `sat` or `unsat` is clean.
+    clean: bool,
+}
+
+impl Reply {
+    /// No answer from a process that ended or must end.
+    fn unknown(reason: &str) -> Self {
+        Self {
+            answer: Answer::Unknown(reason.to_string()),
+            clean: false,
         }
     }
 }
@@ -194,6 +226,13 @@ impl Pool {
         *self.slots.available.lock().unwrap() = slots;
     }
 
+    /// Ends the processes that wait for a query. A later query starts others.
+    pub(super) fn end_idle(&self) {
+        let idle = std::mem::take(&mut *self.idle.lock().unwrap());
+        // Without the lock, which a worker finishing its query takes.
+        drop(idle);
+    }
+
     pub(super) fn nonce(&self) -> u64 {
         self.nonce.hash_one(())
     }
@@ -217,7 +256,7 @@ impl Pool {
         };
         let active = watchdog.schedule.active.lock().unwrap();
         let running = active.iter().flat_map(HashMap::values);
-        running.map(|query| query.process.0.id()).collect()
+        running.map(|query| query.process.id()).collect()
     }
 
     fn can_reuse_z3(&self, solvers: &Solvers) -> bool {
@@ -275,7 +314,7 @@ impl Pool {
             Some(worker) => worker,
             None => {
                 let command = key.command();
-                self.spawn(key, command)?
+                self.spawn(key, command, MEMORY)?
             }
         };
         worker.start(
@@ -327,7 +366,7 @@ impl Pool {
             .and_then(|()| {
                 let key = Key::new(solvers, Kind::Cvc5, script);
                 let command = key.command();
-                self.spawn(key, command)
+                self.spawn(key, command, MEMORY)
             })
             .and_then(|w| w.start(permit, None, script.into(), params.into(), solvers));
         let answer = finish(pending).0;
@@ -335,7 +374,12 @@ impl Pool {
         answer
     }
 
-    fn spawn(&self, key: Key, mut command: std::process::Command) -> Result<Worker, String> {
+    fn spawn(
+        &self,
+        key: Key,
+        command: std::process::Command,
+        memory: usize,
+    ) -> Result<Worker, String> {
         let schedule = self
             .watchdog
             .get_or_init(Watchdog::new)
@@ -344,16 +388,8 @@ impl Pool {
             .schedule
             .clone();
         let failed = |error| format!("{} didn't start: {error}", key.program.display());
-        let mut process = Process(
-            command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(failed)?,
-        );
-        let mut input = process.0.stdin.take().expect("stdin is piped");
-        let mut output = BufReader::new(process.0.stdout.take().expect("stdout is piped"));
+        let (process, mut input, output) = self.keeper.spawn(command, memory).map_err(failed)?;
+        let mut output = BufReader::new(output);
         let mut process = Some(process);
         let options = key.options();
         let nonce = self.nonce();
@@ -362,9 +398,9 @@ impl Pool {
         let thread = thread::Builder::new()
             .spawn(move || {
                 for (id, query) in queries.into_iter().enumerate() {
-                    let deadline = Instant::now() + query.timeout + Duration::from_secs(5);
+                    let deadline = Instant::now() + query.timeout;
                     let cancel = query.cancel.as_ref();
-                    let result = schedule.guard(&mut process, deadline, &program, cancel, || {
+                    let result = schedule.guard(&mut process, deadline, cancel, || {
                         exchange(
                             &mut input,
                             &mut output,
@@ -375,11 +411,21 @@ impl Pool {
                             &program,
                         )
                     });
+                    // It ended before its reply did, or no longer listens.
+                    let result = result.or_else(|reason| {
+                        let end = process.take().map(Process::end).ok_or(reason.clone())?;
+                        let refused =
+                            query.worker.key.kind == Kind::Z3 && end.code == Some(Z3_OUT_OF_MEMORY);
+                        if refused || end.exceeded_memory {
+                            return Ok(Reply::unknown(reply::MEMORY));
+                        }
+                        Err(reason)
+                    });
                     // Publish the idle worker before a waiting caller can
                     // take this slot, even if the first caller is still
                     // blocked starting its other solver.
-                    let reusable = result.is_ok()
-                        && (query.worker.key.kind != Kind::Cvc5 || id + 1 < CVC5_QUERIES);
+                    let clean = result.as_ref().is_ok_and(|reply| reply.clean);
+                    let reusable = clean && id + 1 < QUERIES;
                     if let Some(idle) = query.recycle.filter(|_| reusable) {
                         idle.lock().unwrap().push(query.worker);
                     } else {
@@ -387,7 +433,7 @@ impl Pool {
                         drop(query.worker);
                     }
                     drop(query.permit);
-                    let _ = query.reply.send(result.map(|a| (a, id)));
+                    let _ = query.reply.send(result.map(|reply| (reply.answer, id)));
                 }
             })
             .map_err(failed)?;
@@ -464,7 +510,7 @@ fn exchange(
     nonce: u64,
     query: &Query,
     program: &std::path::Path,
-) -> Result<Answer, String> {
+) -> Result<Reply, String> {
     let mut marker = format!("__ACCORD_SENTINEL_{nonce:016x}_{id}__");
     // Even an explicit echo of the candidate marker is part of the reply.
     while query.script.contains(&marker) {
@@ -483,19 +529,25 @@ fn exchange(
         input.flush()
     };
     let mut read = || {
-        let mut reply = String::new();
+        let mut text = String::new();
         loop {
-            let start = reply.len();
-            let read = output.read_line(&mut reply).map_err(|error| {
+            let start = text.len();
+            let read = output.read_line(&mut text).map_err(|error| {
                 format!("{}'s reply couldn't be read: {error}", program.display())
             })?;
-            if read == 0 || !reply.ends_with('\n') {
+            if read == 0 || !text.ends_with('\n') {
                 // Even an apparent proof is incomplete without its closing echo.
-                return Err("the solver gave no answer".to_string());
+                return if reply::out_of_memory(&text) {
+                    Ok(Reply::unknown(reply::MEMORY))
+                } else {
+                    Err(reply::NO_ANSWER.to_string())
+                };
             }
-            let line = reply[start..].trim_end_matches(['\r', '\n']);
+            let line = text[start..].trim_end_matches(['\r', '\n']);
             if line == marker || line == quoted {
-                return Ok(parse_answer(&reply[..start], &query.params));
+                let answer = parse_answer(&text[..start], &query.params);
+                let clean = reply::is_clean(&text[..start], &answer);
+                return Ok(Reply { answer, clean });
             }
         }
     };
@@ -516,16 +568,6 @@ fn exchange(
     } else {
         write().map_err(write_error)?;
         read()
-    }
-}
-
-#[derive(Debug)]
-struct Process(Child);
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 
@@ -601,10 +643,9 @@ impl Schedule {
         self: &Arc<Self>,
         process: &mut Option<Process>,
         deadline: Instant,
-        program: &std::path::Path,
         cancel: Option<&CancelToken>,
-        exchange: impl FnOnce() -> Result<Answer, String>,
-    ) -> Result<Answer, String> {
+        exchange: impl FnOnce() -> Result<Reply, String>,
+    ) -> Result<Reply, String> {
         let id = thread::current().id();
         // Before the lock: a cancellation that doesn't find this schedule yet
         // has already set the flag read under the lock.
@@ -633,7 +674,7 @@ impl Schedule {
                 return result;
             }
         }
-        Err(format!("{} ran out of time", program.display()))
+        Ok(Reply::unknown(reply::TIMEOUT))
     }
 
     fn watch(&self) {
@@ -665,19 +706,19 @@ pub(super) fn run(
     script: &str,
     timeout: Duration,
     params: &[String],
+    memory: usize,
 ) -> Answer {
     let pool = Pool::default();
     let key = Key {
         kind: Kind::Z3,
         open_case: false,
         program: program.clone(),
-        ms: timeout.as_millis(),
         units: super::Z3_UNITS,
     };
     let solvers = Solvers::new(program.clone(), program.clone()).with_timeout(timeout);
     let permit = pool.slots.acquire();
     let pending = pool
-        .spawn(key, command(program, args))
+        .spawn(key, command(program, args), memory)
         .and_then(|w| w.start(permit, None, script.into(), params.into(), &solvers));
     finish(pending).0
 }
