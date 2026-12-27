@@ -72,7 +72,7 @@ pub fn text(comparison: &Comparison) -> String {
                 Change::Renamed(old) => format!(": was `{old}`"),
                 Change::Removed => ": its guarantees are gone".to_string(),
                 Change::SignatureChanged => {
-                    ": its parameter or result types changed, so the contracts can't be compared"
+                    ": its parameter or result types changed, or the names their values have outside Accord, so the contracts can't be compared"
                         .to_string()
                 }
                 _ => String::new(),

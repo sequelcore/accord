@@ -51,7 +51,7 @@ Each definition has these fields:
 | `specification[]` | Each source clause, with text and 1-based line; a machine's are its invariants; a spec function's end with its body as written, the definition its callers rely on |
 | `support[]` | A machine's helper invariants, each with text and line: support for proving its invariants, not claims. Both are assumed and proved alike; empty for a function |
 | `hash` | SHA-256 of normalized checked semantics; names and intent do not affect it |
-| `review_hash` | SHA-256 of this definition's review facts, excluding cache-use markers |
+| `review_hash` | SHA-256 of this definition's review facts, excluding cache-use markers. It also covers each value a variant in `types[]` is [given outside Accord](types.md#records-enums-and-match) that isn't its default; the receipt doesn't list those values |
 | `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
 | `unverified_callees[]` | Functions it calls, directly or not, that aren't verified; its own proofs assume their contracts |
 | `unverified_specs[]` | Spec functions it calls, directly or not, whose own obligations don't prove them defined for every input; its own proofs rest on their definitions. One whose own obligations are proved isn't listed, even when they are proved through one that is: the caller reaches that one too, and it is listed |

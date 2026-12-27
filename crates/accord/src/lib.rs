@@ -386,6 +386,9 @@ pub struct Definition {
     pub specification: Vec<(usize, String)>,
     /// Enums used by this function, with their source variants.
     pub enums: Vec<(String, Vec<String>)>,
+    /// Each variant of those enums, as `Enum.Variant`, whose value outside
+    /// Accord isn't its name in `snake_case`, with that value.
+    pub written_values: Vec<(String, String)>,
     /// For a machine, its helper invariants: support for proving its
     /// invariants, not claims. Empty for a function.
     pub support: Vec<(usize, String)>,

@@ -448,6 +448,7 @@ pub(crate) fn report(
                     .collect(),
                 specification,
                 enums: unit.source_enums(),
+                written_values: unit.written_values(),
                 file: file_of(unit.source.file),
                 hash: unit.hash.clone(),
                 standing,

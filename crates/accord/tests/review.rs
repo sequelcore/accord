@@ -162,6 +162,26 @@ fn review_identity_changes_with_intent_but_not_cache_reuse() {
 }
 
 #[test]
+fn review_identity_changes_with_the_values_variants_have_outside() {
+    let solvers = Solvers::from_env().unwrap();
+    let hashes = |declaration: &str| {
+        let source =
+            format!("{declaration}\nfn first() -> Verdict ensures result == Allow {{ Allow }}\n");
+        let report = verify(&source, &solvers).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&receipt::json(&report, "rule")).unwrap();
+        let of = |key: &str| json["definitions"][0][key].as_str().unwrap().to_owned();
+        (of("hash"), of("review_hash"))
+    };
+    let plain = hashes("enum Verdict { Allow, Block }");
+    let same = hashes("enum Verdict { Allow = \"allow\", Block = \"block\" }");
+    let swapped = hashes("enum Verdict { Allow = \"block\", Block = \"allow\" }");
+    assert_eq!(plain, same, "writing out the default changes nothing");
+    assert_eq!(plain.0, swapped.0, "no proof reads a written value");
+    assert_ne!(plain.1, swapped.1, "a reviewer's packet does");
+}
+
+#[test]
 fn contract_strength_is_not_claimed_for_a_refuted_baseline() {
     let solvers = Solvers::from_env().unwrap().with_mutation();
     let source = "fn wrong(a: Bool) -> Bool\n ensures result == a\n{ not a }";

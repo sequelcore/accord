@@ -425,6 +425,11 @@ pub(super) fn definition_json(report: &Report, definition: &Definition) -> Value
             }
         }
     }
+    // Absent when every value is the default, so only a program that writes
+    // its own has a new hash for them.
+    if !definition.written_values.is_empty() {
+        content["written_values"] = json!(definition.written_values);
+    }
     value["review_hash"] = json!(crate::identity::hash(&content.to_string()));
     value
 }

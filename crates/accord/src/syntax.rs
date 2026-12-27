@@ -1189,15 +1189,21 @@ impl Enum {
         if let Some(Some(value)) = index.map(|i| &self.values[i]) {
             return value.clone();
         }
-        let mut out = String::new();
-        for (index, c) in variant.chars().enumerate() {
-            if c.is_uppercase() && index > 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        }
-        out
+        default_text(variant)
     }
+}
+
+/// A variant's `PascalCase` name in `snake_case`: its value outside Accord
+/// when none is written.
+pub(crate) fn default_text(variant: &str) -> String {
+    let mut out = String::new();
+    for (index, c) in variant.chars().enumerate() {
+        if c.is_uppercase() && index > 0 {
+            out.push('_');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
 }
 
 /// `example name(label: value, ...) == value`: a concrete call and the

@@ -404,3 +404,105 @@ fn a_machine_on_either_side_is_refused() {
     };
     assert_eq!(side, accord::diff::Side::Old);
 }
+
+const GUARD: &str = "pub enum Verdict { Allow = \"allow\", Block = \"block\" }
+
+pub fn judge(danger: Bool) -> Verdict
+    ensures danger implies result == Block
+    ensures not danger implies result == Allow
+{
+    if danger { Block } else { Allow }
+}
+";
+
+/// `source` with `a` and `b` exchanged.
+fn swapped(source: &str, a: &str, b: &str) -> String {
+    source.replace(a, "\0").replace(b, a).replace('\0', b)
+}
+
+#[test]
+fn swapped_written_values_are_not_the_same_contract() {
+    let result = compare(GUARD, &swapped(GUARD, "\"allow\"", "\"block\""));
+    assert_eq!(only(&result), &Change::SignatureChanged);
+    assert_eq!(result.verdict, Verdict::Undecided);
+}
+
+#[test]
+fn a_renamed_variant_changes_the_value_it_has_by_default() {
+    let bare = GUARD
+        .replace(" = \"allow\"", "")
+        .replace(" = \"block\"", "");
+    let result = compare(&bare, &swapped(&bare, "Allow", "Block"));
+    assert_eq!(only(&result), &Change::SignatureChanged);
+    // Writing out the default changes nothing outside.
+    assert_eq!(only(&compare(&bare, GUARD)), &Change::Equivalent);
+    let kept = GUARD.replace("Allow", "Permit");
+    assert_eq!(only(&compare(GUARD, &kept)), &Change::Equivalent);
+}
+
+const RANGE: &str = "pub record Range { low: i64, high: i64 }
+pub enum Bound<T> { Open, Between(least: T, most: T) }
+
+pub fn range(a: i64) -> Range
+    ensures result.low == 0 and result.high == a
+{
+    Range { low: 0, high: a }
+}
+
+pub fn bound(ranges: List<Range>, a: i64) -> Bound<i64>
+    ensures result == Between(least: 0, most: a)
+{
+    Between(least: 0, most: a)
+}
+";
+
+#[test]
+fn swapped_field_names_are_not_the_same_contract() {
+    let fields = compare(RANGE, &swapped(RANGE, "low", "high"));
+    // `bound` takes a list of ranges, so its callers write those names too.
+    assert_eq!(fields.functions[0].change, Change::SignatureChanged);
+    assert_eq!(fields.functions[1].change, Change::SignatureChanged);
+    let labels = compare(RANGE, &swapped(RANGE, "least", "most"));
+    assert_eq!(labels.functions[0].change, Change::Equivalent);
+    assert_eq!(labels.functions[1].change, Change::SignatureChanged);
+}
+
+#[test]
+fn names_only_accord_reads_can_change() {
+    let private = GUARD.replace("pub ", "");
+    let renamed = private
+        .replace("Allow = \"allow\"", "Permit")
+        .replace("Allow", "Permit")
+        .replace("danger", "risky");
+    assert_eq!(only(&compare(&private, &renamed)), &Change::Equivalent);
+    let retyped = GUARD
+        .replace("Verdict", "Answer")
+        .replace("danger", "risky");
+    assert_eq!(only(&compare(GUARD, &retyped)), &Change::Equivalent);
+}
+
+#[test]
+fn a_loosening_is_reported_even_when_written_values_change() {
+    let looser = swapped(GUARD, "\"allow\"", "\"block\"")
+        .replace("    ensures danger implies result == Block\n", "");
+    assert!(matches!(only(&compare(GUARD, &looser)), Change::Weaker(_)));
+}
+
+#[test]
+fn a_function_without_a_contract_still_reports_changed_written_values() {
+    let bare = "pub enum Verdict { Allow, Block }
+
+pub fn judge(danger: Bool) -> Verdict { if danger { Block } else { Allow } }
+";
+    let result = compare(bare, &swapped(bare, "Allow", "Block"));
+    assert_eq!(only(&result), &Change::SignatureChanged);
+}
+
+#[test]
+fn a_rename_does_not_hide_swapped_written_values() {
+    let moved = swapped(GUARD, "\"allow\"", "\"block\"").replace("judge", "settle");
+    let result = compare(GUARD, &moved);
+    assert_eq!(result.functions[0].change, Change::Added);
+    assert_eq!(result.functions[1].change, Change::Removed);
+    assert_eq!(result.verdict, Verdict::Weakened);
+}

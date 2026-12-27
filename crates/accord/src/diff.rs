@@ -8,9 +8,11 @@
 //!
 //! Functions are matched by name, and a removed function whose definition
 //! hash reappears under another name is a rename. Both revisions are
-//! normalized, so renaming a parameter changes nothing.
+//! normalized, so renaming a parameter changes nothing. The names that code
+//! outside Accord reads are compared as written ([`outside`]).
 
 mod output;
+mod outside;
 mod specs;
 mod strength;
 
@@ -59,7 +61,8 @@ pub enum Change {
     Removed,
     /// The same definition under the old name.
     Renamed(String),
-    /// The parameter or result types changed, so the contracts can't be compared.
+    /// The parameter or result types changed, or a name their values have
+    /// outside Accord, so the contracts can't be compared.
     SignatureChanged,
     /// Neither revision has a `requires` or an `ensures`.
     NoContract,
@@ -186,6 +189,8 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
         specs::retain_contract_specs(unit);
     }
     let find = |units: &[Unit<'_>], name: &str| units.iter().position(|u| u.source.name == name);
+    let renamed_outside =
+        |old: &Function, new: &Function| outside::renamed((&old_program, old), (&new_program, new));
     let mut functions = Vec::new();
     let mut matched_old = vec![false; old_units.len()];
     for unit in &new_units {
@@ -201,7 +206,18 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
                     .or_else(|| new_specs.failure(&name, "new"));
                 match failed {
                     Some(reason) => Change::Undecided(reason),
-                    None => compare(&mut old_units[i], unit, solvers),
+                    None => {
+                        let old_source = old_units[i].source;
+                        match compare(&mut old_units[i], unit, solvers) {
+                            // What it newly allows says more than a new name.
+                            Change::Equivalent | Change::Stronger | Change::NoContract
+                                if renamed_outside(old_source, unit.source) =>
+                            {
+                                Change::SignatureChanged
+                            }
+                            change => change,
+                        }
+                    }
                 }
             }
             None => Change::Added,
@@ -220,9 +236,11 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
     {
         let renamed = functions.iter_mut().find(|f| {
             f.change == Change::Added
-                && new_units
-                    .iter()
-                    .any(|u| u.source.name == f.name && u.hash == old_unit.hash)
+                && new_units.iter().any(|u| {
+                    u.source.name == f.name
+                        && u.hash == old_unit.hash
+                        && !renamed_outside(old_unit.source, u.source)
+                })
         });
         match renamed {
             Some(f) => f.change = Change::Renamed(old_unit.source.name.clone()),

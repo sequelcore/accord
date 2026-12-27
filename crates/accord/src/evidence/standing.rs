@@ -288,6 +288,7 @@ mod tests {
                     effects: Vec::new(),
                     specification: Vec::new(),
                     enums: Vec::new(),
+                    written_values: Vec::new(),
                     name: "f".to_string(),
                     file: None,
                     hash: String::new(),
