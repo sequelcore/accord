@@ -221,7 +221,8 @@ the ledger costs time only.
 
 Changing intent updates the report without invalidating proof evidence, since
 prose has no checked semantics. A saved review needs a separate identity:
-review_hash binds current intent, signature, enum inventory, clauses, locations,
+review_hash binds current intent, signature, enum inventory, the values that
+variants are given outside Accord, clauses, locations,
 examples, outcomes, witnesses, strength, and limits. Cache-use markers are
 excluded so an unchanged review does not become different merely through reuse.
 Compare the current review_hash before relying on an older packet; it records

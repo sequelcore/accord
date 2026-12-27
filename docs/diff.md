@@ -33,16 +33,42 @@ counterexample is replayed by the interpreter.
 | `added` | Only in the new revision |
 | `removed` | Only in the old revision: its guarantees are gone |
 | `renamed` | The same definition under a new name |
-| `signature_changed` | Its parameter or result types changed, so the contracts can't be compared |
+| `signature_changed` | Its parameter or result types changed, or the [names their values have outside Accord](#names-outside-accord), so the contracts can't be compared |
 | `no_contract` | Neither revision has a `requires` or an `ensures` |
 
 A loosening is reported as the input the new contract no longer accepts, or
 as an input and a result the new contract allows and the old one ruled out.
 Functions are matched by name; parameters are compared by position, so
-renaming one changes nothing. `diff` compares two files, each on its own: a
-file that uses declarations from its folder can't be compared yet. Only contracts are compared: a decision table's
-behaviour is the body, and a change to it changes the function's
-[identity](concepts.md), not its contract.
+renaming one changes nothing.
+
+`diff` compares two files, each on its own: a file that uses declarations
+from its folder can't be compared yet. Only contracts and the names below
+are compared: a decision table's behaviour is the body, and a change to it
+changes the function's [identity](concepts.md), not its contract.
+
+## Names outside Accord
+
+A proof reads variants and fields by position, so two contracts can agree
+while code outside Accord gets a different answer. Here each variant takes
+the other's [value](types.md#records-enums-and-match):
+
+```diff
+-pub enum Verdict { Allow = "allow", Block = "block" }
++pub enum Verdict { Allow = "block", Block = "allow" }
+```
+
+A function that promises `result == Block` still does, but its
+[TypeScript module](typescript.md#what-a-module-holds) now returns `"allow"`.
+`diff` therefore compares the names of each `pub` type that a function's
+parameters or result use, directly or inside another type: a variant's value,
+written or by default, and the fields of a variant or a record. If one
+changed, the function is `signature_changed`, unless its contract also got
+weaker, which is reported instead. A function renamed at the same time is
+`removed` and `added`, not `renamed`.
+
+Renaming a type that isn't `pub`, a type itself or a parameter changes
+nothing here. A `pub` type that no function in the file takes or gives isn't
+compared.
 
 ## Spec functions
 

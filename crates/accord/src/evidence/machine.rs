@@ -447,10 +447,16 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         })
         .collect();
     let mut enums: Vec<(String, Vec<String>)> = Vec::new();
+    let mut written_values: Vec<(String, String)> = Vec::new();
     for unit in &units {
         for e in unit.source_enums() {
             if !enums.contains(&e) {
                 enums.push(e);
+            }
+        }
+        for value in unit.written_values() {
+            if !written_values.contains(&value) {
+                written_values.push(value);
             }
         }
     }
@@ -476,6 +482,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
             .map(|c| (c.line, c.text.clone()))
             .collect(),
         enums,
+        written_values,
         file: None,
         hash,
         standing: Standing::Unverified,

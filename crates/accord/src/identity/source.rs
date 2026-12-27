@@ -3,7 +3,7 @@
 
 use super::Unit;
 use crate::interpret::{self, Value};
-use crate::syntax::Type;
+use crate::syntax::{Enum, Type, default_text};
 use crate::{Inputs, Outcome, Refutation};
 
 impl Unit<'_> {
@@ -13,6 +13,21 @@ impl Unit<'_> {
             .iter()
             .map(|e| (Type::Enum(e.name.clone()).name(), e.variants.clone()))
             .collect()
+    }
+
+    /// Each variant of the function's enums whose value outside Accord isn't
+    /// the one its name gives, with that value.
+    pub fn written_values(&self) -> Vec<(String, String)> {
+        let written = |e: &Enum| -> Vec<(String, String)> {
+            let owner = Type::Enum(e.name.clone()).name();
+            e.variants
+                .iter()
+                .map(|v| (v, e.text(v)))
+                .filter(|(v, text)| *text != default_text(v))
+                .map(|(v, text)| (format!("{owner}.{v}"), text))
+                .collect()
+        };
+        self.enums.iter().flat_map(|e| written(e)).collect()
     }
 
     /// A solver's inputs for the normalized function, in source terms.
