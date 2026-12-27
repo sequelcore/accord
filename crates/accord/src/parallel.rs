@@ -10,6 +10,7 @@ pub(crate) fn threads() -> usize {
 
 /// Each worker can submit a pair. The native pool budgets active queries
 /// individually, so a slow solver need not reserve its partner's slot.
+#[cfg(test)]
 pub(crate) fn with_solver_pairs<'a, T: Sync, R: Send>(
     items: &'a [T],
     work: impl Fn(&'a T) -> R + Sync,

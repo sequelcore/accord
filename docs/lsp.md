@@ -23,7 +23,7 @@ Syntax, names, types and effects are checked on every edit. These checks need
 no solver.
 
 Saving a file runs the proofs, with counterexamples. They share the
-`.accord/evidence` [cache](receipt.md#cache-and-freshness) with
+[user's proof cache](receipt.md#cache-and-freshness) with
 [`accord check`](receipt.md), so a proof made by one is reused by the other.
 [Mutation testing](checking.md) is left to `accord check`.
 

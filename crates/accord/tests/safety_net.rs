@@ -5,9 +5,8 @@
 //! program again each time it starts. `scripts/check-safety-net.sh`
 //! compares the native one with upstream on many more commands.
 //!
-//! The program is copied to a folder that stays in Cargo's target folder
-//! between runs, so its proofs are reused from the ledger there. The first run
-//! proves the whole program, which takes minutes.
+//! The first run proves the whole program, which takes minutes. Later
+//! runs can reuse proofs from the build's ledger.
 //!
 //! The native executable needs clang, as in `native.rs`: without one it is
 //! skipped, except in CI.
@@ -32,9 +31,16 @@ fn unicode(path: &Path) -> String {
     path.to_str().expect("a Unicode path").to_string()
 }
 
+// The guard reads HOME, and on Unix Accord needs a writable home for
+// solver slots. Use the same fixture for builds and every executor.
+fn home() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("safety-net/home")
+}
+
 fn accord(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_accord"))
         .args(args)
+        .env("HOME", home())
         .output()
         .expect("accord runs")
 }
@@ -134,8 +140,10 @@ fn build() -> Vec<Host> {
 fn answer(host: &Host, input: &[u8]) -> String {
     let mut running = Command::new(&host.command[0])
         .args(&host.command[1..])
-        .env("HOME", "/home/user")
-        .env("TMPDIR", "/tmp")
+        .env("HOME", home())
+        // The guard rejects a temporary root containing HOME. Cargo's
+        // target directory (and thus the fixture home) may be under /tmp.
+        .env("TMPDIR", "/srv/tmp")
         .env("PWD", "/srv/elsewhere")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -241,7 +249,7 @@ fn safe_calls_are_left_to_claude_code() {
     let mut inputs: Vec<Vec<u8>> = [
         "git status",
         "rm -rf ./tmp-build",
-        "rm -rf /tmp/scratch",
+        "rm -rf /srv/tmp/scratch",
         "git push --force-with-lease",
         "git commit -m 'explain git reset --hard'",
         "bash -c 'git status'",

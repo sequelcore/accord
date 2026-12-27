@@ -44,6 +44,7 @@ runs examples. To execute `main`, use [accord run](../docs/run.md).
 
 Keep the server local and use code you trust. The playground runs
 `accord check` as you edit one file (up to 16 KiB, 60 seconds per check).
+Each check uses a temporary proof ledger that is removed with the source.
 It runs examples and leaves `main` untouched. **Copy link** includes the
 source in the URL. Recipients need a local site and must select **Check**
 to verify shared code.

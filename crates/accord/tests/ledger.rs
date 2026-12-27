@@ -202,8 +202,17 @@ fn a_change_re_checks_exactly_what_it_touches_and_a_rename_nothing() {
 
     // An entry that can't be read is decided again, never trusted.
     let evidence = dir.join("evidence");
-    for entry in std::fs::read_dir(&evidence).expect("the ledger exists") {
-        std::fs::write(entry.expect("an entry").path(), "not evidence").expect("written");
+    for shard in std::fs::read_dir(&evidence)
+        .expect("the ledger exists")
+        .flatten()
+    {
+        if shard.path().is_dir() {
+            for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
+                if entry.path().extension().is_some_and(|ext| ext == "json") {
+                    std::fs::write(entry.path(), "not evidence").expect("written");
+                }
+            }
+        }
     }
     assert!(all(&check(ORIGINAL), false), "corrupt entries are misses");
 

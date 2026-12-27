@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -125,7 +125,7 @@ fn run() -> ExitCode {
         }
         [command, given @ ..] if command == "check" => match target_and_flags(given) {
             Ok((path, flags)) => match check_flags(flags) {
-                Some((as_json, cross_check)) => check(path, as_json, cross_check),
+                Some((as_json, cross_check, jobs)) => check(path, as_json, cross_check, jobs),
                 None => misused(""),
             },
             Err(problem) => misused(&problem),
@@ -495,16 +495,6 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Where the ledger for `target` sits: beside it, as a cache nobody commits.
-fn ledger(target: &Path) -> std::path::PathBuf {
-    if target.is_dir() {
-        target.to_path_buf()
-    } else {
-        target.parent().unwrap_or(Path::new("")).to_path_buf()
-    }
-    .join(".accord")
-}
-
 /// Runs a file, or a folder as one program: its `main`, on `args`, once
 /// every obligation is proved and every example passes.
 fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
@@ -524,7 +514,7 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
     let solvers = match solvers(path, false) {
-        Ok(solvers) => solvers.with_ledger(&ledger(target)),
+        Ok(solvers) => solvers.with_shared_ledger(),
         Err(code) => return code,
     };
     finished(path, accord::run(&sources, &texts, &solvers))
@@ -538,7 +528,7 @@ fn serve(path: &str, options: &Options) -> ExitCode {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let solvers = || Ok(found_solvers()?.with_ledger(&ledger(target)));
+    let solvers = || Ok(found_solvers()?.with_shared_ledger());
     finished(path, accord::serve(&sources, options, path, solvers))
 }
 
@@ -568,14 +558,17 @@ fn finished(path: &str, ended: Result<Execution, Diagnostic>) -> ExitCode {
     }
 }
 
-/// Checks a file on its own, or a folder as one program: every `.accord` file
-/// in it sees the others' declarations.
-/// `check`'s flags, each at most once and in any order: whether to write
-/// JSON, and whether to cross-check what the solvers proved of each machine.
-fn check_flags(flags: &[String]) -> Option<(bool, bool)> {
+/// Each check flag may appear once, in any order.
+fn check_flags(flags: &[String]) -> Option<(bool, bool, Option<std::num::NonZeroUsize>)> {
+    let mut jobs = None;
+    let mut flags = flags.iter();
     let (mut as_json, mut cross_check) = (false, false);
-    for flag in flags {
+    while let Some(flag) = flags.next() {
         let seen = match flag.as_str() {
+            "--jobs" if jobs.is_none() => {
+                jobs = Some(flags.next()?.parse().ok()?);
+                continue;
+            }
             "--json" => &mut as_json,
             "--cross-check" => &mut cross_check,
             _ => return None,
@@ -585,18 +578,35 @@ fn check_flags(flags: &[String]) -> Option<(bool, bool)> {
         }
         *seen = true;
     }
-    Some((as_json, cross_check))
+    Some((as_json, cross_check, jobs))
 }
 
-fn check(path: &str, as_json: bool, cross_check: bool) -> ExitCode {
+/// Checks a file on its own, or a folder as one program.
+fn check(
+    path: &str,
+    as_json: bool,
+    cross_check: bool,
+    jobs: Option<std::num::NonZeroUsize>,
+) -> ExitCode {
+    if jobs.is_none()
+        && std::env::var_os("ACCORD_JOBS").is_some_and(|v| {
+            v.to_str()
+                .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+                .is_none()
+        })
+    {
+        return misused("ACCORD_JOBS must be a positive integer");
+    }
     let target = Path::new(path);
     let sources = match sources(target, false) {
         Ok(sources) => sources,
         Err(diagnostic) => return check_error(path, as_json, diagnostic),
     };
-    let solvers = match solvers(path, as_json) {
+    let solvers = match Solvers::from_env_with_jobs(jobs)
+        .map_err(|e| check_error(path, as_json, solver_error(e)))
+    {
         Ok(solvers) => {
-            let solvers = solvers.with_ledger(&ledger(target)).with_mutation();
+            let solvers = solvers.with_shared_ledger().with_mutation();
             if cross_check {
                 solvers.with_cross_check()
             } else {
@@ -667,12 +677,16 @@ fn solvers(path: &str, as_json: bool) -> Result<Solvers, ExitCode> {
 
 /// The solvers the environment names.
 fn found_solvers() -> Result<Solvers, Diagnostic> {
-    Solvers::from_env().map_err(|message| Diagnostic {
+    Solvers::from_env().map_err(solver_error)
+}
+
+fn solver_error(message: String) -> Diagnostic {
+    Diagnostic {
         code: DiagnosticCode::SolverUnavailable,
         file: None,
         line: 0,
         message,
-    })
+    }
 }
 
 /// Where an imported package's file is, which a diagnostic of the program in

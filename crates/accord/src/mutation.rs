@@ -21,7 +21,7 @@ use mutants::{Change, count, describe, mutate};
 use crate::identity::Unit;
 use crate::interpret::{self, Replay};
 use crate::obligation::{self, Polarity};
-use crate::parallel::with_solver_pairs;
+use crate::parallel::in_parallel;
 use crate::syntax::{ClauseKind, Function};
 use crate::{Inputs, Outcome, Refutation, Solvers};
 
@@ -245,7 +245,7 @@ pub(crate) fn strengths(
     }
     // A slow mutant doesn't hold up work on the next function. The queue
     // records both function order and change order within a function.
-    let judged = with_solver_pairs(&mutants, |&(index, n)| {
+    let judged = in_parallel(&mutants, solvers.mutation_workers(), |&(index, n)| {
         let (unit, context, _) = &contracts[index];
         let mut mutant = context.original.clone();
         let Some(change) = mutate(&mut mutant, &unit.program, n) else {
