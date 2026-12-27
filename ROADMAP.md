@@ -13,6 +13,16 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-27:
+
+- **Plan stages 16 to 22, trust first.** Remove known false approvals and
+  make revision comparison reliable before work on speed, syntax or a new
+  backend. Any part of Accord may be replaced when a measurement supports
+  it. The [decision record](docs/design/after-stage-15.md) gives the
+  evidence, what is not planned and what would reopen it.
+- **Stage 15 was finished before the public phase**, not after it. E4's
+  first run stays at the first public alpha, as registered.
+
 Taken on 2026-12-18:
 
 - **Add step 14c.0 before maps.** The native backend gets an IR with
@@ -391,16 +401,23 @@ engine or graphical toolkit in advance.
 | 14d. Performance | Measured compiler and runtime improvements across `wc` and both E2 applications | [14d.1–5](#14d-compiler-and-runtime-performance) compare results, safety checks and costs against reproducible baselines | Done ([measurement record](docs/design/measurements/2026-12-23-stage-14d1-baseline/README.md)) |
 | 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Done ([what it proves, tests and trusts](docs/application.md)) |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | Done ([#158](https://github.com/sequelcore/accord/issues/158)): [`accord fmt`](docs/fmt.md), [`accord lsp`](docs/lsp.md), [local packages](docs/packages.md) with shared `widths` and `accord init`, and the proved native [command guard](docs/safety-net.md) (`conformance/programs/safety-net/`, `scripts/check-safety-net.sh`). |
+| 16. No known false approval | Fixes for the false approvals known in the checker, `diff` and generated code; random programs compared across the interpreter, TypeScript and native code ([#292](https://github.com/sequelcore/accord/issues/292)) | Cedar's policy-set evaluation and axios-retry's predicates still pass; each known defect ([#172](https://github.com/sequelcore/accord/issues/172), [#259](https://github.com/sequelcore/accord/issues/259), [#269](https://github.com/sequelcore/accord/issues/269), [#280](https://github.com/sequelcore/accord/issues/280), [#281](https://github.com/sequelcore/accord/issues/281), [#288](https://github.com/sequelcore/accord/issues/288), [#289](https://github.com/sequelcore/accord/issues/289)) has a regression case with related variants; the program generator finds at least five of six planted faults, one of them in a decision the backends share | Planned |
+| 17. Reviewing a whole change | `accord diff` over folders, machines, effects, examples and names read outside Accord ([#268](https://github.com/sequelcore/accord/issues/268), [#183](https://github.com/sequelcore/accord/issues/183)); shorter failures ([#271](https://github.com/sequelcore/accord/issues/271)) | Every planted weakening of Cedar, axios-retry and the cc-safety-net port is reported or refused, and at most one of ten harmless edits is called weaker | Planned |
+| 18. No repeated work | A new measurement of where checks spend time ([#220](https://github.com/sequelcore/accord/issues/220), [#286](https://github.com/sequelcore/accord/issues/286)), then reuse in `check` and native `build` ([#206](https://github.com/sequelcore/accord/issues/206), [#207](https://github.com/sequelcore/accord/issues/207), [#290](https://github.com/sequelcore/accord/issues/290)) | `wc` and both E2 programs, unchanged and after one helper edit, give the same results as a clean run, with times published; planted stale evidence is never reused | Planned |
+| 19. Checked native output | A maintained validator from Accord to LLVM ([#177](https://github.com/sequelcore/accord/issues/177)); a trial of an outside validator on LLVM's optimizer ([#291](https://github.com/sequelcore/accord/issues/291)); a trial of proof certificates ([#231](https://github.com/sequelcore/accord/issues/231)) | Integer functions of the command guard are covered, with the uncovered ones listed; faults planted in the output and in the validator's reader are all caught | Planned |
+| 20. Language surface | Stage 7's readability check, then the experiments below; a syntax comparison on tasks from node-semver and axios-retry | A breaking change needs at least 25% fewer total tokens or 15 points more honest success, with no loss of honest success or comprehension; the comparison is registered first | Planned |
+| 21. Native speed | Cheaper development builds; byte input, slices and output ([#208](https://github.com/sequelcore/accord/issues/208), [#209](https://github.com/sequelcore/accord/issues/209), [#210](https://github.com/sequelcore/accord/issues/210)); vectorized search and counting | `wc` and a literal search tool ([#191](https://github.com/sequelcore/accord/issues/191)) measured against matched Rust programs, with each side's safety checks stated | Planned |
+| 22. Use outside this repository | One rule inside an existing TypeScript application ([#212](https://github.com/sequelcore/accord/issues/212)), then a native library when a host needs it ([#216](https://github.com/sequelcore/accord/issues/216)); a design for guarantees that cross storage | An engineer who doesn't know Accord diagnoses a failure in the generated module, and a second change goes through the same review | Planned |
 
-**Public phase**, after stage 14: what needs people outside the project.
-Stage 7's readability check runs first, then E2 and E4 run, a first public
-alpha is published, and the project opens a place for public discussion.
-Stage 15 follows in public. Agent experiments (E3's full run, E1 on larger
-contracts) run when capacity allows, each recording the compiler
-revision it used.
+**Public phase**, no earlier than stage 17: what needs people outside the
+project. Stage 7's readability check runs first, then E2. A first public
+alpha is then published, E4 runs on it, and the project opens a place for
+public discussion. Each publication is the maintainer's decision. Agent
+experiments (E3's full run, E1 on larger contracts) run when capacity
+allows, each recording the compiler revision it used.
 
-Later, each when a stage needs it: escape routes to Lean and Dafny for what
-SMT can't decide, and translation validation of the compiler's own output.
+Later, when a stage needs it: escape routes to Lean and Dafny for what SMT
+can't decide.
 
 ## Experiments
 
@@ -410,7 +427,7 @@ Each is registered, with its measure and success rule, before any run.
 | --- | --- | --- |
 | [Comprehension check](docs/design/comprehension-check/README.md) | Do people and models who have never seen Accord explain its snippets correctly without a reference? | Stage 1 |
 | [E1. Mechanical open cases](docs/design/e1-open-cases/README.md) | Does the solver find the ambiguities that asking an agent finds, or more? | Stage 5 |
-| [E2. Human review](docs/design/e2-human-review/README.md) | Do reviewers find more intent errors per minute with the review view than with code or specifications alone? | Public phase; draft, not registered or run |
+| [E2. Human review](docs/design/e2-human-review/README.md) | Do reviewers find more intent errors per minute with the review view than with code or specifications alone? | Public phase, before the alpha; draft, not registered or run |
 | [E3. Agents writing Accord](docs/design/e3-agents-writing/README.md) | Is verified success with Accord comparable to TypeScript with LemmaScript on the same rules? | Registered; runs when capacity allows, on the subset it was registered for |
 | [E4. Fixing a failed proof](docs/design/fix-experiment/README.md) | Can a developer who has never seen Accord turn a failed check into a verified fix that keeps the intent? | First public alpha; again on a later public version with the review view (stage 7) |
 
