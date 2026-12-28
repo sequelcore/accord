@@ -108,15 +108,16 @@ Run fmt, clippy, the tests and the review-material checks locally before
 every push. Push only a
 finished change. [CI](.github/workflows/ci.yml) runs the required Linux
 check on pull request updates, merge groups and pushes to `main`.
-For Windows, macOS and the browser, run once per pull request before
-merging. Add the `full-ci` label (remove and add it again to rerun after a
-later push). The `full-ci` check passes only when all of those jobs passed.
-Don't merge while it is missing, pending or failed. If GitHub cancelled a job
-for lack of a runner, rerun it.
+For Windows, macOS and the browser, run
+[full CI](.github/workflows/full-ci.yml) once per pull request before
+merging. Add the `full-ci` label after any other label (remove and add it
+again after a later push or label). The `full-ci` check passes only when all
+of those jobs passed. Don't merge while it is missing, pending or failed. If
+GitHub cancelled a job for lack of a runner, rerun it.
 
 `main` takes changes only through pull requests, merged as merge commits once
-`linux` passes and every conversation is resolved; it can't be force-pushed
-or deleted, and nobody bypasses these rules. The toolchain is pinned
-in `rust-toolchain.toml`. If `cargo fmt` reports that rustfmt "is not
+`linux` and `full-ci` pass and every conversation is resolved; it can't be
+force-pushed or deleted, and nobody bypasses these rules. The toolchain is
+pinned in `rust-toolchain.toml`. If `cargo fmt` reports that rustfmt "is not
 applicable" to the toolchain, the component is missing on disk: run
 `rustup component remove rustfmt --toolchain 1.93.1` and add it again.

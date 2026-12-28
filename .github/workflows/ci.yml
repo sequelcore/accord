@@ -1,22 +1,16 @@
 name: CI
 
 # Linux runs on every pull request, in the merge queue and on main. Windows,
-# macOS and the browser run when a pull request gets the `full-ci` label, in
-# the merge queue, or by hand: once before merging, rather than on every push.
+# macOS and the browser run in full-ci.yml, once before merging.
 #
-# `linux` and `full-ci` each pass only when all of their jobs passed, and are
-# the checks to require. GitHub counts a skipped check as passing, so neither
-# is ever skipped: a run that didn't ask for its jobs reports it under another
-# name, and the required one stays missing, which blocks the merge.
-#
-# All three platforms use the same Rust test groups. Running the workspace
-# serially exceeded the 30-minute limit on both Windows and macOS.
+# `linux` passes only when every Linux job passed. It and `full-ci` are the
+# required checks. They need separate workflows: GitHub reads only the latest
+# run of each workflow, so in one file each would hide the other.
 
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
   merge_group:
   workflow_dispatch:
 
@@ -24,13 +18,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A label has its own group, so adding another doesn't cancel `full-ci`.
-  group: ci-${{ github.ref }}-${{ github.event.label.name || 'linux' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    if: github.event.action != 'labeled'
     name: linux (lint)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -56,7 +48,6 @@ jobs:
 
   # E2 uses a release build and runs separately from the Rust tests.
   test:
-    if: github.event.action != 'labeled'
     name: linux (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -136,150 +127,18 @@ jobs:
         env:
           ACCORD_CLANG: /usr/bin/clang-20
 
-  # A required check. A job that was cancelled, or skipped alone, fails it.
+  # A required check. A job that was skipped or cancelled fails it too.
   linux:
     if: always()
-    name: ${{ needs.lint.result == 'skipped' && 'linux (not requested)' || 'linux' }}
     needs: [lint, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every Linux job to pass
-        if: needs.lint.result != 'skipped'
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "Linux jobs: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
-
-  # A pull request can restore caches from `main`, but not from another pull
-  # request. So `main` keeps the cvc5 build that `browser` starts from, and
-  # makes it again only when its key changes or GitHub has removed it.
-  browser-solver:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - &solver-cache
-        uses: actions/cache@v6.1.0
-        id: solver
-        with:
-          path: |
-            target/playground/cvc5.js
-            target/playground/cvc5.wasm
-            target/playground/distribution
-          key: cvc5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/wasm/cvc5.Dockerfile', 'site/wasm/build-cvc5.js', 'site/wasm/package-cvc5.sh') }}
-      - uses: actions/setup-node@v4.4.0
-        if: steps.solver.outputs.cache-hit != 'true'
-        with:
-          node-version: 24
-      - name: Build cvc5 for the browser
-        if: steps.solver.outputs.cache-hit != 'true'
-        run: node site/wasm/build-cvc5.js
-
-  # The first cvc5 WebAssembly build can exceed the regular Linux timeout,
-  # so the browser checker runs with Windows and macOS, on the `full-ci`
-  # label, and caches only the solver. `linux (lint)` still compiles the
-  # WebAssembly target on every push.
-  browser:
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event_name == 'merge_group'
-      || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Install the pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - run: rustup target add wasm32-unknown-unknown
-      - run: rustup component add rust-docs
-      - uses: actions/setup-node@v4.4.0
-        with:
-          node-version: 24
-      - name: Install the pinned native solvers
-        run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
-      - name: Prepare native Accord and Chromium
-        run: |
-          cargo build --locked --bin accord
-          npm ci --prefix site
-          npm ci --prefix site/wasm
-          node site/wasm/node_modules/playwright-core/cli.js install --with-deps chromium
-      - *solver-cache
-      - name: Build the browser checker
-        run: |
-          if [ "${{ steps.solver.outputs.cache-hit }}" = true ]; then
-            npm run build --prefix site/wasm -- --cached-cvc5
-          else
-            npm run build --prefix site/wasm
-          fi
-      - name: Compare Chromium and native receipts
-        run: npm test --prefix site/wasm
-      - name: Check the static export and editor stylesheet
-        run: npm run export --prefix site/wasm
-
-  platforms:
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event_name == 'merge_group'
-      || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-        shard: [lib, native-differential, conformance, programs, integration]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Install the pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          key: ${{ matrix.shard }}
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-        if: matrix.shard == 'integration'
-      - name: Install the pinned solvers
-        shell: bash
-        run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
-      - name: Install Node, which runs the generated TypeScript
-        uses: actions/setup-node@v4.4.0
-        with:
-          node-version: 24
-      # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
-      # Apple's clang numbers its versions apart from LLVM's.
-      - name: Name the clang native code is built with
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            clang="$(brew --prefix llvm@20)/bin/clang"
-          else
-            clang="C:/Program Files/LLVM/bin/clang.exe"
-          fi
-          "$clang" --version
-          echo "ACCORD_CLANG=$clang" >> "$GITHUB_ENV"
-      - name: Run Rust tests
-        shell: bash
-        run: bash scripts/test-shard.sh "${{ matrix.shard }}"
-
-  # A required check, like `linux`. A push gives the pull request a commit
-  # without it, so the label is added again.
-  full-ci:
-    if: always()
-    name: ${{ needs.platforms.result == 'skipped' && 'full-ci (not requested)' || 'full-ci' }}
-    needs: [browser, platforms]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every Windows, macOS and browser job to pass
-        if: needs.platforms.result != 'skipped'
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "Browser and platform jobs: $RESULTS"
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
