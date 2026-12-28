@@ -720,7 +720,7 @@ fn compare(
     checked: &Result<Checked, String>,
 ) -> Result<usize, String> {
     let Ok(checked) = checked else {
-        return Err("not checked".to_string());
+        return Err("not checked, or declared refused".to_string());
     };
     let name = &checked.name;
     let report = &checked.report;
