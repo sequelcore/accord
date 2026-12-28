@@ -154,6 +154,32 @@ jobs:
             [ "$result" = success ] || exit 1
           done
 
+  # A pull request can restore caches from `main`, but not from another pull
+  # request. So `main` keeps the cvc5 build that `browser` starts from, and
+  # makes it again only when its key changes or GitHub has removed it.
+  browser-solver:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - &solver-cache
+        uses: actions/cache@v6.1.0
+        id: solver
+        with:
+          path: |
+            target/playground/cvc5.js
+            target/playground/cvc5.wasm
+            target/playground/distribution
+          key: cvc5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/wasm/cvc5.Dockerfile', 'site/wasm/build-cvc5.js', 'site/wasm/package-cvc5.sh') }}
+      - uses: actions/setup-node@v4.4.0
+        if: steps.solver.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+      - name: Build cvc5 for the browser
+        if: steps.solver.outputs.cache-hit != 'true'
+        run: node site/wasm/build-cvc5.js
+
   # The first cvc5 WebAssembly build can exceed the regular Linux timeout,
   # so the browser checker runs with Windows and macOS, on the `full-ci`
   # label, and caches only the solver. `linux (lint)` still compiles the
@@ -182,14 +208,7 @@ jobs:
           npm ci --prefix site
           npm ci --prefix site/wasm
           node site/wasm/node_modules/playwright-core/cli.js install --with-deps chromium
-      - uses: actions/cache@v6.1.0
-        id: solver
-        with:
-          path: |
-            target/playground/cvc5.js
-            target/playground/cvc5.wasm
-            target/playground/distribution
-          key: cvc5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/wasm/cvc5.Dockerfile', 'site/wasm/build-cvc5.js', 'site/wasm/package-cvc5.sh') }}
+      - *solver-cache
       - name: Build the browser checker
         run: |
           if [ "${{ steps.solver.outputs.cache-hit }}" = true ]; then
