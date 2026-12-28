@@ -191,7 +191,7 @@ fn sources(name: &str, files: &[(String, String)]) -> crate::Sources {
 /// Each program `programs` finds, checked, or its name when it doesn't
 /// check or declares a refusal. Proving those that declare one took most of
 /// this time, for programs no executor is called on. The conformance tests
-/// check their outcomes, and [`a_refused_program_never_runs`] that no solver
+/// check their outcomes, and [`assert_refused_never_run`] that no solver
 /// lets one run whose refusal is certain. Each keeps its place, which seeds
 /// its inputs. The checks run once per test process.
 pub(crate) fn checked() -> &'static [Result<Checked, String>] {
@@ -257,11 +257,13 @@ pub(crate) fn package_programs() -> Vec<Result<Checked, String>> {
 }
 
 /// The differential tests skip the programs that declare a refusal, so one
-/// that could run after all must not hide there. An obligation declared
+/// that could run after all must not hide there. The TypeScript test calls
+/// this, rather than it being a test of its own: solvers share one place per
+/// thread of the machine, and beside the tests that wait for a place with a
+/// time limit, it left them none on three threads. An obligation declared
 /// `undecided` may hold, and a solver may settle it one day, with those it
 /// blocks; any other refusal has a reason that no solver can lift.
-#[test]
-fn a_refused_program_never_runs() {
+pub(crate) fn assert_refused_never_run() {
     let solvers =
         Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
     let refused = |item: &str| !matches!(item, "" | "proved" | "passed" | "undecided" | "blocked");
