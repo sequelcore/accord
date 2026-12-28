@@ -1,0 +1,1 @@
+Throwaway file for the merge check test in #296.
