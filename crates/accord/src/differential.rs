@@ -1,7 +1,7 @@
-//! What the differential tests share: the conformance programs, each
-//! checked once per test process, and the inputs every executor is called
-//! with. `typescript::differential` compares the generated modules with
-//! the interpreter on them, and `native::differential` native code.
+//! What the differential tests share: the conformance programs that can be
+//! proved, each checked once per test process, and the inputs every executor
+//! is called with. `typescript::differential` compares the generated modules
+//! with the interpreter on them, and `native::differential` native code.
 //!
 //! The inputs for each function called are every combination of its
 //! parameters' values: both `Bool`s, every variant, each width's boundaries
@@ -158,33 +158,58 @@ pub(crate) fn sampled_in_node(function: &Function) -> bool {
         && !crate::typescript::expr::suspends(function)
 }
 
+/// The outcomes a case's first line expects, if it has one.
+fn declared(source: &str) -> Option<impl Iterator<Item = &str>> {
+    let list = source.lines().next()?.strip_prefix("// expect:")?;
+    Some(list.split(',').map(str::trim))
+}
+
+/// Whether a file of a program declares an outcome that `is` holds for.
+fn declares(files: &[(String, String)], is: impl Fn(&str) -> bool) -> bool {
+    files
+        .iter()
+        .any(|(_, source)| declared(source).is_some_and(|mut list| list.any(&is)))
+}
+
+/// Whether a program declares an outcome that keeps it from running, so no
+/// executor is called on it.
+fn expects_refusal(files: &[(String, String)]) -> bool {
+    declares(files, |item| !matches!(item, "" | "proved" | "passed"))
+}
+
+/// The sources of a program `programs` finds, with those of the packages it
+/// depends on when it has a manifest.
+fn sources(name: &str, files: &[(String, String)]) -> crate::Sources {
+    let root = Path::new(name);
+    if root.is_absolute() && root.join(crate::MANIFEST).is_file() {
+        crate::load(root).expect("load program and its dependencies")
+    } else {
+        crate::Sources::files(files.to_vec())
+    }
+}
+
 /// Each program `programs` finds, checked, or its name when it doesn't
-/// check. The checks run once per test process.
+/// check or declares a refusal. Proving those that declare one took most of
+/// this time, for programs no executor is called on. The conformance tests
+/// check their outcomes, and [`assert_refused_never_run`] that no solver
+/// lets one run whose refusal is certain. Each keeps its place, which seeds
+/// its inputs. The checks run once per test process.
 pub(crate) fn checked() -> &'static [Result<Checked, String>] {
     static CHECKED: OnceLock<Vec<Result<Checked, String>>> = OnceLock::new();
     CHECKED.get_or_init(|| {
         let solvers =
             Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
         with_solver_pairs(&programs(), |(name, files)| {
+            let has_output = Path::new(name).is_absolute() && Path::new(name).join("out").is_dir();
+            if expects_refusal(files) {
+                assert!(!has_output, "{name}: expects both a refusal and output");
+                return Err(name.clone());
+            }
             // A solver timeout must not quietly remove a positive case
             // from both backends. Use the fixture's independent expectation.
-            let expected = (Path::new(name).is_absolute() && Path::new(name).join("out").is_dir())
-                || files.iter().all(|(_, source)| {
-                    source
-                        .lines()
-                        .next()
-                        .and_then(|line| line.strip_prefix("// expect:"))
-                        .is_some_and(|list| {
-                            list.split(',')
-                                .all(|item| matches!(item.trim(), "" | "proved" | "passed"))
-                        })
-                });
-            let root = Path::new(name);
-            let sources = if root.is_absolute() && root.join(crate::MANIFEST).is_file() {
-                crate::load(root).expect("load program and its dependencies")
-            } else {
-                crate::Sources::files(files.clone())
-            };
+            let expected = has_output
+                || files.iter().all(|(_, source)| declared(source).is_some());
+            let sources = sources(name, files);
             let (program, names) = crate::package::program_of(&sources).map_err(|diagnostic| {
                 assert!(!expected, "{name}: {}", diagnostic.message);
                 name.clone()
@@ -229,4 +254,31 @@ pub(crate) fn package_programs() -> Vec<Result<Checked, String>> {
             report,
         })
     })
+}
+
+/// The differential tests skip the programs that declare a refusal, so one
+/// that could run after all must not hide there. The TypeScript test calls
+/// this, rather than it being a test of its own: solvers share one place per
+/// thread of the machine, and beside the tests that wait for a place with a
+/// time limit, it left them none on three threads. An obligation declared
+/// `undecided` may hold, and a solver may settle it one day, with those it
+/// blocks; any other refusal has a reason that no solver can lift.
+pub(crate) fn assert_refused_never_run() {
+    let solvers =
+        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
+    let refused = |item: &str| !matches!(item, "" | "proved" | "passed" | "undecided" | "blocked");
+    let cases: Vec<_> = programs()
+        .into_iter()
+        .filter(|(_, files)| declares(files, refused))
+        .collect();
+    assert!(!cases.is_empty(), "no program declares a refusal");
+    let runs: Vec<String> = with_solver_pairs(&cases, |(name, files)| {
+        let (program, names) = crate::package::program_of(&sources(name, files)).ok()?;
+        let report = crate::report(&program, None, &names, &solvers);
+        report.permits_execution().then(|| name.clone())
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(runs.is_empty(), "declared refused, but can run: {runs:?}");
 }

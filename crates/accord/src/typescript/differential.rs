@@ -23,7 +23,9 @@ use serde_json::{Value as Json, json};
 use super::expr::camel;
 use crate::Solvers;
 use crate::differential::inputs::{SAFE, Seeded, inputs, member_inputs};
-use crate::differential::{Checked, checked, conformance, package_programs, sampled_in_node};
+use crate::differential::{
+    Checked, assert_refused_never_run, checked, conformance, package_programs, sampled_in_node,
+};
 use crate::interpret::{self, Value};
 use crate::parallel::{in_parallel, threads};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
@@ -410,6 +412,7 @@ fn program_calls(
 
 #[test]
 fn generated_modules_agree_with_the_interpreter() {
+    assert_refused_never_run();
     let root = std::env::temp_dir().join(format!("accord-differential-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a temporary folder");
