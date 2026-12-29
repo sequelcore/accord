@@ -22,12 +22,14 @@ the emitted instructions against the lowered functions, then writes a COFF
 source check only. The machine code isn't proved equivalent.
 
 This experiment accepts scalar arithmetic, comparisons, branches, plain
-enums, local calls, `Text` literals and `write_stdout`. It can pass and
-release the argument list. Calls take up to four arguments. Fixed frames
-are limited to 3,584 bytes and the reachable call graph to 128 functions
-with no recursive calls left after lowering. Unsupported operations fail
-the build. Unset the variable to use the default clang backend described
-below.
+enums, flat scalar records and variants, local and recursive calls (checked
+against the 1,000-call depth limit, including stack arguments beyond four
+parameters), `Text` literals, `length`, `concat`, `decimal`, `starts_with`
+and `write_stdout`. Fixed frames are limited to 3,584 bytes, and unsupported
+operations fail the build. By default it links against a sidecar
+`accord_runtime-<hash>.dll` written beside the `.exe` (keep the DLL next to
+the executable, or set `ACCORD_DEV_DLL=0` to link statically). Unset
+`ACCORD_BACKEND` to use the default clang backend described below.
 
 ### Default backend
 

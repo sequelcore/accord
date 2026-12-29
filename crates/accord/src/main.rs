@@ -468,8 +468,13 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
             if let Err(e) = std::fs::write(&receipt_path, receipt::json(&report, path)) {
                 return unwritable(out, &e);
             }
-            for file in [exe, obj, receipt_path] {
+            for file in [exe.clone(), obj, receipt_path] {
                 println!("{}", file.display());
+            }
+            if std::env::var_os("ACCORD_DEV_DLL").as_deref() != Some("0".as_ref())
+                && !native::shared::NAME.is_empty()
+            {
+                println!("{}", exe.with_file_name(native::shared::NAME).display());
             }
             return ExitCode::SUCCESS;
         }

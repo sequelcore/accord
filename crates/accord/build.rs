@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by Cargo"));
+    println!("cargo::rustc-check-cfg=cfg(accord_shared_runtime)");
     let source = manifest.join("../accord-runtime/src");
     println!("cargo::rerun-if-changed={}", source.display());
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by Cargo"));
@@ -92,13 +93,13 @@ fn main() {
 
 fn shared(source: &std::path::Path, out: &std::path::Path, target: &str, rustc: &std::ffi::OsStr) {
     use std::fs;
-    assert!(
-        !std::env::var("CARGO_CFG_TARGET_FEATURE")
-            .unwrap_or_default()
-            .split(',')
-            .any(|f| f == "crt-static"),
-        "the dev DLL requires the dynamic CRT"
-    );
+    if std::env::var("CARGO_CFG_TARGET_FEATURE")
+        .unwrap_or_default()
+        .split(',')
+        .any(|f| f == "crt-static")
+    {
+        return;
+    }
     let sqlite =
         PathBuf::from(std::env::var_os("DEP_SQLITE3_LIB_DIR").unwrap()).join("sqlite3.lib");
     println!("cargo::rerun-if-changed={}", sqlite.display());
@@ -117,6 +118,10 @@ fn shared(source: &std::path::Path, out: &std::path::Path, target: &str, rustc: 
         "-Cdebuginfo=0",
         "-Clink-arg=/Brepro",
     ]);
+    cmd.arg(format!(
+        "--remap-path-prefix={}=accord-runtime-src",
+        source.display()
+    ));
     if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
         let mut arg = std::ffi::OsString::from("-Clinker=");
         arg.push(linker);
@@ -167,14 +172,18 @@ fn shared(source: &std::path::Path, out: &std::path::Path, target: &str, rustc: 
         .status()
         .unwrap();
     assert!(status.success(), "runtime DLL build failed");
-    println!(
-        "cargo::rustc-env=ACCORD_RUNTIME_DLL={}",
-        out.join(&name).display()
-    );
+    let dll_path = out.join(&name);
+    let import_path = out.join(format!("{name}.lib"));
+    let mut built_hash = Sha256::new();
+    built_hash.update(fs::read(&dll_path).unwrap());
+    built_hash.update(fs::read(&import_path).unwrap());
+    let built_digest = format!("{:x}", built_hash.finalize());
+    println!("cargo::rustc-cfg=accord_shared_runtime");
+    println!("cargo::rustc-env=ACCORD_RUNTIME_DLL={}", dll_path.display());
     println!(
         "cargo::rustc-env=ACCORD_RUNTIME_IMPORT_LIB={}",
-        out.join(format!("{name}.lib")).display()
+        import_path.display()
     );
     println!("cargo::rustc-env=ACCORD_RUNTIME_DLL_NAME={name}");
-    println!("cargo::rustc-env=ACCORD_RUNTIME_DLL_HASH={digest}");
+    println!("cargo::rustc-env=ACCORD_RUNTIME_DLL_HASH={built_digest}");
 }

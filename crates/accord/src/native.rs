@@ -892,30 +892,41 @@ mod tests {
     }
 }
 
-#[cfg(all(target_os = "windows", target_env = "msvc"))]
-mod shared {
+#[cfg(all(target_os = "windows", target_env = "msvc", accord_shared_runtime))]
+pub mod shared {
     use super::*;
     use std::{fs, io};
     const DLL: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_DLL"));
     const IMPORT: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_IMPORT_LIB"));
-    const NAME: &str = env!("ACCORD_RUNTIME_DLL_NAME");
+    pub const NAME: &str = env!("ACCORD_RUNTIME_DLL_NAME");
     const HASH: &str = env!("ACCORD_RUNTIME_DLL_HASH");
 
     // Publish complete files without replacing another writer's file.
-    fn install(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // When `repair` is set (for our private cache), a damaged file is removed
+    // and republished cleanly.
+    fn install(path: &Path, bytes: &[u8], repair: bool) -> io::Result<()> {
+        let publish = || -> io::Result<()> {
+            let staging = Scratch::runtime(path.parent().unwrap())?;
+            let file = staging.0.join("runtime");
+            fs::write(&file, bytes)?;
+            if let Err(e) = fs::hard_link(&file, path) {
+                crate::local::check(path, false).map_err(|_| e)?;
+            }
+            Ok(())
+        };
         match crate::local::check(path, false) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let staging = Scratch::runtime(path.parent().unwrap())?;
-                let file = staging.0.join("runtime");
-                fs::write(&file, bytes)?;
-                if let Err(e) = fs::hard_link(&file, path) {
-                    crate::local::check(path, false).map_err(|_| e)?;
-                }
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => publish()?,
             Err(e) => return Err(e),
         }
         if fs::read(path)? != bytes {
+            if repair {
+                let _ = fs::remove_file(path);
+                publish()?;
+                if fs::read(path)? == bytes {
+                    return Ok(());
+                }
+            }
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("runtime bytes differ at {}", path.display()),
@@ -931,8 +942,8 @@ mod shared {
         let dir = root.join(HASH);
         crate::local::directory(&dir)?;
         let import = dir.join(format!("{NAME}.lib"));
-        install(&import, IMPORT)?;
-        install(&exe.with_file_name(NAME), DLL)?;
+        install(&import, IMPORT, true)?;
+        install(&exe.with_file_name(NAME), DLL, false)?;
         Ok(import)
     }
     pub(super) fn link(mut command: Command, exe: &Path) -> Result<(), String> {
@@ -943,14 +954,21 @@ mod shared {
     #[test]
     fn fast_x64_verified_files() {
         let dir = Scratch::runtime(&std::env::temp_dir()).unwrap();
-        for bytes in [DLL, IMPORT] {
-            let path = dir.0.join(bytes.len().to_string());
-            install(&path, bytes).unwrap();
-            let before = fs::metadata(&path).unwrap().modified().unwrap();
-            install(&path, bytes).unwrap();
-            assert_eq!(before, fs::metadata(&path).unwrap().modified().unwrap());
-            fs::write(&path, b"corrupt").unwrap();
-            assert!(install(&path, bytes).is_err());
-        }
+        let file = dir.0.join("runtime.bin");
+        install(&file, b"good", false).unwrap();
+        install(&file, b"good", false).unwrap();
+        let bad = install(&file, b"other", false).unwrap_err();
+        assert_eq!(bad.kind(), io::ErrorKind::InvalidData);
+        install(&file, b"other", true).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"other");
+    }
+}
+
+#[cfg(all(target_os = "windows", target_env = "msvc", not(accord_shared_runtime)))]
+pub mod shared {
+    use super::*;
+    pub const NAME: &str = "";
+    pub(super) fn link(_command: Command, _exe: &Path) -> Result<(), String> {
+        Err("dev shared runtime DLL is unavailable under +crt-static; set ACCORD_DEV_DLL=0".into())
     }
 }
