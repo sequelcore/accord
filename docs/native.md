@@ -12,6 +12,25 @@ describes what builds today.
 accord build <file or folder> --target native --out <folder> [--entry main|handle]
 ```
 
+### Experimental direct Windows build
+
+On Windows x86-64 MSVC, set `ACCORD_BACKEND=fast_x64` to try the direct
+emitter for `main`. It needs `lld-link` on the path and the MSVC and Windows
+SDK libraries. It runs the usual verification and ownership checks, checks
+the emitted instructions against the lowered functions, then writes a COFF
+`.obj`, an `.exe` and the verification receipt. The receipt covers the
+source check only. The machine code isn't proved equivalent.
+
+This experiment accepts scalar arithmetic, comparisons, branches, plain
+enums, local calls, `Text` literals and `write_stdout`. It can pass and
+release the argument list. Calls take up to four arguments. Fixed frames
+are limited to 3,584 bytes and the reachable call graph to 128 functions
+with no recursive calls left after lowering. Unsupported operations fail
+the build. Unset the variable to use the default clang backend described
+below.
+
+### Default backend
+
 `accord build --target native` checks a program as `accord build` does, and
 writes it as an executable that runs its `main`, as `accord run` does. So
 far it builds what `main` reaches of `Bool`, `u8`, `i32`, `i64`, `Rat`, enums,

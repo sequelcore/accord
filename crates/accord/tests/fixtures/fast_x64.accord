@@ -1,0 +1,15 @@
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn score(x: i32) -> i32 {
+    if x < 10 and x > 0 { x * 3 } else { 0 }
+}
+
+fn print(t: Text) -> Bool / { stdout } {
+    write_stdout(text: t)
+}
+
+fn main(args: List<Text>) -> i32 / { stdout } {
+    let greeting = "hello 🌎"
+    let ok = print(t: greeting)
+    if ok and print(t: "!") { score(x: 7) } else { 1 }
+}

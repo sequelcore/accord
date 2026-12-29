@@ -26,7 +26,7 @@ mod counts;
 #[cfg(test)]
 mod differential;
 mod emit;
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(target_arch = "x86_64", any(test, all(windows, target_env = "msvc"))))]
 pub(crate) mod fast_x64;
 mod flow;
 mod ir;
@@ -547,6 +547,62 @@ pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
 
 /// [`link`], passing clang `flags` as well.
 fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Result<(), String> {
+    let fast = std::env::var_os("ACCORD_DEV_FAST").as_deref() == Some("1".as_ref());
+    let mut command = Command::new(&clang.path);
+    command.arg(if fast { "-O0" } else { "-O2" });
+    if fast && clang.has_lld() {
+        command.arg("-fuse-ld=lld");
+    }
+    command.arg("-Wno-override-module").args(flags).arg(ir);
+    with_runtime(command, Some(executable))
+}
+
+/// Experimental direct build. Preserve the verification gate and keep
+/// the object beside the executable for inspection.
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+pub fn direct(
+    native: &Native,
+    solvers: &Solvers,
+    name: &str,
+    object: &Path,
+    exe: &Path,
+) -> Result<(Report, bool), String> {
+    let report = crate::report(&native.program, None, &native.names, solvers);
+    if report.permits_execution() {
+        direct_link(native, name, object, exe)?;
+    }
+    let emitted = report.permits_execution();
+    Ok((report, emitted))
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+fn direct_link(native: &Native, name: &str, object: &Path, exe: &Path) -> Result<(), String> {
+    let bytes = fast_x64::object(native, name)?;
+    if let Some(folder) = object.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(object, bytes).map_err(|e| e.to_string())?;
+    let mut command = Command::new("lld-link");
+    let mut output = std::ffi::OsString::from("/out:");
+    output.push(exe);
+    command
+        .arg(object)
+        .arg(output)
+        .args([
+            "/machine:x64",
+            "/subsystem:console",
+            "/nodefaultlib:libcmt",
+            "/nodefaultlib:libucrt",
+            "/nodefaultlib:libvcruntime",
+            "msvcrt.lib",
+            "ucrt.lib",
+            "vcruntime.lib",
+        ])
+        .args(RUNTIME_LINK.split_whitespace());
+    with_runtime(command, None).map_err(|e| format!("lld-link: {e}"))
+}
+
+fn with_runtime(mut command: Command, clang_output: Option<&Path>) -> Result<(), String> {
     #[cfg(not(target_arch = "wasm32"))]
     let cached = crate::local::home().and_then(|home| {
         crate::local::directory(&home).ok()?;
@@ -564,22 +620,11 @@ fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Resul
             path
         }
     };
-    let fast = std::env::var_os("ACCORD_DEV_FAST").as_deref() == Some("1".as_ref());
-    let mut command = Command::new(&clang.path);
-    command.arg(if fast { "-O0" } else { "-O2" });
-    if fast && clang.has_lld() {
-        command.arg("-fuse-ld=lld");
+    command.arg(runtime);
+    if let Some(executable) = clang_output {
+        command.args(link_arguments()).arg("-o").arg(executable);
     }
-    let compiled = command
-        .arg("-Wno-override-module")
-        .args(flags)
-        .arg(ir)
-        .arg(&runtime)
-        .args(link_arguments())
-        .arg("-o")
-        .arg(executable)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let compiled = command.output().map_err(|error| error.to_string())?;
     if compiled.status.success() {
         Ok(())
     } else {

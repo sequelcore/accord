@@ -433,6 +433,52 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
         Ok(program) => program,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
+    let name = program_name(path);
+    if std::env::var_os("ACCORD_BACKEND").as_deref() == Some("fast_x64".as_ref()) {
+        #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+        {
+            let stem = name.strip_suffix(".accord").unwrap_or(&name);
+            let folder = Path::new(out);
+            let obj = folder.join(format!("{stem}.obj"));
+            let exe = folder.join(format!("{stem}.exe"));
+            let receipt_path = folder.join(format!("{stem}.receipt.json"));
+            let report = match native::direct(
+                &program,
+                &solvers.with_shared_ledger(),
+                &name,
+                &obj,
+                &exe,
+            ) {
+                Ok((report, true)) => report,
+                Ok((report, false)) => {
+                    eprintln!(
+                        "{path}: nothing written: an obligation isn't proved or an example didn't pass; `accord check {path}` shows which"
+                    );
+                    return ExitCode::from(if matches!(report.standing, Standing::Failed) {
+                        1
+                    } else {
+                        3
+                    });
+                }
+                Err(e) => {
+                    eprintln!("{path}: fast_x64: {e}");
+                    return ExitCode::from(4);
+                }
+            };
+            if let Err(e) = std::fs::write(&receipt_path, receipt::json(&report, path)) {
+                return unwritable(out, &e);
+            }
+            for file in [exe, obj, receipt_path] {
+                println!("{}", file.display());
+            }
+            return ExitCode::SUCCESS;
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64", target_env = "msvc")))]
+        {
+            eprintln!("fast_x64 requires Windows x86-64 MSVC");
+            return ExitCode::from(4);
+        }
+    }
     let clang = match native::Clang::from_env() {
         Ok(clang) => clang,
         Err(message) => {
@@ -448,7 +494,6 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
             );
         }
     };
-    let name = program_name(path);
     let built = match native::build(&program, &solvers.with_shared_ledger(), &name) {
         Ok(built) => built,
         Err(diagnostic) => return check_error(path, false, diagnostic),

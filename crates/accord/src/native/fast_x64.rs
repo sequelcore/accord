@@ -1,22 +1,79 @@
-//! E3. Scalar code only, with canonical i64 carriers at every call boundary.
-//! No runtime integration. Stops and arithmetic failures take UD2.
+//! Fixed-frame x64 emitter and independent instruction and relocation decoder.
 use super::{
-    counts, emit,
+    counts,
     flow::{Block, Function, Instruction, Terminator, Value},
-    ir::{Code, Module, Ty},
-    lower::{self, Op},
+    ir::{Code, Ty},
+    lower::{self, Op, Runtime},
     ownership,
 };
-use crate::{
-    interpret,
-    syntax::{Arith, Program, Width},
-};
+#[cfg(test)]
+use super::{emit, ir::Module};
+use crate::syntax::{Arith, Width};
+#[cfg(test)]
+use crate::{interpret, syntax::Program};
 
+#[cfg(test)]
 const SOURCE: &str = "
 fn score(x: i64, y: i64) -> i64 { if x < y { scale(x: y - x) } else { x + y } }
 fn scale(x: i64) -> i64 { x * 3 }
 ";
 type Flow = Function<Op>;
+#[cfg(all(windows, target_env = "msvc"))]
+mod coff;
+#[cfg(all(test, windows, target_env = "msvc"))]
+mod windows;
+
+#[cfg(all(windows, target_env = "msvc"))]
+pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<Vec<u8>, String> {
+    if native.handler.is_some() {
+        return Err("service handlers are unsupported".into());
+    }
+    // Discover only reachable definitions. Runtime declarations occupy
+    // program indices too, so give local calls dense image indices.
+    let mut ids = vec![native.index];
+    let mut fs = Vec::new();
+    while let Some(&id) = ids.get(fs.len()) {
+        let mut f = counts::insert(
+            lower::function(&native.program, Code::Function(id)).map_err(|e| e.what)?,
+        );
+        ownership::verify(&f).map_err(|e| format!("ownership: {e:?}"))?;
+        lower::origins(&f, &native.program, super::flow::Operation::signature)
+            .map_err(|e| format!("origins: {e:?}"))?;
+        for b in &mut f.blocks {
+            for ins in &mut b.instructions {
+                let Instruction::Define { op, .. } = ins else {
+                    continue;
+                };
+                match op {
+                    Op::Call {
+                        code: Code::Function(j),
+                        ..
+                    } => {
+                        *j = ids.iter().position(|k| k == j).unwrap_or_else(|| {
+                            ids.push(*j);
+                            ids.len() - 1
+                        });
+                    }
+                    Op::Checked { .. }
+                    | Op::Constant(_)
+                    | Op::Text(_)
+                    | Op::Compare(_)
+                    | Op::Not
+                    | Op::And
+                    | Op::Or
+                    | Op::Implies
+                    | Op::Runtime(Runtime::Write("write_stdout")) => {}
+                    _ => return Err(format!("unsupported operation in {}: {op}", f.name)),
+                }
+            }
+        }
+        fs.push(f);
+    }
+    let image = compile(&fs)?;
+    validate(&fs, &image)?;
+    Ok(coff::object(image, name)?)
+}
+#[cfg(test)]
 fn fixture(source: &str) -> (Program, Vec<Flow>) {
     let sources = crate::Sources::files(vec![("main.accord".into(), source.into())]);
     let program = crate::package::program_of(&sources).expect("checked").0;
@@ -133,11 +190,10 @@ fn layout(f: &Flow) -> Result<Layout> {
     }
     order.reverse();
     require(order.len() == f.blocks.len() && f.blocks[0].params.len() <= ARGS.len())?;
-    require(
-        f.values
-            .iter()
-            .all(|v| matches!(v.ty, Ty::Bool | Ty::Enum | Ty::Int(_)) && !v.counted),
-    )?;
+    require(f.values.iter().all(|v| {
+        matches!(v.ty, Ty::Bool | Ty::Enum | Ty::Int(_) | Ty::Text)
+            || matches!(&v.ty,Ty::List(t) if **t==Ty::Text)
+    }))?;
     let mut intervals = vec![(usize::MAX, 0); f.values.len()];
     let mut slots = vec![0; f.values.len()];
     let mut allocated = 0;
@@ -163,7 +219,7 @@ fn layout(f: &Flow) -> Result<Layout> {
                 value, operands, ..
             } = ins
             else {
-                return Err("reference operation");
+                continue;
             };
             for &v in operands {
                 touch(v, pc);
@@ -198,7 +254,12 @@ fn layout(f: &Flow) -> Result<Layout> {
 // The nth end bounds the nth prologue, definition or terminator in RPO.
 // Register roles are fixed throughout: RAX result/left, RCX right, RDX
 // remainder. Branch edges carry absolute destinations in order of use.
+enum Reference {
+    External(&'static str),
+    Data(Vec<u8>),
+}
 struct Image {
+    refs: Vec<(usize, Reference)>,
     // Common to all operations, so record the register assignment once.
     scratch: [u8; 3],
     arguments: &'static [u8],
@@ -238,20 +299,42 @@ impl Writer {
     fn end(&mut self) {
         self.image.ends.push(self.image.bytes.len());
     }
-    fn arithmetic(&mut self, a: Arith, w: Width, remainder: bool) {
+    fn reference(&mut self, opcode: &[u8], target: Reference) {
+        self.put(opcode);
+        self.image.refs.push((self.image.bytes.len(), target));
+        self.put(&[0; 4]);
+    }
+    fn call(&mut self, name: &'static str) {
+        self.reference(&[0xe8], Reference::External(name))
+    }
+    fn stop(&mut self, msg: &str) {
+        self.reference(
+            &[0x48, 0x8d, 0x0d],
+            Reference::Data(msg.as_bytes().to_vec()),
+        );
+        self.put(&[0x48, 0xba]);
+        self.put(&(msg.len() as u64).to_le_bytes());
+        self.call("accord_stop");
+        self.put(&[0x0f, 0x0b]);
+    }
+    fn guard(&mut self, cc: u8, msg: &str) {
+        self.put(&[cc, 24]);
+        self.stop(msg);
+    }
+    fn arithmetic(&mut self, a: Arith, w: Width, remainder: bool, message: &str) {
         match a {
             Arith::Add => self.put(&[0x48, 1, 0xc8]),
             Arith::Sub => self.put(&[0x48, 0x29, 0xc8]),
             Arith::Mul => self.put(&[0x48, 0x0f, 0xaf, 0xc1]),
             Arith::Div => {
                 // Nonzero divisor and no MIN / -1, even for remainder.
-                self.put(&[0x48, 0x85, 0xc9, 0x75, 2, 0x0f, 0x0b]);
+                self.put(&[0x48, 0x85, 0xc9]);
+                self.guard(0x75, message);
                 self.put(&[0x48, 0xba]);
                 self.put(&(w.min() as i64).to_le_bytes());
                 if w != Width::U8 {
-                    self.put(&[
-                        0x48, 0x39, 0xd0, 0x75, 8, 0x48, 0x83, 0xf9, 0xff, 0x75, 2, 0x0f, 0x0b,
-                    ]);
+                    self.put(&[0x48, 0x39, 0xd0, 0x75, 30, 0x48, 0x83, 0xf9, 0xff]);
+                    self.guard(0x75, message);
                 }
                 self.put(&[0x48, 0x99, 0x48, 0xf7, 0xf9]);
                 if remainder {
@@ -260,12 +343,32 @@ impl Writer {
                 return;
             }
         }
-        self.put(&[0x71, 2, 0x0f, 0x0b]);
+        self.guard(0x71, message);
         match w {
             Width::I64 => {}
-            Width::I32 => self.put(&[0x48, 0x63, 0xd0, 0x48, 0x39, 0xd0, 0x74, 2, 0x0f, 0x0b]),
-            Width::U8 => self.put(&[0x48, 0x3d, 255, 0, 0, 0, 0x76, 2, 0x0f, 0x0b]),
+            Width::I32 => {
+                self.put(&[0x48, 0x63, 0xd0, 0x48, 0x39, 0xd0]);
+                self.guard(0x74, message)
+            }
+            Width::U8 => {
+                self.put(&[0x48, 0x3d, 255, 0, 0, 0]);
+                self.guard(0x76, message)
+            }
         }
+    }
+}
+fn count_call(f: &Flow, ins: &Instruction<Op>) -> Result<(Value, &'static str)> {
+    match *ins {
+        Instruction::Retain(v) => Ok((v, "accord_x64_retain")),
+        Instruction::Release(v) => Ok((
+            v,
+            match &f.values[v.0].ty {
+                Ty::Text => "accord_x64_release_text",
+                Ty::List(t) if **t == Ty::Text => "accord_x64_release_args",
+                _ => return Err("unsupported release"),
+            },
+        )),
+        _ => Err("expected count operation"),
     }
 }
 fn compile(fs: &[Flow]) -> Result<Image> {
@@ -277,6 +380,7 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
     check_calls(fs)?;
     let mut out = Writer {
         image: Image {
+            refs: vec![],
             scratch: [0, 1, 2],
             arguments: ARGS,
             bytes: vec![],
@@ -308,9 +412,26 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                     operands,
                 } = ins
                 else {
-                    return Err("reference");
+                    let (v, name) = count_call(f, ins)?;
+                    out.mem(false, 1, slot(v));
+                    out.call(name);
+                    out.end();
+                    continue;
                 };
                 match op {
+                    Op::Text(t) => {
+                        let mut data = vec![0; 8];
+                        data.extend((t.chars().count() as u64).to_le_bytes());
+                        for c in t.chars() {
+                            data.extend((c as u32).to_le_bytes());
+                        }
+                        out.reference(&[0x48, 0x8d, 0x05], Reference::Data(data));
+                    }
+                    Op::Runtime(Runtime::Write("write_stdout")) => {
+                        out.mem(false, 1, slot(operands[0]));
+                        out.call("accord_write_stdout");
+                        out.put(&[0x0f, 0xb6, 0xc0]);
+                    }
                     Op::Constant(s) => {
                         let n: i64 = match s.as_str() {
                             "true" => 1,
@@ -348,9 +469,11 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                         out.mem(false, 0, slot(x));
                         out.mem(false, 1, slot(y));
                         match op {
-                            Op::Checked { arith, width, .. } => {
-                                out.arithmetic(*arith, *width, remainder)
-                            }
+                            Op::Checked {
+                                arith,
+                                width,
+                                message,
+                            } => out.arithmetic(*arith, *width, remainder, message),
                             Op::Compare(p) => {
                                 let cc = match *p {
                                     "eq" => 4,
@@ -412,9 +535,11 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                 }
                 Terminator::Return(v) => {
                     out.mem(false, 0, slot(*v));
-                    out.put(&[0xc9, 0xc3]);
+                    out.put(&[0x48, 0x81, 0xc4]);
+                    out.put(&l.frame.to_le_bytes());
+                    out.put(&[0x5d, 0xc3]);
                 }
-                Terminator::Stop(_) => out.put(&[0x0f, 0x0b]),
+                Terminator::Stop(msg) => out.stop(msg),
                 _ => return Err("refusal"),
             }
             out.end();
@@ -441,6 +566,7 @@ struct Decoder<'a> {
     pc: usize,
     step: usize,
     edge: usize,
+    reference: usize,
 }
 impl Decoder<'_> {
     fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
@@ -475,22 +601,47 @@ impl Decoder<'_> {
         self.edge += 1;
         Ok(())
     }
-    fn guard(&mut self, condition: u8) -> Result<()> {
-        let [jump, skip] = self.take()?;
-        require(jump == condition && skip == 2)?;
+    fn relocation(&mut self) -> Result<&Reference> {
+        let pc = self.pc;
+        self.expect([0; 4])?;
+        let (at, target) = self
+            .image
+            .refs
+            .get(self.reference)
+            .ok_or("missing relocation")?;
+        require(*at == pc)?;
+        self.reference += 1;
+        Ok(target)
+    }
+    fn external(&mut self, name: &str) -> Result<()> {
+        self.expect([0xe8])?;
+        require(matches!(self.relocation()?,Reference::External(n) if *n==name))
+    }
+    fn stop(&mut self, msg: &str) -> Result<()> {
+        self.expect([0x48, 0x8d, 0x0d])?;
+        require(matches!(self.relocation()?,Reference::Data(b) if b==msg.as_bytes()))?;
+        self.expect([0x48, 0xba])?;
+        require(u64::from_le_bytes(self.take()?) == msg.len() as u64)?;
+        self.external("accord_stop")?;
         self.expect([0x0f, 0x0b])
     }
-    fn checked(&mut self, a: Arith, w: Width, rem: bool) -> Result<()> {
+    fn guard(&mut self, condition: u8, msg: &str) -> Result<()> {
+        let [jump, skip] = self.take()?;
+        let dest = self.pc + skip as usize;
+        self.stop(msg)?;
+        require(jump == condition && dest == self.pc)
+    }
+    fn checked(&mut self, a: Arith, w: Width, rem: bool, message: &str) -> Result<()> {
         match a {
             Arith::Div => {
                 self.expect([0x48, 0x85, 0xc9])?;
-                self.guard(0x75)?;
+                self.guard(0x75, message)?;
                 self.expect([0x48, 0xba])?;
                 require(i64::from_le_bytes(self.take()?) as i128 == w.min())?;
                 if w != Width::U8 {
-                    self.expect([0x48, 0x39, 0xd0, 0x75, 8])?;
+                    self.expect([0x48, 0x39, 0xd0, 0x75, 30])?;
                     self.expect([0x48, 0x83, 0xf9, 0xff])?;
-                    self.guard(0x75)?;
+                    self.guard(0x75, message)?;
                 }
                 self.expect([0x48, 0x99])?;
                 self.expect([0x48, 0xf7, 0xf9])?;
@@ -503,24 +654,28 @@ impl Decoder<'_> {
             Arith::Sub => self.expect([0x48, 0x29, 0xc8])?,
             Arith::Mul => self.expect([0x48, 0x0f, 0xaf, 0xc1])?,
         }
-        self.guard(0x71)?;
+        self.guard(0x71, message)?;
         match w {
             Width::I64 => Ok(()),
             Width::I32 => {
                 self.expect([0x48, 0x63, 0xd0])?;
                 self.expect([0x48, 0x39, 0xd0])?;
-                self.guard(0x74)
+                self.guard(0x74, message)
             }
             Width::U8 => {
                 self.expect([0x48, 0x3d])?;
                 require(u32::from_le_bytes(self.take()?) == 255)?;
-                self.guard(0x76)
+                self.guard(0x76, message)
             }
         }
     }
     fn binary(&mut self, op: &Op, rem: bool) -> Result<()> {
         match op {
-            Op::Checked { arith, width, .. } => self.checked(*arith, *width, rem),
+            Op::Checked {
+                arith,
+                width,
+                message,
+            } => self.checked(*arith, *width, rem, message),
             Op::Compare(predicate) => {
                 self.expect([0x48, 0x39, 0xc8, 0x0f])?;
                 let actual = match self.take()? {
@@ -561,6 +716,7 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
         pc: 0,
         step: 0,
         edge: 0,
+        reference: 0,
     };
     require(
         image.entries.len() == fs.len()
@@ -601,9 +757,33 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
                     operands,
                 } = ins
                 else {
-                    return Err("reference");
+                    let (v, name) = count_call(f, ins)?;
+                    d.memory(0x8b, 1, slot(v))?;
+                    d.external(name)?;
+                    d.end()?;
+                    continue;
                 };
                 match (op, &operands[..]) {
+                    (Op::Text(t), []) => {
+                        d.expect([0x48, 0x8d, 0x05])?;
+                        let Reference::Data(data) = d.relocation()? else {
+                            return Err("literal relocation");
+                        };
+                        require(
+                            data.len() == 16 + 4 * t.chars().count()
+                                && data[..8] == [0; 8]
+                                && data[8..16] == (t.chars().count() as u64).to_le_bytes()
+                                && data[16..]
+                                    .chunks_exact(4)
+                                    .zip(t.chars())
+                                    .all(|(b, c)| b == (c as u32).to_le_bytes()),
+                        )?;
+                    }
+                    (Op::Runtime(Runtime::Write("write_stdout")), [x]) => {
+                        d.memory(0x8b, 1, slot(*x))?;
+                        d.external("accord_write_stdout")?;
+                        d.expect([0x0f, 0xb6, 0xc0])?;
+                    }
                     (Op::Constant(s), []) => {
                         d.expect([0x48, 0xb8])?;
                         let n = i64::from_le_bytes(d.take()?);
@@ -679,19 +859,24 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
                 }
                 Terminator::Return(v) => {
                     d.memory(0x8b, 0, slot(*v))?;
-                    d.expect([0xc9, 0xc3])?;
+                    d.expect([0x48, 0x81, 0xc4])?;
+                    d.expect(l.frame.to_le_bytes())?;
+                    d.expect([0x5d, 0xc3])?;
                 }
-                Terminator::Stop(_) => d.expect([0x0f, 0x0b])?,
+                Terminator::Stop(msg) => d.stop(msg)?,
                 _ => return Err("refusal"),
             }
             d.end()?;
         }
     }
     require(
-        d.pc == image.bytes.len() && d.step == image.ends.len() && d.edge == image.targets.len(),
+        d.reference == image.refs.len()
+            && d.pc == image.bytes.len()
+            && d.step == image.ends.len()
+            && d.edge == image.targets.len(),
     )
 }
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 mod pages {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
@@ -750,6 +935,7 @@ mod pages {
         assert_eq!(unsafe { munmap(p.cast(), n) }, 0);
     }
 }
+#[cfg(test)]
 fn run(bytes: &[u8], x: i64, y: i64) -> i64 {
     // Only validated two-argument fixtures are executed. The private mapping
     // stays alive for the entire call and is never writable while executable.
