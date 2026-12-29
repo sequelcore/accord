@@ -75,7 +75,7 @@ release build, isolated temp `ACCORD_LEDGER_DIR`).
 | `e2-scorer` | **47 / 143** (33%) | 671 → 621 (-7%) | 3% | 20,153.5 ms (on) |
 | `wc` | 37 / 769 (5%) | 3,417 → 3,380 (-1%) | 0.2% | No gain (147 undecided unchanged) |
 
-- **Verdict (E2 — Mutant prefilter):** **`met`** — eliminated 28–54% of SMT queries on rule programs (`tesota`, `cedar`, `axios-retry`) and 33% of mutants on `e2-scorer`. Note: one `e2-scorer` mutant moved from `rejected` to `caught` (changing its `review_hash`), requiring maintainer approval before merging to `main`.
+- **Verdict (E2 — Mutant prefilter):** **`not met` under the registered rule (`wc` dropped 1% of queries and `e2-scorer` dropped 50 of ~361 mutant queries, ~14%, below the 20% rule on `wc`/`e2-scorer`):** Exploratory runs on smaller rule programs (`tesota`, `cedar`) eliminated 28–54% of SMT queries. Note: one `e2-scorer` mutant moved from `rejected` to `caught` (changing its `review_hash`), requiring maintainer approval before merging to `main`.
 - **Verdict (E2 — Fact slicing):** **`not met`** — sound (0 receipt diffs across 6 programs, planted missing-ADT-constructor fault caught, 393 unit tests passed), but Accord's per-obligation scripts are already tight, removing only 0.2–15% of bytes (below the 25% / 15%-time threshold). Keep behind `ACCORD_SLICE` rather than enabling unconditionally without further work.
 
 ### E3 — TPDE-Style 2-Pass Direct x86-64 Emitter + Independent Witness Validator

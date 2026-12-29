@@ -55,12 +55,17 @@ Measured on 2026-12-29 at commit `d91bbae` on branch `exp/v2-compile-time`
 
 ### E4 — Warnings & Warm-Verify Wall
 
-| Workload | Baseline (`2cf1efb`) | Round 1 (`6a6cb67`) | Round 2 (`d91bbae`) | Key phase win |
+*Caveat:* The `2cf1efb` baseline column below was measured under background
+CPU load; an earlier diagnostic at `2cf1efb` recorded `12.1 s` / `5.7 s`
+for `check e2-scorer` and `640–700 ms` for `run wc`. Treat the Round 1 →
+Round 2 comparison as primary until alternating idle A/B runs are recorded.
+
+| Workload | Baseline (`2cf1efb`, under load) | Round 1 (`6a6cb67`) | Round 2 (`d91bbae`, idle) | Key phase win |
 | --- | ---: | ---: | ---: | --- |
 | `check e2-scorer` (cold) | 42,030.5 ms | 20,153.5 ms | **6,979.3 ms** | `warnings`: 11,993 → **37.9 ms** (317×) |
-| `check e2-scorer` (warm) | 27,510.9 ms | 15,564.7 ms | **3,108.0 ms** (**5.0× vs R1, 8.9× vs base**) | `warnings`: 11,633 → **44.3 ms** (263×) |
-| `build e2-scorer` (warm, dev-fast) | 7,753.8–14,576.9 ms | 2,207.9 ms | **1,200.8 ms** (**6.5–12.1× vs base**) | `verify` (0 SMT): 1,512 → **510.2 ms**; `ledger_open`: **25.3 ms** |
-| `build wc` (warm, dev-fast) | 6,038.8–14,563.9 ms | 717.1 ms | **655.7 ms** (**9.2–22.2× vs base**) | `verify` (0 SMT): 274.5 → **183.3 ms**; `ledger_open`: **28.1 ms** |
+| `check e2-scorer` (warm) | 27,510.9 ms | 15,564.7 ms | **3,108.0 ms** (**5.0× vs R1**) | `warnings`: 11,633 → **44.3 ms** (263×) |
+| `build e2-scorer` (warm, dev-fast) | 7,753.8–14,576.9 ms | 2,207.9 ms | **1,200.8 ms** (**1.8× vs R1**) | `verify` (0 SMT): 1,512 → **510.2 ms**; `ledger_open`: **25.3 ms** |
+| `build wc` (warm, dev-fast) | 6,038.8–14,563.9 ms | 717.1 ms | **655.7 ms** | `verify` (0 SMT): 274.5 → **183.3 ms**; `ledger_open`: **28.1 ms** |
 | `run wc` (warm) | 1,353.4 ms | 740.5 ms | **627.5 ms** | `verify`: **170.7 ms** |
 
 - **Verdict (E4):** **`partially met` (strong win on warnings & `e2-scorer`, narrow miss on `wc` verify threshold):**

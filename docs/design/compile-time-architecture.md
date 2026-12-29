@@ -85,7 +85,9 @@ Single-run diagnostic timings at `2cf1efb` (Windows 11, release binary, Z3
 
 ## 3. Research, literature and tool foundations
 
-Every mechanism below was checked against its paper or repository source.
+Repository mechanisms and recent papers below were checked directly against
+their sources; the five classical citations listed in Section 7 are marked
+for primary-source re-verification before external publication.
 
 ### Verification engines, slicing and proof certificates
 

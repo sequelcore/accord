@@ -212,7 +212,9 @@ directory does not change the solver budget.
 
 For units whose obligations are all `proved`, Accord also stores an
 authenticated pre-SMT manifest under `manifests/`, keyed by the compiler
-and solver builds and the full normalized unit program, so warm checks and
+and solver builds and the full normalized unit program (including source
+names and line numbers, so shifting lines above a definition misses the
+manifest and falls back to the per-query ledger), so warm checks and
 builds skip rebuilding SMT scripts while still recomputing standing,
 withholding, examples and execution permission. Set `ACCORD_MANIFEST=0` to
 bypass manifest reads and writes (`--cross-check` also bypasses them).
