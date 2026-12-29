@@ -26,6 +26,8 @@ mod counts;
 #[cfg(test)]
 mod differential;
 mod emit;
+#[cfg(all(test, target_arch = "x86_64"))]
+pub(crate) mod fast_x64;
 mod flow;
 mod ir;
 mod lower;

@@ -1,0 +1,908 @@
+//! E3. Scalar code only, with canonical i64 carriers at every call boundary.
+//! No runtime integration. Stops and arithmetic failures take UD2.
+use super::{
+    counts, emit,
+    flow::{Block, Function, Instruction, Terminator, Value},
+    ir::{Code, Module, Ty},
+    lower::{self, Op},
+    ownership,
+};
+use crate::{
+    interpret,
+    syntax::{Arith, Program, Width},
+};
+
+const SOURCE: &str = "
+fn score(x: i64, y: i64) -> i64 { if x < y { scale(x: y - x) } else { x + y } }
+fn scale(x: i64) -> i64 { x * 3 }
+";
+type Flow = Function<Op>;
+fn fixture(source: &str) -> (Program, Vec<Flow>) {
+    let sources = crate::Sources::files(vec![("main.accord".into(), source.into())]);
+    let program = crate::package::program_of(&sources).expect("checked").0;
+    let fs = (0..program.functions.len())
+        .map(|i| {
+            let f = counts::insert(lower::function(&program, Code::Function(i)).unwrap());
+            ownership::verify(&f).unwrap();
+            lower::origins(&f, &program, super::flow::Operation::signature).unwrap();
+            f
+        })
+        .collect();
+    (program, fs)
+}
+#[test]
+fn differential() {
+    for source in [
+        SOURCE,
+        "fn tally(x: i64, y: i64) -> i64 decreases x { if x <= 0 { y } else { tally(x: x - 1, y: y + x) } }",
+        "fn diff(x: i32, y: i32) -> i32 { x - y }",
+        "fn small(x: u8, y: u8) -> u8 { x + y }",
+        "fn less(x: i64, y: i64) -> Bool { x < y }",
+        "enum Side { Left, Right }
+         fn choose(x: i64, y: i64) -> Bool {
+             let side = if x < y { Side.Left } else { Side.Right }
+             side == Side.Left
+         }",
+    ] {
+        let (p, fs) = fixture(source);
+        let image = compile(&fs).unwrap();
+        validate(&fs, &image).unwrap();
+        for (x, y) in [(2, 5), (7, 1), (0, 0), (1, 1)] {
+            let given = [
+                ("x".into(), interpret::Value::Int(x)),
+                ("y".into(), interpret::Value::Int(y)),
+            ];
+            let expected =
+                match interpret::execute(&p.functions[0], &given, &p.functions, None).unwrap() {
+                    interpret::Value::Int(n) => n as i64,
+                    interpret::Value::Bool(b) => i64::from(b),
+                    _ => panic!(),
+                };
+            assert_eq!(run(&image.bytes, x as i64, y as i64), expected, "{source}");
+        }
+    }
+}
+#[test]
+fn planted_faults() {
+    let (_, fs) = fixture(SOURCE);
+    let mut image = compile(&fs).unwrap();
+    validate(&fs, &image).unwrap();
+    for i in 0..image.bytes.len() {
+        for bit in 0..8 {
+            image.bytes[i] ^= 1 << bit;
+            assert!(
+                validate(&fs, &image).is_err(),
+                "accepted byte {i} bit {bit}"
+            );
+            image.bytes[i] ^= 1 << bit;
+        }
+    }
+    println!(
+        "rejected all {} single-bit faults (including opcodes, offsets, branches and traps)",
+        image.bytes.len() * 8
+    );
+    image.ends[0] += 1;
+    assert!(validate(&fs, &image).is_err());
+    image.ends[0] -= 1;
+    image.targets[0] += 1;
+    assert!(validate(&fs, &image).is_err());
+    image.targets[0] -= 1;
+    image.layouts[0].slots.swap(0, 1);
+    assert!(validate(&fs, &image).is_err());
+}
+type Result<T> = std::result::Result<T, &'static str>;
+fn require(ok: bool) -> Result<()> {
+    ok.then_some(())
+        .ok_or("invalid translation or unsupported IR")
+}
+
+#[cfg(windows)]
+const ARGS: &[u8] = &[1, 2, 8, 9];
+#[cfg(unix)]
+const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
+
+#[derive(PartialEq, Debug)]
+struct Layout {
+    order: Vec<Block>,
+    // Inclusive instruction positions. Keep distinct homes across edges,
+    // including loop-carried values. No register allocation in E3.
+    intervals: Vec<(usize, usize)>,
+    slots: Vec<i32>,
+    frame: i32,
+}
+fn layout(f: &Flow) -> Result<Layout> {
+    let mut order = Vec::new();
+    let mut seen = vec![false; f.blocks.len()];
+    let mut work = vec![(Block(0), false)];
+    while let Some((b, done)) = work.pop() {
+        if done {
+            order.push(b);
+            continue;
+        }
+        if std::mem::replace(&mut seen[b.0], true) {
+            continue;
+        }
+        work.push((b, true));
+        match f.blocks[b.0].end {
+            Terminator::Jump { target, .. } => work.push((target, false)),
+            Terminator::Branch {
+                then, otherwise, ..
+            } => work.extend([(otherwise, false), (then, false)]),
+            _ => {}
+        }
+    }
+    order.reverse();
+    require(order.len() == f.blocks.len() && f.blocks[0].params.len() <= ARGS.len())?;
+    require(
+        f.values
+            .iter()
+            .all(|v| matches!(v.ty, Ty::Bool | Ty::Enum | Ty::Int(_)) && !v.counted),
+    )?;
+    let mut intervals = vec![(usize::MAX, 0); f.values.len()];
+    let mut slots = vec![0; f.values.len()];
+    let mut allocated = 0;
+    let mut pc = 0;
+    let mut max_args = 0;
+    let mut touch = |v: Value, at: usize| {
+        let (start, end) = &mut intervals[v.0];
+        *start = (*start).min(at);
+        *end = (*end).max(at);
+        if slots[v.0] == 0 {
+            allocated += 8;
+            slots[v.0] = -allocated;
+        }
+    };
+    for b in &order {
+        let block = &f.blocks[b.0];
+        max_args = max_args.max(block.params.len());
+        for &v in &block.params {
+            touch(v, pc);
+        }
+        for ins in &block.instructions {
+            let Instruction::Define {
+                value, operands, ..
+            } = ins
+            else {
+                return Err("reference operation");
+            };
+            for &v in operands {
+                touch(v, pc);
+            }
+            touch(*value, pc);
+            pc += 1;
+        }
+        match &block.end {
+            Terminator::Jump { args, target } => {
+                require(args.len() == f.blocks[target.0].params.len())?;
+                for &v in args {
+                    touch(v, pc);
+                }
+            }
+            Terminator::Return(v) | Terminator::Branch { condition: v, .. } => touch(*v, pc),
+            Terminator::Stop(_) => {}
+            _ => return Err("refusal"),
+        }
+        pc += 1;
+    }
+    // Parallel copies use temporary homes below all SSA slots.
+    let size = 8 * (slots.len() + max_args) + if cfg!(windows) { 32 } else { 0 };
+    require(size <= 3584)?;
+    Ok(Layout {
+        order,
+        intervals,
+        slots,
+        frame: size.next_multiple_of(16) as i32,
+    })
+}
+
+// The nth end bounds the nth prologue, definition or terminator in RPO.
+// Register roles are fixed throughout: RAX result/left, RCX right, RDX
+// remainder. Branch edges carry absolute destinations in order of use.
+struct Image {
+    // Common to all operations, so record the register assignment once.
+    scratch: [u8; 3],
+    arguments: &'static [u8],
+    bytes: Vec<u8>,
+    layouts: Vec<Layout>,
+    ends: Vec<usize>,
+    entries: Vec<usize>,
+    blocks: Vec<Vec<usize>>,
+    targets: Vec<usize>,
+}
+#[derive(Clone, Copy)]
+enum Target {
+    Entry(usize),
+    Block(usize, Block),
+}
+struct Writer {
+    image: Image,
+    fixups: Vec<(usize, Target)>,
+}
+impl Writer {
+    fn put(&mut self, b: &[u8]) {
+        self.image.bytes.extend_from_slice(b)
+    }
+    fn mem(&mut self, store: bool, r: u8, d: i32) {
+        self.put(&[
+            0x48 | ((r >> 3) << 2),
+            if store { 0x89 } else { 0x8b },
+            0x85 | ((r & 7) << 3),
+        ]);
+        self.put(&d.to_le_bytes());
+    }
+    fn edge(&mut self, op: &[u8], target: Target) {
+        self.put(op);
+        self.fixups.push((self.image.bytes.len(), target));
+        self.put(&[0; 4]);
+    }
+    fn end(&mut self) {
+        self.image.ends.push(self.image.bytes.len());
+    }
+    fn arithmetic(&mut self, a: Arith, w: Width, remainder: bool) {
+        match a {
+            Arith::Add => self.put(&[0x48, 1, 0xc8]),
+            Arith::Sub => self.put(&[0x48, 0x29, 0xc8]),
+            Arith::Mul => self.put(&[0x48, 0x0f, 0xaf, 0xc1]),
+            Arith::Div => {
+                // Nonzero divisor and no MIN / -1, even for remainder.
+                self.put(&[0x48, 0x85, 0xc9, 0x75, 2, 0x0f, 0x0b]);
+                self.put(&[0x48, 0xba]);
+                self.put(&(w.min() as i64).to_le_bytes());
+                if w != Width::U8 {
+                    self.put(&[
+                        0x48, 0x39, 0xd0, 0x75, 8, 0x48, 0x83, 0xf9, 0xff, 0x75, 2, 0x0f, 0x0b,
+                    ]);
+                }
+                self.put(&[0x48, 0x99, 0x48, 0xf7, 0xf9]);
+                if remainder {
+                    self.put(&[0x48, 0x89, 0xd0]);
+                }
+                return;
+            }
+        }
+        self.put(&[0x71, 2, 0x0f, 0x0b]);
+        match w {
+            Width::I64 => {}
+            Width::I32 => self.put(&[0x48, 0x63, 0xd0, 0x48, 0x39, 0xd0, 0x74, 2, 0x0f, 0x0b]),
+            Width::U8 => self.put(&[0x48, 0x3d, 255, 0, 0, 0, 0x76, 2, 0x0f, 0x0b]),
+        }
+    }
+}
+fn compile(fs: &[Flow]) -> Result<Image> {
+    build(fs, false)
+}
+// Integer division isn't produced by lower today. For synthetic Div
+// fixtures only, select quotient or remainder without changing Accord.
+fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
+    check_calls(fs)?;
+    let mut out = Writer {
+        image: Image {
+            scratch: [0, 1, 2],
+            arguments: ARGS,
+            bytes: vec![],
+            layouts: vec![],
+            ends: vec![],
+            entries: vec![],
+            blocks: fs.iter().map(|f| vec![0; f.blocks.len()]).collect(),
+            targets: vec![],
+        },
+        fixups: vec![],
+    };
+    for (i, f) in fs.iter().enumerate() {
+        let l = layout(f)?;
+        let slot = |v: Value| l.slots[v.0];
+        out.image.entries.push(out.image.bytes.len());
+        out.put(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]);
+        out.put(&l.frame.to_le_bytes());
+        for (&v, &r) in f.blocks[0].params.iter().zip(ARGS) {
+            out.mem(true, r, slot(v));
+        }
+        out.end();
+        for &Block(b) in &l.order {
+            out.image.blocks[i][b] = out.image.bytes.len();
+            let block = &f.blocks[b];
+            for ins in &block.instructions {
+                let Instruction::Define {
+                    value,
+                    op,
+                    operands,
+                } = ins
+                else {
+                    return Err("reference");
+                };
+                match op {
+                    Op::Constant(s) => {
+                        let n: i64 = match s.as_str() {
+                            "true" => 1,
+                            "false" => 0,
+                            _ => s.parse().map_err(|_| "literal")?,
+                        };
+                        out.put(&[0x48, 0xb8]);
+                        out.put(&n.to_le_bytes());
+                    }
+                    Op::Call {
+                        code: Code::Function(j),
+                        arity,
+                        ..
+                    } => {
+                        require(
+                            *arity == operands.len()
+                                && *arity <= ARGS.len()
+                                && fs
+                                    .get(*j)
+                                    .is_some_and(|g| g.blocks[0].params.len() == *arity),
+                        )?;
+                        for (&v, &r) in operands.iter().zip(ARGS) {
+                            out.mem(false, r, slot(v));
+                        }
+                        out.edge(&[0xe8], Target::Entry(*j));
+                    }
+                    Op::Not => {
+                        out.mem(false, 0, slot(operands[0]));
+                        out.put(&[0x48, 0x83, 0xf0, 1]);
+                    }
+                    _ => {
+                        let [x, y] = operands[..] else {
+                            return Err("binary");
+                        };
+                        out.mem(false, 0, slot(x));
+                        out.mem(false, 1, slot(y));
+                        match op {
+                            Op::Checked { arith, width, .. } => {
+                                out.arithmetic(*arith, *width, remainder)
+                            }
+                            Op::Compare(p) => {
+                                let cc = match *p {
+                                    "eq" => 4,
+                                    "ne" => 5,
+                                    "slt" => 12,
+                                    "sle" => 14,
+                                    "sgt" => 15,
+                                    "sge" => 13,
+                                    "ult" => 2,
+                                    "ule" => 6,
+                                    "ugt" => 7,
+                                    "uge" => 3,
+                                    _ => return Err("predicate"),
+                                };
+                                out.put(&[
+                                    0x48,
+                                    0x39,
+                                    0xc8,
+                                    0x0f,
+                                    0x90 + cc,
+                                    0xc0,
+                                    0x0f,
+                                    0xb6,
+                                    0xc0,
+                                ]);
+                            }
+                            Op::And => out.put(&[0x48, 0x21, 0xc8]),
+                            Op::Or => out.put(&[0x48, 9, 0xc8]),
+                            Op::Implies => out.put(&[0x48, 0x83, 0xf0, 1, 0x48, 9, 0xc8]),
+                            _ => return Err("unsupported operation"),
+                        }
+                    }
+                }
+                out.mem(true, 0, slot(*value));
+                out.end();
+            }
+            match &block.end {
+                Terminator::Jump { target, args } => {
+                    let tmp = |k: usize| -8 * ((f.values.len() + 1 + k) as i32);
+                    for (k, &v) in args.iter().enumerate() {
+                        out.mem(false, 0, slot(v));
+                        out.mem(true, 0, tmp(k));
+                    }
+                    for (k, &v) in f.blocks[target.0].params.iter().enumerate() {
+                        out.mem(false, 0, tmp(k));
+                        out.mem(true, 0, slot(v));
+                    }
+                    out.edge(&[0xe9], Target::Block(i, *target));
+                }
+                Terminator::Branch {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    out.mem(false, 0, slot(*condition));
+                    out.put(&[0x48, 0x85, 0xc0]);
+                    out.edge(&[0x0f, 0x85], Target::Block(i, *then));
+                    out.edge(&[0xe9], Target::Block(i, *otherwise));
+                }
+                Terminator::Return(v) => {
+                    out.mem(false, 0, slot(*v));
+                    out.put(&[0xc9, 0xc3]);
+                }
+                Terminator::Stop(_) => out.put(&[0x0f, 0x0b]),
+                _ => return Err("refusal"),
+            }
+            out.end();
+        }
+        out.image.layouts.push(l);
+    }
+    let mut image = out.image;
+    for (at, t) in out.fixups {
+        let dest = match t {
+            Target::Entry(i) => image.entries[i],
+            Target::Block(i, b) => image.blocks[i][b.0],
+        };
+        image.targets.push(dest);
+        let d = i32::try_from(dest as i64 - at as i64 - 4).map_err(|_| "rel32")?;
+        image.bytes[at..at + 4].copy_from_slice(&d.to_le_bytes());
+    }
+    Ok(image)
+}
+// Read the instruction stream once. Forward edges can use the witness
+// because each claimed destination must also coincide with the cursor
+// when the decoder reaches the corresponding IR block or prologue.
+struct Decoder<'a> {
+    image: &'a Image,
+    pc: usize,
+    step: usize,
+    edge: usize,
+}
+impl Decoder<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let bytes = self
+            .image
+            .bytes
+            .get(self.pc..self.pc + N)
+            .ok_or("truncated")?;
+        self.pc += N;
+        Ok(bytes.try_into().unwrap())
+    }
+    fn expect<const N: usize>(&mut self, bytes: [u8; N]) -> Result<()> {
+        require(self.take::<N>()? == bytes)
+    }
+    fn end(&mut self) -> Result<()> {
+        require(self.image.ends.get(self.step) == Some(&self.pc))?;
+        self.step += 1;
+        Ok(())
+    }
+    fn memory(&mut self, opcode: u8, register: u8, offset: i32) -> Result<()> {
+        let [rex, op, m] = self.take()?;
+        require(matches!(rex, 0x48 | 0x4c) && op == opcode && m & 0xc7 == 0x85)?;
+        require(((m >> 3) & 7) | ((rex & 4) << 1) == register)?;
+        require(i32::from_le_bytes(self.take()?) == offset)
+    }
+    fn relative(&mut self, target: usize) -> Result<()> {
+        let delta = i32::from_le_bytes(self.take()?);
+        require(
+            self.pc.checked_add_signed(delta as isize) == Some(target)
+                && self.image.targets.get(self.edge) == Some(&target),
+        )?;
+        self.edge += 1;
+        Ok(())
+    }
+    fn guard(&mut self, condition: u8) -> Result<()> {
+        let [jump, skip] = self.take()?;
+        require(jump == condition && skip == 2)?;
+        self.expect([0x0f, 0x0b])
+    }
+    fn checked(&mut self, a: Arith, w: Width, rem: bool) -> Result<()> {
+        match a {
+            Arith::Div => {
+                self.expect([0x48, 0x85, 0xc9])?;
+                self.guard(0x75)?;
+                self.expect([0x48, 0xba])?;
+                require(i64::from_le_bytes(self.take()?) as i128 == w.min())?;
+                if w != Width::U8 {
+                    self.expect([0x48, 0x39, 0xd0, 0x75, 8])?;
+                    self.expect([0x48, 0x83, 0xf9, 0xff])?;
+                    self.guard(0x75)?;
+                }
+                self.expect([0x48, 0x99])?;
+                self.expect([0x48, 0xf7, 0xf9])?;
+                if rem {
+                    self.expect([0x48, 0x89, 0xd0])?;
+                }
+                return Ok(());
+            }
+            Arith::Add => self.expect([0x48, 0x01, 0xc8])?,
+            Arith::Sub => self.expect([0x48, 0x29, 0xc8])?,
+            Arith::Mul => self.expect([0x48, 0x0f, 0xaf, 0xc1])?,
+        }
+        self.guard(0x71)?;
+        match w {
+            Width::I64 => Ok(()),
+            Width::I32 => {
+                self.expect([0x48, 0x63, 0xd0])?;
+                self.expect([0x48, 0x39, 0xd0])?;
+                self.guard(0x74)
+            }
+            Width::U8 => {
+                self.expect([0x48, 0x3d])?;
+                require(u32::from_le_bytes(self.take()?) == 255)?;
+                self.guard(0x76)
+            }
+        }
+    }
+    fn binary(&mut self, op: &Op, rem: bool) -> Result<()> {
+        match op {
+            Op::Checked { arith, width, .. } => self.checked(*arith, *width, rem),
+            Op::Compare(predicate) => {
+                self.expect([0x48, 0x39, 0xc8, 0x0f])?;
+                let actual = match self.take()? {
+                    [0x94] => "eq",
+                    [0x95] => "ne",
+                    [0x9c] => "slt",
+                    [0x9d] => "sge",
+                    [0x9e] => "sle",
+                    [0x9f] => "sgt",
+                    [0x92] => "ult",
+                    [0x93] => "uge",
+                    [0x96] => "ule",
+                    [0x97] => "ugt",
+                    _ => return Err("setcc"),
+                };
+                require(actual == *predicate)?;
+                self.expect([0xc0, 0x0f, 0xb6, 0xc0])
+            }
+            Op::And => self.expect([0x48, 0x21, 0xc8]),
+            Op::Or => self.expect([0x48, 0x09, 0xc8]),
+            Op::Implies => {
+                self.expect([0x48, 0x83, 0xf0, 1])?;
+                self.expect([0x48, 0x09, 0xc8])
+            }
+            _ => Err("binary"),
+        }
+    }
+}
+
+fn validate(fs: &[Flow], image: &Image) -> Result<()> {
+    decode(fs, image, false)
+}
+fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
+    check_calls(fs)?;
+    require(image.scratch == [0, 1, 2] && image.arguments == ARGS)?;
+    let mut d = Decoder {
+        image,
+        pc: 0,
+        step: 0,
+        edge: 0,
+    };
+    require(
+        image.entries.len() == fs.len()
+            && image.blocks.len() == fs.len()
+            && image.layouts.len() == fs.len(),
+    )?;
+    for (i, f) in fs.iter().enumerate() {
+        let l = &image.layouts[i];
+        require(
+            *l == layout(f)? && image.entries[i] == d.pc && image.blocks[i].len() == f.blocks.len(),
+        )?;
+        let mut homes = l.slots.clone();
+        homes.sort_unstable();
+        require(
+            homes
+                .iter()
+                .rev()
+                .enumerate()
+                .all(|(k, &s)| s == -8 * (k as i32 + 1)),
+        )?;
+        let slot = |v: Value| l.slots[v.0];
+        d.expect([0x55])?;
+        d.expect([0x48, 0x89, 0xe5])?;
+        d.expect([0x48, 0x81, 0xec])?;
+        require(i32::from_le_bytes(d.take()?) == l.frame)?;
+        for (k, &v) in f.blocks[0].params.iter().enumerate() {
+            d.memory(0x89, ARGS[k], slot(v))?;
+        }
+        d.end()?;
+        for &Block(b) in &l.order {
+            let block = &f.blocks[b];
+            let labels = &image.blocks[i];
+            require(labels[b] == d.pc)?;
+            for ins in &block.instructions {
+                let Instruction::Define {
+                    value,
+                    op,
+                    operands,
+                } = ins
+                else {
+                    return Err("reference");
+                };
+                match (op, &operands[..]) {
+                    (Op::Constant(s), []) => {
+                        d.expect([0x48, 0xb8])?;
+                        let n = i64::from_le_bytes(d.take()?);
+                        require(match s.as_str() {
+                            "true" => n == 1,
+                            "false" => n == 0,
+                            _ => s.parse() == Ok(n),
+                        })?;
+                    }
+                    (
+                        Op::Call {
+                            code: Code::Function(j),
+                            arity,
+                            ..
+                        },
+                        args,
+                    ) => {
+                        require(
+                            *arity == args.len()
+                                && args.len() <= ARGS.len()
+                                && fs
+                                    .get(*j)
+                                    .is_some_and(|g| g.blocks[0].params.len() == args.len()),
+                        )?;
+                        for (k, &arg) in args.iter().enumerate() {
+                            d.memory(0x8b, ARGS[k], slot(arg))?;
+                        }
+                        d.expect([0xe8])?;
+                        d.relative(image.entries[*j])?;
+                    }
+                    (Op::Not, [x]) => {
+                        d.memory(0x8b, 0, slot(*x))?;
+                        d.expect([0x48, 0x83, 0xf0, 1])?;
+                    }
+                    (_, [x, y]) => {
+                        d.memory(0x8b, 0, slot(*x))?;
+                        d.memory(0x8b, 1, slot(*y))?;
+                        d.binary(op, rem)?;
+                    }
+                    _ => return Err("operation"),
+                }
+                d.memory(0x89, 0, slot(*value))?;
+                d.end()?;
+            }
+            match &block.end {
+                Terminator::Jump { target, args } => {
+                    let mut temp = -8 * f.values.len() as i32;
+                    for &v in args {
+                        temp -= 8;
+                        d.memory(0x8b, 0, slot(v))?;
+                        d.memory(0x89, 0, temp)?;
+                    }
+                    temp = -8 * f.values.len() as i32;
+                    for &v in &f.blocks[target.0].params {
+                        temp -= 8;
+                        d.memory(0x8b, 0, temp)?;
+                        d.memory(0x89, 0, slot(v))?;
+                    }
+                    d.expect([0xe9])?;
+                    d.relative(labels[target.0])?;
+                }
+                Terminator::Branch {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    d.memory(0x8b, 0, slot(*condition))?;
+                    d.expect([0x48, 0x85, 0xc0])?;
+                    d.expect([0x0f, 0x85])?;
+                    d.relative(labels[then.0])?;
+                    d.expect([0xe9])?;
+                    d.relative(labels[otherwise.0])?;
+                }
+                Terminator::Return(v) => {
+                    d.memory(0x8b, 0, slot(*v))?;
+                    d.expect([0xc9, 0xc3])?;
+                }
+                Terminator::Stop(_) => d.expect([0x0f, 0x0b])?,
+                _ => return Err("refusal"),
+            }
+            d.end()?;
+        }
+    }
+    require(
+        d.pc == image.bytes.len() && d.step == image.ends.len() && d.edge == image.targets.len(),
+    )
+}
+#[cfg(windows)]
+mod pages {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualAlloc(addr: *mut c_void, len: usize, kind: u32, protect: u32) -> *mut c_void;
+        fn VirtualProtect(addr: *mut c_void, len: usize, protect: u32, old: *mut u32) -> i32;
+        fn VirtualFree(addr: *mut c_void, len: usize, kind: u32) -> i32;
+        fn FlushInstructionCache(process: *mut c_void, addr: *mut c_void, len: usize) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+    pub(super) unsafe fn allocate(n: usize) -> *mut u8 {
+        let p = unsafe { VirtualAlloc(std::ptr::null_mut(), n, 0x3000, 4) };
+        assert!(!p.is_null());
+        p.cast()
+    }
+    pub(super) unsafe fn seal(p: *mut u8, n: usize) {
+        unsafe {
+            assert_ne!(VirtualProtect(p.cast(), n, 0x20, &mut 0), 0);
+            assert_ne!(FlushInstructionCache(GetCurrentProcess(), p.cast(), n), 0);
+        }
+    }
+    pub(super) unsafe fn release(p: *mut u8, _: usize) {
+        assert_ne!(unsafe { VirtualFree(p.cast(), 0, 0x8000) }, 0);
+    }
+}
+#[cfg(unix)]
+mod pages {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: i32,
+            flags: i32,
+            fd: i32,
+            off: i64,
+        ) -> *mut c_void;
+        fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
+        fn munmap(addr: *mut c_void, len: usize) -> i32;
+    }
+    pub(super) unsafe fn allocate(n: usize) -> *mut u8 {
+        let anon = if cfg!(any(target_os = "linux", target_os = "android")) {
+            0x20
+        } else {
+            0x1000
+        };
+        let p = unsafe { mmap(std::ptr::null_mut(), n, 3, 2 | anon, -1, 0) };
+        assert_ne!(p as isize, -1);
+        assert!(!p.is_null());
+        p.cast()
+    }
+    pub(super) unsafe fn seal(p: *mut u8, n: usize) {
+        assert_eq!(unsafe { mprotect(p.cast(), n, 5) }, 0);
+    }
+    pub(super) unsafe fn release(p: *mut u8, n: usize) {
+        assert_eq!(unsafe { munmap(p.cast(), n) }, 0);
+    }
+}
+fn run(bytes: &[u8], x: i64, y: i64) -> i64 {
+    // Only validated two-argument fixtures are executed. The private mapping
+    // stays alive for the entire call and is never writable while executable.
+    unsafe {
+        let p = pages::allocate(bytes.len());
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        pages::seal(p, bytes.len());
+        let entry: extern "C" fn(i64, i64) -> i64 = std::mem::transmute(p);
+        let result = entry(x, y);
+        pages::release(p, bytes.len());
+        result
+    }
+}
+
+#[test]
+fn division_and_remainder() {
+    let (_, mut fs) = fixture("fn pair(x: i64, y: i64) -> i64 { x + y }");
+    let Instruction::Define {
+        op: Op::Checked { arith, .. },
+        ..
+    } = &mut fs[0].blocks[0].instructions[0]
+    else {
+        panic!()
+    };
+    *arith = Arith::Div;
+    ownership::verify(&fs[0]).unwrap();
+    for rem in [false, true] {
+        let mut image = build(&fs, rem).unwrap();
+        decode(&fs, &image, rem).unwrap();
+        // Remove each UD2 in turn, leaving the witness untouched.
+        let traps: Vec<_> = image
+            .bytes
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| (pair == [0x0f, 0x0b]).then_some(i))
+            .collect();
+        assert_eq!(traps.len(), 2);
+        for at in traps {
+            image.bytes[at..at + 2].fill(0x90);
+            assert!(decode(&fs, &image, rem).is_err());
+            image.bytes[at..at + 2].copy_from_slice(&[0x0f, 0x0b]);
+        }
+        for (x, y) in [(-17, 3), (17, -3), (i64::MIN, 1), (1, i64::MIN)] {
+            assert_eq!(run(&image.bytes, x, y), if rem { x % y } else { x / y });
+        }
+    }
+}
+#[test]
+fn timings() {
+    use std::{
+        hint::black_box,
+        io::Write,
+        process::{Command, Stdio},
+        time::Instant,
+    };
+    fn mean_us<T>(n: usize, mut f: impl FnMut() -> T) -> f64 {
+        black_box(f());
+        let start = Instant::now();
+        for _ in 0..n {
+            black_box(f());
+        }
+        start.elapsed().as_secs_f64() * 1e6 / n as f64
+    }
+    // No callees: emit::define would otherwise re-lower them. Both paths
+    // start from the same ownership-checked function, with no runtime link.
+    let (p, fs) =
+        fixture("fn score(x: i64, y: i64) -> i64 { if x < y { (y - x) * 3 } else { x + y } }");
+    let direct = || {
+        let image = compile(&fs).unwrap();
+        validate(&fs, &image).unwrap();
+        image
+    };
+    let llvm = || {
+        let mut module = Module::new(&p);
+        let body = emit::define(&mut module, Code::Function(0), &fs[0]).unwrap();
+        let mut ir = module.finish();
+        ir.push_str(&body);
+        ir
+    };
+    let ir = llvm();
+    println!(
+        "E3 mean us (1000 iterations after warmup): direct + validation {:.3}, LLVM IR {:.3}",
+        mean_us(1000, direct),
+        mean_us(1000, llvm)
+    );
+    let clang = match super::Clang::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            assert!(std::env::var_os("CI").is_none(), "{e}");
+            eprintln!("clang skipped: {e}");
+            return;
+        }
+    };
+    let object = || {
+        let mut child = Command::new(&clang.path)
+            .args(["-x", "ir", "-O0", "-c", "-", "-o", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(ir.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            result.status.success() && !result.stdout.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result.stdout
+    };
+    println!(
+        "clang {} IR to object including process and pipes (5 iterations after warmup): {:.3} us",
+        clang.version,
+        mean_us(5, object)
+    );
+}
+
+// Bound stack use statically for this test JIT. Tail recursion is a jump
+// inside one frame. Recursive call graphs need the runtime depth check.
+fn check_calls(fs: &[Flow]) -> Result<()> {
+    require(!fs.is_empty() && fs.len() <= 128 && fs.len() < crate::syntax::MAX_DEPTH)?;
+    fn visit(fs: &[Flow], i: usize, state: &mut [u8]) -> Result<()> {
+        match state.get(i) {
+            Some(2) => return Ok(()),
+            Some(0) => state[i] = 1,
+            _ => return Err("recursive or unresolved local call"),
+        }
+        for b in &fs[i].blocks {
+            for ins in &b.instructions {
+                if let Instruction::Define {
+                    op:
+                        Op::Call {
+                            code: Code::Function(j),
+                            ..
+                        },
+                    ..
+                } = ins
+                {
+                    visit(fs, *j, state)?;
+                }
+            }
+        }
+        state[i] = 2;
+        Ok(())
+    }
+    let mut state = vec![0; fs.len()];
+    for i in 0..fs.len() {
+        visit(fs, i, &mut state)?;
+    }
+    Ok(())
+}
