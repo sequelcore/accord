@@ -46,7 +46,7 @@ fn fast_x64_cli() {
         .unwrap();
     assert_eq!(actual, expected);
     let bytes = fs::read(dir.join("main.obj")).unwrap();
-    assert_eq!(&bytes[..4], &[0x64, 0x86, 4, 0]);
+    assert_eq!(&bytes[..4], &[0x64, 0x86, 5, 0]);
     check_frames(&bytes, 4);
     // Force UWOP_ALLOC_LARGE and a retain of a literal passed twice.
     let source_text = include_str!("fixtures/fast_x64.accord")
@@ -116,4 +116,50 @@ fn check_frames(bytes: &[u8], count: usize) -> bool {
     }
     assert_eq!(next, code.len());
     large
+}
+
+#[test]
+fn fast_x64_multi() {
+    let dir = std::env::temp_dir().join(format!("accord-e8-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let source = dir.join("main.accord");
+    fs::write(&source, include_str!("fixtures/fast_x64_multi.accord")).unwrap();
+    let cli = || Command::new(env!("CARGO_BIN_EXE_accord"));
+    let expected = cli().arg("run").arg(&source).output().unwrap();
+    assert_eq!(expected.status.code(), Some(21), "{expected:?}");
+    assert_eq!(expected.stdout, b"score=21");
+    for shared in ["1", "0"] {
+        let output = cli()
+            .env("ACCORD_BACKEND", "fast_x64")
+            .env("ACCORD_DEV_DLL", shared)
+            .arg("build")
+            .arg(&source)
+            .args(["--target", "native", "--out"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            Command::new(dir.join("main.exe")).output().unwrap(),
+            expected
+        );
+        check_frames(&fs::read(dir.join("main.obj")).unwrap(), 5);
+        let exe = fs::read(dir.join("main.exe")).unwrap();
+        let name = env!("ACCORD_RUNTIME_DLL_NAME");
+        assert_eq!(
+            exe.windows(name.len()).any(|w| w == name.as_bytes()),
+            shared == "1"
+        );
+        if shared == "1" {
+            assert_eq!(
+                fs::read(dir.join(name)).unwrap(),
+                include_bytes!(env!("ACCORD_RUNTIME_DLL")).as_slice()
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

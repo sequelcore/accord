@@ -554,6 +554,19 @@ fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Resul
         command.arg("-fuse-ld=lld");
     }
     command.arg("-Wno-override-module").args(flags).arg(ir);
+    #[cfg(all(target_os = "windows", target_env = "msvc"))]
+    if fast && flags.is_empty() && std::env::var("ACCORD_DEV_DLL").as_deref() == Ok("1") {
+        command
+            .args([
+                "-fms-runtime-lib=dll",
+                "-lmsvcrt",
+                "-lucrt",
+                "-lvcruntime",
+                "-o",
+            ])
+            .arg(executable);
+        return shared::link(command, executable);
+    }
     with_runtime(command, Some(executable))
 }
 
@@ -569,14 +582,26 @@ pub fn direct(
 ) -> Result<(Report, bool), String> {
     let report = crate::report(&native.program, None, &native.names, solvers);
     if report.permits_execution() {
-        direct_link(native, name, object, exe)?;
+        direct_link(
+            native,
+            name,
+            object,
+            exe,
+            std::env::var("ACCORD_DEV_DLL").as_deref() != Ok("0"),
+        )?;
     }
     let emitted = report.permits_execution();
     Ok((report, emitted))
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
-fn direct_link(native: &Native, name: &str, object: &Path, exe: &Path) -> Result<(), String> {
+fn direct_link(
+    native: &Native,
+    name: &str,
+    object: &Path,
+    exe: &Path,
+    shared: bool,
+) -> Result<(), String> {
     let bytes = fast_x64::object(native, name)?;
     if let Some(folder) = object.parent() {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
@@ -585,20 +610,21 @@ fn direct_link(native: &Native, name: &str, object: &Path, exe: &Path) -> Result
     let mut command = Command::new("lld-link");
     let mut output = std::ffi::OsString::from("/out:");
     output.push(exe);
-    command
-        .arg(object)
-        .arg(output)
-        .args([
-            "/machine:x64",
-            "/subsystem:console",
-            "/nodefaultlib:libcmt",
-            "/nodefaultlib:libucrt",
-            "/nodefaultlib:libvcruntime",
-            "msvcrt.lib",
-            "ucrt.lib",
-            "vcruntime.lib",
-        ])
-        .args(RUNTIME_LINK.split_whitespace());
+    command.arg(object).arg(output).args([
+        "/machine:x64",
+        "/stack:4194304",
+        "/subsystem:console",
+        "/nodefaultlib:libcmt",
+        "/nodefaultlib:libucrt",
+        "/nodefaultlib:libvcruntime",
+        "msvcrt.lib",
+        "ucrt.lib",
+        "vcruntime.lib",
+    ]);
+    if shared {
+        return shared::link(command, exe);
+    }
+    command.args(RUNTIME_LINK.split_whitespace());
     with_runtime(command, None).map_err(|e| format!("lld-link: {e}"))
 }
 
@@ -624,6 +650,10 @@ fn with_runtime(mut command: Command, clang_output: Option<&Path>) -> Result<(),
     if let Some(executable) = clang_output {
         command.args(link_arguments()).arg("-o").arg(executable);
     }
+    finish(command)
+}
+
+fn finish(mut command: Command) -> Result<(), String> {
     let compiled = command.output().map_err(|error| error.to_string())?;
     if compiled.status.success() {
         Ok(())
@@ -859,5 +889,68 @@ mod tests {
         std::fs::write(&repaired, &altered).expect("alter");
         let verified = super::cached_runtime(&root).expect("repairs altered archive");
         assert_eq!(std::fs::read(&verified).expect("readable"), super::RUNTIME);
+    }
+}
+
+#[cfg(all(target_os = "windows", target_env = "msvc"))]
+mod shared {
+    use super::*;
+    use std::{fs, io};
+    const DLL: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_DLL"));
+    const IMPORT: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_IMPORT_LIB"));
+    const NAME: &str = env!("ACCORD_RUNTIME_DLL_NAME");
+    const HASH: &str = env!("ACCORD_RUNTIME_DLL_HASH");
+
+    // Publish complete files without replacing another writer's file.
+    fn install(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        match crate::local::check(path, false) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let staging = Scratch::runtime(path.parent().unwrap())?;
+                let file = staging.0.join("runtime");
+                fs::write(&file, bytes)?;
+                if let Err(e) = fs::hard_link(&file, path) {
+                    crate::local::check(path, false).map_err(|_| e)?;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        if fs::read(path)? != bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("runtime bytes differ at {}", path.display()),
+            ));
+        }
+        Ok(())
+    }
+    fn prepare(exe: &Path) -> io::Result<PathBuf> {
+        let home = crate::local::home().ok_or(io::ErrorKind::NotFound)?;
+        crate::local::directory(&home)?;
+        let root = home.join("runtime");
+        crate::local::directory(&root)?;
+        let dir = root.join(HASH);
+        crate::local::directory(&dir)?;
+        let import = dir.join(format!("{NAME}.lib"));
+        install(&import, IMPORT)?;
+        install(&exe.with_file_name(NAME), DLL)?;
+        Ok(import)
+    }
+    pub(super) fn link(mut command: Command, exe: &Path) -> Result<(), String> {
+        command.arg(prepare(exe).map_err(|e| e.to_string())?);
+        finish(command)
+    }
+
+    #[test]
+    fn fast_x64_verified_files() {
+        let dir = Scratch::runtime(&std::env::temp_dir()).unwrap();
+        for bytes in [DLL, IMPORT] {
+            let path = dir.0.join(bytes.len().to_string());
+            install(&path, bytes).unwrap();
+            let before = fs::metadata(&path).unwrap().modified().unwrap();
+            install(&path, bytes).unwrap();
+            assert_eq!(before, fs::metadata(&path).unwrap().modified().unwrap());
+            fs::write(&path, b"corrupt").unwrap();
+            assert!(install(&path, bytes).is_err());
+        }
     }
 }

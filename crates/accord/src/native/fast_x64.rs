@@ -8,9 +8,9 @@ use super::{
 };
 #[cfg(test)]
 use super::{emit, ir::Module};
-use crate::syntax::{Arith, Width};
 #[cfg(test)]
-use crate::{interpret, syntax::Program};
+use crate::interpret;
+use crate::syntax::{Arith, MAX_DEPTH, Op as Relation, Program, Width};
 
 #[cfg(test)]
 const SOURCE: &str = "
@@ -25,6 +25,14 @@ mod windows;
 
 #[cfg(all(windows, target_env = "msvc"))]
 pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<Vec<u8>, String> {
+    let fs = reachable(native)?;
+    let image = build(&fs, false, Some(&native.program))?;
+    decode(&fs, &image, false, Some(&native.program))?;
+    Ok(coff::object(image, name)?)
+}
+
+#[cfg(all(windows, target_env = "msvc"))]
+fn reachable(native: &super::Native) -> std::result::Result<Vec<Flow>, String> {
     if native.handler.is_some() {
         return Err("service handlers are unsupported".into());
     }
@@ -41,7 +49,7 @@ pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<
             .map_err(|e| format!("origins: {e:?}"))?;
         for b in &mut f.blocks {
             for ins in &mut b.instructions {
-                let Instruction::Define { op, .. } = ins else {
+                let Instruction::Define { op, operands, .. } = ins else {
                     continue;
                 };
                 match op {
@@ -54,7 +62,15 @@ pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<
                             ids.len() - 1
                         });
                     }
-                    Op::Checked { .. }
+                    Op::Length if matches!(f.values[operands[0].0].ty, Ty::Text) => {}
+                    Op::Record { .. }
+                    | Op::Variant { .. }
+                    | Op::Field(_)
+                    | Op::Order(_)
+                    | Op::Concat { .. }
+                    | Op::Decimal
+                    | Op::StartsWith
+                    | Op::Checked { .. }
                     | Op::Constant(_)
                     | Op::Text(_)
                     | Op::Compare(_)
@@ -69,9 +85,7 @@ pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<
         }
         fs.push(f);
     }
-    let image = compile(&fs)?;
-    validate(&fs, &image)?;
-    Ok(coff::object(image, name)?)
+    Ok(fs)
 }
 #[cfg(test)]
 fn fixture(source: &str) -> (Program, Vec<Flow>) {
@@ -166,8 +180,18 @@ struct Layout {
     intervals: Vec<(usize, usize)>,
     slots: Vec<i32>,
     frame: i32,
+    widths: Vec<usize>,
+    words: usize,
 }
-fn layout(f: &Flow) -> Result<Layout> {
+impl Layout {
+    fn homes(&self, v: Value) -> impl Iterator<Item = i32> + '_ {
+        (0..self.widths[v.0]).map(move |k| self.slots[v.0] - 8 * k as i32)
+    }
+    fn flatten<'a>(&'a self, vs: &'a [Value]) -> impl Iterator<Item = i32> + 'a {
+        vs.iter().flat_map(|&v| self.homes(v))
+    }
+}
+fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
     let mut order = Vec::new();
     let mut seen = vec![false; f.blocks.len()];
     let mut work = vec![(Block(0), false)];
@@ -189,11 +213,29 @@ fn layout(f: &Flow) -> Result<Layout> {
         }
     }
     order.reverse();
-    require(order.len() == f.blocks.len() && f.blocks[0].params.len() <= ARGS.len())?;
-    require(f.values.iter().all(|v| {
-        matches!(v.ty, Ty::Bool | Ty::Enum | Ty::Int(_) | Ty::Text)
-            || matches!(&v.ty,Ty::List(t) if **t==Ty::Text)
-    }))?;
+    require(order.len() == f.blocks.len())?;
+    let mut widths = vec![];
+    for v in &f.values {
+        widths.push(match &v.ty {
+            Ty::Bool | Ty::Enum | Ty::Int(_) | Ty::Text => 1,
+            Ty::List(t) if **t == Ty::Text => 1,
+            Ty::Record(_) | Ty::Variant(_) => {
+                let fields = super::ir::elements(&v.ty, program.ok_or("aggregate in test JIT")?);
+                require(
+                    !fields.is_empty()
+                        && fields
+                            .iter()
+                            .all(|t| matches!(t, Ty::Bool | Ty::Enum | Ty::Int(_))),
+                )?;
+                fields.len()
+            }
+            _ => return Err("unsupported value type"),
+        });
+    }
+    let words: usize = widths.iter().sum();
+    require(words <= 448)?;
+    let count = |vs: &[Value]| vs.iter().map(|v| widths[v.0]).sum::<usize>();
+    let mut outgoing = ARGS.len();
     let mut intervals = vec![(usize::MAX, 0); f.values.len()];
     let mut slots = vec![0; f.values.len()];
     let mut allocated = 0;
@@ -204,23 +246,28 @@ fn layout(f: &Flow) -> Result<Layout> {
         *start = (*start).min(at);
         *end = (*end).max(at);
         if slots[v.0] == 0 {
-            allocated += 8;
-            slots[v.0] = -allocated;
+            slots[v.0] = -allocated - 8;
+            allocated += 8 * widths[v.0] as i32;
         }
     };
     for b in &order {
         let block = &f.blocks[b.0];
-        max_args = max_args.max(block.params.len());
+        max_args = max_args.max(count(&block.params));
         for &v in &block.params {
             touch(v, pc);
         }
         for ins in &block.instructions {
             let Instruction::Define {
-                value, operands, ..
+                value,
+                operands,
+                op,
             } = ins
             else {
                 continue;
             };
+            if matches!(op, Op::Call { .. }) {
+                outgoing = outgoing.max(count(operands));
+            }
             for &v in operands {
                 touch(v, pc);
             }
@@ -241,11 +288,14 @@ fn layout(f: &Flow) -> Result<Layout> {
         pc += 1;
     }
     // Parallel copies use temporary homes below all SSA slots.
-    let size = 8 * (slots.len() + max_args) + if cfg!(windows) { 32 } else { 0 };
+    require(cfg!(windows) || outgoing == ARGS.len())?;
+    let size = 8 * (words + max_args + if cfg!(windows) { outgoing } else { 0 });
     require(size <= 3584)?;
     Ok(Layout {
         order,
         intervals,
+        widths,
+        words,
         slots,
         frame: size.next_multiple_of(16) as i32,
     })
@@ -255,6 +305,7 @@ fn layout(f: &Flow) -> Result<Layout> {
 // Register roles are fixed throughout: RAX result/left, RCX right, RDX
 // remainder. Branch edges carry absolute destinations in order of use.
 enum Reference {
+    Depth,
     External(&'static str),
     Data(Vec<u8>),
 }
@@ -371,13 +422,16 @@ fn count_call(f: &Flow, ins: &Instruction<Op>) -> Result<(Value, &'static str)> 
         _ => Err("expected count operation"),
     }
 }
+#[cfg(test)]
 fn compile(fs: &[Flow]) -> Result<Image> {
-    build(fs, false)
+    build(fs, false, None)
 }
 // Integer division isn't produced by lower today. For synthetic Div
 // fixtures only, select quotient or remainder without changing Accord.
-fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
-    check_calls(fs)?;
+fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Image> {
+    if program.is_none() {
+        check_calls(fs)?;
+    }
     let mut out = Writer {
         image: Image {
             refs: vec![],
@@ -393,13 +447,18 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
         fixups: vec![],
     };
     for (i, f) in fs.iter().enumerate() {
-        let l = layout(f)?;
+        let l = layout(f, program)?;
         let slot = |v: Value| l.slots[v.0];
         out.image.entries.push(out.image.bytes.len());
         out.put(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]);
         out.put(&l.frame.to_le_bytes());
-        for (&v, &r) in f.blocks[0].params.iter().zip(ARGS) {
-            out.mem(true, r, slot(v));
+        for (k, home) in l.flatten(&f.blocks[0].params).enumerate() {
+            if let Some(&reg) = ARGS.get(k) {
+                out.mem(true, reg, home);
+            } else {
+                out.mem(false, 0, 16 + 8 * k as i32);
+                out.mem(true, 0, home);
+            }
         }
         out.end();
         for &Block(b) in &l.order {
@@ -419,6 +478,82 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                     continue;
                 };
                 match op {
+                    Op::Length => {
+                        require(f.values[operands[0].0].ty == Ty::Text)?;
+                        out.mem(false, 0, slot(operands[0]));
+                        out.put(&[0x48, 0x8b, 0x40, 8]);
+                    }
+                    Op::Decimal => {
+                        out.mem(false, 1, slot(operands[0]));
+                        out.call("accord_decimal");
+                    }
+                    Op::StartsWith | Op::Concat { .. } => {
+                        out.mem(false, 1, slot(operands[0]));
+                        out.mem(false, 2, slot(operands[1]));
+                        if let Op::Concat { message } = op {
+                            out.reference(
+                                &[0x4c, 0x8d, 5],
+                                Reference::Data(message.as_bytes().to_vec()),
+                            );
+                            out.put(&[0x49, 0xb9]);
+                            out.put(&(message.len() as u64).to_le_bytes());
+                            out.call("accord_text_concat");
+                        } else {
+                            out.call("accord_text_starts_with");
+                            out.put(&[15, 182, 192]);
+                        }
+                    }
+                    Op::Record { .. } | Op::Variant { .. } => {
+                        for (k, home) in l.homes(*value).enumerate() {
+                            match op {
+                                Op::Record { .. } => out.mem(false, 0, slot(operands[k])),
+                                Op::Variant { place, offsets } => {
+                                    if let Some(j) = offsets.iter().position(|&idx| idx == k) {
+                                        out.mem(false, 0, slot(operands[j]));
+                                    } else {
+                                        out.put(&[0xb8]);
+                                        out.put(
+                                            &(if k == 0 { *place as u32 } else { 0 }).to_le_bytes(),
+                                        );
+                                    }
+                                }
+                                _ => unreachable!(),
+                            }
+                            out.mem(true, 0, home);
+                        }
+                        out.end();
+                        continue;
+                    }
+                    Op::Field(at) => {
+                        out.mem(false, 0, l.homes(operands[0]).nth(*at).ok_or("field")?)
+                    }
+                    Op::Order(relation) => {
+                        let [x, y] = operands[..] else {
+                            return Err("order");
+                        };
+                        require(matches!(f.values[x.0].ty, Ty::Record(_) | Ty::Variant(_)))?;
+                        let n = l.widths[x.0];
+                        // A differing field jumps directly to SETcc with its flags intact.
+                        for k in 0..n {
+                            out.mem(false, 0, slot(x) - 8 * k as i32);
+                            out.mem(false, 1, slot(y) - 8 * k as i32);
+                            out.put(&[72, 57, 200]);
+                            if k + 1 < n {
+                                out.put(&[15, 133]);
+                                out.put(&(((n - k - 1) * 23 - 6) as i32).to_le_bytes());
+                            }
+                        }
+                        let cc = match relation {
+                            Relation::Eq => 4,
+                            Relation::Ne => 5,
+                            Relation::Lt => 12,
+                            Relation::Le => 14,
+                            Relation::Gt => 15,
+                            Relation::Ge => 13,
+                            _ => return Err("relation"),
+                        };
+                        out.put(&[15, 144 + cc, 192, 15, 182, 192]);
+                    }
                     Op::Text(t) => {
                         let mut data = vec![0; 8];
                         data.extend((t.chars().count() as u64).to_le_bytes());
@@ -444,19 +579,36 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                     Op::Call {
                         code: Code::Function(j),
                         arity,
-                        ..
+                        message,
                     } => {
                         require(
                             *arity == operands.len()
-                                && *arity <= ARGS.len()
                                 && fs
                                     .get(*j)
                                     .is_some_and(|g| g.blocks[0].params.len() == *arity),
                         )?;
-                        for (&v, &r) in operands.iter().zip(ARGS) {
-                            out.mem(false, r, slot(v));
+                        if program.is_some() {
+                            out.reference(&[0xff, 0x05], Reference::Depth);
+                            out.reference(&[0x8b, 0x05], Reference::Depth);
+                            out.put(&[0x3d]);
+                            out.put(&(MAX_DEPTH as u32).to_le_bytes());
+                            out.guard(0x72, message);
+                        }
+                        for (k, home) in l.flatten(operands).enumerate() {
+                            if let Some(&reg) = ARGS.get(k) {
+                                out.mem(false, reg, home);
+                            } else {
+                                out.mem(false, 0, home);
+                                out.mem(true, 0, -l.frame + 8 * k as i32);
+                            }
                         }
                         out.edge(&[0xe8], Target::Entry(*j));
+                        if program.is_some() {
+                            out.reference(&[0xff, 0x0d], Reference::Depth);
+                        }
+                        if matches!(f.values[value.0].ty, Ty::Bool | Ty::Int(Width::U8)) {
+                            out.put(&[0x0f, 0xb6, 0xc0]);
+                        }
                     }
                     Op::Not => {
                         out.mem(false, 0, slot(operands[0]));
@@ -512,14 +664,14 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
             }
             match &block.end {
                 Terminator::Jump { target, args } => {
-                    let tmp = |k: usize| -8 * ((f.values.len() + 1 + k) as i32);
-                    for (k, &v) in args.iter().enumerate() {
-                        out.mem(false, 0, slot(v));
+                    let tmp = |k: usize| -8 * ((l.words + 1 + k) as i32);
+                    for (k, home) in l.flatten(args).enumerate() {
+                        out.mem(false, 0, home);
                         out.mem(true, 0, tmp(k));
                     }
-                    for (k, &v) in f.blocks[target.0].params.iter().enumerate() {
+                    for (k, home) in l.flatten(&f.blocks[target.0].params).enumerate() {
                         out.mem(false, 0, tmp(k));
-                        out.mem(true, 0, slot(v));
+                        out.mem(true, 0, home);
                     }
                     out.edge(&[0xe9], Target::Block(i, *target));
                 }
@@ -534,6 +686,7 @@ fn build(fs: &[Flow], remainder: bool) -> Result<Image> {
                     out.edge(&[0xe9], Target::Block(i, *otherwise));
                 }
                 Terminator::Return(v) => {
+                    require(l.widths[v.0] == 1)?;
                     out.mem(false, 0, slot(*v));
                     out.put(&[0x48, 0x81, 0xc4]);
                     out.put(&l.frame.to_le_bytes());
@@ -705,11 +858,14 @@ impl Decoder<'_> {
     }
 }
 
+#[cfg(test)]
 fn validate(fs: &[Flow], image: &Image) -> Result<()> {
-    decode(fs, image, false)
+    decode(fs, image, false, None)
 }
-fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
-    check_calls(fs)?;
+fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> Result<()> {
+    if program.is_none() {
+        check_calls(fs)?;
+    }
     require(image.scratch == [0, 1, 2] && image.arguments == ARGS)?;
     let mut d = Decoder {
         image,
@@ -726,9 +882,13 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
     for (i, f) in fs.iter().enumerate() {
         let l = &image.layouts[i];
         require(
-            *l == layout(f)? && image.entries[i] == d.pc && image.blocks[i].len() == f.blocks.len(),
+            *l == layout(f, program)?
+                && image.entries[i] == d.pc
+                && image.blocks[i].len() == f.blocks.len(),
         )?;
-        let mut homes = l.slots.clone();
+        let mut homes: Vec<_> = (0..f.values.len())
+            .flat_map(|k| l.homes(Value(k)))
+            .collect();
         homes.sort_unstable();
         require(
             homes
@@ -742,8 +902,13 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
         d.expect([0x48, 0x89, 0xe5])?;
         d.expect([0x48, 0x81, 0xec])?;
         require(i32::from_le_bytes(d.take()?) == l.frame)?;
-        for (k, &v) in f.blocks[0].params.iter().enumerate() {
-            d.memory(0x89, ARGS[k], slot(v))?;
+        for (k, home) in l.flatten(&f.blocks[0].params).enumerate() {
+            if k < ARGS.len() {
+                d.memory(0x89, ARGS[k], home)?;
+            } else {
+                d.memory(0x8b, 0, 48 + 8 * (k as i32 - 4))?;
+                d.memory(0x89, 0, home)?;
+            }
         }
         d.end()?;
         for &Block(b) in &l.order {
@@ -764,6 +929,100 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
                     continue;
                 };
                 match (op, &operands[..]) {
+                    (Op::Length, [x]) if f.values[x.0].ty == Ty::Text => {
+                        d.memory(0x8b, 0, slot(*x))?;
+                        d.expect([72, 139, 64, 8])?;
+                    }
+                    (Op::Decimal, [x]) => {
+                        d.memory(0x8b, 1, slot(*x))?;
+                        d.external("accord_decimal")?;
+                    }
+                    (Op::StartsWith, [x, y]) => {
+                        d.memory(139, 1, slot(*x))?;
+                        d.memory(139, 2, slot(*y))?;
+                        d.external("accord_text_starts_with")?;
+                        d.expect([15, 182, 192])?;
+                    }
+                    (Op::Concat { message }, [x, y]) => {
+                        d.memory(139, 1, slot(*x))?;
+                        d.memory(139, 2, slot(*y))?;
+                        d.expect([76, 141, 5])?;
+                        require(
+                            matches!(d.relocation()?,Reference::Data(b) if b==message.as_bytes()),
+                        )?;
+                        d.expect([73, 185])?;
+                        require(u64::from_le_bytes(d.take()?) == message.len() as u64)?;
+                        d.external("accord_text_concat")?;
+                    }
+                    (Op::Record { arity }, args) => {
+                        require(*arity == args.len() && *arity == l.widths[value.0])?;
+                        for (k, &v) in args.iter().enumerate() {
+                            d.memory(139, 0, slot(v))?;
+                            d.memory(137, 0, slot(*value) - 8 * k as i32)?;
+                        }
+                        d.end()?;
+                        continue;
+                    }
+                    (Op::Variant { place, offsets }, args) => {
+                        let mut fields = vec![None; l.widths[value.0]];
+                        require(args.len() == offsets.len())?;
+                        for (&at, &v) in offsets.iter().zip(args) {
+                            require(
+                                at > 0 && at < fields.len() && fields[at].replace(v).is_none(),
+                            )?;
+                        }
+                        for (k, field) in fields.into_iter().enumerate() {
+                            if let Some(v) = field {
+                                d.memory(139, 0, slot(v))?;
+                            } else {
+                                d.expect([184])?;
+                                require(
+                                    u32::from_le_bytes(d.take()?) as usize
+                                        == if k == 0 { *place } else { 0 },
+                                )?;
+                            }
+                            d.memory(137, 0, slot(*value) - 8 * k as i32)?;
+                        }
+                        d.end()?;
+                        continue;
+                    }
+                    (Op::Field(at), [v]) => {
+                        require(*at < l.widths[v.0])?;
+                        d.memory(139, 0, slot(*v) - 8 * *at as i32)?;
+                    }
+                    (Op::Order(relation), [x, y]) => {
+                        require(
+                            matches!(f.values[x.0].ty, Ty::Record(_) | Ty::Variant(_))
+                                && f.values[x.0].ty == f.values[y.0].ty,
+                        )?;
+                        let mut target = None;
+                        for (k, (a, b)) in l.homes(*x).zip(l.homes(*y)).enumerate() {
+                            if k > 0 {
+                                d.expect([15, 133])?;
+                                let delta = i32::from_le_bytes(d.take()?);
+                                let end =
+                                    d.pc.checked_add_signed(delta as isize)
+                                        .ok_or("order jump")?;
+                                require(*target.get_or_insert(end) == end)?;
+                            }
+                            d.memory(139, 0, a)?;
+                            d.memory(139, 1, b)?;
+                            d.expect([72, 57, 200])?;
+                        }
+                        require(target.is_none_or(|pc| pc == d.pc))?;
+                        d.expect([15])?;
+                        let actual = match d.take()? {
+                            [148] => Relation::Eq,
+                            [149] => Relation::Ne,
+                            [156] => Relation::Lt,
+                            [157] => Relation::Ge,
+                            [158] => Relation::Le,
+                            [159] => Relation::Gt,
+                            _ => return Err("order condition"),
+                        };
+                        require(actual == *relation)?;
+                        d.expect([192, 15, 182, 192])?;
+                    }
                     (Op::Text(t), []) => {
                         d.expect([0x48, 0x8d, 0x05])?;
                         let Reference::Data(data) = d.relocation()? else {
@@ -797,22 +1056,42 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
                         Op::Call {
                             code: Code::Function(j),
                             arity,
-                            ..
+                            message,
                         },
                         args,
                     ) => {
                         require(
                             *arity == args.len()
-                                && args.len() <= ARGS.len()
                                 && fs
                                     .get(*j)
                                     .is_some_and(|g| g.blocks[0].params.len() == args.len()),
                         )?;
-                        for (k, &arg) in args.iter().enumerate() {
-                            d.memory(0x8b, ARGS[k], slot(arg))?;
+                        if program.is_some() {
+                            d.expect([0xff, 5])?;
+                            require(matches!(d.relocation()?, Reference::Depth))?;
+                            d.expect([0x8b, 5])?;
+                            require(matches!(d.relocation()?, Reference::Depth))?;
+                            d.expect([0x3d])?;
+                            require(u32::from_le_bytes(d.take()?) as usize == MAX_DEPTH)?;
+                            d.guard(0x72, message)?;
+                        }
+                        for (k, home) in l.flatten(args).enumerate() {
+                            if k < ARGS.len() {
+                                d.memory(0x8b, ARGS[k], home)?;
+                            } else {
+                                d.memory(0x8b, 0, home)?;
+                                d.memory(0x89, 0, 32 + 8 * (k as i32 - 4) - l.frame)?;
+                            }
                         }
                         d.expect([0xe8])?;
                         d.relative(image.entries[*j])?;
+                        if program.is_some() {
+                            d.expect([0xff, 13])?;
+                            require(matches!(d.relocation()?, Reference::Depth))?;
+                        }
+                        if matches!(f.values[value.0].ty, Ty::Bool | Ty::Int(Width::U8)) {
+                            d.expect([15, 182, 192])?;
+                        }
                     }
                     (Op::Not, [x]) => {
                         d.memory(0x8b, 0, slot(*x))?;
@@ -830,17 +1109,17 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
             }
             match &block.end {
                 Terminator::Jump { target, args } => {
-                    let mut temp = -8 * f.values.len() as i32;
-                    for &v in args {
+                    let mut temp = -8 * l.words as i32;
+                    for home in l.flatten(args) {
                         temp -= 8;
-                        d.memory(0x8b, 0, slot(v))?;
+                        d.memory(0x8b, 0, home)?;
                         d.memory(0x89, 0, temp)?;
                     }
-                    temp = -8 * f.values.len() as i32;
-                    for &v in &f.blocks[target.0].params {
+                    temp = -8 * l.words as i32;
+                    for home in l.flatten(&f.blocks[target.0].params) {
                         temp -= 8;
                         d.memory(0x8b, 0, temp)?;
-                        d.memory(0x89, 0, slot(v))?;
+                        d.memory(0x89, 0, home)?;
                     }
                     d.expect([0xe9])?;
                     d.relative(labels[target.0])?;
@@ -858,6 +1137,7 @@ fn decode(fs: &[Flow], image: &Image, rem: bool) -> Result<()> {
                     d.relative(labels[otherwise.0])?;
                 }
                 Terminator::Return(v) => {
+                    require(l.widths[v.0] == 1)?;
                     d.memory(0x8b, 0, slot(*v))?;
                     d.expect([0x48, 0x81, 0xc4])?;
                     d.expect(l.frame.to_le_bytes())?;
@@ -963,8 +1243,8 @@ fn division_and_remainder() {
     *arith = Arith::Div;
     ownership::verify(&fs[0]).unwrap();
     for rem in [false, true] {
-        let mut image = build(&fs, rem).unwrap();
-        decode(&fs, &image, rem).unwrap();
+        let mut image = build(&fs, rem, None).unwrap();
+        decode(&fs, &image, rem, None).unwrap();
         // Remove each UD2 in turn, leaving the witness untouched.
         let traps: Vec<_> = image
             .bytes
@@ -975,7 +1255,7 @@ fn division_and_remainder() {
         assert_eq!(traps.len(), 2);
         for at in traps {
             image.bytes[at..at + 2].fill(0x90);
-            assert!(decode(&fs, &image, rem).is_err());
+            assert!(decode(&fs, &image, rem, None).is_err());
             image.bytes[at..at + 2].copy_from_slice(&[0x0f, 0x0b]);
         }
         for (x, y) in [(-17, 3), (17, -3), (i64::MIN, 1), (1, i64::MIN)] {

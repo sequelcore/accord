@@ -28,7 +28,7 @@ fn main() {
         "libaccord_runtime.a"
     });
     let rustc = std::env::var_os("RUSTC").expect("set by Cargo");
-    let mut command = Command::new(rustc);
+    let mut command = Command::new(&rustc);
     let browser = target.contains("wasm32");
     if !browser {
         let folder = std::env::var("DEP_SQLITE3_LIB_DIR").expect("set by libsqlite3-sys");
@@ -36,6 +36,9 @@ fn main() {
             .arg("-L")
             .arg(format!("native={folder}"))
             .args(["-l", "static=sqlite3"]);
+    }
+    if target.contains("windows-msvc") {
+        shared(&source, &out, &target, &rustc);
     }
     let built = command
         .args([
@@ -85,4 +88,93 @@ fn main() {
     let archive = std::fs::read(&library).expect("the runtime archive was built");
     let hash = Sha256::digest(&archive);
     println!("cargo::rustc-env=ACCORD_RUNTIME_HASH={hash:x}");
+}
+
+fn shared(source: &std::path::Path, out: &std::path::Path, target: &str, rustc: &std::ffi::OsStr) {
+    use std::fs;
+    assert!(
+        !std::env::var("CARGO_CFG_TARGET_FEATURE")
+            .unwrap_or_default()
+            .split(',')
+            .any(|f| f == "crt-static"),
+        "the dev DLL requires the dynamic CRT"
+    );
+    let sqlite =
+        PathBuf::from(std::env::var_os("DEP_SQLITE3_LIB_DIR").unwrap()).join("sqlite3.lib");
+    println!("cargo::rerun-if-changed={}", sqlite.display());
+    let mut cmd = Command::new(rustc);
+    cmd.args([
+        "--edition=2024",
+        "--crate-type",
+        "cdylib",
+        "--crate-name",
+        "accord_runtime",
+        "--target",
+        target,
+        "-Cpanic=unwind",
+        "-Copt-level=3",
+        "-Ccodegen-units=1",
+        "-Cdebuginfo=0",
+        "-Clink-arg=/Brepro",
+    ]);
+    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
+        let mut arg = std::ffi::OsString::from("-Clinker=");
+        arg.push(linker);
+        cmd.arg(arg);
+    }
+    let mut hash = Sha256::new();
+    let version = Command::new(rustc).arg("-vV").output().unwrap();
+    assert!(version.status.success());
+    hash.update(version.stdout);
+    for arg in cmd.get_args() {
+        hash.update(arg.as_encoded_bytes());
+        hash.update([0]);
+    }
+    fn sources(root: &std::path::Path, dir: &std::path::Path, hash: &mut Sha256) {
+        let mut paths: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                sources(root, &path, hash);
+            } else {
+                hash.update(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .as_os_str()
+                        .as_encoded_bytes(),
+                );
+                hash.update([0]);
+                hash.update(Sha256::digest(fs::read(path).unwrap()));
+            }
+        }
+    }
+    sources(source, source, &mut hash);
+    hash.update(Sha256::digest(fs::read(&sqlite).unwrap()));
+    let digest = format!("{:x}", hash.finalize());
+    let short = &digest[..24];
+    let name = format!("accord_runtime-{short}.dll");
+    // rustc embeds this exact basename in the import library.
+    let status = cmd
+        .arg(format!("-Cextra-filename=-{short}"))
+        .arg("-L")
+        .arg(sqlite.parent().unwrap())
+        .args(["-l", "static=sqlite3", "--out-dir"])
+        .arg(out)
+        .arg(source.join("lib.rs"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "runtime DLL build failed");
+    println!(
+        "cargo::rustc-env=ACCORD_RUNTIME_DLL={}",
+        out.join(&name).display()
+    );
+    println!(
+        "cargo::rustc-env=ACCORD_RUNTIME_IMPORT_LIB={}",
+        out.join(format!("{name}.lib")).display()
+    );
+    println!("cargo::rustc-env=ACCORD_RUNTIME_DLL_NAME={name}");
+    println!("cargo::rustc-env=ACCORD_RUNTIME_DLL_HASH={digest}");
 }

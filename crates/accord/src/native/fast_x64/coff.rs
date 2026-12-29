@@ -76,9 +76,11 @@ pub(super) fn object(image: Image, name: &str) -> Result<Vec<u8>> {
         (".xdata", 4, 0),
         ("main", 1, main),
         ("accord_start", 0, 0),
+        (".data", 5, 0),
     ];
     for (at, target) in image.refs {
         let index = match target {
+            Reference::Depth => 5,
             Reference::Data(bytes) => {
                 data.data.resize(data.data.len().next_multiple_of(8), 0);
                 text.data[at..at + 4].copy_from_slice(&word(data.data.len())?);
@@ -117,13 +119,21 @@ pub(super) fn object(image: Image, name: &str) -> Result<Vec<u8>> {
     pdata.rva(UNWIND, xdata.data.len())?;
     xdata.data.extend([1, 4, 1, 0, 4, 0x42, 0, 0]);
 
-    let mut out = vec![0; 20 + 4 * 40];
-    out[..4].copy_from_slice(&[0x64, 0x86, 4, 0]);
+    let mut out = vec![0; 20 + 5 * 40];
+    out[..4].copy_from_slice(&[0x64, 0x86, 5, 0]);
     for (i, (name, flags, s)) in [
         (".text", 0x60500020u32, text),
         (".rdata", 0x40400040, data),
         (".pdata", 0x40300040, pdata),
         (".xdata", 0x40300040, xdata),
+        (
+            ".data",
+            0xc0300040,
+            Section {
+                data: vec![0; 4],
+                ..Section::default()
+            },
+        ),
     ]
     .into_iter()
     .enumerate()
