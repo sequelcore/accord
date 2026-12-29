@@ -1,0 +1,324 @@
+use std::path::PathBuf;
+
+use accord::{ObligationKind, Outcome, Report, Solvers, receipt, verify};
+
+struct Fixture(PathBuf, Solvers);
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("accord-manifest-{}-{label}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let solvers = Solvers::from_env().unwrap().with_ledger(&dir);
+        Self(dir, solvers)
+    }
+
+    fn check(&self, source: &str) -> Report {
+        verify(source, &self.1).unwrap()
+    }
+
+    fn clear_evidence(&self) {
+        std::fs::remove_dir_all(self.0.join("evidence")).unwrap();
+    }
+
+    fn manifests(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.0.join("manifests"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .flat_map(|path| std::fs::read_dir(path).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const WITNESS: &str = "fn pick(flag: Bool) -> Bool
+    ensures result == flag
+decide {
+    | flag => true
+    | otherwise => false
+}
+";
+
+fn receipts(mut report: Report) -> (String, String) {
+    for verdict in &mut report.verdicts {
+        verdict.reused = false;
+    }
+    (
+        receipt::json(&report, "case.accord"),
+        receipt::text(&report),
+    )
+}
+
+#[test]
+fn a_manifest_alone_restores_both_receipts() {
+    let fixture = Fixture::new("receipts");
+    let cold = fixture.check(WITNESS);
+    assert!(
+        cold.verdicts
+            .iter()
+            .any(|v| matches!(&v.outcome, Outcome::Proved { witness: Some(_) }))
+    );
+    fixture.clear_evidence();
+    let warm = fixture.check(WITNESS);
+    assert!(warm.verdicts.iter().all(|v| v.reused));
+    assert!(!fixture.0.join("evidence").exists());
+    assert_eq!(receipts(warm), receipts(cold));
+}
+
+fn overflow_edit(label: &str, original: &str) {
+    let fixture = Fixture::new(label);
+    let first = fixture.check(original);
+    assert!(
+        first
+            .verdicts
+            .iter()
+            .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+    );
+    fixture.clear_evidence();
+    assert!(fixture.check(original).verdicts.iter().all(|v| v.reused));
+    let edited = fixture.check(&original.replace("a + 1", "a + b"));
+    assert_eq!(edited.verdicts[0].definition, first.verdicts[0].definition);
+    assert!(
+        edited
+            .verdicts
+            .iter()
+            .any(|v| v.kind == ObligationKind::Overflow
+                && !v.reused
+                && matches!(v.outcome, Outcome::Refuted { .. }))
+    );
+}
+
+#[test]
+fn unused_let_collision() {
+    overflow_edit(
+        "let",
+        "fn f(a: u8, b: u8) -> Bool
+    requires a < 255
+    ensures result
+{ let unused = a + 1
+  true }
+",
+    );
+}
+
+#[test]
+fn match_scrutinee_collision() {
+    overflow_edit(
+        "match",
+        "enum Tag { A(value: u8) }
+fn f(a: u8, b: u8) -> Bool
+    requires a < 255
+    ensures result
+{ match Tag.A(value: a + 1) { | A(_) => true } }
+",
+    );
+}
+
+#[test]
+fn transitive_spec_body_edit() {
+    let fixture = Fixture::new("spec");
+    let source = "spec fn leaf(x: Bool) -> Bool { x }
+spec fn middle(x: Bool) -> Bool { leaf(x: x) }
+fn outer(x: Bool) -> Bool ensures result == middle(x: x) { x }
+";
+    fixture.check(source);
+    fixture.clear_evidence();
+    assert!(
+        fixture
+            .check(source)
+            .verdicts
+            .iter()
+            .any(|v| v.function == "outer" && v.reused)
+    );
+    let edited = fixture.check(&source.replacen("{ x }", "{ not x }", 1));
+    assert!(edited.verdicts.iter().any(|v| v.function == "outer"
+        && !v.reused
+        && matches!(v.outcome, Outcome::Refuted { .. })));
+}
+
+#[test]
+fn callee_body_edit_rechecks_the_callers_witness() {
+    let fixture = Fixture::new("callee");
+    let source = "fn test(flag: Bool) -> Bool ensures result == flag { flag }
+fn pick(flag: Bool) -> Bool
+decide {
+    | test(flag: flag) => true
+    | otherwise => false
+}
+";
+    let first = fixture.check(source);
+    assert!(first.verdicts.iter().any(
+        |v| v.function == "pick" && matches!(&v.outcome, Outcome::Proved { witness: Some(_) })
+    ));
+    fixture.clear_evidence();
+    assert!(
+        fixture
+            .check(source)
+            .verdicts
+            .iter()
+            .any(|v| v.function == "pick"
+                && v.reused
+                && matches!(&v.outcome, Outcome::Proved { witness: Some(_) }))
+    );
+    assert!(!fixture.0.join("evidence").exists());
+    let second = fixture.check(&source.replace("{ flag }", "{ false }"));
+    assert!(
+        second
+            .verdicts
+            .iter()
+            .filter(|v| v.function == "pick")
+            .all(|v| !v.reused)
+    );
+    assert_ne!(receipts(first), receipts(second));
+}
+
+#[test]
+fn until_clause_edit() {
+    let fixture = Fixture::new("until");
+    let source = include_str!("../../../conformance/cases/fold-until.accord");
+    fixture.check(source);
+    fixture.clear_evidence();
+    assert!(
+        fixture
+            .check(source)
+            .verdicts
+            .iter()
+            .filter(|v| v.function == "bounded")
+            .all(|v| v.reused)
+    );
+    let changed = source.replace(
+        "until small(n: r.n + 1)",
+        "until r.n + 9223372036854775807 == 0",
+    );
+    let edited = fixture.check(&changed);
+    assert!(
+        edited.verdicts.iter().any(|v| v.function == "bounded"
+            && !v.reused
+            && v.kind == ObligationKind::Overflow
+            && !matches!(v.outcome, Outcome::Proved { .. })),
+        "{:?}",
+        edited.verdicts
+    );
+}
+
+#[test]
+fn mixed_hits_and_misses_keep_source_order() {
+    let fixture = Fixture::new("mixed");
+    let source = format!(
+        "fn first() -> Bool ensures result {{ true }}\nfn middle() -> Bool ensures result {{ true }}\n{WITNESS}"
+    );
+    fixture.check(&source);
+    fixture.clear_evidence();
+    let changed = source.replace(
+        "middle() -> Bool ensures result { true }",
+        "middle() -> Bool ensures result { false }",
+    );
+    let mixed = fixture.check(&changed);
+    assert!(
+        mixed
+            .verdicts
+            .iter()
+            .any(|v| v.function == "middle" && !v.reused)
+    );
+    assert!(
+        mixed
+            .verdicts
+            .iter()
+            .filter(|v| v.function != "middle")
+            .all(|v| v.reused)
+    );
+    assert_eq!(
+        receipts(mixed),
+        receipts(Fixture::new("mixed-cold").check(&changed))
+    );
+}
+
+#[test]
+fn swapped_and_tampered_manifests_are_misses() {
+    for swap in [false, true] {
+        let fixture = Fixture::new(if swap { "swapped" } else { "tampered" });
+        let cold = fixture.check(WITNESS);
+        let target = fixture.manifests().pop().unwrap();
+        if swap {
+            fixture.check(&WITNESS.replace("pick", "choose"));
+            let other = fixture
+                .manifests()
+                .into_iter()
+                .find(|path| *path != target)
+                .unwrap();
+            std::fs::copy(other, target).unwrap();
+        } else {
+            let raw = std::fs::read_to_string(&target).unwrap();
+            let tampered = raw.replace("row_reachability", "coverage");
+            assert_ne!(raw, tampered);
+            std::fs::write(target, tampered).unwrap();
+        }
+        fixture.clear_evidence();
+        let checked = fixture.check(WITNESS);
+        assert!(
+            checked
+                .verdicts
+                .iter()
+                .filter(|v| v.kind == ObligationKind::RowReachability)
+                .all(|v| !v.reused)
+        );
+        assert_eq!(receipts(checked), receipts(cold));
+    }
+}
+
+#[test]
+fn cli_bypasses_manifest_reads_and_writes_in_diagnostic_modes() {
+    let fixture = Fixture::new("bypass");
+    let source = fixture.0.join("case.accord");
+    std::fs::write(&source, WITNESS).unwrap();
+    let check = |cache: &std::path::Path, flag: Option<&str>, env: Option<(&str, &str)>| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_accord"));
+        command
+            .arg("check")
+            .arg(&source)
+            .arg("--json")
+            .env("ACCORD_LEDGER_DIR", cache);
+        if let Some(flag) = flag {
+            command.arg(flag);
+        }
+        if let Some((key, value)) = env {
+            command.env(key, value);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["definitions"][0]["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|verdict| verdict["reused"] == true)
+    };
+    assert!(!check(&fixture.0, None, None));
+    fixture.clear_evidence();
+    assert!(check(&fixture.0, None, None));
+    for (index, (flag, env)) in [
+        (Some("--cross-check"), None),
+        (None, Some(("ACCORD_CORE_SHADOW", "1"))),
+        (None, Some(("ACCORD_CORE_CACHE", "1"))),
+        (None, Some(("ACCORD_MANIFEST", "0"))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if fixture.0.join("evidence").exists() {
+            fixture.clear_evidence();
+        }
+        assert!(!check(&fixture.0, flag, env), "{flag:?} {env:?}");
+        let cold = fixture.0.join(format!("cold-{index}"));
+        assert!(!check(&cold, flag, env), "{flag:?} {env:?}");
+        assert!(!cold.join("manifests").exists(), "{flag:?} {env:?}");
+    }
+}

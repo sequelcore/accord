@@ -595,6 +595,12 @@ impl Solvers {
         self.mutate
     }
 
+    pub(crate) fn manifest_ledger(&self) -> Option<&Ledger> {
+        if self.cross_check || std::env::var_os("ACCORD_MANIFEST").is_some_and(|v| v == "0") {
+            return None;
+        }
+        self.ledger.as_ref()
+    }
     /// Sample once per outer batch. Never preempt a running solver.
     pub(crate) fn batch_workers(&self) -> usize {
         #[cfg(not(target_arch = "wasm32"))]

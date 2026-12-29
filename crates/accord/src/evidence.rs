@@ -9,11 +9,12 @@ use std::collections::{HashMap, HashSet};
 
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
+use crate::ledger::{Manifest, ManifestProof};
 use crate::syntax::{Clause, ClauseKind, Expr};
 use crate::{
     Definition, DefinitionKind, Determinacy, ExampleRun, IdleEnsures, Inputs, ObligationKind,
-    Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation,
-    obligation, openness, syntax,
+    Openness, Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret,
+    mutation, obligation, openness, syntax,
 };
 
 /// The value a model gives each runtime call of `o`, named by the call as
@@ -274,23 +275,43 @@ fn check_with_units(
         .iter()
         .filter(|unit| needed.contains(unit.source.name.as_str()))
         .collect();
-    let obligations: Vec<_> = crate::profile::timed("obligations", || {
+    let ledger = solvers.manifest_ledger();
+    let manifests = if let Some(ledger) = ledger {
         crate::parallel::in_parallel(&units, solvers.batch_workers(), |&unit| {
+            // Repeated effects always take the path through decide_body.
+            if unit.repeated_effect {
+                return (None, None);
+            }
+            let key = ledger.manifest_key(unit);
+            let hit = key.as_deref().and_then(|key| ledger.get_manifest(key));
+            (key, hit)
+        })
+    } else {
+        units.iter().map(|_| (None, None)).collect()
+    };
+    let misses: Vec<_> = units
+        .iter()
+        .zip(&manifests)
+        .enumerate()
+        .filter_map(|(slot, (&unit, (_, hit)))| hit.is_none().then_some((slot, unit)))
+        .collect();
+    let obligations: Vec<_> = crate::profile::timed("obligations", || {
+        crate::parallel::in_parallel(&misses, solvers.batch_workers(), |&(slot, unit)| {
             obligation::unit_obligations(&unit.program)
                 .into_iter()
                 .enumerate()
-                .map(|(index, o)| (unit, index, o))
+                .map(|(index, o)| (slot, unit, index, o))
                 .collect::<Vec<_>>()
         })
         .into_iter()
         .flatten()
         .collect()
     });
-    let mut verdicts = crate::profile::timed("decisions", || {
+    let decisions = crate::profile::timed("decisions", || {
         solvers.decide_batch(
             &obligations,
-            |(_, _, o)| (o.polarity, &o.script),
-            |(unit, index, o), script| {
+            |(_, _, _, o)| (o.polarity, &o.script),
+            |(_, unit, index, o), script| {
                 let mut stand_in = Vec::new();
                 let mut parameters = Vec::new();
                 let (outcome, reused) = decide_body(unit, || {
@@ -337,10 +358,17 @@ fn check_with_units(
                         obligation::Claim::Invariants => ObligationKind::Invariant,
                         obligation::Claim::Allowed => ObligationKind::Allowed,
                     },
-                    outcome: if stand_in.is_empty() {
-                        outcome_of(unit, o, outcome)
-                    } else {
-                        outcome
+                    outcome: match outcome {
+                        Outcome::Proved { witness } => Outcome::Proved {
+                            witness: witness.map(|mut inputs| {
+                                inputs.retain(|(name, _)| {
+                                    o.function.params.iter().any(|(p, _)| p == name)
+                                });
+                                inputs
+                            }),
+                        },
+                        other if stand_in.is_empty() => outcome_of(unit, o, other),
+                        other => other,
                     },
                     function: unit.source.name.clone(),
                     key: identity::hash(&o.script),
@@ -355,6 +383,10 @@ fn check_with_units(
             },
         )
     });
+    let mut by_unit = vec![Vec::new(); units.len()];
+    for ((slot, _, _, _), verdict) in obligations.iter().zip(decisions) {
+        by_unit[*slot].push(verdict);
+    }
     drop(obligations);
     let mut functions = HashMap::new();
     for function in &program.functions {
@@ -392,7 +424,78 @@ fn check_with_units(
             },
         )
     });
-    let mut openness = crate::profile::timed("openness", || openness::determinacy(&units, solvers));
+    let slots: Vec<_> = units.iter().zip(manifests).collect();
+    let openness = crate::profile::timed("openness", || {
+        crate::parallel::in_parallel(&slots, solvers.batch_workers(), |(unit, (_, hit))| {
+            if hit.as_ref().is_some_and(|manifest| manifest.determined) {
+                Some(openness::describe(unit, Openness::Determined))
+            } else {
+                openness::search(unit, solvers)
+            }
+        })
+    });
+    let mut verdicts: Vec<_> = slots
+        .into_iter()
+        .zip(by_unit)
+        .zip(&openness)
+        .flat_map(|(((&unit, (key, hit)), mut verdicts), openness)| {
+            if let Some(manifest) = hit {
+                verdicts = manifest
+                    .proofs
+                    .into_iter()
+                    .map(|proof| Verdict {
+                        kind: proof.kind,
+                        function: unit.source.name.clone(),
+                        clause: proof.clause,
+                        line: proof.line,
+                        outcome: Outcome::Proved {
+                            witness: proof.witness,
+                        },
+                        key: proof.script_hash,
+                        definition: unit.hash.clone(),
+                        reused: true,
+                        exploration: None,
+                        stand_in: Vec::new(),
+                        parameters: Vec::new(),
+                    })
+                    .collect();
+            } else if let (Some(ledger), Some(key)) = (ledger, key)
+                && let Some(proofs) = verdicts
+                    .iter()
+                    .map(|v| match &v.outcome {
+                        Outcome::Proved { witness } => Some(ManifestProof {
+                            kind: v.kind,
+                            clause: v.clause.clone(),
+                            line: v.line,
+                            script_hash: v.key.clone(),
+                            witness: witness.clone(),
+                        }),
+                        _ => None,
+                    })
+                    .collect()
+            {
+                ledger.put_manifest(
+                    &key,
+                    &Manifest {
+                        proofs,
+                        determined: openness
+                            .as_ref()
+                            .is_some_and(|d| d.openness == Openness::Determined),
+                    },
+                );
+            }
+            for verdict in &mut verdicts {
+                if let Outcome::Proved {
+                    witness: Some(inputs),
+                } = &mut verdict.outcome
+                {
+                    *inputs = unit.source_inputs(inputs);
+                }
+            }
+            verdicts
+        })
+        .collect();
+    let mut openness: Vec<_> = openness.into_iter().flatten().collect();
     let mut verdicts_by_function = HashMap::<_, Vec<_>>::new();
     for (index, verdict) in verdicts.iter().enumerate() {
         verdicts_by_function

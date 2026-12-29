@@ -14,7 +14,9 @@
 //! them and they read back in the new names.
 
 mod collect;
+mod manifest;
 mod publish;
+pub(crate) use manifest::{Manifest, ManifestProof};
 use publish::publish;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -485,14 +487,35 @@ impl Ledger {
         };
         let key = self.key(polarity, script);
         let signed = sign_entry(&self.secret, &key, &value).to_string();
-        if signed.len() as u64 > collect::LIMIT {
-            return;
-        }
         let path = self.path(&key);
-        let Some(shard) = path.parent() else { return };
+        if self.write(&self.dir, &path, &signed, |bytes| {
+            serde_json::from_slice(bytes)
+                .ok()
+                .and_then(|value| verify_entry(&self.secret, &key, polarity, &value))
+                .is_some()
+        }) && let Some(saved) = from_json(&value, polarity)
+            && let Ok(mut entries) = self.state.entries.write()
+        {
+            entries.insert(key, saved);
+        }
+    }
+
+    fn write(
+        &self,
+        root: &Path,
+        path: &Path,
+        signed: &str,
+        valid: impl FnOnce(&[u8]) -> bool,
+    ) -> bool {
+        if signed.len() as u64 > collect::LIMIT {
+            return false;
+        }
+        let Some(shard) = path.parent() else {
+            return false;
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::local::directory(&self.dir).is_err() || crate::local::directory(shard).is_err() {
-            return;
+        if crate::local::directory(root).is_err() || crate::local::directory(shard).is_err() {
+            return false;
         }
         // Unique to this write: obligations are decided on several threads,
         // and two may store the same script at once.
@@ -509,32 +532,27 @@ impl Ledger {
                 options.mode(0o600);
             }
             let Ok(mut file) = options.open(&temporary) else {
-                return;
+                return false;
             };
             file.write_all(signed.as_bytes())
         };
-        if written.is_err() || self.install(&temporary, &path, &key, polarity).is_err() {
+        if written.is_err() || Self::install(root, &temporary, path, valid).is_err() {
             let _ = std::fs::remove_file(&temporary);
-            return;
+            return false;
         }
         if self.managed
             && let Ok(mut changed) = self.state.changed.lock()
         {
             changed.insert(shard.to_owned());
         }
-        if let Some(saved) = from_json(&value, polarity)
-            && let Ok(mut entries) = self.state.entries.write()
-        {
-            entries.insert(key, saved);
-        }
+        true
     }
 
     fn install(
-        &self,
+        root: &Path,
         tmp: &Path,
         path: &Path,
-        key: &str,
-        polarity: Polarity,
+        valid: impl FnOnce(&[u8]) -> bool,
     ) -> std::io::Result<()> {
         match publish(tmp, path) {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -549,17 +567,13 @@ impl Ledger {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(self.dir.join("repair.lock"))?;
+            .open(root.join("repair.lock"))?;
         lock.try_lock()?;
         if path.metadata()?.len() > collect::LIMIT {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
         let bytes = std::fs::read(path)?;
-        if serde_json::from_slice(&bytes)
-            .ok()
-            .and_then(|value| verify_entry(&self.secret, key, polarity, &value))
-            .is_some()
-        {
+        if valid(&bytes) {
             return Err(std::io::ErrorKind::AlreadyExists.into());
         }
         std::fs::remove_file(path)?;
