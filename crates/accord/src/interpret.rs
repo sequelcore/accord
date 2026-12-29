@@ -18,7 +18,7 @@ mod replay;
 mod stops;
 mod value;
 
-pub(crate) use enumerate::{Enumeration, enumerate, small_inputs};
+pub(crate) use enumerate::{Enumeration, enumerate, has_admitted_input};
 pub(crate) use eval::{Budget, MAX_STEPS};
 use eval::{Env, Mode, body};
 #[cfg(test)]
@@ -68,7 +68,21 @@ fn first_broken(
     kind: ClauseKind,
     functions: &[Function],
 ) -> Result<Option<String>, String> {
-    let env = Env::contract(names, result, functions);
+    first_broken_within(function, names, result, kind, functions, None)
+}
+
+fn first_broken_within(
+    function: &Function,
+    names: &[(String, Value)],
+    result: Option<&Value>,
+    kind: ClauseKind,
+    functions: &[Function],
+    budget: Option<&Budget>,
+) -> Result<Option<String>, String> {
+    let env = Env {
+        budget,
+        ..Env::contract(names, result, functions)
+    };
     for clause in function.clauses.iter().filter(|c| c.kind == kind) {
         if !env.boolean(&clause.expr)? {
             return Ok(Some(clause.text.clone()));
@@ -218,22 +232,47 @@ pub(crate) fn admitted(
     Ok(names)
 }
 
+/// Whether `function`'s contract admits `names` within `budget`, or the
+/// clause they break.
+pub(crate) fn admits_within(
+    function: &Function,
+    names: &Names,
+    functions: &[Function],
+    budget: Option<&Budget>,
+) -> Result<(), String> {
+    if let Some(clause) = first_broken_within(
+        function,
+        names,
+        None,
+        ClauseKind::Requires,
+        functions,
+        budget,
+    )? {
+        return Err(format!("it breaks `{clause}`"));
+    }
+    // A machine's event or observer reads a state that meets its invariants.
+    if function.machine.is_some_and(|m| m.role != Role::Init)
+        && let Some(clause) = first_broken_within(
+            function,
+            names,
+            None,
+            ClauseKind::Invariant,
+            functions,
+            budget,
+        )?
+    {
+        return Err(format!("it breaks `{clause}`"));
+    }
+    Ok(())
+}
+
 /// Whether `function`'s contract admits `names`, or the clause they break.
 pub(crate) fn admits(
     function: &Function,
     names: &Names,
     functions: &[Function],
 ) -> Result<(), String> {
-    if let Some(clause) = broken_requires(function, names, functions)? {
-        return Err(format!("it breaks `{clause}`"));
-    }
-    // A machine's event or observer reads a state that meets its invariants.
-    if function.machine.is_some_and(|m| m.role != Role::Init)
-        && let Some(clause) = broken(function, names, ClauseKind::Invariant, functions)?
-    {
-        return Err(format!("it breaks `{clause}`"));
-    }
-    Ok(())
+    admits_within(function, names, functions, None)
 }
 
 /// A solver's value for a parameter or the result of `function`, of type

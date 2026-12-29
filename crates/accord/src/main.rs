@@ -433,11 +433,6 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
         Ok(program) => program,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
-    let name = program_name(path);
-    let built = match native::build(&program, &solvers.with_shared_ledger(), &name) {
-        Ok(built) => built,
-        Err(diagnostic) => return check_error(path, false, diagnostic),
-    };
     let clang = match native::Clang::from_env() {
         Ok(clang) => clang,
         Err(message) => {
@@ -452,6 +447,11 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
                 },
             );
         }
+    };
+    let name = program_name(path);
+    let built = match native::build(&program, &solvers.with_shared_ledger(), &name) {
+        Ok(built) => built,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
     };
     let Some(ir) = built.ir else {
         eprintln!(

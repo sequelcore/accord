@@ -6,7 +6,7 @@
 
 use super::replay::{Replay, replay};
 use super::value::Value;
-use super::{Names, admits};
+use super::{Budget, Names, admits_within};
 use crate::obligation::{Obligation, Polarity};
 use std::sync::Arc;
 
@@ -252,17 +252,18 @@ pub(super) fn indices(count: usize) -> Vec<Vec<usize>> {
     out
 }
 
-/// The most combinations [`small_inputs`] tries, and the most it gives.
+/// The most combinations [`has_admitted_input`] tries, and the total
+/// interpreter call budget shared across the search.
 const SMALL_TRIED: usize = 256;
-const SMALL_GIVEN: usize = 64;
+const SMALL_CALL_BUDGET: usize = 2_000;
 /// The largest integer it gives a parameter, either way from zero: a
 /// recursion that counts down from a width's end takes too long to run.
 const SMALL_INTEGER: i128 = 3;
 
-/// A few small inputs `function` admits, the same ones every time: every
-/// combination of a few values of each parameter's type, or where those are
-/// too many, a sample in which every parameter varies.
-pub(crate) fn small_inputs(function: &Function, program: &Program) -> Vec<Names> {
+/// Whether any small input is admitted by `function`'s contract within a
+/// bounded call budget. Stops on the first admitted input; a budget stop
+/// returns `false` so the caller falls through to the solvers.
+pub(crate) fn has_admitted_input(function: &Function, program: &Program) -> bool {
     let parts: Vec<Vec<Value>> = function
         .params
         .iter()
@@ -272,6 +273,9 @@ pub(crate) fn small_inputs(function: &Function, program: &Program) -> Vec<Names>
             tried
         })
         .collect();
+    if parts.iter().any(Vec::is_empty) {
+        return false;
+    }
     let all = parts
         .iter()
         .fold(1usize, |all, part| all.saturating_mul(part.len()));
@@ -295,15 +299,19 @@ pub(crate) fn small_inputs(function: &Function, program: &Program) -> Vec<Names>
             })
             .collect()
     };
-    combinations
-        .into_iter()
-        .map(|values| {
-            let names = function.params.iter().map(|(name, _)| name.clone());
-            names.zip(values).collect::<Names>()
-        })
-        .filter(|names| admits(function, names, &program.functions).is_ok())
-        .take(SMALL_GIVEN)
-        .collect()
+    let budget = Budget::new(SMALL_CALL_BUDGET);
+    for values in combinations {
+        let names: Names = function
+            .params
+            .iter()
+            .map(|(name, _)| name.clone())
+            .zip(values)
+            .collect();
+        if admits_within(function, &names, &program.functions, Some(&budget)).is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Tries small inputs for `obligation`, whose function `program` declares

@@ -667,8 +667,8 @@ pub(crate) fn empty_domains(
     crate::parallel::in_parallel(&units, solvers.batch_workers(), |unit| {
         let function = unit.program.functions.first()?;
         // An actual admitted input rules out an empty domain. An unsuccessful
-        // search leaves the same solver query and resource limits as before.
-        if !interpret::small_inputs(function, &unit.program).is_empty() {
+        // or budget-exhausted search leaves the same solver query as before.
+        if interpret::has_admitted_input(function, &unit.program) {
             return None;
         }
         matches!(

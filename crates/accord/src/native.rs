@@ -408,25 +408,94 @@ impl Scratch {
     }
 }
 
+/// Write `bytes` privately (mode `0600` on Unix) and flush to disk before
+/// publishing so a crash or permissive umask cannot leave a damaged or
+/// group-writable cached archive.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_archive(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Remove older cached runtime directories beyond `keep`, ignoring entries
+/// that another process is currently linking against.
+#[cfg(not(target_arch = "wasm32"))]
+fn trim_runtime_cache(root: &Path, current: &str, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            if name == current || name.starts_with("accord-runtime-") {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((modified, entry.path()))
+        })
+        .collect();
+    if others.len() <= keep {
+        return;
+    }
+    others.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in others.into_iter().skip(keep) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+}
+
 /// Publish a complete archive directory on the same filesystem. Renaming
-/// the directory cannot replace another writer's nonempty directory.
+/// the directory cannot replace another writer's nonempty directory. Every
+/// hit verifies that the cached bytes match the embedded [`RUNTIME`].
 #[cfg(not(target_arch = "wasm32"))]
 fn cached_runtime(root: &Path) -> std::io::Result<PathBuf> {
     use crate::local::{check, directory};
 
     directory(root)?;
-    let shard = root.join(env!("ACCORD_RUNTIME_HASH"));
+    let current = env!("ACCORD_RUNTIME_HASH");
+    let shard = root.join(current);
     let runtime = shard.join(RUNTIME_NAME);
-    match check(&shard, true) {
-        Ok(()) => check(&runtime, false)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let staged = Scratch::runtime(root)?;
-            std::fs::write(staged.0.join(RUNTIME_NAME), RUNTIME)?;
-            if let Err(error) = staged.publish(&shard) {
-                check(&shard, true)
-                    .and_then(|()| check(&runtime, false))
-                    .map_err(|_| error)?;
+    let valid = || {
+        check(&shard, true)?;
+        check(&runtime, false)?;
+        if std::fs::read(&runtime)? != RUNTIME {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "cached runtime archive does not match embedded runtime",
+            ));
+        }
+        Ok(())
+    };
+    match valid() {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                let _ = std::fs::remove_dir_all(&shard);
             }
+            let staged = Scratch::runtime(root)?;
+            write_private_archive(&staged.0.join(RUNTIME_NAME), RUNTIME)?;
+            if let Err(publish_error) = staged.publish(&shard) {
+                valid().map_err(|_| publish_error)?;
+            }
+            trim_runtime_cache(root, current, 2);
         }
         Err(error) => return Err(error),
     }
@@ -722,5 +791,26 @@ mod tests {
         assert_eq!(c_string("a\"b\\c"), "a\\22b\\5Cc");
         assert_eq!(c_string("ñ"), "\\C3\\B1");
         assert!(ir("ñ", "", "@accord.fn.0").contains("[3 x i8] c\"\\C3\\B1\\00\""));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cached_runtime_rejects_and_repairs_truncated_or_altered_archive() {
+        let scratch = super::Scratch::runtime(&std::env::temp_dir()).expect("temp folder");
+        let root = scratch.0.join("cache");
+        let first = super::cached_runtime(&root).expect("initial publish");
+        assert_eq!(std::fs::read(&first).expect("readable"), super::RUNTIME);
+
+        // Truncated archive is replaced on the next lookup.
+        std::fs::write(&first, &super::RUNTIME[..super::RUNTIME.len().min(16)]).expect("truncate");
+        let repaired = super::cached_runtime(&root).expect("repairs truncated archive");
+        assert_eq!(std::fs::read(&repaired).expect("readable"), super::RUNTIME);
+
+        // Same-length altered archive is also rejected and repaired.
+        let mut altered = super::RUNTIME.to_vec();
+        altered[0] ^= 0xff;
+        std::fs::write(&repaired, &altered).expect("alter");
+        let verified = super::cached_runtime(&root).expect("repairs altered archive");
+        assert_eq!(std::fs::read(&verified).expect("readable"), super::RUNTIME);
     }
 }
