@@ -18,7 +18,7 @@ mod replay;
 mod stops;
 mod value;
 
-pub(crate) use enumerate::{Enumeration, enumerate};
+pub(crate) use enumerate::{Enumeration, enumerate, small_inputs};
 pub(crate) use eval::{Budget, MAX_STEPS};
 use eval::{Env, Mode, body};
 #[cfg(test)]
@@ -214,16 +214,26 @@ pub(crate) fn admitted(
                 .ok_or(format!("`{raw}` isn't a value of `{name}`'s type"))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    if let Some(clause) = broken_requires(function, &names, functions)? {
+    admits(function, &names, functions)?;
+    Ok(names)
+}
+
+/// Whether `function`'s contract admits `names`, or the clause they break.
+pub(crate) fn admits(
+    function: &Function,
+    names: &Names,
+    functions: &[Function],
+) -> Result<(), String> {
+    if let Some(clause) = broken_requires(function, names, functions)? {
         return Err(format!("it breaks `{clause}`"));
     }
     // A machine's event or observer reads a state that meets its invariants.
     if function.machine.is_some_and(|m| m.role != Role::Init)
-        && let Some(clause) = broken(function, &names, ClauseKind::Invariant, functions)?
+        && let Some(clause) = broken(function, names, ClauseKind::Invariant, functions)?
     {
         return Err(format!("it breaks `{clause}`"));
     }
-    Ok(names)
+    Ok(())
 }
 
 /// A solver's value for a parameter or the result of `function`, of type

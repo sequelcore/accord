@@ -73,6 +73,7 @@ fn text_check_profiles_each_phase_on_stderr() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     let phases: Vec<_> = stderr
         .lines()
+        .filter(|line| !line.starts_with("accord profile: "))
         .map(|line| {
             let (phase, duration) = line
                 .strip_prefix("accord profile ")
@@ -83,7 +84,23 @@ fn text_check_profiles_each_phase_on_stderr() {
             phase
         })
         .collect();
-    assert_eq!(phases, ["frontend", "verify", "warnings"]);
+    assert_eq!(
+        phases,
+        [
+            "ledger_open",
+            "frontend",
+            "normalize",
+            "obligations",
+            "decisions",
+            "examples",
+            "openness",
+            "mutation",
+            "verify",
+            "empty_domains",
+            "idle_ensures",
+            "warnings",
+        ]
+    );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("accord profile"));
 }
 

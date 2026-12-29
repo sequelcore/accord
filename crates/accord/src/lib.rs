@@ -442,11 +442,16 @@ impl Report {
     /// Runs and builds require every obligation to be proved and every
     /// example to pass. Open specifications affect review standing only.
     pub(crate) fn permits_execution(&self) -> bool {
-        self.verdicts
-            .iter()
-            .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-            && self.examples.iter().all(|e| e.run == Run::Passed)
+        permits_execution(self.verdicts.iter(), self.examples.iter())
     }
+}
+
+fn permits_execution<'a>(
+    mut verdicts: impl Iterator<Item = &'a Verdict>,
+    mut examples: impl Iterator<Item = &'a ExampleRun>,
+) -> bool {
+    verdicts.all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        && examples.all(|e| e.run == Run::Passed)
 }
 
 /// Parses and checks `source`, decides every obligation in it and runs every
@@ -514,10 +519,15 @@ pub fn check_text(
         |units, report, warning_error| {
             profile::timed("warnings", || match warning_error {
                 Some(diagnostic) => Err(diagnostic),
-                None => Ok((
-                    evidence::empty_domains(units, None, &report.definitions, solvers),
-                    evidence::idle_ensures(units, None, &report.definitions, solvers),
-                )),
+                None => {
+                    let empty = profile::timed("empty_domains", || {
+                        evidence::empty_domains(units, None, &report.definitions, solvers)
+                    });
+                    let idle = profile::timed("idle_ensures", || {
+                        evidence::idle_ensures(units, None, &report.definitions, solvers, &empty)
+                    });
+                    Ok((empty, idle))
+                }
             })
         },
     )
@@ -537,7 +547,7 @@ fn checked<T, W>(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     let (report, units) = profile::timed("verify", || {
-        let units = identity::units(&program);
+        let units = profile::timed("normalize", || identity::units(&program));
         let report = evidence::report_with_units(&program, &units, target, &names, solvers);
         (report, units)
     });
@@ -566,8 +576,9 @@ pub fn verify_program_cancellable(
 /// disagreement or a solver that didn't answer names none, nor does a
 /// function whose definition in `report`, the check of the same `sources`,
 /// rests on a spec function not proved defined: its finding is withheld, as
-/// the report's are. It asks the solvers once for each function with a
-/// `requires`, and changes no report.
+/// the report's are. A concrete input meeting every `requires` rules out
+/// an empty domain. Otherwise both solvers must find no input. It changes
+/// no report.
 pub fn empty_domains(
     sources: &Sources,
     only: Option<&str>,
@@ -622,5 +633,6 @@ pub fn idle_ensures(
         target,
         &report.definitions,
         solvers,
+        &[],
     ))
 }

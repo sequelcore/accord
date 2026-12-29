@@ -120,9 +120,10 @@ input satisfies together: `warning      f: no input satisfies all its
 Both solvers must find no input of the parameters' types; an unknown answer,
 a disagreement or a missing solver gives no warning, and nothing is inferred
 from examples. Like a [blocked](checking.md#blocked) outcome, it is withheld for a
-function whose `unverified_specs` isn't empty. The warning asks the solvers
-once more for each function with a `requires`, in text mode only. It changes
-no standing, exit code, JSON receipt, build or run. A machine's members are not covered: an init's `requires` and
+function whose `unverified_specs` isn't empty. In text mode, the checker tries
+concrete inputs first and asks the solvers if none of them meets every
+`requires`. It changes no standing, exit code, JSON receipt, build or run.
+A machine's members are not covered: an init's `requires` and
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
@@ -183,11 +184,13 @@ must never be accepted as verified.
 
 ## Phase timings
 
-Set `ACCORD_PROFILE=1` to print elapsed milliseconds for `check` and
-`build` phases on standard error. Frontend timing covers parsing and type
-checking, verification includes normalization and solver work, and text
-checks time their warning queries. Builds time code generation after
-verification. Native builds also time the clang compile and link step.
+Set `ACCORD_PROFILE=1` to print elapsed milliseconds on standard error.
+`check` and `build` time parsing and type checking. `check`, `build` and
+`run` time opening the proof ledger and break out verification into
+normalization, obligation generation, decisions, examples, openness and
+mutation. Text checks time empty-domain and idle-ensures warnings separately.
+Builds time code generation after verification. Native builds also time the
+clang compile and link step.
 
 ## Cache and freshness
 

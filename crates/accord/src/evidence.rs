@@ -214,7 +214,8 @@ pub(crate) fn report(
     names: &[String],
     solvers: &Solvers,
 ) -> Report {
-    report_with_units(program, &identity::units(program), target, names, solvers)
+    let units = crate::profile::timed("normalize", || identity::units(program));
+    report_with_units(program, &units, target, names, solvers)
 }
 
 pub(crate) fn report_with_units(
@@ -224,6 +225,29 @@ pub(crate) fn report_with_units(
     names: &[String],
     solvers: &Solvers,
 ) -> Report {
+    check_with_units(program, all_units, target, names, solvers, false)
+        .expect("a report was requested")
+}
+
+/// An execution check needs a report only when the evidence blocks execution.
+pub(crate) fn execution_failure(
+    program: &syntax::Program,
+    names: &[String],
+    solvers: &Solvers,
+) -> Option<Report> {
+    let units = crate::profile::timed("normalize", || identity::units(program));
+    check_with_units(program, &units, None, names, solvers, true)
+        .filter(|report| !report.permits_execution())
+}
+
+fn check_with_units(
+    program: &syntax::Program,
+    all_units: &[identity::Unit<'_>],
+    target: Option<usize>,
+    names: &[String],
+    solvers: &Solvers,
+    execution_only: bool,
+) -> Option<Report> {
     let solvers = &solvers.for_check();
     let file_of = |file: usize| names.get(file).cloned();
     let targeted = |unit: &identity::Unit| target.is_none_or(|t| unit.source.file == t);
@@ -250,108 +274,125 @@ pub(crate) fn report_with_units(
         .iter()
         .filter(|unit| needed.contains(unit.source.name.as_str()))
         .collect();
-    let obligations: Vec<_> = units
-        .iter()
-        .flat_map(|unit| {
+    let obligations: Vec<_> = crate::profile::timed("obligations", || {
+        crate::parallel::in_parallel(&units, solvers.batch_workers(), |&unit| {
             obligation::unit_obligations(&unit.program)
                 .into_iter()
                 .enumerate()
-                .map(move |(index, o)| (*unit, index, o))
+                .map(|(index, o)| (unit, index, o))
+                .collect::<Vec<_>>()
         })
-        .collect();
-    let mut verdicts = solvers.decide_batch(
-        &obligations,
-        |(_, _, o)| (o.polarity, &o.script),
-        |(unit, index, o), script| {
-            let mut stand_in = Vec::new();
-            let mut parameters = Vec::new();
-            let (outcome, reused) = decide_body(unit, || {
-                if !unit.source.generic.params.is_empty() {
-                    let (outcome, reused, search) =
-                        solvers.parametric(script, &o.params, o.polarity);
-                    if search
-                        && o.polarity == obligation::Polarity::Universal
-                        && matches!(outcome, Outcome::Undecided { .. })
-                        && let Some(found) = stand_in::search(unit, *index)
-                    {
-                        stand_in = found.substitution;
-                        parameters = found.parameters;
-                        return (
-                            Outcome::Refuted {
-                                evidence: Refutation::Counterexample(found.inputs),
-                            },
-                            false,
-                        );
+        .into_iter()
+        .flatten()
+        .collect()
+    });
+    let mut verdicts = crate::profile::timed("decisions", || {
+        solvers.decide_batch(
+            &obligations,
+            |(_, _, o)| (o.polarity, &o.script),
+            |(unit, index, o), script| {
+                let mut stand_in = Vec::new();
+                let mut parameters = Vec::new();
+                let (outcome, reused) = decide_body(unit, || {
+                    if !unit.source.generic.params.is_empty() {
+                        let (outcome, reused, search) =
+                            solvers.parametric(script, &o.params, o.polarity);
+                        if search
+                            && o.polarity == obligation::Polarity::Universal
+                            && matches!(outcome, Outcome::Undecided { .. })
+                            && let Some(found) = stand_in::search(unit, *index)
+                        {
+                            stand_in = found.substitution;
+                            parameters = found.parameters;
+                            return (
+                                Outcome::Refuted {
+                                    evidence: Refutation::Counterexample(found.inputs),
+                                },
+                                false,
+                            );
+                        }
+                        return (outcome, reused);
                     }
-                    return (outcome, reused);
+                    solvers.decide_enumerating(
+                        script,
+                        &o.runs(&unit.callee_bodies),
+                        &o.params,
+                        o.polarity,
+                        |model| interpret::replay(o, model),
+                        Some(&|| interpret::enumerate(o, &unit.program)),
+                    )
+                });
+                Verdict {
+                    kind: match o.claim {
+                        obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
+                        obligation::Claim::Covered => ObligationKind::Coverage,
+                        obligation::Claim::Reaches(_) => ObligationKind::RowReachability,
+                        obligation::Claim::InRange { .. } | obligation::Claim::Fits { .. } => {
+                            ObligationKind::Overflow
+                        }
+                        obligation::Claim::Requires { .. } => ObligationKind::Precondition,
+                        obligation::Claim::InBounds { .. } => ObligationKind::Bounds,
+                        obligation::Claim::Decreases { .. } => ObligationKind::Termination,
+                        obligation::Claim::Depth { .. } => ObligationKind::StackDepth,
+                        obligation::Claim::Invariants => ObligationKind::Invariant,
+                        obligation::Claim::Allowed => ObligationKind::Allowed,
+                    },
+                    outcome: if stand_in.is_empty() {
+                        outcome_of(unit, o, outcome)
+                    } else {
+                        outcome
+                    },
+                    function: unit.source.name.clone(),
+                    key: identity::hash(&o.script),
+                    definition: unit.hash.clone(),
+                    reused,
+                    clause: o.clause.clone(),
+                    line: o.line,
+                    exploration: None,
+                    stand_in,
+                    parameters,
                 }
-                solvers.decide_enumerating(
-                    script,
-                    &o.runs(&unit.callee_bodies),
-                    &o.params,
-                    o.polarity,
-                    |model| interpret::replay(o, model),
-                    Some(&|| interpret::enumerate(o, &unit.program)),
-                )
-            });
-            Verdict {
-                kind: match o.claim {
-                    obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
-                    obligation::Claim::Covered => ObligationKind::Coverage,
-                    obligation::Claim::Reaches(_) => ObligationKind::RowReachability,
-                    obligation::Claim::InRange { .. } | obligation::Claim::Fits { .. } => {
-                        ObligationKind::Overflow
-                    }
-                    obligation::Claim::Requires { .. } => ObligationKind::Precondition,
-                    obligation::Claim::InBounds { .. } => ObligationKind::Bounds,
-                    obligation::Claim::Decreases { .. } => ObligationKind::Termination,
-                    obligation::Claim::Depth { .. } => ObligationKind::StackDepth,
-                    obligation::Claim::Invariants => ObligationKind::Invariant,
-                    obligation::Claim::Allowed => ObligationKind::Allowed,
-                },
-                outcome: if stand_in.is_empty() {
-                    outcome_of(unit, o, outcome)
-                } else {
-                    outcome
-                },
-                function: unit.source.name.clone(),
-                key: identity::hash(&o.script),
-                definition: unit.hash.clone(),
-                reused,
-                clause: o.clause.clone(),
-                line: o.line,
-                exploration: None,
-                stand_in,
-                parameters,
-            }
-        },
-    );
+            },
+        )
+    });
     drop(obligations);
     let mut functions = HashMap::new();
     for function in &program.functions {
         functions.entry(function.name.as_str()).or_insert(function);
     }
     // Each run with whether it is reported: an example in the target's files.
-    let runs = program
-        .examples
-        .iter()
-        .map(|example| (example, target.is_none_or(|t| example.file == t)))
-        .filter(|(example, reported)| *reported || needed.contains(example.function.as_str()))
-        .filter_map(|(example, reported)| {
-            let function = *functions.get(example.function.as_str())?;
-            let run = ExampleRun {
-                function: function.origin().to_owned(),
-                text: example.text.clone(),
-                line: example.line,
-                run: match interpret::run(example, function, &program.functions) {
-                    Ok(()) => Run::Passed,
-                    Err(reason) => Run::Failed { reason },
-                },
-            };
-            Some((run, reported))
-        })
-        .collect::<Vec<_>>();
-    let mut openness = openness::determinacy(&units, solvers);
+    let runs = crate::profile::timed("examples", || {
+        let examples: Vec<_> = program
+            .examples
+            .iter()
+            .map(|example| (example, target.is_none_or(|t| example.file == t)))
+            .filter(|(example, reported)| *reported || needed.contains(example.function.as_str()))
+            .filter_map(|(example, reported)| {
+                Some((
+                    example,
+                    reported,
+                    *functions.get(example.function.as_str())?,
+                ))
+            })
+            .collect();
+        crate::parallel::in_parallel(
+            &examples,
+            solvers.batch_workers(),
+            |&(example, reported, function)| {
+                let run = ExampleRun {
+                    function: function.origin().to_owned(),
+                    text: example.text.clone(),
+                    line: example.line,
+                    run: match interpret::run(example, function, &program.functions) {
+                        Ok(()) => Run::Passed,
+                        Err(reason) => Run::Failed { reason },
+                    },
+                };
+                (run, reported)
+            },
+        )
+    });
+    let mut openness = crate::profile::timed("openness", || openness::determinacy(&units, solvers));
     let mut verdicts_by_function = HashMap::<_, Vec<_>>::new();
     for (index, verdict) in verdicts.iter().enumerate() {
         verdicts_by_function
@@ -447,6 +488,36 @@ pub(crate) fn report_with_units(
             withhold_openness(&mut openness[index].openness);
         }
     }
+    // Machine evidence can depend on spec functions as well. Settle those
+    // dependencies before deciding whether execution needs a report.
+    let machines: Vec<_> = machines
+        .into_iter()
+        .map(|(machine, mut checked)| {
+            (
+                checked.definition.unverified_callees,
+                checked.definition.unverified_specs,
+            ) = unverified(&machine.name, &checked.callees);
+            if !checked.definition.unverified_specs.is_empty() {
+                for verdict in &mut checked.verdicts {
+                    withhold(&mut verdict.outcome);
+                }
+            }
+            (machine, checked)
+        })
+        .collect();
+    if execution_only
+        && !solvers.mutates()
+        && crate::permits_execution(
+            verdicts
+                .iter()
+                .chain(machines.iter().flat_map(|(_, c)| &c.verdicts)),
+            runs.iter()
+                .map(|(run, _)| run)
+                .chain(machines.iter().flat_map(|(_, c)| &c.runs)),
+        )
+    {
+        return None;
+    }
     let definitions: Vec<Definition> = units
         .iter()
         .zip(unverified_of)
@@ -525,17 +596,9 @@ pub(crate) fn report_with_units(
         .collect();
     let units: Vec<_> = units.into_iter().filter(|unit| targeted(unit)).collect();
     let (mut definitions, mut verdicts, mut examples) = (definitions, verdicts, examples);
-    for (machine, mut checked) in machines {
+    for (machine, checked) in machines {
         let mut definition = checked.definition;
         definition.file = file_of(machine.file);
-        (definition.unverified_callees, definition.unverified_specs) =
-            unverified(&machine.name, &checked.callees);
-        // A machine is one definition: what any member reaches, all wait on.
-        if !definition.unverified_specs.is_empty() {
-            for verdict in &mut checked.verdicts {
-                withhold(&mut verdict.outcome);
-            }
-        }
         definition.standing = with_callees(
             standing_of(
                 DefinitionKind::Machine,
@@ -551,29 +614,31 @@ pub(crate) fn report_with_units(
         examples.extend(checked.runs);
     }
     let standing = file_standing(&definitions);
-    let strength = if solvers.mutates() {
-        let unproved: HashSet<_> = verdicts
-            .iter()
-            .filter(|v| !matches!(v.outcome, Outcome::Proved { .. }))
-            .map(|v| v.function.as_str())
-            .collect();
-        let proved_units: Vec<_> = units
-            .into_iter()
-            .filter(|unit| !unproved.contains(unit.source.name.as_str()))
-            .collect();
-        let start = solvers.on_strength.map(|notify| move || notify(standing));
-        mutation::strengths(&proved_units, solvers, start)
-    } else {
-        Vec::new()
-    };
-    Report {
+    let strength = crate::profile::timed("mutation", || {
+        if solvers.mutates() {
+            let unproved: HashSet<_> = verdicts
+                .iter()
+                .filter(|v| !matches!(v.outcome, Outcome::Proved { .. }))
+                .map(|v| v.function.as_str())
+                .collect();
+            let proved_units: Vec<_> = units
+                .into_iter()
+                .filter(|unit| !unproved.contains(unit.source.name.as_str()))
+                .collect();
+            let start = solvers.on_strength.map(|notify| move || notify(standing));
+            mutation::strengths(&proved_units, solvers, start)
+        } else {
+            Vec::new()
+        }
+    });
+    Some(Report {
         verdicts,
         examples,
         definitions,
         standing,
         strength,
         openness,
-    }
+    })
 }
 
 /// The functions declared in file `target`, or in every file, whose
@@ -591,17 +656,26 @@ pub(crate) fn empty_domains(
     let units: Vec<_> = units
         .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
+        .filter(|unit| !withheld.contains(unit.source.name.as_str()))
+        .filter(|unit| {
+            unit.source
+                .clauses
+                .iter()
+                .any(|c| c.kind == ClauseKind::Requires)
+        })
         .collect();
     crate::parallel::in_parallel(&units, solvers.batch_workers(), |unit| {
-        let mut outcome = admission(&unit.program, &solvers)?;
-        if withheld.contains(unit.source.name.as_str()) {
-            withhold(&mut outcome);
+        let function = unit.program.functions.first()?;
+        // An actual admitted input rules out an empty domain. An unsuccessful
+        // search leaves the same solver query and resource limits as before.
+        if !interpret::small_inputs(function, &unit.program).is_empty() {
+            return None;
         }
         matches!(
-            outcome,
-            Outcome::Refuted {
+            admission(&unit.program, &solvers),
+            Some(Outcome::Refuted {
                 evidence: Refutation::NoSuchInput
-            }
+            })
         )
         .then(|| unit.source.name.clone())
     })
@@ -621,6 +695,7 @@ pub(crate) fn idle_ensures(
     target: Option<usize>,
     definitions: &[Definition],
     solvers: &Solvers,
+    empty: &[String],
 ) -> Vec<IdleEnsures> {
     let solvers = solvers.for_check();
     let withheld = withheld_specs(definitions);
@@ -628,6 +703,7 @@ pub(crate) fn idle_ensures(
         .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .filter(|unit| !withheld.contains(unit.source.name.as_str()))
+        .filter(|unit| !empty.contains(&unit.source.name))
         .collect();
     let none = |program: &syntax::Program| {
         obligation::admission(program).is_some_and(|o| solvers.find_no_input(&o.script))
@@ -664,11 +740,16 @@ pub(crate) fn idle_ensures(
     // A clause with several such left sides is named once.
     found.dedup();
     let has_idle: HashSet<_> = found.iter().map(|idle| idle.function.as_str()).collect();
-    let admits_none: HashSet<_> = units
+    let candidates: Vec<_> = units
         .iter()
         .filter(|unit| has_idle.contains(unit.source.name.as_str()))
-        .filter(|unit| none(&unit.program))
-        .map(|unit| unit.source.name.as_str())
+        .collect();
+    let admits_none: HashSet<_> =
+        crate::parallel::in_parallel(&candidates, solvers.batch_workers(), |unit| {
+            none(&unit.program).then_some(unit.source.name.as_str())
+        })
+        .into_iter()
+        .flatten()
         .collect();
     found.retain(|i| !admits_none.contains(&i.function.as_str()));
     found

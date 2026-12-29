@@ -6,11 +6,12 @@
 
 use super::replay::{Replay, replay};
 use super::value::Value;
+use super::{Names, admits};
 use crate::obligation::{Obligation, Polarity};
 use std::sync::Arc;
 
 use super::value::insert;
-use crate::syntax::{Ordered, Program, Type, Width};
+use crate::syntax::{Function, Ordered, Program, Type, Width};
 use crate::{Inputs, Outcome, Refutation};
 
 /// The most combinations of parameters tried for one obligation.
@@ -249,6 +250,60 @@ pub(super) fn indices(count: usize) -> Vec<Vec<usize>> {
             .collect();
     }
     out
+}
+
+/// The most combinations [`small_inputs`] tries, and the most it gives.
+const SMALL_TRIED: usize = 256;
+const SMALL_GIVEN: usize = 64;
+/// The largest integer it gives a parameter, either way from zero: a
+/// recursion that counts down from a width's end takes too long to run.
+const SMALL_INTEGER: i128 = 3;
+
+/// A few small inputs `function` admits, the same ones every time: every
+/// combination of a few values of each parameter's type, or where those are
+/// too many, a sample in which every parameter varies.
+pub(crate) fn small_inputs(function: &Function, program: &Program) -> Vec<Names> {
+    let parts: Vec<Vec<Value>> = function
+        .params
+        .iter()
+        .map(|(_, ty)| {
+            let mut tried = values(ty, program);
+            tried.retain(|v| !matches!(v, Value::Int(n) if n.abs() > SMALL_INTEGER));
+            tried
+        })
+        .collect();
+    let all = parts
+        .iter()
+        .fold(1usize, |all, part| all.saturating_mul(part.len()));
+    let combinations = if all <= SMALL_TRIED {
+        product(&parts, SMALL_TRIED)
+    } else {
+        // A step of SplitMix64 seeded by the combination and the parameter.
+        let pick = |seed: usize| {
+            let mut z = (seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        (0..SMALL_TRIED)
+            .map(|n| {
+                let seeds = n * parts.len() + 1..;
+                let chosen = |(part, seed): (&Vec<Value>, usize)| {
+                    part[(pick(seed) % part.len() as u64) as usize].clone()
+                };
+                parts.iter().zip(seeds).map(chosen).collect()
+            })
+            .collect()
+    };
+    combinations
+        .into_iter()
+        .map(|values| {
+            let names = function.params.iter().map(|(name, _)| name.clone());
+            names.zip(values).collect::<Names>()
+        })
+        .filter(|names| admits(function, names, &program.functions).is_ok())
+        .take(SMALL_GIVEN)
+        .collect()
 }
 
 /// Tries small inputs for `obligation`, whose function `program` declares

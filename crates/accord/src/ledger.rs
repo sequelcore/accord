@@ -271,18 +271,35 @@ impl Ledger {
     /// identified: then nothing is reused.
     pub fn open(dir: &Path, z3: &Path, cvc5: &Path) -> Option<Ledger> {
         let secret = local_secret()?;
-        // The probes need no hash results. Run them while reading the
-        // executables, still requiring all identities before any lookup.
+        // Probe versions and hash all three executables independently. The
+        // running executable's hash is memoized by binary_hash within this
+        // process, but every invocation still identifies its actual bytes.
         let (program_hash, z3_hash, cvc5_hash, z3_version, cvc5_version) =
             std::thread::scope(|scope| {
-                let versions = std::thread::Builder::new()
-                    .spawn_scoped(scope, || (first_line(z3), first_line(cvc5)))
+                let z3_version = std::thread::Builder::new()
+                    .spawn_scoped(scope, || first_line(z3))
+                    .ok()?;
+                let cvc5_version = std::thread::Builder::new()
+                    .spawn_scoped(scope, || first_line(cvc5))
+                    .ok()?;
+                let z3_hash = std::thread::Builder::new()
+                    .spawn_scoped(scope, || binary_hash(z3))
+                    .ok()?;
+                let cvc5_hash = std::thread::Builder::new()
+                    .spawn_scoped(scope, || binary_hash(cvc5))
                     .ok()?;
                 let program_hash = binary_hash(&std::env::current_exe().ok()?)?;
-                let z3_hash = binary_hash(z3)?;
-                let cvc5_hash = binary_hash(cvc5)?;
-                let (z3_version, cvc5_version) = versions.join().ok()?;
-                Some((program_hash, z3_hash, cvc5_hash, z3_version?, cvc5_version?))
+                let z3_hash = z3_hash.join().ok()?;
+                let cvc5_hash = cvc5_hash.join().ok()?;
+                let z3_version = z3_version.join().ok()?;
+                let cvc5_version = cvc5_version.join().ok()?;
+                Some((
+                    program_hash,
+                    z3_hash?,
+                    cvc5_hash?,
+                    z3_version?,
+                    cvc5_version?,
+                ))
             })?;
         let tools = digest(&[
             "accord-ledger-v2",
