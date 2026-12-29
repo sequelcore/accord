@@ -76,7 +76,7 @@ record-slicing change regressed wall time.
 | `build e2-scorer` (`verify` / total) | 552.5 ms / 1,287.7 ms | **511.9 ms / 1,198.9 ms** | `obligations` **0.013 ms** (was 150.7 ms), `decisions` **0.021 ms** (was 48.8 ms), `normalize` 180.0 ms, `examples` 90.3 ms, ~240 ms manifest `Debug` hashing |
 
 - **Correctness:** 85/85 integration tests passed (`ledger`, `ledger_integrity`, `cli`, `determinism`, and all 9 new `manifest` tests covering unused-`let`, `match` scrutinee, transitive `spec fn`, callee body, `until`, and tampered-manifest cases).
-- **Verdict (E7):** **`partially met` (`wc` met at 82.1 ms ≤ 100 ms; `e2-scorer` missed 360 ms at 511.9 ms):** Manifest hits completely eliminated `obligations` (0.01 ms) and `decisions` (0.02 ms), but hashing derived `Debug` of `e2-scorer`'s `O(N^2)` normalized `Program` cost ~240 ms—proving that `O(N)` DAG normalization (M2) + direct structural hashing is required before E7 delivers its full win on large call graphs.
+- **Verdict (E7):** **`partially met` (`wc` met at 82.1 ms ≤ 100 ms; `e2-scorer` missed 360 ms at 511.9 ms):** Manifest hits completely eliminated `obligations` (0.01 ms) and `decisions` (0.02 ms), but hashing derived `Debug` of `e2-scorer`'s `O(N^2)` normalized `Program` cost ~240 ms—proving that `O(N)` DAG normalization (M2) + direct structural hashing is required before E7 delivers its full win on large call graphs. Adopted in PR 2 (with an 8 KiB buffered `HashWriter` added after this measurement, not yet remeasured) because `wc` met its ≤100 ms gate with zero soundness regressions and `ACCORD_MANIFEST=0` provides an immediate opt-out.
 
 ### E8 — Windows Dev Shared Runtime DLL + `fast_x64` Expansion
 
@@ -99,11 +99,19 @@ Idle-machine rotating-order release benchmark (`cargo test --locked --release fa
 
 ## Cumulative Progress Across Rounds 1–3 (`2cf1efb` → `a2cb93b`)
 
-| Workload | Baseline (`2cf1efb`) | After Rounds 1–3 (`a2cb93b`) | Total speedup |
-| --- | ---: | ---: | ---: |
-| `build wc --target native` (warm, dev-fast) | 6,039–14,564 ms | **519.4 ms** (`verify` 82.1 ms) | **11.6–28.0×** |
-| `build e2-scorer --target native` (warm, dev-fast) | 7,754–14,577 ms | **1,198.9 ms** | **6.5–12.2×** |
-| `check e2-scorer` (cold / warm) | 42.0 s / 27.5 s | **6.98 s / 3.11 s** (`warnings` 263× faster) | **6.0× / 8.9×** |
-| `run wc` (warm) | 1,353.4 ms | **521.3 ms** (`verify` 80.6 ms) | **2.6×** |
-| Direct x86-64 emit + validate + DLL link (multi-fn CLI) | 146.5 ms (`-O0`) / 154.6 ms (`-O2`) | **43.6 ms** (emit+validate **3.37 µs**) | **3.36–3.55×** end-to-end (**14,700×** emit) |
+*Caveat:* The Round 1 `2cf1efb` baselines (`42.0 s` / `27.5 s` for
+`e2-scorer`, `1,353 ms` for `run wc`) were measured under background CPU
+load; an earlier diagnostic run at `2cf1efb` recorded `12.1 s` / `5.7 s`
+and `640–700 ms` (see [compile-time-architecture.md](../../compile-time-architecture.md)).
+The experimental commits `6a6cb67`, `d91bbae`, `a2cb93b` and `819c018a` are
+unpublished local experiment revisions; rerun alternating idle A/B
+measurements on merged `main` before citing headline multipliers.
+
+| Workload | Baseline (`2cf1efb`, under load / earlier diagnostic) | After Rounds 1–3 (`a2cb93b`, idle) |
+| --- | ---: | ---: |
+| `build wc --target native` (warm, dev-fast) | 6,039–14,564 ms / 11,700 ms | **519.4 ms** (`verify` 82.1 ms) |
+| `build e2-scorer --target native` (warm, dev-fast) | 7,754–14,577 ms / 14,200 ms | **1,198.9 ms** |
+| `check e2-scorer` (cold / warm) | 42.0 s / 27.5 s (diagnostic: 12.1 s / 5.7 s) | **6.98 s / 3.11 s** (`warnings` 44 ms) |
+| `run wc` (warm) | 1,353.4 ms (diagnostic: 640–700 ms) | **521.3 ms** (`verify` 80.6 ms) |
+| Direct x86-64 emit + validate + DLL link (multi-fn CLI) | 146.5 ms (`-O0`) / 154.6 ms (`-O2`) | **43.6 ms** (emit+validate **3.37 µs**) |
 

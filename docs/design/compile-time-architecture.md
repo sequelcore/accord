@@ -357,4 +357,5 @@ cross-vendor adversarial review. Model agreement is not evidence.
   replaced with an executable object/accessor; fact slicing was constrained
   to whole ADT groups post-rewriting; core-keyed subset reuse and pre-SMT
   discharge were restricted to shadow mode with explicit planted-fault gates.
-  No code or roadmap decision has been changed yet.
+  No code or roadmap decision had been changed at `2cf1efb`; PR #307 and the
+  pre-SMT manifest PR land the verified M0 and E7 slices.

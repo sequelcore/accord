@@ -11,10 +11,10 @@ cores first.
 ## What it does
 
 With `ACCORD_CORE_SHADOW=1`, each script the solvers prove `unsat` is split
-into named assertions ([cores.rs](../../../../crates/accord/src/obligation/cores.rs)):
-each fact, each row or branch of the body, and the negated claim. A solver
-gives the core, and [shadow.rs](../../../../crates/accord/src/solver/shadow.rs)
-stores it only if:
+into named assertions (`crates/accord/src/obligation/cores.rs`, experimental
+branch, not merged): each fact, each row or branch of the body, and the
+negated claim. A solver gives the core, and `crates/accord/src/solver/shadow.rs`
+(experimental branch, not merged) stores it only if:
 
 - both Z3 and cvc5 find that the core alone, with what it reads declared,
   can't hold;
@@ -71,7 +71,8 @@ stored, 18 refused for not needing the claim, 1 that only one solver proved,
 and 0 mismatches. The receipts of the three programs are identical with and
 without the shadow.
 
-The planted faults are [unit tests](../../../../crates/accord/src/solver/shadow/tests.rs):
+The planted faults were unit tests (`crates/accord/src/solver/shadow/tests.rs`,
+experimental branch, not merged):
 
 | Fault | Test |
 | --- | --- |

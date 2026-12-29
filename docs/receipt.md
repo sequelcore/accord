@@ -205,9 +205,17 @@ projects and worktrees for the same OS user. Windows uses
 use `$XDG_CACHE_HOME/accord` or `~/.cache/accord`. To isolate a project,
 set `ACCORD_LEDGER_DIR` to an absolute local directory you control. A
 relative path or unavailable cache disables disk reuse. Keep this directory
-private because cached evidence can include input values. The cache targets
-1 GiB, evicting older entries in each shard after writes. Changing the
-cache directory does not change the solver budget.
+private because cached evidence can include input values. Each cache
+namespace (`evidence` and `manifests`) targets 1 GiB (up to 2 GiB total),
+evicting older entries in each shard after writes. Changing the cache
+directory does not change the solver budget.
+
+For units whose obligations are all `proved`, Accord also stores an
+authenticated pre-SMT manifest under `manifests/`, keyed by the compiler
+and solver builds and the full normalized unit program, so warm checks and
+builds skip rebuilding SMT scripts while still recomputing standing,
+withholding, examples and execution permission. Set `ACCORD_MANIFEST=0` to
+bypass manifest reads and writes (`--cross-check` also bypasses them).
 
 On Linux and macOS, Accord skips disk reuse if the cache or key directory
 is writable by the group or other users. If an older installation created
