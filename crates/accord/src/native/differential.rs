@@ -1011,11 +1011,13 @@ fn built_cases() -> Vec<(String, String, Option<i32>)> {
         .into_iter()
         .map(|(name, files)| {
             let sources = Sources::files(files);
-            let Native {
-                functions, main, ..
-            } = super::program(&sources).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+            let native =
+                super::program(&sources).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+            let ir = native
+                .emit("main.accord")
+                .unwrap_or_else(|d| panic!("{name}: {}", d.message));
             let exit = read(&Path::new(&name).join("exit")).trim().parse().ok();
-            (name, ir("main.accord", &functions, &main), exit)
+            (name, ir, exit)
         })
         .collect()
 }
