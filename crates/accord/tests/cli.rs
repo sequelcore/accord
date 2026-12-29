@@ -56,6 +56,38 @@ fn accord(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn text_check_profiles_each_phase_on_stderr() {
+    let folder = Folder::new("profile");
+    let source = folder.write(
+        "main.accord",
+        "fn same(x: i32) -> i32 ensures result == x { x }",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .arg("check")
+        .arg(source)
+        .env("ACCORD_PROFILE", "1")
+        .env("ACCORD_LEDGER_DIR", &folder.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let phases: Vec<_> = stderr
+        .lines()
+        .map(|line| {
+            let (phase, duration) = line
+                .strip_prefix("accord profile ")
+                .unwrap()
+                .split_once('=')
+                .unwrap();
+            assert!(duration.strip_suffix("ms").unwrap().parse::<f64>().is_ok());
+            phase
+        })
+        .collect();
+    assert_eq!(phases, ["frontend", "verify", "warnings"]);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("accord profile"));
+}
+
+#[test]
 fn unavailable_slot_directory_is_a_setup_error() {
     let folder = Folder::new("blocked-slots");
     folder.write("accord/slots", "not a directory");

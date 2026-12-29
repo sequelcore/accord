@@ -23,6 +23,7 @@ mod obligation;
 mod openness;
 mod package;
 mod parallel;
+mod profile;
 mod rat;
 pub mod receipt;
 mod run;
@@ -455,9 +456,17 @@ impl Report {
 /// table's coverage and each row's reachability, and each arithmetic
 /// operation's range. Or the diagnostic that rejected the file.
 pub fn verify(source: &str, solvers: &Solvers) -> Result<Report, Diagnostic> {
-    let mut program = syntax::parse(source)?;
-    check::check(&mut program, &[])?;
-    Ok(report(&program, None, &[], solvers))
+    let (report, ()) = checked(
+        || {
+            let mut program = syntax::parse(source)?;
+            check::check(&mut program, &[])?;
+            Ok((program, Vec::new(), ()))
+        },
+        None,
+        solvers,
+        |_, _, _| (),
+    )?;
+    Ok(report)
 }
 
 /// Parses and checks a program, its root package and every package it
@@ -471,12 +480,69 @@ pub fn verify_program(
     only: Option<&str>,
     solvers: &Solvers,
 ) -> Result<Report, Diagnostic> {
-    let (program, names) = package::program_of(sources)?;
+    let (report, ()) = checked(
+        || package::program_of(sources).map(|(program, names)| (program, names, ())),
+        only,
+        solvers,
+        |_, _, _| (),
+    )?;
+    Ok(report)
+}
+
+/// The text command's receipt and its warnings, computed from the same check.
+/// With `standalone`, the file is checked under standalone rules.
+#[doc(hidden)]
+pub fn check_text(
+    sources: &Sources,
+    standalone: Option<&str>,
+    solvers: &Solvers,
+) -> Result<(Report, TextWarnings), Diagnostic> {
+    checked(
+        || match standalone {
+            Some(source) => {
+                let mut program = syntax::parse(source)?;
+                // Standalone verification permits private types in public
+                // signatures. Warnings historically used the package rules.
+                let warning_error = package::public_types(&program).err().map(|(d, _)| d);
+                check::check(&mut program, &[])?;
+                Ok((program, Vec::new(), warning_error))
+            }
+            None => package::program_of(sources).map(|(program, names)| (program, names, None)),
+        },
+        None,
+        solvers,
+        |units, report, warning_error| {
+            profile::timed("warnings", || match warning_error {
+                Some(diagnostic) => Err(diagnostic),
+                None => Ok((
+                    evidence::empty_domains(units, None, &report.definitions, solvers),
+                    evidence::idle_ensures(units, None, &report.definitions, solvers),
+                )),
+            })
+        },
+    )
+}
+
+type TextWarnings = Result<(Vec<String>, Vec<IdleEnsures>), Diagnostic>;
+
+fn checked<T, W>(
+    frontend: impl FnOnce() -> Result<(syntax::Program, Vec<String>, T), Diagnostic>,
+    only: Option<&str>,
+    solvers: &Solvers,
+    warnings: impl FnOnce(&[identity::Unit<'_>], &Report, T) -> W,
+) -> Result<(Report, W), Diagnostic> {
+    let (program, names, context) = profile::timed("frontend", frontend)?;
     let target = only.and_then(|name| names.iter().position(|n| n == name));
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
-    Ok(report(&program, target, &names, solvers))
+    let (report, units) = profile::timed("verify", || {
+        let units = identity::units(&program);
+        let report = evidence::report_with_units(&program, &units, target, &names, solvers);
+        (report, units)
+    });
+    let warnings = warnings(&units, &report, context);
+    Ok((report, warnings))
 }
 
 /// As [`verify_program`], until `cancel` is cancelled from another thread:
@@ -514,7 +580,7 @@ pub fn empty_domains(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(evidence::empty_domains(
-        &program,
+        &identity::units(&program),
         target,
         &report.definitions,
         solvers,
@@ -552,7 +618,7 @@ pub fn idle_ensures(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(evidence::idle_ensures(
-        &program,
+        &identity::units(&program),
         target,
         &report.definitions,
         solvers,

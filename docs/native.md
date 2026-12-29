@@ -42,10 +42,9 @@ fn main(args: List<Text>) -> i32
 }
 ```
 
-A program whose `main` reaches anything else, such as runtime functions
-beyond the list above, is refused, naming what native code doesn't build yet
-(ACC0018). Functions `main` doesn't reach aren't written, so they may use
-anything.
+After verification succeeds, the build refuses anything `main` reaches
+beyond the list above and names the unsupported construct (ACC0018).
+Functions `main` doesn't reach aren't written, so they may use anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
 or `native`. `--target`, `--out` and `--entry` come once each, in any order.
@@ -170,6 +169,10 @@ and only a program native code can build; otherwise it writes nothing.
 | 4 | Source rejected, input or output unreadable, solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build yet (ACC0018), or clang failing on the IR, which is kept |
 
 ## clang
+
+Clang uses `-O2` by default. Set `ACCORD_DEV_FAST=1` to build with `-O0`
+and use LLD when clang can find it. Accord reuses its embedded runtime
+archive from the per-user cache when available.
 
 Native code is compiled and linked by clang, named by `ACCORD_CLANG` or
 found on the `PATH` as `clang`, for LLVM 20 to 23: the versions Accord is

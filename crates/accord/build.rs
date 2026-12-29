@@ -14,6 +14,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use sha2::{Digest, Sha256};
+
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by Cargo"));
     let source = manifest.join("../accord-runtime/src");
@@ -80,4 +82,7 @@ fn main() {
         library.display()
     );
     println!("cargo::rustc-env=ACCORD_RUNTIME_LINK={link}");
+    let archive = std::fs::read(&library).expect("the runtime archive was built");
+    let hash = Sha256::digest(&archive);
+    println!("cargo::rustc-env=ACCORD_RUNTIME_HASH={hash:x}");
 }

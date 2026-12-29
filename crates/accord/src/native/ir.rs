@@ -1209,7 +1209,7 @@ mod tests {
         use std::fmt::Write;
         let mut out = String::new();
         for (name, sources) in conformance_sources() {
-            match crate::native::program(&sources) {
+            match crate::native::program(&sources).and_then(|native| native.emit(&name)) {
                 Ok(_) => writeln!(out, "build {name}: built").expect("written"),
                 Err(d) if d.code == crate::DiagnosticCode::TargetUnsupported => {
                     let file = d.file.as_deref().unwrap_or("");

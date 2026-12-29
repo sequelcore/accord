@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
-use super::{Clang, Native, compile, ir, maps};
+use super::{Clang, compile, ir, maps};
 use crate::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
@@ -137,12 +137,8 @@ fn unproved_cases_stop_as_the_interpreter_does() {
             .into_owned();
         let source = read(&case.join("main.accord"));
         let sources = Sources::files(vec![("main.accord".to_string(), source)]);
-        let Native {
-            program,
-            functions,
-            main,
-            ..
-        } = super::program(&sources).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let native = super::program(&sources).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let program = &native.program;
         let want = (
             read(&case.join("exit")).trim().parse::<i32>().ok(),
             read(&case.join("stdout")),
@@ -163,7 +159,10 @@ fn unproved_cases_stop_as_the_interpreter_does() {
             "{name} (interpreter): exit, stdout, stderr"
         );
         let dir = scratch(&name);
-        let native = compile_and_run(&clang, &dir, &ir("main.accord", &functions, &main));
+        let llvm = native
+            .emit("main.accord")
+            .unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let native = compile_and_run(&clang, &dir, &llvm);
         assert_eq!(native, want, "{name} (native): exit, stdout, stderr");
         let _ = std::fs::remove_dir_all(&dir);
     }

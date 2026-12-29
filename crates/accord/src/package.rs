@@ -1031,7 +1031,7 @@ fn reachable(
 /// record's fields, a `pub` enum's variants' fields and a `pub` machine's
 /// state. A runtime type is the runtime's, never `pub`, and only the root
 /// package declares one.
-fn public_types(program: &Program) -> Result<(), Rejected> {
+pub(crate) fn public_types(program: &Program) -> Result<(), Rejected> {
     let private: Vec<&str> = program
         .enums
         .iter()

@@ -5,6 +5,8 @@ mod machine;
 mod stand_in;
 mod standing;
 
+use std::collections::{HashMap, HashSet};
+
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
 use crate::syntax::{Clause, ClauseKind, Expr};
@@ -212,9 +214,18 @@ pub(crate) fn report(
     names: &[String],
     solvers: &Solvers,
 ) -> Report {
+    report_with_units(program, &identity::units(program), target, names, solvers)
+}
+
+pub(crate) fn report_with_units(
+    program: &syntax::Program,
+    all_units: &[identity::Unit<'_>],
+    target: Option<usize>,
+    names: &[String],
+    solvers: &Solvers,
+) -> Report {
     let solvers = &solvers.for_check();
     let file_of = |file: usize| names.get(file).cloned();
-    let all_units = identity::units(program);
     let targeted = |unit: &identity::Unit| target.is_none_or(|t| unit.source.file == t);
     let machines: Vec<_> = program
         .machines
@@ -222,17 +233,22 @@ pub(crate) fn report(
         .filter(|machine| target.is_none_or(|t| machine.file == t))
         .map(|machine| (machine, machine::check(program, machine, solvers)))
         .collect();
-    let needed: Vec<String> = all_units
+    let needed: HashSet<&str> = all_units
         .iter()
         .filter(|unit| targeted(unit))
         .flat_map(|unit| {
-            std::iter::once(unit.source.name.clone()).chain(unit.callees.iter().cloned())
+            std::iter::once(unit.source.name.as_str())
+                .chain(unit.callees.iter().map(String::as_str))
         })
-        .chain(machines.iter().flat_map(|(_, c)| c.callees.iter().cloned()))
+        .chain(
+            machines
+                .iter()
+                .flat_map(|(_, c)| c.callees.iter().map(String::as_str)),
+        )
         .collect();
     let units: Vec<_> = all_units
-        .into_iter()
-        .filter(|unit| needed.contains(&unit.source.name))
+        .iter()
+        .filter(|unit| needed.contains(unit.source.name.as_str()))
         .collect();
     let obligations: Vec<_> = units
         .iter()
@@ -240,7 +256,7 @@ pub(crate) fn report(
             obligation::unit_obligations(&unit.program)
                 .into_iter()
                 .enumerate()
-                .map(move |(index, o)| (unit, index, o))
+                .map(move |(index, o)| (*unit, index, o))
         })
         .collect();
     let mut verdicts = solvers.decide_batch(
@@ -311,17 +327,18 @@ pub(crate) fn report(
         },
     );
     drop(obligations);
+    let mut functions = HashMap::new();
+    for function in &program.functions {
+        functions.entry(function.name.as_str()).or_insert(function);
+    }
     // Each run with whether it is reported: an example in the target's files.
     let runs = program
         .examples
         .iter()
         .map(|example| (example, target.is_none_or(|t| example.file == t)))
-        .filter(|(example, reported)| *reported || needed.contains(&example.function))
+        .filter(|(example, reported)| *reported || needed.contains(example.function.as_str()))
         .filter_map(|(example, reported)| {
-            let function = program
-                .functions
-                .iter()
-                .find(|f| f.name == example.function)?;
+            let function = *functions.get(example.function.as_str())?;
             let run = ExampleRun {
                 function: function.origin().to_owned(),
                 text: example.text.clone(),
@@ -335,6 +352,27 @@ pub(crate) fn report(
         })
         .collect::<Vec<_>>();
     let mut openness = openness::determinacy(&units, solvers);
+    let mut verdicts_by_function = HashMap::<_, Vec<_>>::new();
+    for (index, verdict) in verdicts.iter().enumerate() {
+        verdicts_by_function
+            .entry(verdict.function.clone())
+            .or_default()
+            .push(index);
+    }
+    let mut runs_by_function = HashMap::<_, Vec<_>>::new();
+    for (run, _) in &runs {
+        runs_by_function
+            .entry(run.function.as_str())
+            .or_default()
+            .push(run);
+    }
+    let mut openness_by_function = HashMap::<_, Vec<_>>::new();
+    for (index, found) in openness.iter().enumerate() {
+        openness_by_function
+            .entry(found.function.clone())
+            .or_default()
+            .push(index);
+    }
     let kind_of = |unit: &identity::Unit| {
         if unit.source.spec {
             DefinitionKind::SpecFunction
@@ -343,16 +381,23 @@ pub(crate) fn report(
         }
     };
     let own = |unit: &identity::Unit, verdicts: &[Verdict], openness: &[Determinacy]| {
+        let name = &unit.source.name;
         standing_of(
             kind_of(unit),
-            verdicts.iter().filter(|v| v.function == unit.source.name),
-            runs.iter()
-                .map(|(run, _)| run)
-                .filter(|e| e.function == unit.source.name),
-            openness
-                .iter()
-                .find(|d| d.function == unit.source.name)
-                .map(|d| &d.openness),
+            verdicts_by_function
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|&index| &verdicts[index]),
+            runs_by_function
+                .get(name.as_str())
+                .into_iter()
+                .flatten()
+                .copied(),
+            openness_by_function
+                .get(name)
+                .and_then(|indices| indices.first())
+                .map(|&index| &openness[index].openness),
         )
     };
     // Each function's standing from its own evidence as the solvers decided
@@ -360,23 +405,18 @@ pub(crate) fn report(
     // caller's `unverified_specs` only when its own obligations don't prove
     // it defined. One defined through another that isn't is not listed; that
     // other one is, since a caller reaches it too.
-    let own_standings: Vec<(String, Standing)> = units
+    let own_standings: HashMap<_, _> = units
         .iter()
-        .map(|unit| (unit.source.name.clone(), own(unit, &verdicts, &openness)))
+        .map(|unit| (unit.source.name.as_str(), own(unit, &verdicts, &openness)))
         .collect();
     let standing_of_name = |name: &str| {
         own_standings
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or(Standing::Unverified, |(_, s)| *s)
+            .get(name)
+            .copied()
+            .unwrap_or(Standing::Unverified)
     };
-    let runtime = |name: &str| {
-        program
-            .functions
-            .iter()
-            .any(|f| f.name == name && f.is_runtime())
-    };
-    let spec = |name: &str| program.functions.iter().any(|f| f.name == name && f.spec);
+    let runtime = |name: &str| functions.get(name).is_some_and(|f| f.is_runtime());
+    let spec = |name: &str| functions.get(name).is_some_and(|f| f.spec);
     // The callees of `own` that aren't verified: the functions whose
     // contracts its proofs assume, then the spec functions whose definitions
     // they rest on. A function that calls itself has its own standing
@@ -400,11 +440,11 @@ pub(crate) fn report(
             continue;
         }
         let name = &unit.source.name;
-        for verdict in verdicts.iter_mut().filter(|v| &v.function == name) {
-            withhold(&mut verdict.outcome);
+        for &index in verdicts_by_function.get(name).into_iter().flatten() {
+            withhold(&mut verdicts[index].outcome);
         }
-        for found in openness.iter_mut().filter(|d| &d.function == name) {
-            withhold_openness(&mut found.openness);
+        for &index in openness_by_function.get(name).into_iter().flatten() {
+            withhold_openness(&mut openness[index].openness);
         }
     }
     let definitions: Vec<Definition> = units
@@ -461,11 +501,12 @@ pub(crate) fn report(
             }
         })
         .collect();
-    let reported = |name: &str| {
-        units
-            .iter()
-            .any(|unit| unit.source.name == name && targeted(unit))
-    };
+    let reported_names: HashSet<_> = units
+        .iter()
+        .filter(|unit| targeted(unit))
+        .map(|unit| unit.source.name.as_str())
+        .collect();
+    let reported = |name: &str| reported_names.contains(name);
     let definitions: Vec<Definition> = definitions
         .into_iter()
         .filter(|d| reported(&d.name))
@@ -511,14 +552,14 @@ pub(crate) fn report(
     }
     let standing = file_standing(&definitions);
     let strength = if solvers.mutates() {
+        let unproved: HashSet<_> = verdicts
+            .iter()
+            .filter(|v| !matches!(v.outcome, Outcome::Proved { .. }))
+            .map(|v| v.function.as_str())
+            .collect();
         let proved_units: Vec<_> = units
             .into_iter()
-            .filter(|unit| {
-                verdicts
-                    .iter()
-                    .filter(|v| v.function == unit.source.name)
-                    .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-            })
+            .filter(|unit| !unproved.contains(unit.source.name.as_str()))
             .collect();
         let start = solvers.on_strength.map(|notify| move || notify(standing));
         mutation::strengths(&proved_units, solvers, start)
@@ -540,22 +581,20 @@ pub(crate) fn report(
 /// obligation's is, for a function whose definition among `definitions`
 /// rests on a spec function not proved defined.
 pub(crate) fn empty_domains(
-    program: &syntax::Program,
+    units: &[identity::Unit<'_>],
     target: Option<usize>,
     definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<String> {
     let solvers = solvers.for_check();
-    let units: Vec<_> = identity::units(program)
-        .into_iter()
+    let withheld = withheld_specs(definitions);
+    let units: Vec<_> = units
+        .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
         .collect();
     crate::parallel::in_parallel(&units, solvers.batch_workers(), |unit| {
         let mut outcome = admission(&unit.program, &solvers)?;
-        if definitions
-            .iter()
-            .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
-        {
+        if withheld.contains(unit.source.name.as_str()) {
             withhold(&mut outcome);
         }
         matches!(
@@ -578,20 +617,17 @@ pub(crate) fn empty_domains(
 /// definition among `definitions` rests on a spec function not proved
 /// defined.
 pub(crate) fn idle_ensures(
-    program: &syntax::Program,
+    units: &[identity::Unit<'_>],
     target: Option<usize>,
     definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<IdleEnsures> {
     let solvers = solvers.for_check();
-    let units: Vec<_> = identity::units(program)
-        .into_iter()
+    let withheld = withheld_specs(definitions);
+    let units: Vec<_> = units
+        .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
-        .filter(|unit| {
-            !definitions
-                .iter()
-                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
-        })
+        .filter(|unit| !withheld.contains(unit.source.name.as_str()))
         .collect();
     let none = |program: &syntax::Program| {
         obligation::admission(program).is_some_and(|o| solvers.find_no_input(&o.script))
@@ -627,14 +663,23 @@ pub(crate) fn idle_ensures(
         .collect();
     // A clause with several such left sides is named once.
     found.dedup();
-    let admits_none: Vec<&str> = units
+    let has_idle: HashSet<_> = found.iter().map(|idle| idle.function.as_str()).collect();
+    let admits_none: HashSet<_> = units
         .iter()
-        .filter(|unit| found.iter().any(|i| i.function == unit.source.name))
+        .filter(|unit| has_idle.contains(unit.source.name.as_str()))
         .filter(|unit| none(&unit.program))
         .map(|unit| unit.source.name.as_str())
         .collect();
     found.retain(|i| !admits_none.contains(&i.function.as_str()));
     found
+}
+
+fn withheld_specs(definitions: &[Definition]) -> HashSet<&str> {
+    definitions
+        .iter()
+        .filter(|definition| !definition.unverified_specs.is_empty())
+        .map(|definition| definition.name.as_str())
+        .collect()
 }
 
 /// `unit`'s program with `premise` one more `requires` of its function.
@@ -723,7 +768,8 @@ fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
         let solvers = solvers().with_ledger(&dir);
         let mut program = syntax::parse(CONTRADICTORY).unwrap();
         check::check(&mut program, &[]).unwrap();
-        let domains = || super::empty_domains(&program, None, &[], &solvers);
+        let units = crate::identity::units(&program);
+        let domains = || super::empty_domains(&units, None, &[], &solvers);
         assert_eq!(domains(), ["identity"]);
         let shard = std::fs::read_dir(dir.join("evidence"))
             .unwrap()

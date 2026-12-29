@@ -364,7 +364,7 @@ fn build_modules(path: &str, out: &str) -> ExitCode {
         Ok(solvers) => solvers,
         Err(code) => return code,
     };
-    let built = match build(&sources, &solvers) {
+    let built = match build(&sources, &solvers.with_shared_ledger()) {
         Ok(built) => built,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
@@ -433,6 +433,11 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
         Ok(program) => program,
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
+    let name = program_name(path);
+    let built = match native::build(&program, &solvers.with_shared_ledger(), &name) {
+        Ok(built) => built,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
     let clang = match native::Clang::from_env() {
         Ok(clang) => clang,
         Err(message) => {
@@ -448,8 +453,6 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
             );
         }
     };
-    let name = program_name(path);
-    let built = native::build(&program, &solvers, &name);
     let Some(ir) = built.ir else {
         eprintln!(
             "{path}: nothing written: an obligation isn't proved or an example didn't pass; `accord check {path}` shows which"
@@ -615,13 +618,18 @@ fn check(
         }
         Err(code) => return code,
     };
-    let checked = if target.is_dir() {
-        verify_program(&sources, None, &solvers)
+    let standalone = (!target.is_dir()).then(|| sources.packages[0].files[0].1.as_str());
+    let checked = if !as_json {
+        accord::check_text(&sources, standalone, &solvers)
     } else {
-        verify(&sources.packages[0].files[0].1, &solvers)
+        match standalone {
+            Some(source) => verify(source, &solvers),
+            None => verify_program(&sources, None, &solvers),
+        }
+        .map(|report| (report, Ok((Vec::new(), Vec::new()))))
     };
-    let report = match checked {
-        Ok(report) => report,
+    let (report, warnings) = match checked {
+        Ok(result) => result,
         Err(diagnostic) => {
             return check_error(path, as_json, diagnostic);
         }
@@ -630,22 +638,14 @@ fn check(
         println!("{}", receipt::json(&report, path));
     } else {
         // A function is named only when both solvers found no input.
-        match accord::empty_domains(&sources, None, &report, &solvers) {
-            Ok(names) => {
+        match warnings {
+            Ok((names, idle)) => {
                 for name in names {
                     println!(
                         "warning      {name}: no input satisfies all its `requires` clauses\n             \
                          The proof covers no calls. Check the requirements."
                     );
                 }
-            }
-            Err(diagnostic) => eprintln!(
-                "{path}: couldn't check whether any input satisfies the `requires` clauses: {}",
-                diagnostic.message
-            ),
-        }
-        match accord::idle_ensures(&sources, None, &report, &solvers) {
-            Ok(idle) => {
                 for idle in idle {
                     println!(
                         "warning      {}: no input satisfies the left side of an `implies`\n             \
@@ -655,10 +655,16 @@ fn check(
                     );
                 }
             }
-            Err(diagnostic) => eprintln!(
-                "{path}: couldn't check whether any input satisfies the left side of each `implies`: {}",
-                diagnostic.message
-            ),
+            Err(diagnostic) => {
+                eprintln!(
+                    "{path}: couldn't check whether any input satisfies the `requires` clauses: {}",
+                    diagnostic.message
+                );
+                eprintln!(
+                    "{path}: couldn't check whether any input satisfies the left side of each `implies`: {}",
+                    diagnostic.message
+                );
+            }
         }
         println!("{}", receipt::text(&report));
     }

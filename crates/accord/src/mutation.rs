@@ -193,7 +193,7 @@ fn rejected(scripts: &obligation::MutantScripts, unit: &Unit, solvers: &Solvers)
 
 /// The strength of every function with an `ensures`, in source order.
 pub(crate) fn strengths(
-    units: &[Unit],
+    units: &[&Unit],
     solvers: &Solvers,
     start: Option<impl FnOnce()>,
 ) -> Vec<Strength> {

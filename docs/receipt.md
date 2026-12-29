@@ -181,6 +181,14 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
+## Phase timings
+
+Set `ACCORD_PROFILE=1` to print elapsed milliseconds for `check` and
+`build` phases on standard error. Frontend timing covers parsing and type
+checking, verification includes normalization and solver work, and text
+checks time their warning queries. Builds time code generation after
+verification. Native builds also time the clang compile and link step.
+
 ## Cache and freshness
 
 The reuse count groups ledger hits by the outcome shown on this check.
@@ -188,8 +196,9 @@ For example, `4 reused from the ledger (3 blocked, 1 refuted)` counts
 zero proofs. A blocked line marked `[ledger result withheld]` means
 Accord read a conclusion but could not use it as evidence.
 
-Native checks share a proof cache across projects and worktrees for the
-same OS user. Windows uses `%LOCALAPPDATA%\accord\cache`. Linux and macOS
+The `check`, `run`, `serve` and `build` commands share a proof cache across
+projects and worktrees for the same OS user. Windows uses
+`%LOCALAPPDATA%\accord\cache`. Linux and macOS
 use `$XDG_CACHE_HOME/accord` or `~/.cache/accord`. To isolate a project,
 set `ACCORD_LEDGER_DIR` to an absolute local directory you control. A
 relative path or unavailable cache disables disk reuse. Keep this directory
