@@ -1251,8 +1251,9 @@ pub(crate) fn check_provided(
 pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Execution, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
-    let report = crate::report(&program, None, &names, solvers);
-    if !report.permits_execution() {
+    if let Some(report) = crate::profile::timed("verify", || {
+        crate::evidence::execution_failure(&program, &names, solvers)
+    }) {
         return Ok(Execution::NotRun(report));
     }
     solvers.end_idle();

@@ -5,13 +5,16 @@ mod machine;
 mod stand_in;
 mod standing;
 
+use std::collections::{HashMap, HashSet};
+
 use standing::{file_standing, standing_of, with_callees, withhold, withhold_openness};
 
+use crate::ledger::{Manifest, ManifestProof};
 use crate::syntax::{Clause, ClauseKind, Expr};
 use crate::{
     Definition, DefinitionKind, Determinacy, ExampleRun, IdleEnsures, Inputs, ObligationKind,
-    Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret, mutation,
-    obligation, openness, syntax,
+    Openness, Outcome, Refutation, Report, Run, Solvers, Standing, Verdict, identity, interpret,
+    mutation, obligation, openness, syntax,
 };
 
 /// The value a model gives each runtime call of `o`, named by the call as
@@ -212,9 +215,42 @@ pub(crate) fn report(
     names: &[String],
     solvers: &Solvers,
 ) -> Report {
+    let units = crate::profile::timed("normalize", || identity::units(program));
+    report_with_units(program, &units, target, names, solvers)
+}
+
+pub(crate) fn report_with_units(
+    program: &syntax::Program,
+    all_units: &[identity::Unit<'_>],
+    target: Option<usize>,
+    names: &[String],
+    solvers: &Solvers,
+) -> Report {
+    check_with_units(program, all_units, target, names, solvers, false)
+        .expect("a report was requested")
+}
+
+/// An execution check needs a report only when the evidence blocks execution.
+pub(crate) fn execution_failure(
+    program: &syntax::Program,
+    names: &[String],
+    solvers: &Solvers,
+) -> Option<Report> {
+    let units = crate::profile::timed("normalize", || identity::units(program));
+    check_with_units(program, &units, None, names, solvers, true)
+        .filter(|report| !report.permits_execution())
+}
+
+fn check_with_units(
+    program: &syntax::Program,
+    all_units: &[identity::Unit<'_>],
+    target: Option<usize>,
+    names: &[String],
+    solvers: &Solvers,
+    execution_only: bool,
+) -> Option<Report> {
     let solvers = &solvers.for_check();
     let file_of = |file: usize| names.get(file).cloned();
-    let all_units = identity::units(program);
     let targeted = |unit: &identity::Unit| target.is_none_or(|t| unit.source.file == t);
     let machines: Vec<_> = program
         .machines
@@ -222,119 +258,265 @@ pub(crate) fn report(
         .filter(|machine| target.is_none_or(|t| machine.file == t))
         .map(|machine| (machine, machine::check(program, machine, solvers)))
         .collect();
-    let needed: Vec<String> = all_units
+    let needed: HashSet<&str> = all_units
         .iter()
         .filter(|unit| targeted(unit))
         .flat_map(|unit| {
-            std::iter::once(unit.source.name.clone()).chain(unit.callees.iter().cloned())
+            std::iter::once(unit.source.name.as_str())
+                .chain(unit.callees.iter().map(String::as_str))
         })
-        .chain(machines.iter().flat_map(|(_, c)| c.callees.iter().cloned()))
+        .chain(
+            machines
+                .iter()
+                .flat_map(|(_, c)| c.callees.iter().map(String::as_str)),
+        )
         .collect();
     let units: Vec<_> = all_units
-        .into_iter()
-        .filter(|unit| needed.contains(&unit.source.name))
-        .collect();
-    let obligations: Vec<_> = units
         .iter()
-        .flat_map(|unit| {
+        .filter(|unit| needed.contains(unit.source.name.as_str()))
+        .collect();
+    let ledger = solvers.manifest_ledger();
+    let manifests = if let Some(ledger) = ledger {
+        crate::parallel::in_parallel(&units, solvers.batch_workers(), |&unit| {
+            // Repeated effects always take the path through decide_body.
+            if unit.repeated_effect {
+                return (None, None);
+            }
+            let key = ledger.manifest_key(unit);
+            let hit = key.as_deref().and_then(|key| ledger.get_manifest(key));
+            (key, hit)
+        })
+    } else {
+        units.iter().map(|_| (None, None)).collect()
+    };
+    let misses: Vec<_> = units
+        .iter()
+        .zip(&manifests)
+        .enumerate()
+        .filter_map(|(slot, (&unit, (_, hit)))| hit.is_none().then_some((slot, unit)))
+        .collect();
+    let obligations: Vec<_> = crate::profile::timed("obligations", || {
+        crate::parallel::in_parallel(&misses, solvers.batch_workers(), |&(slot, unit)| {
             obligation::unit_obligations(&unit.program)
                 .into_iter()
                 .enumerate()
-                .map(move |(index, o)| (unit, index, o))
+                .map(|(index, o)| (slot, unit, index, o))
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
+    });
+    let decisions = crate::profile::timed("decisions", || {
+        solvers.decide_batch(
+            &obligations,
+            |(_, _, _, o)| (o.polarity, &o.script),
+            |(_, unit, index, o), script| {
+                let mut stand_in = Vec::new();
+                let mut parameters = Vec::new();
+                let (outcome, reused) = decide_body(unit, || {
+                    if !unit.source.generic.params.is_empty() {
+                        let (outcome, reused, search) =
+                            solvers.parametric(script, &o.params, o.polarity);
+                        if search
+                            && o.polarity == obligation::Polarity::Universal
+                            && matches!(outcome, Outcome::Undecided { .. })
+                            && let Some(found) = stand_in::search(unit, *index)
+                        {
+                            stand_in = found.substitution;
+                            parameters = found.parameters;
+                            return (
+                                Outcome::Refuted {
+                                    evidence: Refutation::Counterexample(found.inputs),
+                                },
+                                false,
+                            );
+                        }
+                        return (outcome, reused);
+                    }
+                    solvers.decide_enumerating(
+                        script,
+                        &o.runs(&unit.callee_bodies),
+                        &o.params,
+                        o.polarity,
+                        |model| interpret::replay(o, model),
+                        Some(&|| interpret::enumerate(o, &unit.program)),
+                    )
+                });
+                Verdict {
+                    kind: match o.claim {
+                        obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
+                        obligation::Claim::Covered => ObligationKind::Coverage,
+                        obligation::Claim::Reaches(_) => ObligationKind::RowReachability,
+                        obligation::Claim::InRange { .. } | obligation::Claim::Fits { .. } => {
+                            ObligationKind::Overflow
+                        }
+                        obligation::Claim::Requires { .. } => ObligationKind::Precondition,
+                        obligation::Claim::InBounds { .. } => ObligationKind::Bounds,
+                        obligation::Claim::Decreases { .. } => ObligationKind::Termination,
+                        obligation::Claim::Depth { .. } => ObligationKind::StackDepth,
+                        obligation::Claim::Invariants => ObligationKind::Invariant,
+                        obligation::Claim::Allowed => ObligationKind::Allowed,
+                    },
+                    outcome: match outcome {
+                        Outcome::Proved { witness } => Outcome::Proved {
+                            witness: witness.map(|mut inputs| {
+                                inputs.retain(|(name, _)| {
+                                    o.function.params.iter().any(|(p, _)| p == name)
+                                });
+                                inputs
+                            }),
+                        },
+                        other if stand_in.is_empty() => outcome_of(unit, o, other),
+                        other => other,
+                    },
+                    function: unit.source.name.clone(),
+                    key: identity::hash(&o.script),
+                    definition: unit.hash.clone(),
+                    reused,
+                    clause: o.clause.clone(),
+                    line: o.line,
+                    exploration: None,
+                    stand_in,
+                    parameters,
+                }
+            },
+        )
+    });
+    let mut by_unit = vec![Vec::new(); units.len()];
+    for ((slot, _, _, _), verdict) in obligations.iter().zip(decisions) {
+        by_unit[*slot].push(verdict);
+    }
+    drop(obligations);
+    let mut functions = HashMap::new();
+    for function in &program.functions {
+        functions.entry(function.name.as_str()).or_insert(function);
+    }
+    // Each run with whether it is reported: an example in the target's files.
+    let runs = crate::profile::timed("examples", || {
+        let examples: Vec<_> = program
+            .examples
+            .iter()
+            .map(|example| (example, target.is_none_or(|t| example.file == t)))
+            .filter(|(example, reported)| *reported || needed.contains(example.function.as_str()))
+            .filter_map(|(example, reported)| {
+                Some((
+                    example,
+                    reported,
+                    *functions.get(example.function.as_str())?,
+                ))
+            })
+            .collect();
+        crate::parallel::in_parallel(
+            &examples,
+            solvers.batch_workers(),
+            |&(example, reported, function)| {
+                let run = ExampleRun {
+                    function: function.origin().to_owned(),
+                    text: example.text.clone(),
+                    line: example.line,
+                    run: match interpret::run(example, function, &program.functions) {
+                        Ok(()) => Run::Passed,
+                        Err(reason) => Run::Failed { reason },
+                    },
+                };
+                (run, reported)
+            },
+        )
+    });
+    let slots: Vec<_> = units.iter().zip(manifests).collect();
+    let openness = crate::profile::timed("openness", || {
+        crate::parallel::in_parallel(&slots, solvers.batch_workers(), |(unit, (_, hit))| {
+            if hit.as_ref().is_some_and(|manifest| manifest.determined) {
+                Some(openness::describe(unit, Openness::Determined))
+            } else {
+                openness::search(unit, solvers)
+            }
+        })
+    });
+    let mut verdicts: Vec<_> = slots
+        .into_iter()
+        .zip(by_unit)
+        .zip(&openness)
+        .flat_map(|(((&unit, (key, hit)), mut verdicts), openness)| {
+            if let Some(manifest) = hit {
+                verdicts = manifest
+                    .proofs
+                    .into_iter()
+                    .map(|proof| Verdict {
+                        kind: proof.kind,
+                        function: unit.source.name.clone(),
+                        clause: proof.clause,
+                        line: proof.line,
+                        outcome: Outcome::Proved {
+                            witness: proof.witness,
+                        },
+                        key: proof.script_hash,
+                        definition: unit.hash.clone(),
+                        reused: true,
+                        exploration: None,
+                        stand_in: Vec::new(),
+                        parameters: Vec::new(),
+                    })
+                    .collect();
+            } else if let (Some(ledger), Some(key)) = (ledger, key)
+                && let Some(proofs) = verdicts
+                    .iter()
+                    .map(|v| match &v.outcome {
+                        Outcome::Proved { witness } => Some(ManifestProof {
+                            kind: v.kind,
+                            clause: v.clause.clone(),
+                            line: v.line,
+                            script_hash: v.key.clone(),
+                            witness: witness.clone(),
+                        }),
+                        _ => None,
+                    })
+                    .collect()
+            {
+                ledger.put_manifest(
+                    &key,
+                    &Manifest {
+                        proofs,
+                        determined: openness
+                            .as_ref()
+                            .is_some_and(|d| d.openness == Openness::Determined),
+                    },
+                );
+            }
+            for verdict in &mut verdicts {
+                if let Outcome::Proved {
+                    witness: Some(inputs),
+                } = &mut verdict.outcome
+                {
+                    *inputs = unit.source_inputs(inputs);
+                }
+            }
+            verdicts
         })
         .collect();
-    let mut verdicts = solvers.decide_batch(
-        &obligations,
-        |(_, _, o)| (o.polarity, &o.script),
-        |(unit, index, o), script| {
-            let mut stand_in = Vec::new();
-            let mut parameters = Vec::new();
-            let (outcome, reused) = decide_body(unit, || {
-                if !unit.source.generic.params.is_empty() {
-                    let (outcome, reused, search) =
-                        solvers.parametric(script, &o.params, o.polarity);
-                    if search
-                        && o.polarity == obligation::Polarity::Universal
-                        && matches!(outcome, Outcome::Undecided { .. })
-                        && let Some(found) = stand_in::search(unit, *index)
-                    {
-                        stand_in = found.substitution;
-                        parameters = found.parameters;
-                        return (
-                            Outcome::Refuted {
-                                evidence: Refutation::Counterexample(found.inputs),
-                            },
-                            false,
-                        );
-                    }
-                    return (outcome, reused);
-                }
-                solvers.decide_enumerating(
-                    script,
-                    &o.runs(&unit.callee_bodies),
-                    &o.params,
-                    o.polarity,
-                    |model| interpret::replay(o, model),
-                    Some(&|| interpret::enumerate(o, &unit.program)),
-                )
-            });
-            Verdict {
-                kind: match o.claim {
-                    obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
-                    obligation::Claim::Covered => ObligationKind::Coverage,
-                    obligation::Claim::Reaches(_) => ObligationKind::RowReachability,
-                    obligation::Claim::InRange { .. } | obligation::Claim::Fits { .. } => {
-                        ObligationKind::Overflow
-                    }
-                    obligation::Claim::Requires { .. } => ObligationKind::Precondition,
-                    obligation::Claim::InBounds { .. } => ObligationKind::Bounds,
-                    obligation::Claim::Decreases { .. } => ObligationKind::Termination,
-                    obligation::Claim::Depth { .. } => ObligationKind::StackDepth,
-                    obligation::Claim::Invariants => ObligationKind::Invariant,
-                    obligation::Claim::Allowed => ObligationKind::Allowed,
-                },
-                outcome: if stand_in.is_empty() {
-                    outcome_of(unit, o, outcome)
-                } else {
-                    outcome
-                },
-                function: unit.source.name.clone(),
-                key: identity::hash(&o.script),
-                definition: unit.hash.clone(),
-                reused,
-                clause: o.clause.clone(),
-                line: o.line,
-                exploration: None,
-                stand_in,
-                parameters,
-            }
-        },
-    );
-    drop(obligations);
-    // Each run with whether it is reported: an example in the target's files.
-    let runs = program
-        .examples
-        .iter()
-        .map(|example| (example, target.is_none_or(|t| example.file == t)))
-        .filter(|(example, reported)| *reported || needed.contains(&example.function))
-        .filter_map(|(example, reported)| {
-            let function = program
-                .functions
-                .iter()
-                .find(|f| f.name == example.function)?;
-            let run = ExampleRun {
-                function: function.origin().to_owned(),
-                text: example.text.clone(),
-                line: example.line,
-                run: match interpret::run(example, function, &program.functions) {
-                    Ok(()) => Run::Passed,
-                    Err(reason) => Run::Failed { reason },
-                },
-            };
-            Some((run, reported))
-        })
-        .collect::<Vec<_>>();
-    let mut openness = openness::determinacy(&units, solvers);
+    let mut openness: Vec<_> = openness.into_iter().flatten().collect();
+    let mut verdicts_by_function = HashMap::<_, Vec<_>>::new();
+    for (index, verdict) in verdicts.iter().enumerate() {
+        verdicts_by_function
+            .entry(verdict.function.clone())
+            .or_default()
+            .push(index);
+    }
+    let mut runs_by_function = HashMap::<_, Vec<_>>::new();
+    for (run, _) in &runs {
+        runs_by_function
+            .entry(run.function.as_str())
+            .or_default()
+            .push(run);
+    }
+    let mut openness_by_function = HashMap::<_, Vec<_>>::new();
+    for (index, found) in openness.iter().enumerate() {
+        openness_by_function
+            .entry(found.function.clone())
+            .or_default()
+            .push(index);
+    }
     let kind_of = |unit: &identity::Unit| {
         if unit.source.spec {
             DefinitionKind::SpecFunction
@@ -343,16 +525,23 @@ pub(crate) fn report(
         }
     };
     let own = |unit: &identity::Unit, verdicts: &[Verdict], openness: &[Determinacy]| {
+        let name = &unit.source.name;
         standing_of(
             kind_of(unit),
-            verdicts.iter().filter(|v| v.function == unit.source.name),
-            runs.iter()
-                .map(|(run, _)| run)
-                .filter(|e| e.function == unit.source.name),
-            openness
-                .iter()
-                .find(|d| d.function == unit.source.name)
-                .map(|d| &d.openness),
+            verdicts_by_function
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|&index| &verdicts[index]),
+            runs_by_function
+                .get(name.as_str())
+                .into_iter()
+                .flatten()
+                .copied(),
+            openness_by_function
+                .get(name)
+                .and_then(|indices| indices.first())
+                .map(|&index| &openness[index].openness),
         )
     };
     // Each function's standing from its own evidence as the solvers decided
@@ -360,23 +549,18 @@ pub(crate) fn report(
     // caller's `unverified_specs` only when its own obligations don't prove
     // it defined. One defined through another that isn't is not listed; that
     // other one is, since a caller reaches it too.
-    let own_standings: Vec<(String, Standing)> = units
+    let own_standings: HashMap<_, _> = units
         .iter()
-        .map(|unit| (unit.source.name.clone(), own(unit, &verdicts, &openness)))
+        .map(|unit| (unit.source.name.as_str(), own(unit, &verdicts, &openness)))
         .collect();
     let standing_of_name = |name: &str| {
         own_standings
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or(Standing::Unverified, |(_, s)| *s)
+            .get(name)
+            .copied()
+            .unwrap_or(Standing::Unverified)
     };
-    let runtime = |name: &str| {
-        program
-            .functions
-            .iter()
-            .any(|f| f.name == name && f.is_runtime())
-    };
-    let spec = |name: &str| program.functions.iter().any(|f| f.name == name && f.spec);
+    let runtime = |name: &str| functions.get(name).is_some_and(|f| f.is_runtime());
+    let spec = |name: &str| functions.get(name).is_some_and(|f| f.spec);
     // The callees of `own` that aren't verified: the functions whose
     // contracts its proofs assume, then the spec functions whose definitions
     // they rest on. A function that calls itself has its own standing
@@ -400,12 +584,42 @@ pub(crate) fn report(
             continue;
         }
         let name = &unit.source.name;
-        for verdict in verdicts.iter_mut().filter(|v| &v.function == name) {
-            withhold(&mut verdict.outcome);
+        for &index in verdicts_by_function.get(name).into_iter().flatten() {
+            withhold(&mut verdicts[index].outcome);
         }
-        for found in openness.iter_mut().filter(|d| &d.function == name) {
-            withhold_openness(&mut found.openness);
+        for &index in openness_by_function.get(name).into_iter().flatten() {
+            withhold_openness(&mut openness[index].openness);
         }
+    }
+    // Machine evidence can depend on spec functions as well. Settle those
+    // dependencies before deciding whether execution needs a report.
+    let machines: Vec<_> = machines
+        .into_iter()
+        .map(|(machine, mut checked)| {
+            (
+                checked.definition.unverified_callees,
+                checked.definition.unverified_specs,
+            ) = unverified(&machine.name, &checked.callees);
+            if !checked.definition.unverified_specs.is_empty() {
+                for verdict in &mut checked.verdicts {
+                    withhold(&mut verdict.outcome);
+                }
+            }
+            (machine, checked)
+        })
+        .collect();
+    if execution_only
+        && !solvers.mutates()
+        && crate::permits_execution(
+            verdicts
+                .iter()
+                .chain(machines.iter().flat_map(|(_, c)| &c.verdicts)),
+            runs.iter()
+                .map(|(run, _)| run)
+                .chain(machines.iter().flat_map(|(_, c)| &c.runs)),
+        )
+    {
+        return None;
     }
     let definitions: Vec<Definition> = units
         .iter()
@@ -461,11 +675,12 @@ pub(crate) fn report(
             }
         })
         .collect();
-    let reported = |name: &str| {
-        units
-            .iter()
-            .any(|unit| unit.source.name == name && targeted(unit))
-    };
+    let reported_names: HashSet<_> = units
+        .iter()
+        .filter(|unit| targeted(unit))
+        .map(|unit| unit.source.name.as_str())
+        .collect();
+    let reported = |name: &str| reported_names.contains(name);
     let definitions: Vec<Definition> = definitions
         .into_iter()
         .filter(|d| reported(&d.name))
@@ -484,17 +699,9 @@ pub(crate) fn report(
         .collect();
     let units: Vec<_> = units.into_iter().filter(|unit| targeted(unit)).collect();
     let (mut definitions, mut verdicts, mut examples) = (definitions, verdicts, examples);
-    for (machine, mut checked) in machines {
+    for (machine, checked) in machines {
         let mut definition = checked.definition;
         definition.file = file_of(machine.file);
-        (definition.unverified_callees, definition.unverified_specs) =
-            unverified(&machine.name, &checked.callees);
-        // A machine is one definition: what any member reaches, all wait on.
-        if !definition.unverified_specs.is_empty() {
-            for verdict in &mut checked.verdicts {
-                withhold(&mut verdict.outcome);
-            }
-        }
         definition.standing = with_callees(
             standing_of(
                 DefinitionKind::Machine,
@@ -510,29 +717,31 @@ pub(crate) fn report(
         examples.extend(checked.runs);
     }
     let standing = file_standing(&definitions);
-    let strength = if solvers.mutates() {
-        let proved_units: Vec<_> = units
-            .into_iter()
-            .filter(|unit| {
-                verdicts
-                    .iter()
-                    .filter(|v| v.function == unit.source.name)
-                    .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-            })
-            .collect();
-        let start = solvers.on_strength.map(|notify| move || notify(standing));
-        mutation::strengths(&proved_units, solvers, start)
-    } else {
-        Vec::new()
-    };
-    Report {
+    let strength = crate::profile::timed("mutation", || {
+        if solvers.mutates() {
+            let unproved: HashSet<_> = verdicts
+                .iter()
+                .filter(|v| !matches!(v.outcome, Outcome::Proved { .. }))
+                .map(|v| v.function.as_str())
+                .collect();
+            let proved_units: Vec<_> = units
+                .into_iter()
+                .filter(|unit| !unproved.contains(unit.source.name.as_str()))
+                .collect();
+            let start = solvers.on_strength.map(|notify| move || notify(standing));
+            mutation::strengths(&proved_units, solvers, start)
+        } else {
+            Vec::new()
+        }
+    });
+    Some(Report {
         verdicts,
         examples,
         definitions,
         standing,
         strength,
         openness,
-    }
+    })
 }
 
 /// The functions declared in file `target`, or in every file, whose
@@ -540,29 +749,36 @@ pub(crate) fn report(
 /// obligation's is, for a function whose definition among `definitions`
 /// rests on a spec function not proved defined.
 pub(crate) fn empty_domains(
-    program: &syntax::Program,
+    units: &[identity::Unit<'_>],
     target: Option<usize>,
     definitions: &[Definition],
     solvers: &Solvers,
 ) -> Vec<String> {
     let solvers = solvers.for_check();
-    let units: Vec<_> = identity::units(program)
-        .into_iter()
+    let withheld = withheld_specs(definitions);
+    let units: Vec<_> = units
+        .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
+        .filter(|unit| !withheld.contains(unit.source.name.as_str()))
+        .filter(|unit| {
+            unit.source
+                .clauses
+                .iter()
+                .any(|c| c.kind == ClauseKind::Requires)
+        })
         .collect();
     crate::parallel::in_parallel(&units, solvers.batch_workers(), |unit| {
-        let mut outcome = admission(&unit.program, &solvers)?;
-        if definitions
-            .iter()
-            .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
-        {
-            withhold(&mut outcome);
+        let function = unit.program.functions.first()?;
+        // An actual admitted input rules out an empty domain. An unsuccessful
+        // or budget-exhausted search leaves the same solver query as before.
+        if interpret::has_admitted_input(function, &unit.program) {
+            return None;
         }
         matches!(
-            outcome,
-            Outcome::Refuted {
+            admission(&unit.program, &solvers),
+            Some(Outcome::Refuted {
                 evidence: Refutation::NoSuchInput
-            }
+            })
         )
         .then(|| unit.source.name.clone())
     })
@@ -578,20 +794,19 @@ pub(crate) fn empty_domains(
 /// definition among `definitions` rests on a spec function not proved
 /// defined.
 pub(crate) fn idle_ensures(
-    program: &syntax::Program,
+    units: &[identity::Unit<'_>],
     target: Option<usize>,
     definitions: &[Definition],
     solvers: &Solvers,
+    empty: &[String],
 ) -> Vec<IdleEnsures> {
     let solvers = solvers.for_check();
-    let units: Vec<_> = identity::units(program)
-        .into_iter()
+    let withheld = withheld_specs(definitions);
+    let units: Vec<_> = units
+        .iter()
         .filter(|unit| target.is_none_or(|t| unit.source.file == t))
-        .filter(|unit| {
-            !definitions
-                .iter()
-                .any(|d| d.name == unit.source.name && !d.unverified_specs.is_empty())
-        })
+        .filter(|unit| !withheld.contains(unit.source.name.as_str()))
+        .filter(|unit| !empty.contains(&unit.source.name))
         .collect();
     let none = |program: &syntax::Program| {
         obligation::admission(program).is_some_and(|o| solvers.find_no_input(&o.script))
@@ -627,14 +842,28 @@ pub(crate) fn idle_ensures(
         .collect();
     // A clause with several such left sides is named once.
     found.dedup();
-    let admits_none: Vec<&str> = units
+    let has_idle: HashSet<_> = found.iter().map(|idle| idle.function.as_str()).collect();
+    let candidates: Vec<_> = units
         .iter()
-        .filter(|unit| found.iter().any(|i| i.function == unit.source.name))
-        .filter(|unit| none(&unit.program))
-        .map(|unit| unit.source.name.as_str())
+        .filter(|unit| has_idle.contains(unit.source.name.as_str()))
+        .collect();
+    let admits_none: HashSet<_> =
+        crate::parallel::in_parallel(&candidates, solvers.batch_workers(), |unit| {
+            none(&unit.program).then_some(unit.source.name.as_str())
+        })
+        .into_iter()
+        .flatten()
         .collect();
     found.retain(|i| !admits_none.contains(&i.function.as_str()));
     found
+}
+
+fn withheld_specs(definitions: &[Definition]) -> HashSet<&str> {
+    definitions
+        .iter()
+        .filter(|definition| !definition.unverified_specs.is_empty())
+        .map(|definition| definition.name.as_str())
+        .collect()
 }
 
 /// `unit`'s program with `premise` one more `requires` of its function.
@@ -723,7 +952,8 @@ fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
         let solvers = solvers().with_ledger(&dir);
         let mut program = syntax::parse(CONTRADICTORY).unwrap();
         check::check(&mut program, &[]).unwrap();
-        let domains = || super::empty_domains(&program, None, &[], &solvers);
+        let units = crate::identity::units(&program);
+        let domains = || super::empty_domains(&units, None, &[], &solvers);
         assert_eq!(domains(), ["identity"]);
         let shard = std::fs::read_dir(dir.join("evidence"))
             .unwrap()

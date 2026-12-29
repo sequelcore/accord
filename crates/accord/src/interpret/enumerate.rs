@@ -6,11 +6,12 @@
 
 use super::replay::{Replay, replay};
 use super::value::Value;
+use super::{Budget, Names, admits_within};
 use crate::obligation::{Obligation, Polarity};
 use std::sync::Arc;
 
 use super::value::insert;
-use crate::syntax::{Ordered, Program, Type, Width};
+use crate::syntax::{Function, Ordered, Program, Type, Width};
 use crate::{Inputs, Outcome, Refutation};
 
 /// The most combinations of parameters tried for one obligation.
@@ -249,6 +250,68 @@ pub(super) fn indices(count: usize) -> Vec<Vec<usize>> {
             .collect();
     }
     out
+}
+
+/// The most combinations [`has_admitted_input`] tries, and the total
+/// interpreter call budget shared across the search.
+const SMALL_TRIED: usize = 256;
+const SMALL_CALL_BUDGET: usize = 2_000;
+/// The largest integer it gives a parameter, either way from zero: a
+/// recursion that counts down from a width's end takes too long to run.
+const SMALL_INTEGER: i128 = 3;
+
+/// Whether any small input is admitted by `function`'s contract within a
+/// bounded call budget. Stops on the first admitted input; a budget stop
+/// returns `false` so the caller falls through to the solvers.
+pub(crate) fn has_admitted_input(function: &Function, program: &Program) -> bool {
+    let parts: Vec<Vec<Value>> = function
+        .params
+        .iter()
+        .map(|(_, ty)| {
+            let mut tried = values(ty, program);
+            tried.retain(|v| !matches!(v, Value::Int(n) if n.abs() > SMALL_INTEGER));
+            tried
+        })
+        .collect();
+    if parts.iter().any(Vec::is_empty) {
+        return false;
+    }
+    let all = parts
+        .iter()
+        .fold(1usize, |all, part| all.saturating_mul(part.len()));
+    let combinations = if all <= SMALL_TRIED {
+        product(&parts, SMALL_TRIED)
+    } else {
+        // A step of SplitMix64 seeded by the combination and the parameter.
+        let pick = |seed: usize| {
+            let mut z = (seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        (0..SMALL_TRIED)
+            .map(|n| {
+                let seeds = n * parts.len() + 1..;
+                let chosen = |(part, seed): (&Vec<Value>, usize)| {
+                    part[(pick(seed) % part.len() as u64) as usize].clone()
+                };
+                parts.iter().zip(seeds).map(chosen).collect()
+            })
+            .collect()
+    };
+    let budget = Budget::new(SMALL_CALL_BUDGET);
+    for values in combinations {
+        let names: Names = function
+            .params
+            .iter()
+            .map(|(name, _)| name.clone())
+            .zip(values)
+            .collect();
+        if admits_within(function, &names, &program.functions, Some(&budget)).is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Tries small inputs for `obligation`, whose function `program` declares

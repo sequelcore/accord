@@ -120,9 +120,10 @@ input satisfies together: `warning      f: no input satisfies all its
 Both solvers must find no input of the parameters' types; an unknown answer,
 a disagreement or a missing solver gives no warning, and nothing is inferred
 from examples. Like a [blocked](checking.md#blocked) outcome, it is withheld for a
-function whose `unverified_specs` isn't empty. The warning asks the solvers
-once more for each function with a `requires`, in text mode only. It changes
-no standing, exit code, JSON receipt, build or run. A machine's members are not covered: an init's `requires` and
+function whose `unverified_specs` isn't empty. In text mode, the checker tries
+concrete inputs first and asks the solvers if none of them meets every
+`requires`. It changes no standing, exit code, JSON receipt, build or run.
+A machine's members are not covered: an init's `requires` and
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
@@ -181,6 +182,16 @@ they are not failed proof attempts. In text mode pre-check errors go to stderr
 with an ACC code. A crash, interrupted command, empty output, or unreadable JSON
 must never be accepted as verified.
 
+## Phase timings
+
+Set `ACCORD_PROFILE=1` to print elapsed milliseconds on standard error.
+`check` and `build` time parsing and type checking. `check`, `build` and
+`run` time opening the proof ledger and break out verification into
+normalization, obligation generation, decisions, examples, openness and
+mutation. Text checks time empty-domain and idle-ensures warnings separately.
+Builds time code generation after verification. Native builds also time the
+clang compile and link step.
+
 ## Cache and freshness
 
 The reuse count groups ledger hits by the outcome shown on this check.
@@ -188,14 +199,25 @@ For example, `4 reused from the ledger (3 blocked, 1 refuted)` counts
 zero proofs. A blocked line marked `[ledger result withheld]` means
 Accord read a conclusion but could not use it as evidence.
 
-Native checks share a proof cache across projects and worktrees for the
-same OS user. Windows uses `%LOCALAPPDATA%\accord\cache`. Linux and macOS
+The `check`, `run`, `serve` and `build` commands share a proof cache across
+projects and worktrees for the same OS user. Windows uses
+`%LOCALAPPDATA%\accord\cache`. Linux and macOS
 use `$XDG_CACHE_HOME/accord` or `~/.cache/accord`. To isolate a project,
 set `ACCORD_LEDGER_DIR` to an absolute local directory you control. A
 relative path or unavailable cache disables disk reuse. Keep this directory
-private because cached evidence can include input values. The cache targets
-1 GiB, evicting older entries in each shard after writes. Changing the
-cache directory does not change the solver budget.
+private because cached evidence can include input values. Each cache
+namespace (`evidence` and `manifests`) targets 1 GiB (up to 2 GiB total),
+evicting older entries in each shard after writes. Changing the cache
+directory does not change the solver budget.
+
+For units whose obligations are all `proved`, Accord also stores an
+authenticated pre-SMT manifest under `manifests/`, keyed by the compiler
+and solver builds and the full normalized unit program (including source
+names and line numbers, so shifting lines above a definition misses the
+manifest and falls back to the per-query ledger), so warm checks and
+builds skip rebuilding SMT scripts while still recomputing standing,
+withholding, examples and execution permission. Set `ACCORD_MANIFEST=0` to
+bypass manifest reads and writes (`--cross-check` also bypasses them).
 
 On Linux and macOS, Accord skips disk reuse if the cache or key directory
 is writable by the group or other users. If an older installation created

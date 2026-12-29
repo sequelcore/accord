@@ -75,16 +75,19 @@ pub struct Build {
 /// proved and every example passes. An open case doesn't block it: each
 /// module's header names the functions that have one.
 pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> {
-    let (program, names) = crate::package::program_of(sources)?;
+    let (program, names) =
+        crate::profile::timed("frontend", || crate::package::program_of(sources))?;
     check_writable(&program, &names)?;
     check_public_names(&program, &names)?;
     check_exports(&program, &names)?;
-    let report = crate::report(&program, None, &names, solvers);
+    let report = crate::profile::timed("verify", || crate::report(&program, None, &names, solvers));
     let modules = report.permits_execution().then(|| {
-        modules(&program, &names, &report.openness)
-            .into_iter()
-            .map(|(name, source)| Module { name, source })
-            .collect()
+        crate::profile::timed("lower_emit", || {
+            modules(&program, &names, &report.openness)
+                .into_iter()
+                .map(|(name, source)| Module { name, source })
+                .collect()
+        })
     });
     Ok(Build { report, modules })
 }

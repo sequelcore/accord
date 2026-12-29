@@ -201,15 +201,20 @@ fn a_change_re_checks_exactly_what_it_touches_and_a_rename_nothing() {
     assert!(after_enum[1].1.iter().all(|&r| r), "`add` doesn't");
 
     // An entry that can't be read is decided again, never trusted.
-    let evidence = dir.join("evidence");
-    for shard in std::fs::read_dir(&evidence)
-        .expect("the ledger exists")
-        .flatten()
-    {
-        if shard.path().is_dir() {
-            for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
-                if entry.path().extension().is_some_and(|ext| ext == "json") {
-                    std::fs::write(entry.path(), "not evidence").expect("written");
+    for namespace in ["evidence", "manifests"] {
+        let path = dir.join(namespace);
+        if namespace == "manifests" && !path.exists() {
+            continue;
+        }
+        for shard in std::fs::read_dir(path)
+            .expect("the ledger exists")
+            .flatten()
+        {
+            if shard.path().is_dir() {
+                for entry in std::fs::read_dir(shard.path()).unwrap().flatten() {
+                    if entry.path().extension().is_some_and(|ext| ext == "json") {
+                        std::fs::write(entry.path(), "not evidence").expect("written");
+                    }
                 }
             }
         }

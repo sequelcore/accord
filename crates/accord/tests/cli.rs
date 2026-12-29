@@ -56,6 +56,55 @@ fn accord(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn text_check_profiles_each_phase_on_stderr() {
+    let folder = Folder::new("profile");
+    let source = folder.write(
+        "main.accord",
+        "fn same(x: i32) -> i32 ensures result == x { x }",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_accord"))
+        .arg("check")
+        .arg(source)
+        .env("ACCORD_PROFILE", "1")
+        .env("ACCORD_LEDGER_DIR", &folder.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let phases: Vec<_> = stderr
+        .lines()
+        .filter(|line| !line.starts_with("accord profile: "))
+        .map(|line| {
+            let (phase, duration) = line
+                .strip_prefix("accord profile ")
+                .unwrap()
+                .split_once('=')
+                .unwrap();
+            assert!(duration.strip_suffix("ms").unwrap().parse::<f64>().is_ok());
+            phase
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "ledger_open",
+            "frontend",
+            "normalize",
+            "obligations",
+            "decisions",
+            "examples",
+            "openness",
+            "mutation",
+            "verify",
+            "empty_domains",
+            "idle_ensures",
+            "warnings",
+        ]
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("accord profile"));
+}
+
+#[test]
 fn unavailable_slot_directory_is_a_setup_error() {
     let folder = Folder::new("blocked-slots");
     folder.write("accord/slots", "not a directory");
@@ -1250,4 +1299,119 @@ fn a_problem_in_a_dependency_is_reported_where_the_file_is() {
     let (path, message) = rejected();
     assert_eq!(path, real(&manifest), "{message}");
     assert!(message.starts_with(":2: "), "{message}");
+}
+
+#[test]
+fn empty_domain_warning_does_not_hang_on_deep_spec_requires() {
+    let folder = Folder::new("deep-empty-domain");
+    folder.write(
+        "deep.accord",
+        "spec fn down(n: i64) -> Bool\n\
+         \tdecreases n\n\
+         {\n\
+         \tif n <= 0 { true } else { down(n: n - 1) }\n\
+         }\n\n\
+         fn impossible(x: i64) -> i64\n\
+         \trequires down(n: 1000000000) and x > 0 and x < 0\n\
+         \tensures result == x\n\
+         {\n\
+         \tx\n\
+         }\n",
+    );
+    let started = std::time::Instant::now();
+    let (code, stdout, stderr) = accord_in(&folder.0, &["check", "deep.accord"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("impossible") && stdout.contains("no input"),
+        "expected empty-domain warning on stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "empty-domain check took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn build_reuses_the_shared_ledger_and_rejects_a_tampered_entry() {
+    let folder = Folder::new("build-ledger");
+    folder.write(
+        "ok.accord",
+        "fn double(x: i32) -> i32\n\
+         \trequires x >= 0 and x <= 1000\n\
+         \tensures result == x + x\n\
+         {\n\
+         \tx + x\n\
+         }\n\n\
+         fn main(args: List<Text>) -> i32 {\n\
+         \tdouble(x: 0)\n\
+         }\n",
+    );
+    let ledger = folder.0.join("ledger");
+    let run_with_ledger = |args: &[&str], fast: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_accord"));
+        cmd.current_dir(&folder.0)
+            .env("ACCORD_LEDGER_DIR", &ledger)
+            .args(args);
+        if fast {
+            cmd.env("ACCORD_DEV_FAST", "1");
+        }
+        let output = cmd.output().expect("accord runs");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let (code, _, stderr) = run_with_ledger(&["check", "ok.accord"], false);
+    assert_eq!(code, Some(0), "{stderr}");
+
+    let (code, _, stderr) = run_with_ledger(
+        &[
+            "build",
+            "ok.accord",
+            "--target",
+            "native",
+            "--out",
+            "built1",
+        ],
+        true,
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    let receipt_text =
+        std::fs::read_to_string(folder.0.join("built1/ok.receipt.json")).expect("receipt");
+    let receipt: serde_json::Value = serde_json::from_str(&receipt_text).expect("receipt JSON");
+    assert!(
+        receipt.to_string().contains("\"reused\":true"),
+        "expected build to reuse ledger entries: {receipt}"
+    );
+
+    // Tamper every cached entry and verify build ignores it and re-decides cleanly.
+    let mut tampered = 0usize;
+    let evidence_dir = ledger.join("evidence");
+    if let Ok(shards) = std::fs::read_dir(&evidence_dir) {
+        for shard in shards.flatten() {
+            if let Ok(entries) = std::fs::read_dir(shard.path()) {
+                for entry in entries.flatten() {
+                    if entry.path().is_file() {
+                        std::fs::write(entry.path(), b"corrupted").expect("tamper");
+                        tampered += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(tampered > 0, "expected ledger entries to tamper");
+    let (code, _, stderr) = run_with_ledger(
+        &[
+            "build",
+            "ok.accord",
+            "--target",
+            "native",
+            "--out",
+            "built2",
+        ],
+        true,
+    );
+    assert_eq!(code, Some(0), "{stderr}");
 }

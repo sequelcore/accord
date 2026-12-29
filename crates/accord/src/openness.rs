@@ -48,7 +48,7 @@ pub struct Determinacy {
     pub free: Vec<String>,
 }
 
-fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
+pub(crate) fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
     let function = unit.program.functions.first()?;
     let functions = &unit.program.functions;
     if !function
@@ -132,7 +132,11 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
             reason: "the search gave no witness".to_string(),
         },
     };
-    Some(Determinacy {
+    Some(describe(unit, openness))
+}
+
+pub(crate) fn describe(unit: &Unit, openness: Openness) -> Determinacy {
+    Determinacy {
         function: unit.source.name.clone(),
         openness,
         free: unit
@@ -142,13 +146,5 @@ fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
             .filter(|c| c.kind == ClauseKind::Open)
             .map(|c| c.text.clone())
             .collect(),
-    })
-}
-
-/// The openness of every function with an `ensures`, in source order.
-pub(crate) fn determinacy(units: &[Unit], solvers: &Solvers) -> Vec<Determinacy> {
-    crate::parallel::in_parallel(units, solvers.batch_workers(), |unit| search(unit, solvers))
-        .into_iter()
-        .flatten()
-        .collect()
+    }
 }

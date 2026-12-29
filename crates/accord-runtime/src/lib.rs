@@ -1110,6 +1110,57 @@ pub struct Header {
     pub length: i64,
 }
 
+// The direct emitter only passes live Text and List<Text> headers here.
+// A zero count denotes read-only storage. Never even write zero back.
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+mod x64_counts {
+    use super::{Header, accord_free, elements};
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn accord_x64_retain(p: *mut Header) {
+        // SAFETY: counted values belong to this thread.
+        unsafe {
+            if (*p).count != 0 {
+                (*p).count += 1;
+            }
+        }
+    }
+
+    unsafe fn last(p: *mut Header) -> bool {
+        // SAFETY: the ownership pass transfers one live reference.
+        unsafe {
+            if (*p).count == 0 {
+                return false;
+            }
+            (*p).count -= 1;
+            (*p).count == 0
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn accord_x64_release_text(p: *mut Header) {
+        // SAFETY: Text contains only code points.
+        unsafe {
+            if last(p) {
+                accord_free(p);
+            }
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn accord_x64_release_args(p: *mut Header) {
+        // SAFETY: each slot in the argument list owns one Text reference.
+        unsafe {
+            if last(p) {
+                for &item in elements::<*mut Header>(p) {
+                    accord_x64_release_text(item);
+                }
+                accord_free(p);
+            }
+        }
+    }
+}
+
 /// The values this thread allocated and hasn't freed yet, counted as an
 /// atomic would be, though no other thread sees the count.
 struct Alive;

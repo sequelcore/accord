@@ -23,6 +23,7 @@ mod obligation;
 mod openness;
 mod package;
 mod parallel;
+mod profile;
 mod rat;
 pub mod receipt;
 mod run;
@@ -441,11 +442,16 @@ impl Report {
     /// Runs and builds require every obligation to be proved and every
     /// example to pass. Open specifications affect review standing only.
     pub(crate) fn permits_execution(&self) -> bool {
-        self.verdicts
-            .iter()
-            .all(|v| matches!(v.outcome, Outcome::Proved { .. }))
-            && self.examples.iter().all(|e| e.run == Run::Passed)
+        permits_execution(self.verdicts.iter(), self.examples.iter())
     }
+}
+
+fn permits_execution<'a>(
+    mut verdicts: impl Iterator<Item = &'a Verdict>,
+    mut examples: impl Iterator<Item = &'a ExampleRun>,
+) -> bool {
+    verdicts.all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        && examples.all(|e| e.run == Run::Passed)
 }
 
 /// Parses and checks `source`, decides every obligation in it and runs every
@@ -455,9 +461,17 @@ impl Report {
 /// table's coverage and each row's reachability, and each arithmetic
 /// operation's range. Or the diagnostic that rejected the file.
 pub fn verify(source: &str, solvers: &Solvers) -> Result<Report, Diagnostic> {
-    let mut program = syntax::parse(source)?;
-    check::check(&mut program, &[])?;
-    Ok(report(&program, None, &[], solvers))
+    let (report, ()) = checked(
+        || {
+            let mut program = syntax::parse(source)?;
+            check::check(&mut program, &[])?;
+            Ok((program, Vec::new(), ()))
+        },
+        None,
+        solvers,
+        |_, _, _| (),
+    )?;
+    Ok(report)
 }
 
 /// Parses and checks a program, its root package and every package it
@@ -471,12 +485,74 @@ pub fn verify_program(
     only: Option<&str>,
     solvers: &Solvers,
 ) -> Result<Report, Diagnostic> {
-    let (program, names) = package::program_of(sources)?;
+    let (report, ()) = checked(
+        || package::program_of(sources).map(|(program, names)| (program, names, ())),
+        only,
+        solvers,
+        |_, _, _| (),
+    )?;
+    Ok(report)
+}
+
+/// The text command's receipt and its warnings, computed from the same check.
+/// With `standalone`, the file is checked under standalone rules.
+#[doc(hidden)]
+pub fn check_text(
+    sources: &Sources,
+    standalone: Option<&str>,
+    solvers: &Solvers,
+) -> Result<(Report, TextWarnings), Diagnostic> {
+    checked(
+        || match standalone {
+            Some(source) => {
+                let mut program = syntax::parse(source)?;
+                // Standalone verification permits private types in public
+                // signatures. Warnings historically used the package rules.
+                let warning_error = package::public_types(&program).err().map(|(d, _)| d);
+                check::check(&mut program, &[])?;
+                Ok((program, Vec::new(), warning_error))
+            }
+            None => package::program_of(sources).map(|(program, names)| (program, names, None)),
+        },
+        None,
+        solvers,
+        |units, report, warning_error| {
+            profile::timed("warnings", || match warning_error {
+                Some(diagnostic) => Err(diagnostic),
+                None => {
+                    let empty = profile::timed("empty_domains", || {
+                        evidence::empty_domains(units, None, &report.definitions, solvers)
+                    });
+                    let idle = profile::timed("idle_ensures", || {
+                        evidence::idle_ensures(units, None, &report.definitions, solvers, &empty)
+                    });
+                    Ok((empty, idle))
+                }
+            })
+        },
+    )
+}
+
+type TextWarnings = Result<(Vec<String>, Vec<IdleEnsures>), Diagnostic>;
+
+fn checked<T, W>(
+    frontend: impl FnOnce() -> Result<(syntax::Program, Vec<String>, T), Diagnostic>,
+    only: Option<&str>,
+    solvers: &Solvers,
+    warnings: impl FnOnce(&[identity::Unit<'_>], &Report, T) -> W,
+) -> Result<(Report, W), Diagnostic> {
+    let (program, names, context) = profile::timed("frontend", frontend)?;
     let target = only.and_then(|name| names.iter().position(|n| n == name));
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
-    Ok(report(&program, target, &names, solvers))
+    let (report, units) = profile::timed("verify", || {
+        let units = profile::timed("normalize", || identity::units(&program));
+        let report = evidence::report_with_units(&program, &units, target, &names, solvers);
+        (report, units)
+    });
+    let warnings = warnings(&units, &report, context);
+    Ok((report, warnings))
 }
 
 /// As [`verify_program`], until `cancel` is cancelled from another thread:
@@ -500,8 +576,9 @@ pub fn verify_program_cancellable(
 /// disagreement or a solver that didn't answer names none, nor does a
 /// function whose definition in `report`, the check of the same `sources`,
 /// rests on a spec function not proved defined: its finding is withheld, as
-/// the report's are. It asks the solvers once for each function with a
-/// `requires`, and changes no report.
+/// the report's are. A concrete input meeting every `requires` rules out
+/// an empty domain. Otherwise both solvers must find no input. It changes
+/// no report.
 pub fn empty_domains(
     sources: &Sources,
     only: Option<&str>,
@@ -514,7 +591,7 @@ pub fn empty_domains(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(evidence::empty_domains(
-        &program,
+        &identity::units(&program),
         target,
         &report.definitions,
         solvers,
@@ -552,9 +629,10 @@ pub fn idle_ensures(
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
     Ok(evidence::idle_ensures(
-        &program,
+        &identity::units(&program),
         target,
         &report.definitions,
         solvers,
+        &[],
     ))
 }

@@ -65,12 +65,14 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
 
 /// Every function of a checked program, normalized, in source order.
 pub(crate) fn units(program: &Program) -> Vec<Unit<'_>> {
-    program
+    let sources: Vec<_> = program
         .functions
         .iter()
         .filter(|source| !source.is_runtime() && source.generic.instance.is_none())
-        .map(|source| unit(program, source))
-        .collect()
+        .collect();
+    crate::parallel::in_parallel(&sources, crate::parallel::threads(), |source| {
+        unit(program, source)
+    })
 }
 
 /// `source` normalized, with the functions of `program` it calls. `source`

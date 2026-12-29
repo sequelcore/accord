@@ -513,7 +513,7 @@ impl Solvers {
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn with_shared_ledger(mut self) -> Self {
-        self.ledger = Ledger::shared(&self.z3, &self.cvc5);
+        self.ledger = crate::profile::timed("ledger_open", || Ledger::shared(&self.z3, &self.cvc5));
         self
     }
 
@@ -595,6 +595,12 @@ impl Solvers {
         self.mutate
     }
 
+    pub(crate) fn manifest_ledger(&self) -> Option<&Ledger> {
+        if self.cross_check || std::env::var_os("ACCORD_MANIFEST").is_some_and(|v| v == "0") {
+            return None;
+        }
+        self.ledger.as_ref()
+    }
     /// Sample once per outer batch. Never preempt a running solver.
     pub(crate) fn batch_workers(&self) -> usize {
         #[cfg(not(target_arch = "wasm32"))]
@@ -680,12 +686,12 @@ impl Solvers {
             });
         }
         let mut groups = std::collections::HashMap::new();
-        for (index, item) in items.iter().enumerate() {
-            let (polarity, script) = query(item);
-            groups
-                .entry((polarity, self.script(script)))
-                .or_insert_with(Vec::new)
-                .push(index);
+        let queries: Vec<_> = items.iter().map(query).collect();
+        let scripts = parallel::in_parallel(&queries, self.batch_workers(), |&(polarity, raw)| {
+            (polarity, self.script(raw))
+        });
+        for (index, key) in scripts.into_iter().enumerate() {
+            groups.entry(key).or_insert_with(Vec::new).push(index);
         }
         let mut groups: Vec<_> = groups.into_iter().collect();
         groups.sort_unstable_by_key(|(_, indices)| indices[0]);

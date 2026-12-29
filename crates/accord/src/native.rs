@@ -26,6 +26,8 @@ mod counts;
 #[cfg(test)]
 mod differential;
 mod emit;
+#[cfg(all(target_arch = "x86_64", any(test, all(windows, target_env = "msvc"))))]
+pub(crate) mod fast_x64;
 mod flow;
 mod ir;
 mod lower;
@@ -103,6 +105,26 @@ impl Clang {
     pub fn version(&self) -> &str {
         &self.version
     }
+
+    /// Ask clang to search its installation directory and executable path.
+    fn has_lld(&self) -> bool {
+        let linker = if cfg!(target_env = "msvc") {
+            "lld-link"
+        } else if cfg!(target_os = "macos") {
+            "ld64.lld"
+        } else {
+            "ld.lld"
+        };
+        let query = format!("--print-prog-name={linker}{}", std::env::consts::EXE_SUFFIX);
+        Command::new(&self.path)
+            .arg(query)
+            .output()
+            .is_ok_and(|output| {
+                let answer = String::from_utf8_lossy(&output.stdout);
+                let path = Path::new(answer.trim());
+                output.status.success() && path.is_absolute() && path.is_file()
+            })
+    }
 }
 
 /// The version in the first line `clang --version` writes, such as `20.1.8`
@@ -117,21 +139,12 @@ fn version_of(line: &str) -> Option<String> {
     well_formed.then(|| version.to_string())
 }
 
-/// A program that native code can build, checked for what native code
-/// supports but not yet proved.
+/// A checked program with a native entry point, before proof and lowering.
 pub struct Native {
     program: Program,
     names: Vec<String>,
-    /// The entry and every function it calls, as LLVM IR, without the C
-    /// `main`.
-    functions: String,
-    /// The symbol the C `main` hands to the runtime.
-    main: String,
-    /// The runtime's function that takes it.
-    start: &'static str,
-    /// What that takes between the symbol and the program's name, each a
-    /// type and a value.
-    given: Vec<(&'static str, String)>,
+    index: usize,
+    handler: Option<crate::run::HandlerSpec>,
 }
 
 /// The runtime's function that runs a program's `main`.
@@ -160,11 +173,10 @@ fn unsupported(line: usize, file: usize, names: &[String], message: &str) -> Dia
     }
 }
 
-/// Reads a program and refuses one native code can't build: one without
-/// `fn main(args: List<Text>) -> i32`, or that reaches from `main` what
-/// native code doesn't build yet.
+/// Reads a program and requires `fn main(args: List<Text>) -> i32`.
 pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
-    let (program, names) = crate::package::program_of(sources)?;
+    let (program, names) =
+        crate::profile::timed("frontend", || crate::package::program_of(sources))?;
     crate::run::check_provided(&program, &names, "accord build")?;
     let Some(index) = program.functions.iter().position(|f| f.name == "main") else {
         return Err(Diagnostic::new(
@@ -180,27 +192,49 @@ pub fn program(sources: &Sources) -> Result<Native, Diagnostic> {
         )
         .in_file(names.get(main.file).map_or("", String::as_str)));
     }
-    let (functions, main) = written(&program, &names, index)?;
     Ok(Native {
         program,
         names,
-        functions,
-        main,
-        start: START,
-        given: Vec::new(),
+        index,
+        handler: None,
     })
 }
 
 /// [`program`], for an executable that serves requests with the program's
 /// `handle` ([`crate::run::handler`]) as `accord serve` does.
 pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
-    let (program, names) = crate::package::program_of(sources)?;
+    let (program, names) =
+        crate::profile::timed("frontend", || crate::package::program_of(sources))?;
     crate::run::check_provided(&program, &names, "accord build")?;
     let spec = crate::run::handler(&program, &names, "accord build")?;
-    let (mut functions, handle) = written(&program, &names, spec.index)?;
-    let reply = ir::lower(&program.functions[spec.index].ret, &program)
-        .expect("lowered with `handle`")
-        .llvm();
+    Ok(Native {
+        program,
+        names,
+        index: spec.index,
+        handler: Some(spec),
+    })
+}
+
+impl Native {
+    fn emit(&self, name: &str) -> Result<String, Diagnostic> {
+        let (functions, entry) = written(&self.program, &self.names, self.index)?;
+        let Some(spec) = &self.handler else {
+            return Ok(module(name, &functions, START, &entry, &[]));
+        };
+        let reply = ir::lower(&self.program.functions[self.index].ret, &self.program)
+            .expect("lowered with `handle`")
+            .llvm();
+        Ok(handler_module(name, functions, &entry, &reply, spec))
+    }
+}
+
+fn handler_module(
+    name: &str,
+    mut functions: String,
+    handle: &str,
+    reply: &str,
+    spec: &crate::run::HandlerSpec,
+) -> String {
     // The names of the headers the runtime reads for `handle`, and each value
     // it then gives, whose reference `handle` takes over.
     let count = spec.headers.len();
@@ -246,18 +280,17 @@ define internal i32 @accord.handle(ptr %headers, i64 %body, i64 %db, ptr %text) 
 }}
 "
     ));
-    Ok(Native {
-        program,
-        names,
-        functions,
-        main: "@accord.handle".to_string(),
-        start: SERVE,
-        given: vec![
+    module(
+        name,
+        &functions,
+        SERVE,
+        "@accord.handle",
+        &[
             ("ptr", "@accord.headers".to_string()),
             ("i64", count.to_string()),
             ("i32", i32::from(spec.has_db).to_string()),
         ],
-    })
+    )
 }
 
 /// `program.functions[index]` and every function it calls as LLVM IR, and
@@ -282,18 +315,15 @@ fn written(
 /// Checks `native` and writes it as LLVM IR when every obligation is proved
 /// and every example passes. `name` is what the executable calls the
 /// program when it stops: the Accord file's or folder's name.
-pub fn build(native: &Native, solvers: &Solvers, name: &str) -> NativeBuild {
-    let report = crate::report(&native.program, None, &native.names, solvers);
-    let ir = report.permits_execution().then(|| {
-        module(
-            name,
-            &native.functions,
-            native.start,
-            &native.main,
-            &native.given,
-        )
+pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
+    let report = crate::profile::timed("verify", || {
+        crate::report(&native.program, None, &native.names, solvers)
     });
-    NativeBuild { report, ir }
+    let ir = report
+        .permits_execution()
+        .then(|| crate::profile::timed("lower_emit", || native.emit(name)))
+        .transpose()?;
+    Ok(NativeBuild { report, ir })
 }
 
 /// [`module`] for a program's `main`, whose symbol is `main`.
@@ -361,11 +391,124 @@ impl Scratch {
             }
         }
     }
+
+    fn runtime(parent: &Path) -> std::io::Result<Self> {
+        Self::create(parent.join(format!(
+            "accord-runtime-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        )))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn publish(mut self, path: &Path) -> std::io::Result<()> {
+        std::fs::rename(&self.0, path)?;
+        self.0.clear();
+        Ok(())
+    }
+}
+
+/// Write `bytes` privately (mode `0600` on Unix) and flush to disk before
+/// publishing so a crash or permissive umask cannot leave a damaged or
+/// group-writable cached archive.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_private_archive(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Remove older cached runtime directories beyond `keep`, ignoring entries
+/// that another process is currently linking against.
+#[cfg(not(target_arch = "wasm32"))]
+fn trim_runtime_cache(root: &Path, current: &str, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            if name == current || name.starts_with("accord-runtime-") {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((modified, entry.path()))
+        })
+        .collect();
+    if others.len() <= keep {
+        return;
+    }
+    others.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in others.into_iter().skip(keep) {
+        let _ = std::fs::remove_dir_all(old);
+    }
+}
+
+/// Publish a complete archive directory on the same filesystem. Renaming
+/// the directory cannot replace another writer's nonempty directory. Every
+/// hit verifies that the cached bytes match the embedded [`RUNTIME`].
+#[cfg(not(target_arch = "wasm32"))]
+fn cached_runtime(root: &Path) -> std::io::Result<PathBuf> {
+    use crate::local::{check, directory};
+
+    directory(root)?;
+    let current = env!("ACCORD_RUNTIME_HASH");
+    let shard = root.join(current);
+    let runtime = shard.join(RUNTIME_NAME);
+    let valid = || {
+        check(&shard, true)?;
+        check(&runtime, false)?;
+        if std::fs::read(&runtime)? != RUNTIME {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "cached runtime archive does not match embedded runtime",
+            ));
+        }
+        Ok(())
+    };
+    match valid() {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                let _ = std::fs::remove_dir_all(&shard);
+            }
+            let staged = Scratch::runtime(root)?;
+            write_private_archive(&staged.0.join(RUNTIME_NAME), RUNTIME)?;
+            if let Err(publish_error) = staged.publish(&shard) {
+                valid().map_err(|_| publish_error)?;
+            }
+            trim_runtime_cache(root, current, 2);
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(runtime)
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 }
 
@@ -399,32 +542,119 @@ fn link_arguments() -> Vec<String> {
 /// Compiles the IR at `ir` with `clang` and links it with the native
 /// runtime into `executable`; otherwise gives clang's own words.
 pub fn link(clang: &Clang, ir: &Path, executable: &Path) -> Result<(), String> {
-    compile(clang, ir, executable, &[])
+    crate::profile::timed("clang_link", || compile(clang, ir, executable, &[]))
 }
 
 /// [`link`], passing clang `flags` as well.
 fn compile(clang: &Clang, ir: &Path, executable: &Path, flags: &[&str]) -> Result<(), String> {
-    let path = std::env::temp_dir().join(format!(
-        "accord-runtime-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos())
-    ));
-    let scratch = Scratch::create(path).map_err(|error| error.to_string())?;
-    let runtime = scratch.0.join(RUNTIME_NAME);
-    std::fs::write(&runtime, RUNTIME).map_err(|error| error.to_string())?;
-    let compiled = Command::new(&clang.path)
-        .arg("-O2")
-        .arg("-Wno-override-module")
-        .args(flags)
-        .arg(ir)
-        .arg(&runtime)
-        .args(link_arguments())
-        .arg("-o")
-        .arg(executable)
-        .output()
-        .map_err(|error| error.to_string())?;
+    let fast = std::env::var_os("ACCORD_DEV_FAST").as_deref() == Some("1".as_ref());
+    let mut command = Command::new(&clang.path);
+    command.arg(if fast { "-O0" } else { "-O2" });
+    if fast && clang.has_lld() {
+        command.arg("-fuse-ld=lld");
+    }
+    command.arg("-Wno-override-module").args(flags).arg(ir);
+    #[cfg(all(target_os = "windows", target_env = "msvc"))]
+    if fast && flags.is_empty() && std::env::var("ACCORD_DEV_DLL").as_deref() == Ok("1") {
+        command
+            .args([
+                "-fms-runtime-lib=dll",
+                "-lmsvcrt",
+                "-lucrt",
+                "-lvcruntime",
+                "-o",
+            ])
+            .arg(executable);
+        return shared::link(command, executable);
+    }
+    with_runtime(command, Some(executable))
+}
+
+/// Experimental direct build. Preserve the verification gate and keep
+/// the object beside the executable for inspection.
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+pub fn direct(
+    native: &Native,
+    solvers: &Solvers,
+    name: &str,
+    object: &Path,
+    exe: &Path,
+) -> Result<(Report, bool), String> {
+    let report = crate::report(&native.program, None, &native.names, solvers);
+    if report.permits_execution() {
+        direct_link(
+            native,
+            name,
+            object,
+            exe,
+            std::env::var("ACCORD_DEV_DLL").as_deref() != Ok("0"),
+        )?;
+    }
+    let emitted = report.permits_execution();
+    Ok((report, emitted))
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+fn direct_link(
+    native: &Native,
+    name: &str,
+    object: &Path,
+    exe: &Path,
+    shared: bool,
+) -> Result<(), String> {
+    let bytes = fast_x64::object(native, name)?;
+    if let Some(folder) = object.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(object, bytes).map_err(|e| e.to_string())?;
+    let mut command = Command::new("lld-link");
+    let mut output = std::ffi::OsString::from("/out:");
+    output.push(exe);
+    command.arg(object).arg(output).args([
+        "/machine:x64",
+        "/stack:4194304",
+        "/subsystem:console",
+        "/nodefaultlib:libcmt",
+        "/nodefaultlib:libucrt",
+        "/nodefaultlib:libvcruntime",
+        "msvcrt.lib",
+        "ucrt.lib",
+        "vcruntime.lib",
+    ]);
+    if shared {
+        return shared::link(command, exe);
+    }
+    command.args(RUNTIME_LINK.split_whitespace());
+    with_runtime(command, None).map_err(|e| format!("lld-link: {e}"))
+}
+
+fn with_runtime(mut command: Command, clang_output: Option<&Path>) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let cached = crate::local::home().and_then(|home| {
+        crate::local::directory(&home).ok()?;
+        cached_runtime(&home.join("runtime")).ok()
+    });
+    #[cfg(target_arch = "wasm32")]
+    let cached = None;
+    let scratch;
+    let runtime = match cached {
+        Some(path) => path,
+        None => {
+            scratch = Scratch::runtime(&std::env::temp_dir()).map_err(|error| error.to_string())?;
+            let path = scratch.0.join(RUNTIME_NAME);
+            std::fs::write(&path, RUNTIME).map_err(|error| error.to_string())?;
+            path
+        }
+    };
+    command.arg(runtime);
+    if let Some(executable) = clang_output {
+        command.args(link_arguments()).arg("-o").arg(executable);
+    }
+    finish(command)
+}
+
+fn finish(mut command: Command) -> Result<(), String> {
+    let compiled = command.output().map_err(|error| error.to_string())?;
     if compiled.status.success() {
         Ok(())
     } else {
@@ -450,6 +680,28 @@ mod tests {
     use super::{ir, version_of};
 
     #[test]
+    fn concurrent_links_share_a_complete_cached_runtime() {
+        let scratch = super::Scratch::runtime(&std::env::temp_dir()).unwrap();
+        let root = scratch.0.join("runtime");
+        let workers = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let results: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        workers.wait();
+                        super::cached_runtime(&root).unwrap()
+                    })
+                })
+                .collect();
+            for result in results {
+                let archive = result.join().unwrap();
+                assert_eq!(std::fs::read(archive).unwrap(), super::RUNTIME);
+            }
+        });
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
+    }
+
+    #[test]
     fn simultaneous_links_keep_their_own_runtime() {
         // Two workers in the same process can read the same clock tick.
         let path = std::env::temp_dir().join(format!("accord-link-test-{}", std::process::id()));
@@ -469,7 +721,8 @@ mod tests {
             include_str!("../../../conformance/native/bytes/main.accord").into(),
         )]);
         let native = super::program(&sources).expect("the bytes case builds");
-        let (_, lines) = native.functions.split_once("; lines\n").expect("lines");
+        let ir = native.emit("bytes").expect("emits IR");
+        let (_, lines) = ir.split_once("; lines\n").expect("lines");
         let (body, _) = lines.split_once("\n}").expect("end of lines");
         // The range keeps the chunk for the whole traversal. Indexing it
         // inside the predicate must not count it again for every byte. An
@@ -502,7 +755,10 @@ mod tests {
              fn main(args: List<Text>) -> i32 { if 1 in put(s: Set.empty) { 0 } else { 1 } }"
                 .into(),
         )]);
-        let ir = super::program(&sources).expect("builds").functions;
+        let ir = super::program(&sources)
+            .expect("checks")
+            .emit("set")
+            .expect("builds");
         let (_, put) = ir.split_once("; put\n").expect("put");
         let (put, _) = put.split_once("\n}").expect("end of put");
         let (_, checked) = put.split_once("@accord.insert.").expect("the insertion");
@@ -520,7 +776,11 @@ mod tests {
             "main.accord".into(),
             "fn main(args: List<Text>) -> i32 { if rat(1) == rat(1) { 0 } else { 1 } }".into(),
         )]);
-        assert!(super::program(&sources).is_ok());
+        assert!(
+            super::program(&sources)
+                .and_then(|native| native.emit("rat"))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -531,7 +791,7 @@ mod tests {
                  fn handle({signature}\n{{ Answered(text: \"\") }}\n"
             );
             super::handler(&crate::Sources::files(vec![("main.accord".into(), source)]))
-                .map(|native| native.functions)
+                .and_then(|native| native.emit("handle"))
                 .map_err(|refused| refused.message)
         };
         const HANDLE: &str =
@@ -608,5 +868,107 @@ mod tests {
         assert_eq!(c_string("a\"b\\c"), "a\\22b\\5Cc");
         assert_eq!(c_string("ñ"), "\\C3\\B1");
         assert!(ir("ñ", "", "@accord.fn.0").contains("[3 x i8] c\"\\C3\\B1\\00\""));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cached_runtime_rejects_and_repairs_truncated_or_altered_archive() {
+        let scratch = super::Scratch::runtime(&std::env::temp_dir()).expect("temp folder");
+        let root = scratch.0.join("cache");
+        let first = super::cached_runtime(&root).expect("initial publish");
+        assert_eq!(std::fs::read(&first).expect("readable"), super::RUNTIME);
+
+        // Truncated archive is replaced on the next lookup.
+        std::fs::write(&first, &super::RUNTIME[..super::RUNTIME.len().min(16)]).expect("truncate");
+        let repaired = super::cached_runtime(&root).expect("repairs truncated archive");
+        assert_eq!(std::fs::read(&repaired).expect("readable"), super::RUNTIME);
+
+        // Same-length altered archive is also rejected and repaired.
+        let mut altered = super::RUNTIME.to_vec();
+        altered[0] ^= 0xff;
+        std::fs::write(&repaired, &altered).expect("alter");
+        let verified = super::cached_runtime(&root).expect("repairs altered archive");
+        assert_eq!(std::fs::read(&verified).expect("readable"), super::RUNTIME);
+    }
+}
+
+#[cfg(all(target_os = "windows", target_env = "msvc", accord_shared_runtime))]
+pub mod shared {
+    use super::*;
+    use std::{fs, io};
+    const DLL: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_DLL"));
+    const IMPORT: &[u8] = include_bytes!(env!("ACCORD_RUNTIME_IMPORT_LIB"));
+    pub const NAME: &str = env!("ACCORD_RUNTIME_DLL_NAME");
+    const HASH: &str = env!("ACCORD_RUNTIME_DLL_HASH");
+
+    // Publish complete files without replacing another writer's file.
+    // When `repair` is set (for our private cache), a damaged file is removed
+    // and republished cleanly.
+    fn install(path: &Path, bytes: &[u8], repair: bool) -> io::Result<()> {
+        let publish = || -> io::Result<()> {
+            let staging = Scratch::runtime(path.parent().unwrap())?;
+            let file = staging.0.join("runtime");
+            fs::write(&file, bytes)?;
+            if let Err(e) = fs::hard_link(&file, path) {
+                crate::local::check(path, false).map_err(|_| e)?;
+            }
+            Ok(())
+        };
+        match crate::local::check(path, false) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => publish()?,
+            Err(e) => return Err(e),
+        }
+        if fs::read(path)? != bytes {
+            if repair {
+                let _ = fs::remove_file(path);
+                publish()?;
+                if fs::read(path)? == bytes {
+                    return Ok(());
+                }
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("runtime bytes differ at {}", path.display()),
+            ));
+        }
+        Ok(())
+    }
+    fn prepare(exe: &Path) -> io::Result<PathBuf> {
+        let home = crate::local::home().ok_or(io::ErrorKind::NotFound)?;
+        crate::local::directory(&home)?;
+        let root = home.join("runtime");
+        crate::local::directory(&root)?;
+        let dir = root.join(HASH);
+        crate::local::directory(&dir)?;
+        let import = dir.join(format!("{NAME}.lib"));
+        install(&import, IMPORT, true)?;
+        install(&exe.with_file_name(NAME), DLL, false)?;
+        Ok(import)
+    }
+    pub(super) fn link(mut command: Command, exe: &Path) -> Result<(), String> {
+        command.arg(prepare(exe).map_err(|e| e.to_string())?);
+        finish(command)
+    }
+
+    #[test]
+    fn fast_x64_verified_files() {
+        let dir = Scratch::runtime(&std::env::temp_dir()).unwrap();
+        let file = dir.0.join("runtime.bin");
+        install(&file, b"good", false).unwrap();
+        install(&file, b"good", false).unwrap();
+        let bad = install(&file, b"other", false).unwrap_err();
+        assert_eq!(bad.kind(), io::ErrorKind::InvalidData);
+        install(&file, b"other", true).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"other");
+    }
+}
+
+#[cfg(all(target_os = "windows", target_env = "msvc", not(accord_shared_runtime)))]
+pub mod shared {
+    use super::*;
+    pub const NAME: &str = "";
+    pub(super) fn link(_command: Command, _exe: &Path) -> Result<(), String> {
+        Err("dev shared runtime DLL is unavailable under +crt-static; set ACCORD_DEV_DLL=0".into())
     }
 }
