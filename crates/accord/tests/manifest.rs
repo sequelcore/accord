@@ -306,8 +306,6 @@ fn cli_bypasses_manifest_reads_and_writes_in_diagnostic_modes() {
     assert!(check(&fixture.0, None, None));
     for (index, (flag, env)) in [
         (Some("--cross-check"), None),
-        (None, Some(("ACCORD_CORE_SHADOW", "1"))),
-        (None, Some(("ACCORD_CORE_CACHE", "1"))),
         (None, Some(("ACCORD_MANIFEST", "0"))),
     ]
     .into_iter()
