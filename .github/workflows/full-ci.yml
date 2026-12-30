@@ -40,7 +40,7 @@ jobs:
       - run: rustup component add rust-docs
       - uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       - &native-solvers
         uses: actions/cache@v6.1.0
         with:
@@ -99,7 +99,7 @@ jobs:
       - name: Install Node, which runs the generated TypeScript
         uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 26.15.1
       # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
       # Apple's clang numbers its versions apart from LLVM's.
       - name: Name the clang native code is built with
