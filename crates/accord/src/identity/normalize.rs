@@ -181,7 +181,7 @@ impl<'a, 'i> Renamer<'a, 'i> {
         }
     }
 
-    fn expr(&mut self, expr: &mut Expr, params: &[(String, Type)]) {
+    pub(super) fn expr(&mut self, expr: &mut Expr, params: &[(String, Type)]) {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
             Expr::Name(name, _) if name != "result" => {

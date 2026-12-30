@@ -1,12 +1,8 @@
 //! Authenticated pre-SMT evidence for a full normalized function unit.
 
-use std::path::{Path, PathBuf};
-
 use serde_json::{Value, json};
 
-use super::{
-    Ledger, collect, ct_eq, digest, hex_decode_32, hex_encode, hmac_sha256, inputs_from_json,
-};
+use super::{Ledger, ct_eq, digest, hex_decode_32, hex_encode, hmac_sha256, inputs_from_json};
 use crate::{Inputs, ObligationKind, identity::Unit};
 
 const DOMAIN: &str = "unit-manifest-v2";
@@ -29,23 +25,9 @@ impl Ledger {
         digest(&[DOMAIN, &self.tools, &unit.manifest])
     }
 
-    fn manifest_path(root: &Path, key: &str) -> PathBuf {
-        root.join(&key[..2]).join(format!("{key}.json"))
-    }
-
     pub(crate) fn get_manifest(&self, key: &str) -> Option<Manifest> {
         let root = self.dir.with_file_name("manifests");
-        let path = Self::manifest_path(&root, key);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            crate::local::check(&root, true).ok()?;
-            crate::local::check(path.parent()?, true).ok()?;
-            crate::local::check(&path, false).ok()?;
-        }
-        if path.metadata().ok()?.len() > collect::LIMIT {
-            return None;
-        }
-        decode(&self.secret, key, &std::fs::read(path).ok()?)
+        decode(&self.secret, key, &Self::read(&root, key)?)
     }
 
     pub(crate) fn put_manifest(&self, key: &str, manifest: &Manifest) {
@@ -62,7 +44,7 @@ impl Ledger {
         let mac = hex_encode(&authenticate(&self.secret, key, &payload));
         let signed = json!({ "mac": mac, "manifest": payload }).to_string();
         let root = self.dir.with_file_name("manifests");
-        let path = Self::manifest_path(&root, key);
+        let path = Self::entry_path(&root, key);
         self.write(&root, &path, &signed, |bytes| {
             decode(&self.secret, key, bytes).is_some()
         });
@@ -150,6 +132,7 @@ mod tests {
         use syntax::{Body, Expr};
         let ledger = super::Ledger {
             dir: Default::default(),
+            compiler: "test".into(),
             tools: "test".into(),
             secret: [0; 32],
             #[cfg(not(target_arch = "wasm32"))]
@@ -215,6 +198,8 @@ mod tests {
 #[test]
 #[ignore = "local release measurement, requires pinned solvers"]
 fn scorer_manifest_cost() {
+    use std::path::Path;
+
     let sources = crate::load(Path::new("../../conformance/programs/e2-scorer")).unwrap();
     let (program, _) = crate::package::program_of(&sources).unwrap();
     let ledger = Ledger::open(

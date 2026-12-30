@@ -512,6 +512,7 @@ fn changing_solver_version_or_binary_invalidates_ledger() {
 {
     x + 1
 }
+example ok(1) == 2
 ";
     let base_solvers = solvers();
     let warm = base_solvers.clone().with_ledger(&ledger);
@@ -559,6 +560,7 @@ fn changing_solver_version_or_binary_invalidates_ledger() {
     ] {
         let out = Command::new(bin)
             .env("ACCORD_LEDGER_DIR", temp.path().join("cli-cache"))
+            .env("ACCORD_PROFILE", "1")
             .env("ACCORD_Z3", &wrapper)
             .args(["check", &project.to_string_lossy(), "--json"])
             .output()
@@ -577,6 +579,12 @@ fn changing_solver_version_or_binary_invalidates_ledger() {
         assert!(
             !reused_any,
             "{label} must not reuse ledger entries from another solver binary"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == "accord profile: example executions=0"),
+            "{label} should still reuse the pure example pass: {out:?}"
         );
     }
 }
