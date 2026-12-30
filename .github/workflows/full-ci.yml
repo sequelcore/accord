@@ -38,7 +38,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add wasm32-unknown-unknown
       - run: rustup component add rust-docs
-      - uses: actions/setup-node@v4.4.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - &native-solvers
@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
       - name: Install Node, which runs the generated TypeScript
-        uses: actions/setup-node@v4.4.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       # The image's LLVM on Windows; on macOS, Homebrew's llvm@20, since
