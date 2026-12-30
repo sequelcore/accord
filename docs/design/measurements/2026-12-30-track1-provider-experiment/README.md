@@ -44,9 +44,9 @@ The experiment did not authorize a migration.
 
 | Gate | Result | Scope |
 | --- | --- | --- |
-| 1 | 0 differences across 190 hashes, 472 proved obligations and 452 distinct query keys per binding | The same E2 caller ran under three interpreter bindings. |
-| 2 | 0 of 8 faults escaped | Five runtime stops, including a separate false predicate control. The impossible witness was refuted. The binder rejected a missing binding and a zero hash. The edited example failed. |
-| 3 | Not met | +25.899 ns at 32 bytes and −0.224% at 1 MiB. |
+| 1 | Inconclusive for the design: the binding is invisible to the checker (0 differences across 190 hashes, 472 proved obligations and 452 distinct query keys) | `PROBE_BIND` is read only when the interpreter runs `sha256`; `accord check` saw identical source under all three bindings, so this confirms checker determinism rather than proof invariance across syntax-level bindings. |
+| 2 | 0 of 9 faults escaped (8 planted faults plus 1 false-predicate control) | Five runtime stops, including a separate false predicate control. The impossible witness was refuted. The binder rejected a missing binding and a zero hash. The edited example failed. |
+| 3 | Not met | +25.899 ns at 32 bytes (bootstrap 95% CI ~20.0 to 35.8 ns; 6 of 7 independent reruns exceeded 20 ns, so the miss magnitude is noisy and any replacement adapter must be judged across repeated runs) and −0.224% at 1 MiB. |
 | 4 | Met for the lowered clock | 1 cold execution, 0 warm, 1 after replacing the tick with zero. Exit codes 0, 0, 1. |
 | 5 | Partial | 22,145 to 22,207 tokens across eight files, +62 (+0.280%). No authoring trials. |
 | 6 | Met on two shared cases | 0 differing bytes across three backends. Each returned the four bytes `0110` and the 64-byte lowercase SHA-256 of `abc` in separate runs, exit 0. |
