@@ -46,7 +46,7 @@ Each definition has these fields:
 | `signature` | Function name, labeled parameters, and result type, as `spec fn …` for a spec function; no body |
 | `parameters[]` | Parameter name and structured type; a machine's are its state's fields |
 | `result_type` | Structured result type; null for a machine |
-| `types[]` | Used enums, each with name and source variants |
+| `types[]` | Used enums, each with name and source variants; for functions, includes enums referenced anywhere in the typed tree (such as unused type arguments) |
 | `intent` | Unchecked declared purpose, or null |
 | `specification[]` | Each source clause, with text and 1-based line; a machine's are its invariants; a spec function's end with its body as written, the definition its callers rely on |
 | `support[]` | A machine's helper invariants, each with text and line: support for proving its invariants, not claims. Both are assumed and proved alike; empty for a function |
@@ -74,10 +74,12 @@ variant values, and explicit overrides of default variant values, count
 as part of the representation. Local names, intent and layout do not.
 
 Calls link to the callee's contract. A `spec fn` contributes its body
-through every level of calls. Changing ordinary code alone preserves a
-caller's hash unless it changes how the caller must number evaluations
-that can reach the runtime. The [manifest](receipt.md) also covers those
-ordinary bodies because replay can run them.
+through every level of calls, and a `fold` over a machine hashes that
+machine's member bodies (a step `fold` links only to the step function's
+contract). Changing ordinary code alone preserves a caller's hash unless
+it changes how the caller must number evaluations that can reach the
+runtime. The [manifest](receipt.md) also covers those ordinary bodies
+because replay can run them.
 
 The switch to structural hashing replaces earlier definition hashes.
 Recheck both revisions with the same compiler before comparing hashes.
