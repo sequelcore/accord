@@ -567,6 +567,11 @@ fn run_main(path: &str, args: impl Iterator<Item = std::ffi::OsString>) -> ExitC
         Err(diagnostic) => return check_error(path, false, diagnostic),
     };
     let solvers = match solvers(path, false) {
+        Ok(solvers)
+            if std::env::var_os("ACCORD_BACKEND").as_deref() == Some("fast_x64_ram".as_ref()) =>
+        {
+            solvers
+        }
         Ok(solvers) => solvers.with_shared_ledger(),
         Err(code) => return code,
     };

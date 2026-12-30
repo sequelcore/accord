@@ -1110,17 +1110,105 @@ pub struct Header {
     pub length: i64,
 }
 
-// The direct emitter only passes live Text and List<Text> headers here.
+// Direct x64 passes Text, Bytes and List<Text> headers. Inactive variant
+// fields and the end of a traversal have null headers.
 // A zero count denotes read-only storage. Never even write zero back.
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
-mod x64_counts {
+pub mod x64 {
+    use std::cell::Cell;
+    thread_local! { static DEPTH:Cell<u32>=const {Cell::new(0)}; }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn accord_x64_push() -> u32 {
+        DEPTH.set(DEPTH.get() + 1);
+        DEPTH.get()
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn accord_x64_pop() {
+        DEPTH.set(DEPTH.get() - 1);
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn accord_x64_depth(new: u32) -> u32 {
+        DEPTH.replace(new)
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn accord_x64_text_cmp(a: *const Header, b: *const Header) -> i64 {
+        // SAFETY: both operands are borrowed code point arrays.
+        unsafe { elements::<u32>(a).cmp(elements::<u32>(b)) as i64 }
+    }
+
+    /// Resolve only statically linked entry points used by the direct backend.
+    pub fn symbol(name: &str) -> Option<usize> {
+        use super::{
+            accord_chunk, accord_decimal, accord_environment, accord_file_size, accord_files_mark,
+            accord_files_release, accord_item, accord_items, accord_items_mark,
+            accord_items_release, accord_open_file, accord_refused, accord_stdin_chunks,
+            accord_stop, accord_text_concat, accord_text_slice, accord_text_starts_with,
+            accord_within, accord_write_stderr, accord_write_stdout,
+        };
+        macro_rules! exports {
+            ($($f:ident),*) => {match name {$(stringify!($f)=>Some($f as *const () as usize),)*_=>None}};
+        }
+        exports!(
+            accord_stop,
+            accord_decimal,
+            accord_text_concat,
+            accord_text_slice,
+            accord_text_starts_with,
+            accord_write_stdout,
+            accord_write_stderr,
+            accord_environment,
+            accord_open_file,
+            accord_file_size,
+            accord_stdin_chunks,
+            accord_items,
+            accord_items_mark,
+            accord_items_release,
+            accord_files_mark,
+            accord_files_release,
+            accord_chunk,
+            accord_item,
+            accord_within,
+            accord_refused,
+            accord_x64_push,
+            accord_x64_pop,
+            accord_x64_depth,
+            accord_x64_text_cmp,
+            accord_x64_retain,
+            accord_x64_release_text,
+            accord_x64_release_args
+        )
+    }
+
+    /// Run a single main with thread-local allocation and trap cleanup.
+    ///
+    /// # Safety
+    /// The entry must consume its List<Text> argument using this runtime's ABI.
+    pub unsafe fn run(
+        entry: unsafe extern "C-unwind" fn(*mut Header) -> i32,
+        args: &[String],
+    ) -> Result<u8, String> {
+        for (i, arg) in args.iter().enumerate() {
+            super::holdable(i, arg)?;
+        }
+        DEPTH.set(0);
+        let result = super::request::handled(|| {
+            let args = super::list(args.iter().map(|s| super::owned(s)));
+            // SAFETY: the caller pins the decoded image until this returns or unwinds.
+            unsafe { entry(args) }
+        });
+        DEPTH.set(0);
+        super::exit_code(result?)
+    }
+
     use super::{Header, accord_free, elements};
 
     #[unsafe(no_mangle)]
     unsafe extern "C" fn accord_x64_retain(p: *mut Header) {
         // SAFETY: counted values belong to this thread.
         unsafe {
-            if (*p).count != 0 {
+            if !p.is_null() && (*p).count != 0 {
                 (*p).count += 1;
             }
         }
@@ -1129,7 +1217,7 @@ mod x64_counts {
     unsafe fn last(p: *mut Header) -> bool {
         // SAFETY: the ownership pass transfers one live reference.
         unsafe {
-            if (*p).count == 0 {
+            if p.is_null() || (*p).count == 0 {
                 return false;
             }
             (*p).count -= 1;

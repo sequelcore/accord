@@ -80,15 +80,43 @@ overflow, comparison and branch templates against a bit-vector model of
 the instructions. The build writes a COFF `.obj`, an `.exe` and the
 verification receipt.
 
-This experiment accepts scalar arithmetic, comparisons, branches, plain
-enums, flat scalar records and variants, local and recursive calls (checked
-against the 1,000-call depth limit, including stack arguments beyond four
-parameters), `Text` literals, `length`, `concat`, `decimal`, `starts_with`
-and `write_stdout`. Fixed frames are limited to 3,584 bytes, and unsupported
-operations fail the build. By default it links against a sidecar
-`accord_runtime-<hash>.dll` written beside the `.exe` (keep the DLL next to
-the executable, or set `ACCORD_DEV_DLL=0` to link statically). Unset
-`ACCORD_BACKEND` to use the default clang backend described below.
+The direct emitter covers the [wc program](../conformance/programs/wc/wc.accord).
+It accepts scalar arithmetic and comparisons, branches, local calls,
+tail jumps, nested records and variants, and calls returning those values.
+It checks the 1,000-call depth limit separately on each thread. A frame
+may use up to 32 KiB. Larger frames and unsupported operations stop
+compilation.
+
+The supported operations include text literals, ordering, slicing,
+concatenation, `decimal`, `starts_with`, length and indexing of `Bytes`
+and `List<Text>`, and both machine and threaded folds. Runtime calls
+include standard input, text output to either stream, item splitting,
+file reads, file sizes and environment lookup. Declare the result variants
+and fields in the order used by `wc`. General list construction, maps,
+databases and service handlers remain outside this backend.
+
+The linked build writes a sidecar `accord_runtime-<hash>.dll` beside the
+executable by default. Keep them together, or set `ACCORD_DEV_DLL=0` to
+link statically. Unset `ACCORD_BACKEND` to use the default clang backend.
+
+### Experimental Windows run in memory
+
+Set `ACCORD_BACKEND=fast_x64_ram` for [accord run](run.md) on Windows
+x86-64 MSVC. It uses the same direct emitter and the runtime compiled
+into Accord. The CLI skips the shared evidence ledger in this mode.
+The solvers still use their usual empty lock files to limit concurrent
+queries. The runner writes no object, executable, DLL or receipt.
+It needs neither clang nor lld-link. Unset the variable to return to
+the interpreter.
+
+The runner publishes a whole program only after the source check permits
+execution and the decoder accepts every reachable function. It resolves
+calls inside the image or to a fixed list of runtime symbols, seals code
+pages read-execute and data pages read-only, then registers Windows
+unwind information. Each execution holds its image until it returns or
+unwinds. An unsuccessful replacement leaves the current image in place.
+One CLI invocation runs once. The [Bet 5 measurement](design/measurements/2026-12-29-next-horizon-experiments/bet-5-ram-dev.md)
+exercises repeated publication inside one process.
 
 ### Default backend
 

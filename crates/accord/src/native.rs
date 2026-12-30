@@ -655,7 +655,7 @@ fn direct_link(
     output.push(exe);
     command.arg(object).arg(output).args([
         "/machine:x64",
-        "/stack:4194304",
+        "/stack:67108864",
         "/subsystem:console",
         "/nodefaultlib:libcmt",
         "/nodefaultlib:libucrt",

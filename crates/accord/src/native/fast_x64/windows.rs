@@ -1,11 +1,15 @@
-use super::super::{Clang, Native, Scratch, compile, direct_link, program};
+#[cfg(accord_shared_runtime)]
+use super::super::{Clang, compile};
+use super::super::{Native, Scratch, direct_link, program};
 use crate::{
     Sources,
     interpret::{self, Value},
 };
-use std::{process::Command, time::Instant};
+use std::process::Command;
+#[cfg(accord_shared_runtime)]
+use std::time::Instant;
 
-fn native(source: &str) -> Native {
+pub(super) fn native(source: &str) -> Native {
     program(&Sources::files(vec![("main.accord".into(), source.into())])).unwrap()
 }
 
@@ -37,7 +41,7 @@ fn overflow_stop() {
             "main.accord",
             &dir.0.join("main.obj"),
             &exe,
-            true,
+            cfg!(accord_shared_runtime),
         )
         .unwrap();
         let out = Command::new(exe).output().unwrap();
@@ -50,6 +54,7 @@ fn overflow_stop() {
     }
 }
 
+#[cfg(accord_shared_runtime)]
 #[test]
 fn linked_timings() {
     let n = native(include_str!(
@@ -113,6 +118,7 @@ fn linked_timings() {
     }
 }
 
+#[cfg(accord_shared_runtime)]
 #[test]
 fn fast_x64_exports() {
     let result = Command::new("llvm-readobj")
@@ -172,4 +178,24 @@ fn multi_function_faults() {
         image.refs.len(),
         fs.len()
     );
+}
+
+pub(super) fn wc() -> Native {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/wc");
+    program(&crate::load(&root).unwrap()).unwrap()
+}
+
+#[test]
+fn wc_translation() {
+    let n = wc();
+    let fs = super::reachable(&n, &crate::Solvers::from_env().unwrap()).unwrap();
+    let mut image = super::build(&fs, false, Some(&n.program)).unwrap();
+    let check = |image: &super::Image| super::decode(&fs, image, false, Some(&n.program));
+    check(&image).unwrap();
+    for &at in &image.entries {
+        image.bytes[at] ^= 1;
+        assert!(check(&image).is_err());
+        image.bytes[at] ^= 1;
+    }
 }

@@ -80,7 +80,6 @@ pub(super) fn object(image: Image, name: &str) -> Result<Vec<u8>> {
     ];
     for (at, target) in image.refs {
         let index = match target {
-            Reference::Depth => 5,
             Reference::Data(bytes) => {
                 data.data.resize(data.data.len().next_multiple_of(8), 0);
                 text.data[at..at + 4].copy_from_slice(&word(data.data.len())?);
@@ -101,18 +100,7 @@ pub(super) fn object(image: Image, name: &str) -> Result<Vec<u8>> {
         pdata.rva(TEXT, begin)?;
         pdata.rva(TEXT, image.entries.get(i + 1).copied().unwrap_or(main))?;
         pdata.rva(UNWIND, xdata.data.len())?;
-        // push rbp ends at 1, sub rsp,imm32 at 11. RSP stays fixed
-        // throughout the body so no SET_FPREG is needed. Codes descend.
-        let units = image.layouts[i].frame / 8;
-        if units <= 16 {
-            xdata
-                .data
-                .extend([1, 11, 2, 0, 11, ((units - 1) as u8) << 4 | 2, 1, 0x50]);
-        } else {
-            xdata.data.extend([1, 11, 3, 0, 11, 1]);
-            xdata.data.extend((units as u16).to_le_bytes());
-            xdata.data.extend([1, 0x50, 0, 0]);
-        }
+        super::unwind(&mut xdata.data, image.layouts[i].frame);
     }
     pdata.rva(TEXT, main)?;
     pdata.rva(TEXT, text.data.len())?;
