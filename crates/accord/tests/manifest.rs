@@ -383,3 +383,22 @@ fn cli_bypasses_manifest_reads_and_writes_in_diagnostic_modes() {
         assert!(!cold.join("manifests").exists(), "{flag:?} {env:?}");
     }
 }
+
+#[test]
+fn runtime_types_separate_manifest_keys_and_script_hashes() {
+    let first = "runtime type Alpha\nfn id(x: i64) -> i64 ensures result == x { x }\n";
+    let second = "runtime type Beta\nfn id(x: i64) -> i64 ensures result == x { x }\n";
+    let shared = Fixture::new("runtime-types-shared");
+    let fresh = Fixture::new("runtime-types-fresh");
+    let _ = shared.check(first);
+    let reused = shared.check(second);
+    let clean = fresh.check(second);
+    assert_eq!(reused.verdicts.len(), clean.verdicts.len());
+    for (a, b) in reused.verdicts.iter().zip(&clean.verdicts) {
+        assert_eq!(
+            a.key, b.key,
+            "manifest reused a script hash across runtime types"
+        );
+    }
+    assert_eq!(shared.manifests().len(), 2);
+}
