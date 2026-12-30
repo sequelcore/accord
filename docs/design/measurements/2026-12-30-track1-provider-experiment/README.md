@@ -35,3 +35,123 @@ Record built artifact hashes after compilation.
 | cvc5 1.5.0 Windows x86_64 static | 33A4BC1AA3A705A08151BDEB5AA78C6DF606EDB35A2FBB1AE2874179326C403C |
 | aws-lc-sys crate | 82EC955E13EEC806CD038E664FD67B891ED5DF90D973B525CE6B61464F0E2563 |
 | runtime os.rs Git blob | da6c95b34720d7f21f49eb7707ada3580f7f0b06 |
+
+## Result on 2026-12-30
+
+**No-Go for this adapter.** Keep the language model under investigation.
+The 32-byte paired median exceeded the registered limit by 5.899 ns.
+The experiment did not authorize a migration.
+
+| Gate | Result | Scope |
+| --- | --- | --- |
+| 1 | 0 differences across 190 hashes, 472 proved obligations and 452 distinct query keys per binding | The same E2 caller ran under three interpreter bindings. |
+| 2 | 0 of 8 faults escaped | Five runtime stops, including a separate false predicate control. The impossible witness was refuted. The binder rejected a missing binding and a zero hash. The edited example failed. |
+| 3 | Not met | +25.899 ns at 32 bytes and −0.224% at 1 MiB. |
+| 4 | Met for the lowered clock | 1 cold execution, 0 warm, 1 after replacing the tick with zero. Exit codes 0, 0, 1. |
+| 5 | Partial | 22,145 to 22,207 tokens across eight files, +62 (+0.280%). No authoring trials. |
+| 6 | Met on two shared cases | 0 differing bytes across three backends. Each returned the four bytes `0110` and the 64-byte lowercase SHA-256 of `abc` in separate runs, exit 0. |
+
+### Native calls
+
+The [raw rows](pairs.csv) give bytes, direct ns/call and adapter ns/call
+in measurement order. Each row is one pair. No timed pair was discarded.
+
+| Batch mean or paired difference | Median | p95 | Min to max |
+| --- | ---: | ---: | ---: |
+| 32 B direct, ns | 117.323 | 189.649 | 103.637 to 207.735 |
+| 32 B adapter, ns | 145.953 | 237.543 | 123.605 to 249.431 |
+| 32 B difference, ns | 25.899 | 79.125 | −22.650 to 79.653 |
+| 1 MiB direct, ns | 613637.500 | 1072465.625 | 565256.250 to 1303571.875 |
+| 1 MiB adapter, ns | 614732.813 | 801378.125 | 561531.250 to 985465.625 |
+| 1 MiB difference, % | −0.224 | 5.727 | −38.524 to 55.775 |
+
+Both arms call AWS-LC's C SHA256, encode hex and return 64 code points.
+The [adapter](probe.rs) additionally crosses a Rust C ABI shim and callback,
+checks UTF-8 and enforces the character count. The benchmark compares
+the two outputs before timing and consumes every result. The callback
+writes a fixed array, so the timing excludes Accord heap allocation,
+process launch and interpreter routing. Assembly came from the crate.
+No system crypto substitute was used.
+
+These are noisy batch means on one shared machine. No profile isolates
+the cost of validation from the callback. The large-input spread precludes
+a speedup claim. The small-input result rejects this implementation by
+the registered rule. A different adapter needs a new run against both
+limits. The experiment gives no end-to-end latency prediction.
+
+### What crossed the boundary
+
+[Preparation](prepare.py) adds a branch to a scratch E2 main that calls
+its existing `digest_texts` on one entry. [The harness](cases.py) checks
+the selected executable against a local pin before starting Accord.
+It uses the existing Rust function in process. For AWS-LC it sends bytes
+to the benchmark executable. The compiled Accord fixture ignores input
+and returns 64 zeros, with its length contract checked by Accord.
+Only AWS-LC and Rust should return the known digest.
+
+This is an external binder with process-local selection. Pins are
+snapshots of the built artifacts, not a supply-chain trust root.
+The checks do not implement manifest parsing, static linking of providers
+or receipt v19. A provider choice never enters the v18 proof generator.
+[Comparison](report.py) ignores only the obligation reuse flag and uses
+the receipt keys for normalized SMT-LIB identity. Rust reused 20 of 472
+obligations. The fixture and AWS-LC each reused 472 of 472. These were
+not three independent solver runs. It cannot establish
+that a new capability contract would be encoded correctly.
+
+The runtime probes call the validation functions directly. Variant and
+integer checks use a two-tag scalar test interface. The broken predicate
+is injected independently of the compiler's impossible-contract test.
+No adapter generator was exercised. The clock lowers to an ordinary
+Accord function with explicit ticks at 3599999, 3600000, 3600001 and 1 ms.
+The last step simulates a one-hour rollback. The interpreter ledger logs
+each execution. The test covers transitive body invalidation for a pure
+example. It leaves effectful example syntax and authority derivation open.
+The shared digest case uses the backends' existing implementations.
+Only the interpreter ran all three E2 bindings.
+
+[Token counting](tokens.py) projects six capabilities, seven Crypto
+effect lists, a fixture, foreign declaration and production bundle.
+It treats utf8 as built in, groups items with file reads and assumes
+standard host providers. This is a source estimate without manifest
+tokens or a parser for the proposed syntax.
+
+### Run log and reproduction
+
+Protocol commit `aed79d8`. On 2026-12-30 the initial scratch copy lacked
+the two E2 package paths. Restoring them allowed a preliminary check.
+After observing the runtime stops and refutation, the harness corrected
+the single-file executable name, added missing clock contracts and explicit
+open cases after incomplete checks, and moved the digest call from an
+unsupported runtime example into main after the clock comparison passed.
+The token projection initially failed on items before producing a count.
+Setup retries repeated the earlier controls. No input, threshold or timed
+sample changed. The timing run occurred once.
+
+From the repository root on Windows, set ACCORD_Z3 and ACCORD_CVC5 to
+the pinned binaries. With Python 3.11, Cargo and Clang available, use a
+fresh scratch path. The measurement directory is `$d`.
+
+```powershell
+$d = "docs/design/measurements/2026-12-30-track1-provider-experiment"
+$t = Join-Path $env:TEMP "exp-track1-13687e7"
+python "$d/prepare.py" $t
+$env:CARGO_TARGET_DIR = "$t/target"
+cargo build --release --manifest-path "$t/bench/Cargo.toml"
+$env:CARGO_TARGET_DIR = "$t/instrument"
+cargo build --locked --manifest-path "$t/compiler/Cargo.toml" --bin accord
+python "$d/cases.py" $t
+python "$d/tokens.py"
+& "$t/target/release/probe.exe" bench | Set-Content -Encoding ascii "$t/pairs.csv"
+python "$d/report.py" $t "$t/pairs.csv"
+```
+
+The report reads the committed pairs by default. Rebuilt executable hashes
+can vary, including across links on this host.
+
+| Measured artifact | SHA-256 |
+| --- | --- |
+| AWS-LC crypto.lib | 9aefff7539f4d100d50fd1c3f49e6808b25a8ef6b87842203989f1dfb7114e8f |
+| Release probe | 2d013ba9ffc697fa7467bd88e500b3bc1656745ba3e8d68acc8bb316fc845b66 |
+| Instrumented Accord with Rust runtime | 1d3924a784fadbbbf74cf6fa9b197b186b0b2f4f91c89175b119317648ac28fe |
+| Native fixture | 5da5e8cf60a2c63494520ad5bdf18236ac6c8d864d1f1198e005cae8dd4005f7 |
