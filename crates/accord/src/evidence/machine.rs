@@ -26,7 +26,7 @@ pub(super) struct Checked {
 /// The program as the machine's members see it: its functions, and the
 /// machine's observers as functions known by their contracts, without the
 /// invariants they assume.
-fn callee_view(program: &Program, machine: &Machine) -> Program {
+pub(crate) fn callee_view(program: &Program, machine: &Machine) -> Program {
     Program {
         runtime_types: program.runtime_types.clone(),
         enums: program.enums.clone(),
@@ -325,6 +325,16 @@ impl Settle<'_> {
     }
 }
 
+pub(crate) fn member_hash(units: &[identity::Unit<'_>]) -> String {
+    identity::hash(
+        &units
+            .iter()
+            .map(|unit| unit.hash.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// Checks `machine`: every obligation of its members and each of its
 /// examples.
 pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> Checked {
@@ -339,13 +349,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         .zip(&obligations)
         .map(|(unit, obligations)| Member { unit, obligations })
         .collect();
-    let hash = identity::hash(
-        &units
-            .iter()
-            .map(|unit| unit.hash.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
+    let hash = member_hash(&units);
     let context = Context {
         units: &units,
         members: &members,

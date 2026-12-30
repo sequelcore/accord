@@ -41,9 +41,9 @@
 //! their layout.
 //!
 //! Every value is evaluated as the interpreter evaluates it, left to right,
-//! both operands of `and` and `or` included. Each arithmetic operation is
-//! checked with an `llvm.*.with.overflow` intrinsic, each index against
-//! its list's length, each call counts the calls running inside one
+//! both operands of `and` and `or` included. Except at validated sites,
+//! arithmetic uses overflow intrinsics and indices are checked against
+//! collection lengths. Each call counts the calls running inside one
 //! another, and a check that fails stops the run through the runtime's
 //! `accord_stop` with the interpreter's words. A call a function makes to
 //! itself in tail position is a jump back to its start. `requires`,
@@ -52,7 +52,7 @@
 //! covers, so it checks them first; every other function is entered only
 //! from `main`, and its callers' `requires` are proved.
 //!
-//! Nothing here relies on a proof: no `nsw`, `nuw`, `!range` or
+//! No proof-dependent flags or metadata: `nsw`, `nuw`, `!range` or
 //! unreachable default. `accord_stop` is declared `cold noreturn`, a fact
 //! about the runtime that its Rust type (`-> !`) guarantees, so LLVM moves
 //! each stop out of the way of the code that runs. It isn't `nounwind`, nor
@@ -464,6 +464,7 @@ impl<T: Eq + Hash> Numbered<T> {
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
+    pub(super) proofs: Option<super::validate::proofs::Proofs>,
     pub(super) solvers: Option<&'a crate::Solvers>,
     program: &'a Program,
     /// Each function, in the order its definition is written; those after
@@ -482,6 +483,7 @@ impl<'a> Module<'a> {
     pub(crate) fn new(program: &'a Program) -> Module<'a> {
         Module {
             solvers: None,
+            proofs: None,
             program,
             order: Vec::new(),
             written: 0,
@@ -541,17 +543,23 @@ impl<'a> Module<'a> {
                 }
             };
             let flow = settled(lowered, self.program);
+            let mut plan = None;
             if let Some(solvers) = self.solvers {
-                super::validate::gate(self.program, next, &flow, solvers).map_err(|reason| {
-                    let (f, _) = next.of(self.program);
-                    Refusal {
-                        line: f.line,
-                        file: f.file,
-                        reason: Reason::Undecided(reason),
-                    }
-                })?;
+                let validated = super::validate::gate(self.program, next, &flow, solvers).map_err(
+                    |reason| {
+                        let (f, _) = next.of(self.program);
+                        Refusal {
+                            line: f.line,
+                            file: f.file,
+                            reason: Reason::Undecided(reason),
+                        }
+                    },
+                )?;
+                if validated && let Some(proofs) = &self.proofs {
+                    plan = proofs.plan(self.program, next, &flow, solvers);
+                }
             }
-            let definition = super::emit::define(self, next, &flow)?;
+            let definition = super::emit::define(self, next, &flow, &plan.unwrap_or_default())?;
             self.definitions.push(definition);
         }
         Ok(code.symbol())
@@ -665,6 +673,7 @@ impl<'a> Module<'a> {
         out.push_str(super::maps::SIZE);
         out.push_str(
             "\ndeclare void @accord_stop(ptr, i64) cold noreturn
+declare i16 @llvm.ctpop.i16(i16)
 declare ptr @accord_alloc(i64, i64)
 declare void @accord_free(ptr)
 declare ptr @accord_text_concat(ptr, ptr, ptr, i64)

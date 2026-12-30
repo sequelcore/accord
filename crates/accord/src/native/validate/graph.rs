@@ -83,6 +83,7 @@ fn define(
         }
         (
             Op::Checked {
+                origin,
                 arith,
                 width,
                 message,
@@ -95,7 +96,7 @@ fn define(
                 Arith::Mul => format!("(* {a} {b})"),
                 Arith::Div => return None,
             };
-            return Some(t.checked(q, expr, *width, message.clone()));
+            return Some(t.checked(q, expr, *width, message.clone(), *origin));
         }
         (
             Op::Call {
@@ -106,26 +107,52 @@ fn define(
             _,
         ) => {
             let g = p.functions.get(*id)?;
-            if scalar(&g.ret)?.ne(ty)
+            if q.ty(p, &g.ret)?.ne(ty)
                 || *arity != args.len()
                 || args.len() != g.params.len()
                 || args
                     .iter()
                     .zip(&g.params)
-                    .any(|((x, _), (_, y))| scalar(y).as_ref() != Some(x))
+                    .any(|((x, _), (_, y))| q.ty(p, y).as_ref() != Some(x))
             {
                 return None;
             }
             return Some(t.call(
                 *id,
                 message.clone(),
-                args.iter().map(|(_, a)| a.clone()).collect(),
+                q.flatten(args.iter().map(|(_, a)| a.clone()).collect()),
             ));
         }
-        (Op::Length, [(Ty::Bytes, n)]) if count && ty == &i64 => return Some(n.clone()),
-        (Op::Index { message: Some(_) }, [(Ty::Bytes, n), (x, i)])
-            if count && x == &i64 && ty == &Ty::Int(Width::U8) =>
-        {
+        (Op::Length, [(Ty::Bytes, n)]) if (count || q.extended) && ty == &i64 => {
+            return Some(n.clone());
+        }
+        (Op::Field(i), [(Ty::Record(r), row)]) if q.extended => {
+            if &scalar(&p.records.get(*r)?.fields.get(*i)?.1)? != ty {
+                return None;
+            }
+            return q.rows.get(row)?.get(*i).cloned();
+        }
+        (
+            Op::Index {
+                message: Some(msg),
+                origin,
+            },
+            [(Ty::Bytes, n), (Ty::Int(_), i)],
+        ) if q.extended && !count && ty == &Ty::Int(Width::U8) => {
+            t.require(
+                q,
+                &format!("(and (<= 0 {i}) (< {i} {n}))"),
+                msg.clone(),
+                *origin,
+            );
+            format!("(byte {i})")
+        }
+        (
+            Op::Index {
+                message: Some(_), ..
+            },
+            [(Ty::Bytes, n), (x, i)],
+        ) if count && x == &i64 && ty == &Ty::Int(Width::U8) => {
             // The only modeled read is the current byte. Prove the check
             // cannot fail and the index really is the header's index.
             q.differences
@@ -173,7 +200,7 @@ pub(super) fn simulate(
         None
     };
     let mut terms = vec![None; f.values.len()];
-    let mut records: Vec<Option<Vec<String>>> = vec![None; f.values.len()];
+
     for (i, v) in entry.params.iter().enumerate() {
         terms[v.0] = Some(format!("p{i}"));
     }
@@ -204,7 +231,7 @@ pub(super) fn simulate(
             for (guard, args) in &paths[1..] {
                 live = q.guard(format!("(or {live} {guard})"));
                 for (prev, next) in merged.iter_mut().zip(args) {
-                    *prev = q.int(format!("(ite {guard} {next} {prev})"));
+                    *prev = q.select(guard, next, prev)?;
                 }
             }
             for (v, n) in block.params.iter().zip(merged) {
@@ -254,7 +281,7 @@ pub(super) fn simulate(
                 {
                     return None;
                 }
-                records[value.0] = Some(args.into_iter().map(|(_, n)| n).collect());
+                terms[value.0] = Some(q.row(args.into_iter().map(|(_, n)| n).collect()));
             } else {
                 terms[value.0] = Some(define(q, &mut trace, p, op, ty(*value), &args, count)?);
             }
@@ -264,13 +291,10 @@ pub(super) fn simulate(
                 if ty(*v) != &f.result {
                     return None;
                 }
-                let values = match &records[v.0] {
-                    Some(xs) => xs.clone(),
-                    None => vec![terms[v.0].clone()?],
-                };
+                let values = q.flatten(vec![terms[v.0].clone()?]);
                 trace.exit(Kind::Return, values);
             }
-            Terminator::Stop(msg) => trace.exit(Kind::Stop(msg.clone()), vec![]),
+            Terminator::Stop(msg) => trace.exit(Kind::Stop(msg.clone(), 0), vec![]),
             Terminator::Branch {
                 condition,
                 then,
@@ -296,7 +320,7 @@ pub(super) fn simulate(
                 if Some(*target) == head {
                     trace.exit(Kind::Count, args);
                 } else if *target == ENTRY && !count {
-                    trace.exit(Kind::Tail, args);
+                    trace.exit(Kind::Tail, q.flatten(args));
                 } else if done[target.0] {
                     return None;
                 } else {

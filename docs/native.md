@@ -29,11 +29,38 @@ The check compares the next arguments at a tail jump. It also handles
 flat scalar machine states and the byte-counting loop in `wc`'s `Tally`,
 checking the initial counters, one arbitrary iteration and the exit.
 
+The validator can also compare flat records field by field and model
+reads from one immutable byte input. Equal indices read equal bytes.
+It checks each index and its stop before using the value.
+
 Other source constructs, including text operations, general collection
 loops and functions that own file handles through `files_read`, are
 outside this check. They still use the ordinary checked
 instructions. The receipt covers source verification only. These checks
-do not prove the whole executable equivalent or remove runtime checks.
+do not prove the whole executable equivalent.
+
+### Using proofs in native code
+
+By default the LLVM backend can remove an overflow check or a `Bytes`
+index check inside a pure function. It needs a
+[proof cone](design/native-code-constraints.md#use-a-proved-fact-only-under-six-conditions)
+for that occurrence and a successful translation check. An open case
+elsewhere in the function need not block it. The backend keeps the
+checks at external entries, including `main`'s `requires`, and the
+limit on nested calls.
+
+For a recognized tail loop over `Bytes`, the backend also checks that
+one step implements the ASCII counting rule for every admitted lane and
+state. It can then process 16 bytes together. A pending UTF-8 sequence,
+fewer than 16 remaining bytes, any high bit, a byte from 9 through 13,
+or insufficient counter or call-depth headroom takes the scalar path.
+The emitter uses a word mask with the previous word flag as carry and
+counts printable bytes separately for display columns.
+
+Set `ACCORD_OPT_PROOFS=0` **when building** to keep the checked LLVM
+instructions. `ACCORD_OPT_PROOFS=scalar` allows only scalar check
+removal. These settings have no effect on an existing executable or
+the direct Windows emitter.
 
 ### Experimental direct Windows build
 
@@ -150,8 +177,7 @@ with the same words on standard error and exit code 4:
 
 - Every operand is evaluated, left to right, both of `and` and `or`
   included.
-- Every `+`, `-`, `*` and negation is checked: one whose value its width
-  doesn't hold stops the run (`` `n + 1` overflows `i32` ``).
+- An overflow in `+`, `-`, `*` or negation stops the run (`` `n + 1` overflows `i32` ``).
 - A run holds at most 1000 calls inside one another; the call that would
   make one more stops it. A call a function makes to itself in tail
   position runs in the frame of the call it ends, as a jump, and doesn't
@@ -232,10 +258,11 @@ Visual Studio linker and C runtime.
 
 ## What it trusts
 
-The IR relies on no proof: it holds no flag or metadata that assumes one
-(`nsw`, `nuw`, `!range`, an unreachable default), so a wrong proof can't
-become undefined behavior ([native code
-constraints](design/native-code-constraints.md), condition 6). It
+The LLVM backend emits plain wrapping arithmetic for a proved site.
+It adds no `nsw`, `nuw`, range metadata or unreachable default on the
+strength of a proof. A mistaken arithmetic proof can give a wrong value.
+An unchecked byte load depends on the soundness of the bounds proof,
+the validator and the representation of `Bytes` for memory safety. The IR
 declares the runtime's stop `noreturn`, a fact about the runtime rather
 than a proof: the runtime's Rust type for it never returns, and a runtime
 that broke this would be a fault in the runtime, as any other is. It is not

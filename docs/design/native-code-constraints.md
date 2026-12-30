@@ -75,16 +75,22 @@ A proved fact may change generated code only when all six conditions hold.
 When any fails, the backend emits the checked or general form, so the result
 stays fail-closed.
 
-1. **Verified standing.** The definition is verified: both solvers proved
-   every obligation, none is undecided or unsupported, and its evidence is
-   current.
+1. **Verified proof cone (D3).** For scalar overflow and `Bytes` bounds,
+   check the exact operation and every assumption it needs. Both solvers
+   must return `unsat` for its universal obligation. An unrelated open
+   case can leave the owner incomplete. A missing, stale, withheld or
+   unproved link disqualifies the optimization. Every specification
+   function used must be verified. Every callee contract used must be
+   verified too. The current LLVM pass avoids relying on callee results
+   by proving the selected stops unreachable with arbitrary typed replies.
+   Other uses of proof still require verified definition standing.
 2. **Same representation.** The evidence's hash matches the normalized
    representation being compiled, with the same solver versions.
 3. **Exact fact.** The fact is one proved obligation for that operation under
    its guards: the overflow obligation of this `+`, at this width, in this
    branch. A fact proved elsewhere or under other guards doesn't transfer.
 4. **Admitted inputs.** The fact assumes the function's `requires`. Every
-   caller is verified code whose call obligations are proved, or enters
+   internal caller must prove the corresponding call obligations. External code enters
    through a [boundary](#check-at-the-boundary-prove-inside-the-core) that
    checks the `requires`.
 5. **Matching meaning.** The target instruction means what Accord's operation
@@ -95,6 +101,23 @@ stays fail-closed.
    undefined behavior. A proof error then becomes undefined behavior rather
    than a wrong value. The receipt lists the solvers, the obligation generator
    and the backend as trusted for every flag that relies on a proof.
+
+The backend binds the live report to the normalized scripts, structural
+site numbers and original token spans. It compares checked source and
+counted flow before choosing instructions. The optimization query uses
+the function's preconditions and guards on that same graph. If that
+query cannot exclude every selected stop, the checks stay. Plain integer
+instructions wrap without poison flags. A bounds proof that admits an
+invalid load would compromise memory safety.
+
+For the 16-byte fold, both solvers additionally compare the inlined source
+step with the recurrence for a single arbitrary ASCII lane. They must
+exclude any stop and any call beyond the reserved depth. Each lane adds
+at most one word, character and column, preserves the phase range and
+leaves no pending sequence. The guard reserves room for all 16 steps.
+The mask implementation and the LLVM translation are trusted and tested
+by differential execution. See [native code](../native.md#using-proofs-in-native-code)
+for the build controls.
 
 The same conditions govern every other flag that relies on a proof, such as
 range metadata and an unreachable default in a compiled decision table.

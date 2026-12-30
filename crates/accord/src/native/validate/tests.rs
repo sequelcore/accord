@@ -217,7 +217,7 @@ fn malformed_flow_is_a_compiler_fault() {
 fn undecided_translation_is_not_an_unsupported_feature() {
     let (p, _) = fixture("fn sum(x:i64,y:i64)->i64 { x + y }");
     let exhausted = Solvers::from_env().unwrap().with_resource_limits(1, 1);
-    let error = crate::native::written(&p, &[], 0, Some(&exhausted)).unwrap_err();
+    let error = crate::native::written(&p, &[], 0, Some(&exhausted), None).unwrap_err();
     assert_eq!(error.code, crate::DiagnosticCode::ObligationUndecided);
     assert!(
         error.message.contains("sum")
@@ -337,4 +337,142 @@ fn selected_definitions() {
     assert_eq!(total, 10);
     println!("validated {hits}/{total}");
     assert!(hits * 5 >= total * 4, "{hits}/{total}");
+}
+
+#[test]
+fn flat_record_scan_checks_the_byte_and_tail_state() {
+    let (p, mut f) = fixture(
+        "record State { n: i64 }
+        fn scan(b: Bytes, k: i64, s: State) -> State
+        requires 0 <= k and k <= length(b)
+        decreases length(b) - k
+        { if k == length(b) { s } else { scan(b: b, k: k + 1, s: add(s: s, b: b[k])) } }
+        fn add(s: State, b: u8) -> State { State { n: if b == 0 { 0 } else { s.n } } }",
+    );
+    let solvers = Solvers::from_env().unwrap();
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &solvers),
+        Verdict::Validated
+    );
+    let state = f.blocks[0].params[2];
+    let Terminator::Jump { args, .. } = &mut f.blocks[2].end else {
+        panic!()
+    };
+    args[2] = state;
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &solvers),
+        Verdict::Rejected
+    );
+}
+
+#[test]
+fn proof_cone_rejects_missing_stale_withheld_and_external_sites() {
+    use super::proofs::Proofs;
+    let (p, _) = fixture(
+        "spec fn safe(x:i64) -> Bool { x < 100 }
+        fn bump(x:i64)->i64 requires x < 100 ensures safe(result) or result == 100 { x + 1 }
+        fn first(b:Bytes)->u8 requires length(b)>0 { b[0] }
+        fn caller(x:i64)->i64 requires x < 100 { bump(x) }",
+    );
+    let solvers = Solvers::from_env().unwrap();
+    let report = crate::report(&p, None, &[], &solvers);
+    let sites = |r: &crate::Report, entry| Proofs::new(&p, r, entry).sites;
+    let ok = sites(&report, 3);
+    assert!(
+        ok.contains_key("bump") && ok.contains_key("first"),
+        "{report:?}"
+    );
+    assert!(!sites(&report, 1).contains_key("bump"));
+    for kind in [
+        crate::ObligationKind::Overflow,
+        crate::ObligationKind::Bounds,
+        crate::ObligationKind::Precondition,
+    ] {
+        let mut bad = report.clone();
+        let i = bad.verdicts.iter().position(|v| v.kind == kind).unwrap();
+        bad.verdicts[i].key.clear();
+        assert!(sites(&bad, 3).is_empty());
+        bad.verdicts.remove(i);
+        assert!(sites(&bad, 3).is_empty());
+    }
+    let mut bad = report.clone();
+    bad.definitions[0].standing = crate::Standing::Unverified;
+    assert!(!sites(&bad, 3).contains_key("bump"));
+    bad = report.clone();
+    bad.verdicts[0].outcome = crate::Outcome::Undecided {
+        reason: "withheld".into(),
+    };
+    assert!(sites(&bad, 3).is_empty());
+}
+
+#[test]
+fn only_the_proved_ascii_transition_fuses() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/wc");
+    let mut p = crate::package::program_of(&crate::package::load(&root).unwrap())
+        .unwrap()
+        .0;
+    let solvers = Solvers::from_env().unwrap();
+    let report = crate::report(&p, None, &[], &solvers);
+    let id = p.functions.iter().position(|f| f.name == "scan").unwrap();
+    let code = Code::Function(id);
+    let flow = counts::insert(lower::function(&p, code).unwrap());
+    let proofs = super::proofs::Proofs::new(&p, &report, usize::MAX);
+    assert_eq!(check(&p, code, &flow, &solvers), Verdict::Validated);
+    let plan = proofs
+        .plan(&p, code, &flow, &solvers)
+        .expect("both scan checks proved");
+    assert_eq!(plan.sites.len(), 2);
+    assert!(plan.fold);
+    let mut missing = report.clone();
+    let i = missing
+        .verdicts
+        .iter()
+        .position(|v| v.function == "Reading" && v.kind == crate::ObligationKind::Precondition)
+        .unwrap();
+    missing.verdicts.remove(i);
+    assert!(
+        super::proofs::Proofs::new(&p, &missing, usize::MAX)
+            .sites
+            .is_empty()
+    );
+    let space = p
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "ascii_space")
+        .unwrap();
+    space.body = crate::syntax::Body::Expr(crate::syntax::Expr::Bool(false));
+    assert!(super::fold::recognize(&p, code, &plan.sites, &proofs, &solvers).is_none());
+}
+
+#[test]
+fn entry_requires_survives_and_unproved_ir_keeps_both_stops() {
+    use crate::native::written;
+    let (p,_)=fixture("fn one(b:Bytes,k:i64)->i64 requires k >= 0 and k < length(b) { if b[k] == 0 { k + 1 } else { k } }
+        fn main(args: List<Text>) -> i32 requires length(args) > 0 { 0 }");
+    let solvers = Solvers::from_env().unwrap();
+    let mut report = crate::report(&p, None, &[], &solvers);
+    let emit = |r: &crate::Report, idx| {
+        written(
+            &p,
+            &[],
+            idx,
+            Some(&solvers),
+            Some(super::proofs::Proofs::new(&p, r, 1)),
+        )
+        .unwrap()
+        .0
+    };
+    let main = emit(&report, 1);
+    assert!(main.contains("the arguments break") && main.contains("call void @accord_stop"));
+    let one = emit(&report, 0);
+    assert!(!one.contains("call void @accord_stop"));
+    report.verdicts[0].outcome = crate::Outcome::Undecided {
+        reason: "withheld".into(),
+    };
+    let checked = emit(&report, 0);
+    assert!(
+        checked.contains("icmp uge i64")
+            && checked.contains("call {i64, i1} @llvm.sadd.with.overflow.i64")
+    );
 }
