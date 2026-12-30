@@ -32,7 +32,7 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::identity::hash_bytes;
+use crate::identity::{hash_bytes, hex_encode};
 use crate::obligation::Polarity;
 use crate::{Inputs, Outcome, Refutation};
 
@@ -221,10 +221,6 @@ fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
     outer.update(opad);
     outer.update(inner_digest);
     outer.finalize().into()
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn hex_decode_32(text: &str) -> Option<[u8; 32]> {

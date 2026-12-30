@@ -329,10 +329,7 @@ impl Settle<'_> {
 /// examples.
 pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> Checked {
     let view = callee_view(program, machine);
-    let units: Vec<identity::Unit> = machine
-        .members()
-        .map(|member| identity::unit(&view, member))
-        .collect();
+    let units = identity::members(&view, machine);
     let obligations: Vec<Vec<Obligation>> = units
         .iter()
         .map(|unit| obligation::unit_obligations(&unit.program))
@@ -490,12 +487,8 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         unverified_specs: Vec::new(),
         runtime_callees: Vec::new(),
         runtime_dependencies: Vec::new(),
-        measures_text: units
-            .iter()
-            .any(|unit| obligation::takes_text_length(&unit.program)),
-        assumes_decimal_length: units
-            .iter()
-            .any(|unit| obligation::takes_decimal(&unit.program)),
+        measures_text: units.iter().any(|unit| unit.measures_text),
+        assumes_decimal_length: units.iter().any(|unit| unit.assumes_decimal_length),
     };
     Checked {
         verdicts,

@@ -2457,10 +2457,7 @@ mod cancellation {
         )
         .unwrap();
         crate::check::check(&mut program, &[]).unwrap();
-        let units: Vec<_> = program.machines[0]
-            .members()
-            .map(|member| identity::unit(&program, member))
-            .collect();
+        let units = identity::members(&program, &program.machines[0]);
         let obligations: Vec<_> = units
             .iter()
             .map(|unit| obligation::unit_obligations(&unit.program))

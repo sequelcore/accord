@@ -46,6 +46,11 @@ from its folder can't be compared yet. Only contracts and the names below
 are compared: a decision table's behaviour is the body, and a change to it
 changes the function's [identity](concepts.md), not its contract.
 
+To recognize a rename, `diff` requires the same
+[definition hash](receipt-json.md#definition-identity). Changing an unused
+`let` initializer or the value tested by a `match` while renaming a
+function produces `removed` and `added`, even if the result stays the same.
+
 ## Names outside Accord
 
 A proof reads variants and fields by position, so two contracts can agree

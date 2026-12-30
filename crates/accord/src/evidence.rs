@@ -263,7 +263,7 @@ fn check_with_units(
         .filter(|unit| targeted(unit))
         .flat_map(|unit| {
             std::iter::once(unit.source.name.as_str())
-                .chain(unit.callees.iter().map(String::as_str))
+                .chain(unit.inventory().callees.iter().map(String::as_str))
         })
         .chain(
             machines
@@ -283,8 +283,8 @@ fn check_with_units(
                 return (None, None);
             }
             let key = ledger.manifest_key(unit);
-            let hit = key.as_deref().and_then(|key| ledger.get_manifest(key));
-            (key, hit)
+            let hit = ledger.get_manifest(&key);
+            (Some(key), hit)
         })
     } else {
         units.iter().map(|_| (None, None)).collect()
@@ -299,8 +299,7 @@ fn check_with_units(
         crate::parallel::in_parallel(&misses, solvers.batch_workers(), |&(slot, unit)| {
             obligation::unit_obligations(&unit.program)
                 .into_iter()
-                .enumerate()
-                .map(|(index, o)| (slot, unit, index, o))
+                .map(|o| (slot, unit, o))
                 .collect::<Vec<_>>()
         })
         .into_iter()
@@ -310,8 +309,8 @@ fn check_with_units(
     let decisions = crate::profile::timed("decisions", || {
         solvers.decide_batch(
             &obligations,
-            |(_, _, _, o)| (o.polarity, &o.script),
-            |(_, unit, index, o), script| {
+            |(_, _, o)| (o.polarity, &o.script),
+            |(_, unit, o), script| {
                 let mut stand_in = Vec::new();
                 let mut parameters = Vec::new();
                 let (outcome, reused) = decide_body(unit, || {
@@ -321,7 +320,7 @@ fn check_with_units(
                         if search
                             && o.polarity == obligation::Polarity::Universal
                             && matches!(outcome, Outcome::Undecided { .. })
-                            && let Some(found) = stand_in::search(unit, *index)
+                            && let Some(found) = stand_in::search(unit, o.site)
                         {
                             stand_in = found.substitution;
                             parameters = found.parameters;
@@ -384,7 +383,7 @@ fn check_with_units(
         )
     });
     let mut by_unit = vec![Vec::new(); units.len()];
-    for ((slot, _, _, _), verdict) in obligations.iter().zip(decisions) {
+    for ((slot, _, _), verdict) in obligations.iter().zip(decisions) {
         by_unit[*slot].push(verdict);
     }
     drop(obligations);
@@ -575,7 +574,7 @@ fn check_with_units(
     };
     let unverified_of: Vec<(Vec<String>, Vec<String>)> = units
         .iter()
-        .map(|unit| unverified(&unit.source.name, &unit.callees))
+        .map(|unit| unverified(&unit.source.name, &unit.inventory().callees))
         .collect();
     // A definition's standing is taken from what stands once that is
     // withheld: one whose only failures were withheld isn't failed.
@@ -626,6 +625,7 @@ fn check_with_units(
         .zip(unverified_of)
         .map(|(unit, (unverified_callees, unverified_specs))| {
             let runtime_callees: Vec<String> = unit
+                .inventory()
                 .callees
                 .iter()
                 .filter(|name| runtime(name))
@@ -670,8 +670,8 @@ fn check_with_units(
                 unverified_specs,
                 runtime_callees,
                 runtime_dependencies,
-                measures_text: obligation::takes_text_length(&unit.program),
-                assumes_decimal_length: obligation::takes_decimal(&unit.program),
+                measures_text: unit.measures_text,
+                assumes_decimal_length: unit.assumes_decimal_length,
             }
         })
         .collect();

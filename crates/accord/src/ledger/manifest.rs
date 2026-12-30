@@ -1,17 +1,15 @@
 //! Authenticated pre-SMT evidence for a full normalized function unit.
 
-use std::fmt::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{
     Ledger, collect, ct_eq, digest, hex_decode_32, hex_encode, hmac_sha256, inputs_from_json,
 };
 use crate::{Inputs, ObligationKind, identity::Unit};
 
-const DOMAIN: &str = "unit-manifest-v1";
+const DOMAIN: &str = "unit-manifest-v2";
 
 pub(crate) struct Manifest {
     pub proofs: Vec<ManifestProof>,
@@ -26,68 +24,9 @@ pub(crate) struct ManifestProof {
     pub witness: Option<Inputs>,
 }
 
-struct HashWriter {
-    hasher: Sha256,
-    buf: [u8; 8192],
-    len: usize,
-}
-
-impl HashWriter {
-    fn new() -> Self {
-        Self {
-            hasher: Sha256::new(),
-            buf: [0; 8192],
-            len: 0,
-        }
-    }
-
-    fn flush(&mut self) {
-        if self.len > 0 {
-            self.hasher.update(&self.buf[..self.len]);
-            self.len = 0;
-        }
-    }
-
-    fn finalize(mut self) -> [u8; 32] {
-        self.flush();
-        self.hasher.finalize().into()
-    }
-}
-
-impl Write for HashWriter {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        let bytes = text.as_bytes();
-        if bytes.len() >= self.buf.len() {
-            self.flush();
-            self.hasher.update(bytes);
-            return Ok(());
-        }
-        if self.len + bytes.len() > self.buf.len() {
-            self.flush();
-        }
-        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
-        self.len += bytes.len();
-        Ok(())
-    }
-}
-
 impl Ledger {
-    pub(crate) fn manifest_key(&self, unit: &Unit) -> Option<String> {
-        let mut writer = HashWriter::new();
-        // Definition identity deliberately omits some evaluated expressions.
-        // The executable hash already binds this derived Debug format.
-        write!(writer, "{:?}", unit.program).ok()?;
-        let program = hex_encode(&writer.finalize());
-        Some(digest(&[
-            DOMAIN,
-            &self.tools,
-            if unit.repeated_effect {
-                "true"
-            } else {
-                "false"
-            },
-            &program,
-        ]))
+    pub(crate) fn manifest_key(&self, unit: &Unit) -> String {
+        digest(&[DOMAIN, &self.tools, &unit.manifest])
     }
 
     fn manifest_path(root: &Path, key: &str) -> PathBuf {
@@ -206,6 +145,51 @@ mod tests {
     use super::{authenticate, decode, hex_encode, json};
 
     #[test]
+    fn the_manifest_binds_structure_even_when_site_text_and_lines_match() {
+        use crate::{check, identity, syntax};
+        use syntax::{Body, Expr};
+        let ledger = super::Ledger {
+            dir: Default::default(),
+            tools: "test".into(),
+            secret: [0; 32],
+            #[cfg(not(target_arch = "wasm32"))]
+            z3_version: "test".into(),
+            state: Default::default(),
+            managed: false,
+        };
+        for source in [
+            "fn f(a: u8, b: u8) -> Bool { let unused = a + 1\n true }",
+            "enum Tag { A(value: u8) }\nfn f(a: u8, b: u8) -> Bool { match Tag.A(value: a + 1) { | A(_) => true } }",
+        ] {
+            let mut program = syntax::parse(source).unwrap();
+            check::check(&mut program, &[]).unwrap();
+            let keys = |program: &syntax::Program| {
+                let units = identity::units(program);
+                let unit = &units[0];
+                (unit.hash.clone(), ledger.manifest_key(unit))
+            };
+            let before = keys(&program);
+            // Keep the original diagnostic payload, changing just the operand.
+            fn replace(x: &mut Expr) {
+                if let Expr::Arith(_, _, right, site) = x {
+                    **right = Expr::Name("b".into(), site.line);
+                } else {
+                    for child in x.children_mut() {
+                        replace(child);
+                    }
+                }
+            }
+            let Body::Expr(body) = &mut program.functions[0].body else {
+                panic!()
+            };
+            replace(body);
+            let after = keys(&program);
+            assert_ne!(before.0, after.0);
+            assert_ne!(before.1, after.1);
+        }
+    }
+
+    #[test]
     fn authentication_does_not_admit_unknown_payload_shapes() {
         let secret = [0; 32];
         let key = "key";
@@ -225,5 +209,32 @@ mod tests {
             let signed = json!({"mac": mac, "manifest": payload}).to_string();
             assert_eq!(decode(&secret, key, signed.as_bytes()).is_some(), valid);
         }
+    }
+}
+
+#[test]
+#[ignore = "local release measurement, requires pinned solvers"]
+fn scorer_manifest_cost() {
+    let sources = crate::load(Path::new("../../conformance/programs/e2-scorer")).unwrap();
+    let (program, _) = crate::package::program_of(&sources).unwrap();
+    let ledger = Ledger::open(
+        &std::env::temp_dir(),
+        Path::new(&std::env::var_os("ACCORD_Z3").unwrap()),
+        Path::new(&std::env::var_os("ACCORD_CVC5").unwrap()),
+    )
+    .unwrap();
+    for _ in 0..11 {
+        let start = std::time::Instant::now();
+        let units = crate::identity::units(&program);
+        let normalized = start.elapsed();
+        let keys = std::time::Instant::now();
+        for unit in &units {
+            std::hint::black_box(ledger.manifest_key(unit));
+        }
+        eprintln!(
+            "{} units, identity {normalized:?}, manifest keys {:?}",
+            units.len(),
+            keys.elapsed()
+        );
     }
 }

@@ -85,7 +85,7 @@ fn overflow_edit(label: &str, original: &str) {
     fixture.clear_evidence();
     assert!(fixture.check(original).verdicts.iter().all(|v| v.reused));
     let edited = fixture.check(&original.replace("a + 1", "a + b"));
-    assert_eq!(edited.verdicts[0].definition, first.verdicts[0].definition);
+    assert_ne!(edited.verdicts[0].definition, first.verdicts[0].definition);
     assert!(
         edited
             .verdicts
@@ -129,7 +129,7 @@ fn transitive_spec_body_edit() {
 spec fn middle(x: Bool) -> Bool { leaf(x: x) }
 fn outer(x: Bool) -> Bool ensures result == middle(x: x) { x }
 ";
-    fixture.check(source);
+    let first = fixture.check(source);
     fixture.clear_evidence();
     assert!(
         fixture
@@ -139,9 +139,72 @@ fn outer(x: Bool) -> Bool ensures result == middle(x: x) { x }
             .any(|v| v.function == "outer" && v.reused)
     );
     let edited = fixture.check(&source.replacen("{ x }", "{ not x }", 1));
+    assert_ne!(first.definitions[2].hash, edited.definitions[2].hash);
     assert!(edited.verdicts.iter().any(|v| v.function == "outer"
         && !v.reused
         && matches!(v.outcome, Outcome::Refuted { .. })));
+}
+
+#[test]
+fn moved_lines_and_rewritten_clauses_refresh_manifest_payloads() {
+    let fixture = Fixture::new("layout");
+    let original = fixture.check(WITNESS);
+    for (index, source) in [
+        format!("\n{WITNESS}"),
+        WITNESS.replace("result == flag", "flag == result"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        fixture.clear_evidence();
+        let changed = fixture.check(source);
+        if index == 0 {
+            assert_eq!(changed.definitions[0].hash, original.definitions[0].hash);
+        }
+        assert_eq!(fixture.manifests().len(), index + 2);
+        assert_eq!(
+            receipts(changed),
+            receipts(Fixture::new(&format!("fresh-{index}")).check(source))
+        );
+    }
+}
+
+#[test]
+fn structural_edits_invalidate_the_manifest_even_with_the_same_result() {
+    for (i, (declaration, changed, ty)) in [
+        (
+            "pub record Pair { a: Bool, b: Bool }",
+            "pub record Pair { b: Bool, a: Bool }",
+            "Pair",
+        ),
+        ("pub enum Tag { A, B }", "pub enum Tag { B, A }", "Tag"),
+        (
+            "pub enum Tag { A = \"a\", B = \"b\" }",
+            "pub enum Tag { A = \"b\", B = \"a\" }",
+            "Tag",
+        ),
+        (
+            "pub enum Tag { A(a: Bool, b: Bool) }",
+            "pub enum Tag { A(b: Bool, a: Bool) }",
+            "Tag",
+        ),
+        ("record Pair { a: i32 }", "record Pair { a: i64 }", "Pair"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("shape-{i}"));
+        let source = format!("{declaration}\nfn keep(x: {ty}) -> Bool ensures result {{ true }}");
+        let first = fixture.check(&source);
+        fixture.clear_evidence();
+        let second = fixture.check(&source.replace(declaration, changed));
+        assert_ne!(
+            first.definitions[0].hash, second.definitions[0].hash,
+            "{changed}"
+        );
+        assert_eq!(fixture.manifests().len(), 2);
+        assert!(!second.verdicts[0].reused);
+    }
 }
 
 #[test]

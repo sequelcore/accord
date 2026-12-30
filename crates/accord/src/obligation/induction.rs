@@ -154,7 +154,11 @@ mod tests {
     fn caller(source: &str) -> syntax::Program {
         let mut program = syntax::parse(source).expect("parses");
         check::check(&mut program, &[]).expect("checks");
-        identity::units(&program).pop().expect("caller").program
+        identity::units(&program)
+            .pop()
+            .expect("caller")
+            .program
+            .clone()
     }
 
     #[test]
