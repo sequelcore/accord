@@ -9,6 +9,7 @@ accord run <file or folder> [argument...]
 `accord run` checks a program as `accord build` does, and then runs its
 `main` in the interpreter, with each argument after the file or folder as one
 `Text`. The program's exit code is `main`'s result.
+Windows x86-64 MSVC also has an experimental [in-memory native mode](native.md#experimental-windows-run-in-memory).
 
 ## Count seats
 

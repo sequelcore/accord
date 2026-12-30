@@ -11,29 +11,56 @@ pub(super) const REGISTERS: &[u8] = &[1, 2, 8, 9]; // RCX, RDX, R8, R9
 #[cfg(unix)]
 pub(super) const REGISTERS: &[u8] = &[7, 6, 2, 1, 8, 9]; // RDI, RSI, RDX, RCX, R8, R9
 
-fn width(ty: &Ty, p: Option<&Program>) -> Result<usize> {
-    let scalar = |ty: &Type| match ty {
-        Type::Int(_) | Type::Bool => true,
-        Type::Enum(name) => {
-            p.is_some_and(|p| p.enums.iter().any(|e| e.name == *name && !e.has_fields()))
-        }
-        _ => false,
-    };
+// Reconstruct field boundaries from declarations, independently of the
+// emitter's IR flattening. Each leaf occupies one eight-byte home.
+fn fields(ty: &Ty, p: Option<&Program>) -> Result<Vec<Ty>> {
+    let mut out = vec![];
+    let Some(p) = p else { return Ok(out) };
+    let lower = |t: &Type| super::super::ir::lower(t, p).map_err(|_| "field type");
     match ty {
-        Ty::Int(_) | Ty::Bool | Ty::Text | Ty::Enum => Ok(1),
-        Ty::List(t) if **t == Ty::Text => Ok(1),
         Ty::Record(i) => {
-            let fields = &p.and_then(|p| p.records.get(*i)).ok_or("record")?.fields;
-            require(!fields.is_empty() && fields.iter().all(|(_, t)| scalar(t)))?;
-            Ok(fields.len())
+            for (_, t) in &p.records.get(*i).ok_or("record")?.fields {
+                out.push(lower(t)?);
+            }
+            require(!out.is_empty())?;
         }
         Ty::Variant(i) => {
-            let fields = &p.and_then(|p| p.enums.get(*i)).ok_or("variant")?.fields;
-            require(fields.iter().flatten().all(|(_, t)| scalar(t)))?;
-            Ok(1 + fields.iter().map(Vec::len).sum::<usize>())
+            out.push(Ty::Int(super::Width::I32));
+            for (_, t) in p.enums.get(*i).ok_or("enum")?.fields.iter().flatten() {
+                out.push(lower(t)?);
+            }
         }
-        _ => Err("frame type"),
+        _ => {}
     }
+    Ok(out)
+}
+pub(super) fn words(ty: &Ty, p: Option<&Program>) -> Result<Vec<Ty>> {
+    let mut pending = vec![ty.clone()];
+    let mut result = vec![];
+    while let Some(t) = pending.pop() {
+        match &t {
+            Ty::Record(_) | Ty::Variant(_) => {
+                require(p.is_some())?;
+                pending.extend(fields(&t, p)?.into_iter().rev());
+            }
+            Ty::List(element) if **element == Ty::Text => result.push(t),
+            Ty::Text | Ty::Bytes | Ty::Chunks | Ty::Items | Ty::Int(_) | Ty::Bool | Ty::Enum => {
+                result.push(t)
+            }
+            _ => return Err("frame type"),
+        }
+        require(pending.len() + result.len() <= 4096)?;
+    }
+    Ok(result)
+}
+pub(super) fn field(ty: &Ty, index: usize, expected: &Ty, p: Option<&Program>) -> Result<i32> {
+    let members = fields(ty, p)?;
+    require(members.get(index) == Some(expected))?;
+    let mut displacement = 0;
+    for member in &members[..index] {
+        displacement -= 8 * words(member, p)?.len() as i32;
+    }
+    Ok(displacement)
 }
 
 pub(super) struct Frame {
@@ -67,10 +94,10 @@ impl Frame {
         let widths = f
             .values
             .iter()
-            .map(|info| width(&info.ty, p))
+            .map(|info| words(&info.ty, p).map(|v| v.len()))
             .collect::<Result<Vec<_>>>()?;
         let words = widths.iter().sum::<usize>();
-        require(words <= 448 && claim.words == words && claim.widths == widths)?;
+        require(words <= 4096 && claim.words == words && claim.widths == widths)?;
         let mut slots = vec![0; widths.len()];
         let mut intervals = vec![(usize::MAX, 0); widths.len()];
         let mut position = 0;
@@ -99,7 +126,20 @@ impl Frame {
                     operands,
                 } = ins
                 {
+                    match op {
+                        Op::Slice { .. } => outgoing = outgoing.max(6),
+                        Op::Item => outgoing = outgoing.max(5),
+                        _ => {}
+                    }
                     if let Op::Call {
+                        code: super::Code::Function(j),
+                        ..
+                    }
+                    | Op::Fold {
+                        code: super::Code::Function(j),
+                        ..
+                    }
+                    | Op::Run {
                         code: super::Code::Function(j),
                         ..
                     } = op
@@ -136,7 +176,7 @@ impl Frame {
                             && args
                                 .iter()
                                 .zip(params)
-                                .all(|(a, b)| widths[a.0] == widths[b.0]),
+                                .all(|(a, b)| f.values[a.0].ty == f.values[b.0].ty),
                     )?;
                     for &v in args {
                         visit(v, position);
@@ -146,7 +186,10 @@ impl Frame {
                     visit(*v, position)
                 }
                 Terminator::Stop(_) => {}
-                _ => return Err("terminator"),
+                Terminator::Refused { read, .. } => {
+                    outgoing = outgoing.max(7);
+                    visit(*read, position);
+                }
             }
             position += 1;
         }
@@ -156,7 +199,7 @@ impl Frame {
         // Disjoint regions below RBP: SSA homes, parallel-copy scratch,
         // padding and the caller's argument area (including shadow space).
         let bytes = (words + copies + outgoing).div_ceil(2) * 16;
-        require(bytes <= 3584 && claim.frame == bytes as i32)?;
+        require(bytes <= 32768 && claim.frame == bytes as i32)?;
         Ok(Self {
             order,
             widths,

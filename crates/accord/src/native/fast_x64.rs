@@ -4,7 +4,7 @@ use super::{emit, ir::Module, ownership};
 use super::{
     flow::{Block, Function, Instruction, Terminator, Value},
     ir::{Code, Ty},
-    lower::{self, Op, Runtime},
+    lower::{self, Handles, Op, Runtime},
 };
 #[cfg(test)]
 use crate::interpret;
@@ -18,9 +18,27 @@ fn scale(x: i64) -> i64 { x * 3 }
 mod frame;
 #[cfg(test)]
 mod lemmas;
+mod runtime;
 type Flow = Function<Op>;
 #[cfg(all(windows, target_env = "msvc"))]
 mod coff;
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+pub(crate) mod ram;
+
+// RSP is fixed after PUSH RBP, optional probes and SUB RSP, imm32.
+// Windows requires descending unwind codes and four-byte alignment.
+#[cfg(all(windows, target_env = "msvc"))]
+fn unwind(data: &mut Vec<u8>, frame: i32) {
+    let end = 11 + 6 * (frame / 4096) as u8;
+    let units = frame / 8;
+    if units <= 16 {
+        data.extend([1, end, 2, 0, end, ((units - 1) as u8) << 4 | 2, 1, 0x50]);
+    } else {
+        data.extend([1, end, 3, 0, end, 1]);
+        data.extend((units as u16).to_le_bytes());
+        data.extend([1, 0x50, 0, 0]);
+    }
+}
 #[cfg(all(test, windows, target_env = "msvc"))]
 mod windows;
 
@@ -46,32 +64,42 @@ fn reachable(
     }
     // Discover only reachable definitions. Runtime declarations occupy
     // program indices too, so give local calls dense image indices.
-    let mut ids = vec![native.index];
+    let mut ids = vec![Code::Function(native.index)];
     let mut fs = Vec::new();
     while let Some(&id) = ids.get(fs.len()) {
         let mut f = super::ir::settled(
-            lower::function(&native.program, Code::Function(id)).map_err(|e| e.what)?,
+            lower::function(&native.program, id).map_err(|e| e.what)?,
             &native.program,
         );
         // Compare program identities before assigning dense image indices.
-        super::validate::gate(&native.program, Code::Function(id), &f, solvers)?;
+        super::validate::gate(&native.program, id, &f, solvers)?;
         for b in &mut f.blocks {
             for ins in &mut b.instructions {
-                let Instruction::Define { op, operands, .. } = ins else {
+                let Instruction::Define { op, .. } = ins else {
                     continue;
                 };
                 match op {
-                    Op::Call {
-                        code: Code::Function(j),
-                        ..
-                    } => {
-                        *j = ids.iter().position(|k| k == j).unwrap_or_else(|| {
-                            ids.push(*j);
+                    Op::Call { code, .. } | Op::Run { code, .. } | Op::Fold { code, .. } => {
+                        let j = ids.iter().position(|k| k == code).unwrap_or_else(|| {
+                            ids.push(*code);
                             ids.len() - 1
                         });
+                        *code = Code::Function(j);
                     }
-                    Op::Length if matches!(f.values[operands[0].0].ty, Ty::Text) => {}
-                    Op::Record { .. }
+                    Op::Length
+                    | Op::Index { .. }
+                    | Op::Slice { .. }
+                    | Op::Next
+                    | Op::Tally
+                    | Op::Enter
+                    | Op::Leave
+                    | Op::Chunk
+                    | Op::Item
+                    | Op::Failure
+                    | Op::Null
+                    | Op::Mark(_)
+                    | Op::Close(_)
+                    | Op::Record { .. }
                     | Op::Variant { .. }
                     | Op::Field(_)
                     | Op::Order(_)
@@ -86,7 +114,14 @@ fn reachable(
                     | Op::And
                     | Op::Or
                     | Op::Implies
-                    | Op::Runtime(Runtime::Write("write_stdout")) => {}
+                    | Op::Runtime(
+                        Runtime::Write(_)
+                        | Runtime::Environment { .. }
+                        | Runtime::OpenFile { .. }
+                        | Runtime::FileSize { .. }
+                        | Runtime::StdinChunks
+                        | Runtime::Items,
+                    ) => {}
                     _ => return Err(format!("unsupported operation in {}: {op}", f.name)),
                 }
             }
@@ -199,6 +234,34 @@ impl Layout {
         vs.iter().flat_map(|&v| self.homes(v))
     }
 }
+// The private ABI flattens aggregates recursively, including zero-filled
+// inactive alternatives. A returned tuple is written into the caller's homes.
+fn leaves(ty: &Ty, p: Option<&Program>) -> Result<Vec<Ty>> {
+    match ty {
+        Ty::Record(_) | Ty::Variant(_) => {
+            let mut result = Vec::new();
+            for t in super::ir::elements(ty, p.ok_or("aggregate")?) {
+                result.extend(leaves(&t, p)?);
+                require(result.len() <= 4096)?;
+            }
+            require(!result.is_empty())?;
+            Ok(result)
+        }
+        Ty::List(t) if **t == Ty::Text => Ok(vec![ty.clone()]),
+        Ty::Text | Ty::Bool | Ty::Int(_) | Ty::Enum | Ty::Bytes | Ty::Items | Ty::Chunks => {
+            Ok(vec![ty.clone()])
+        }
+        _ => Err("unsupported value type"),
+    }
+}
+fn field_start(ty: &Ty, at: usize, p: Option<&Program>) -> Result<usize> {
+    let mut start = 0;
+    let fields = super::ir::elements(ty, p.ok_or("aggregate")?);
+    for t in fields.get(..at).ok_or("field offset")? {
+        start += leaves(t, p)?.len();
+    }
+    Ok(start)
+}
 fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
     let mut order = Vec::new();
     let mut seen = vec![false; f.blocks.len()];
@@ -222,26 +285,13 @@ fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
     }
     order.reverse();
     require(order.len() == f.blocks.len())?;
-    let mut widths = vec![];
-    for v in &f.values {
-        widths.push(match &v.ty {
-            Ty::Bool | Ty::Enum | Ty::Int(_) | Ty::Text => 1,
-            Ty::List(t) if **t == Ty::Text => 1,
-            Ty::Record(_) | Ty::Variant(_) => {
-                let fields = super::ir::elements(&v.ty, program.ok_or("aggregate in test JIT")?);
-                require(
-                    !fields.is_empty()
-                        && fields
-                            .iter()
-                            .all(|t| matches!(t, Ty::Bool | Ty::Enum | Ty::Int(_))),
-                )?;
-                fields.len()
-            }
-            _ => return Err("unsupported value type"),
-        });
-    }
+    let widths = f
+        .values
+        .iter()
+        .map(|v| Ok(leaves(&v.ty, program)?.len()))
+        .collect::<Result<Vec<_>>>()?;
     let words: usize = widths.iter().sum();
-    require(words <= 448)?;
+    require(words <= 4096)?;
     let count = |vs: &[Value]| vs.iter().map(|v| widths[v.0]).sum::<usize>();
     let mut outgoing = ARGS.len();
     let mut intervals = vec![(usize::MAX, 0); f.values.len()];
@@ -273,9 +323,14 @@ fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
             else {
                 continue;
             };
-            if matches!(op, Op::Call { .. }) {
+            if matches!(op, Op::Call { .. } | Op::Fold { .. } | Op::Run { .. }) {
                 outgoing = outgoing.max(count(operands));
             }
+            outgoing = outgoing.max(match op {
+                Op::Slice { .. } => 6,
+                Op::Item => 5,
+                _ => 0,
+            });
             for &v in operands {
                 touch(v, pc);
             }
@@ -291,14 +346,17 @@ fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
             }
             Terminator::Return(v) | Terminator::Branch { condition: v, .. } => touch(*v, pc),
             Terminator::Stop(_) => {}
-            _ => return Err("refusal"),
+            Terminator::Refused { read, .. } => {
+                touch(*read, pc);
+                outgoing = outgoing.max(7);
+            }
         }
         pc += 1;
     }
     // Parallel copies use temporary homes below all SSA slots.
     require(cfg!(windows) || outgoing == ARGS.len())?;
     let size = 8 * (words + max_args + if cfg!(windows) { outgoing } else { 0 });
-    require(size <= 3584)?;
+    require(size <= 32768)?;
     let result = Layout {
         order,
         intervals,
@@ -320,7 +378,6 @@ fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
 // Register roles are fixed throughout: RAX result/left, RCX right, RDX
 // remainder. Branch edges carry absolute destinations in order of use.
 enum Reference {
-    Depth,
     External(&'static str),
     Data(Vec<u8>),
 }
@@ -356,6 +413,19 @@ impl Writer {
             0x85 | ((r & 7) << 3),
         ]);
         self.put(&d.to_le_bytes());
+    }
+    fn address(&mut self, r: u8, d: i32) {
+        self.put(&[0x48 | ((r >> 3) << 2), 0x8d, 0x85 | ((r & 7) << 3)]);
+        self.put(&d.to_le_bytes());
+    }
+    fn fold_args(&mut self, first: u8, second: u8) {
+        self.mem(false, first, 24);
+        // length lives at [first], UTF-8 starts eight bytes later.
+        if second == 2 {
+            self.put(&[0x48, 0x8b, 0x11, 0x48, 0x83, 0xc1, 8]);
+        } else {
+            self.put(&[0x4d, 0x8b, 8, 0x49, 0x83, 0xc0, 8]);
+        }
     }
     fn edge(&mut self, op: &[u8], target: Target) {
         self.put(op);
@@ -423,20 +493,6 @@ impl Writer {
         }
     }
 }
-fn count_call(f: &Flow, ins: &Instruction<Op>) -> Result<(Value, &'static str)> {
-    match *ins {
-        Instruction::Retain(v) => Ok((v, "accord_x64_retain")),
-        Instruction::Release(v) => Ok((
-            v,
-            match &f.values[v.0].ty {
-                Ty::Text => "accord_x64_release_text",
-                Ty::List(t) if **t == Ty::Text => "accord_x64_release_args",
-                _ => return Err("unsupported release"),
-            },
-        )),
-        _ => Err("expected count operation"),
-    }
-}
 #[cfg(test)]
 fn compile(fs: &[Flow]) -> Result<Image> {
     build(fs, false, None)
@@ -465,8 +521,20 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
         let l = layout(f, program)?;
         let slot = |v: Value| l.slots[v.0];
         out.image.entries.push(out.image.bytes.len());
-        out.put(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]);
+        out.put(&[0x55, 0x48, 0x89, 0xe5]);
+        // Probe every intervening Windows stack guard page before moving RSP.
+        for offset in (4096..=l.frame).step_by(4096) {
+            out.put(&[0x85, 0x85]);
+            out.put(&(-offset).to_le_bytes());
+        }
+        out.put(&[0x48, 0x81, 0xec]);
         out.put(&l.frame.to_le_bytes());
+        if program.is_some() {
+            // Incoming shadow space: result address, counted fold literal,
+            // and the traversal's last read error. Never shared by calls.
+            out.mem(true, 10, 16);
+            out.mem(true, 11, 24);
+        }
         for (k, home) in l.flatten(&f.blocks[0].params).enumerate() {
             if let Some(&reg) = ARGS.get(k) {
                 out.mem(true, reg, home);
@@ -486,15 +554,28 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                     operands,
                 } = ins
                 else {
-                    let (v, name) = count_call(f, ins)?;
-                    out.mem(false, 1, slot(v));
-                    out.call(name);
+                    let (Instruction::Retain(v) | Instruction::Release(v)) = ins else {
+                        unreachable!()
+                    };
+                    for (ty, home) in leaves(&f.values[v.0].ty, program)?.iter().zip(l.homes(*v)) {
+                        if matches!(ty, Ty::Text | Ty::Bytes | Ty::List(_)) {
+                            out.mem(false, 1, home);
+                            out.call(match ins {
+                                Instruction::Retain(_) => "accord_x64_retain",
+                                _ if matches!(ty, Ty::List(_)) => "accord_x64_release_args",
+                                _ => "accord_x64_release_text",
+                            });
+                        }
+                    }
                     out.end();
                     continue;
                 };
                 match op {
                     Op::Length => {
-                        require(f.values[operands[0].0].ty == Ty::Text)?;
+                        require(matches!(
+                            f.values[operands[0].0].ty,
+                            Ty::Text | Ty::Bytes | Ty::List(_)
+                        ))?;
                         out.mem(false, 0, slot(operands[0]));
                         out.put(&[0x48, 0x8b, 0x40, 8]);
                     }
@@ -519,43 +600,65 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                         }
                     }
                     Op::Record { .. } | Op::Variant { .. } => {
-                        for (k, home) in l.homes(*value).enumerate() {
-                            match op {
-                                Op::Record { .. } => out.mem(false, 0, slot(operands[k])),
-                                Op::Variant { place, offsets } => {
-                                    if let Some(j) = offsets.iter().position(|&idx| idx == k) {
-                                        out.mem(false, 0, slot(operands[j]));
-                                    } else {
-                                        out.put(&[0xb8]);
-                                        out.put(
-                                            &(if k == 0 { *place as u32 } else { 0 }).to_le_bytes(),
-                                        );
-                                    }
-                                }
-                                _ => unreachable!(),
+                        let ty = &f.values[value.0].ty;
+                        if let Op::Variant { place, .. } = op {
+                            for (k, home) in l.homes(*value).enumerate() {
+                                out.put(&[0xb8]);
+                                out.put(&(if k == 0 { *place as u32 } else { 0 }).to_le_bytes());
+                                out.mem(true, 0, home);
                             }
-                            out.mem(true, 0, home);
+                        }
+                        for (k, &v) in operands.iter().enumerate() {
+                            let at = if let Op::Variant { offsets, .. } = op {
+                                offsets[k]
+                            } else {
+                                k
+                            };
+                            let first = field_start(ty, at, program)?;
+                            for (j, home) in l.homes(v).enumerate() {
+                                out.mem(false, 0, home);
+                                out.mem(true, 0, slot(*value) - 8 * (first + j) as i32);
+                            }
                         }
                         out.end();
                         continue;
                     }
                     Op::Field(at) => {
-                        out.mem(false, 0, l.homes(operands[0]).nth(*at).ok_or("field")?)
+                        let first = field_start(&f.values[operands[0].0].ty, *at, program)?;
+                        for (j, dst) in l.homes(*value).enumerate() {
+                            out.mem(false, 0, slot(operands[0]) - 8 * (first + j) as i32);
+                            out.mem(true, 0, dst);
+                        }
+                        out.end();
+                        continue;
                     }
                     Op::Order(relation) => {
                         let [x, y] = operands[..] else {
                             return Err("order");
                         };
-                        require(matches!(f.values[x.0].ty, Ty::Record(_) | Ty::Variant(_)))?;
-                        let n = l.widths[x.0];
-                        // A differing field jumps directly to SETcc with its flags intact.
-                        for k in 0..n {
-                            out.mem(false, 0, slot(x) - 8 * k as i32);
-                            out.mem(false, 1, slot(y) - 8 * k as i32);
-                            out.put(&[72, 57, 200]);
-                            if k + 1 < n {
-                                out.put(&[15, 133]);
-                                out.put(&(((n - k - 1) * 23 - 6) as i32).to_le_bytes());
+                        if f.values[x.0].ty == Ty::Text {
+                            out.mem(false, 1, slot(x));
+                            out.mem(false, 2, slot(y));
+                            out.call("accord_x64_text_cmp");
+                            out.put(&[72, 133, 192]);
+                        } else {
+                            require(
+                                matches!(f.values[x.0].ty, Ty::Record(_) | Ty::Variant(_))
+                                    && !super::ir::counted(
+                                        &f.values[x.0].ty,
+                                        program.ok_or("aggregate")?,
+                                    ),
+                            )?;
+                            let n = l.widths[x.0];
+                            // A differing field jumps directly to SETcc with its flags intact.
+                            for k in 0..n {
+                                out.mem(false, 0, slot(x) - 8 * k as i32);
+                                out.mem(false, 1, slot(y) - 8 * k as i32);
+                                out.put(&[72, 57, 200]);
+                                if k + 1 < n {
+                                    out.put(&[15, 133]);
+                                    out.put(&(((n - k - 1) * 23 - 6) as i32).to_le_bytes());
+                                }
                             }
                         }
                         let cc = match relation {
@@ -577,10 +680,20 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                         }
                         out.reference(&[0x48, 0x8d, 0x05], Reference::Data(data));
                     }
-                    Op::Runtime(Runtime::Write("write_stdout")) => {
-                        out.mem(false, 1, slot(operands[0]));
-                        out.call("accord_write_stdout");
-                        out.put(&[0x0f, 0xb6, 0xc0]);
+                    Op::Runtime(_)
+                    | Op::Mark(_)
+                    | Op::Close(_)
+                    | Op::Chunk
+                    | Op::Item
+                    | Op::Failure
+                    | Op::Null
+                    | Op::Enter
+                    | Op::Leave
+                    | Op::Slice { .. }
+                    | Op::Index { .. }
+                    | Op::Next
+                    | Op::Tally => {
+                        out.runtime(op, operands, *value, f, &l)?;
                     }
                     Op::Constant(s) => {
                         let n: i64 = match s.as_str() {
@@ -594,17 +707,22 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                     Op::Call {
                         code: Code::Function(j),
                         arity,
-                        message,
+                        ..
+                    }
+                    | Op::Fold {
+                        code: Code::Function(j),
+                        arity,
+                        ..
+                    }
+                    | Op::Run {
+                        code: Code::Function(j),
+                        arity,
                     } => {
-                        require(
-                            *arity == operands.len()
-                                && fs
-                                    .get(*j)
-                                    .is_some_and(|g| g.blocks[0].params.len() == *arity),
-                        )?;
-                        if program.is_some() {
-                            out.reference(&[0xff, 0x05], Reference::Depth);
-                            out.reference(&[0x8b, 0x05], Reference::Depth);
+                        require(*arity == operands.len() && *j < fs.len())?;
+                        if let Op::Call { message, .. } = op
+                            && program.is_some()
+                        {
+                            out.call("accord_x64_push");
                             out.put(&[0x3d]);
                             out.put(&(MAX_DEPTH as u32).to_le_bytes());
                             out.guard(0x72, message);
@@ -617,13 +735,23 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                                 out.mem(true, 0, -l.frame + 8 * k as i32);
                             }
                         }
+                        if let Op::Fold { text, .. } = op {
+                            let mut data = (text.len() as u64).to_le_bytes().to_vec();
+                            data.extend(text.as_bytes());
+                            out.reference(&[0x4c, 0x8d, 0x1d], Reference::Data(data));
+                        }
+                        if l.widths[value.0] > 1 {
+                            out.address(10, slot(*value));
+                        }
                         out.edge(&[0xe8], Target::Entry(*j));
-                        if program.is_some() {
-                            out.reference(&[0xff, 0x0d], Reference::Depth);
+                        if l.widths[value.0] == 1 {
+                            out.mem(true, 0, slot(*value));
                         }
-                        if matches!(f.values[value.0].ty, Ty::Bool | Ty::Int(Width::U8)) {
-                            out.put(&[0x0f, 0xb6, 0xc0]);
+                        if matches!(op, Op::Call { .. }) && program.is_some() {
+                            out.call("accord_x64_pop");
                         }
+                        out.end();
+                        continue;
                     }
                     Op::Not => {
                         out.mem(false, 0, slot(operands[0]));
@@ -702,14 +830,36 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                     out.edge(&[0xe9], Target::Block(i, *otherwise));
                 }
                 Terminator::Return(v) => {
-                    require(l.widths[v.0] == 1)?;
-                    out.mem(false, 0, slot(*v));
+                    if l.widths[v.0] == 1 {
+                        out.mem(false, 0, slot(*v));
+                    } else {
+                        out.mem(false, 2, 16);
+                        for (k, home) in l.homes(*v).enumerate() {
+                            out.mem(false, 0, home);
+                            out.put(&[0x48, 0x89, 0x82]);
+                            out.put(&(-8 * (k as i32)).to_le_bytes());
+                        }
+                    }
                     out.put(&[0x48, 0x81, 0xc4]);
                     out.put(&l.frame.to_le_bytes());
                     out.put(&[0x5d, 0xc3]);
                 }
                 Terminator::Stop(msg) => out.stop(msg),
-                _ => return Err("refusal"),
+                Terminator::Refused { read, noun, rest } => {
+                    out.fold_args(1, 2);
+                    out.reference(&[0x4c, 0x8d, 5], Reference::Data(noun.as_bytes().to_vec()));
+                    out.put(&[0x49, 0xb9]);
+                    out.put(&(noun.len() as u64).to_le_bytes());
+                    out.mem(false, 0, slot(*read));
+                    out.mem(true, 0, 32 - l.frame);
+                    out.reference(&[0x48, 0x8d, 5], Reference::Data(rest.as_bytes().to_vec()));
+                    out.mem(true, 0, 40 - l.frame);
+                    out.put(&[0x48, 0xb8]);
+                    out.put(&(rest.len() as u64).to_le_bytes());
+                    out.mem(true, 0, 48 - l.frame);
+                    out.call("accord_refused");
+                    out.put(&[15, 11]);
+                }
             }
             out.end();
         }
@@ -948,8 +1098,16 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
         let slot = |v: Value| l.slots[v.0];
         d.expect([0x55])?;
         d.expect([0x48, 0x89, 0xe5])?;
+        for page in 1..=l.frame / 4096 {
+            d.expect([133, 133])?;
+            require(i32::from_le_bytes(d.take()?) == page * (-4096))?;
+        }
         d.expect([0x48, 0x81, 0xec])?;
         require(i32::from_le_bytes(d.take()?) == l.frame)?;
+        if program.is_some() {
+            d.memory(137, 10, 16)?;
+            d.memory(137, 11, 24)?;
+        }
         for (k, home) in l.flatten(&f.blocks[0].params).enumerate() {
             if k < frame::REGISTERS.len() {
                 d.memory(0x89, frame::REGISTERS[k], home)?;
@@ -970,25 +1128,29 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                     operands,
                 } = ins
                 else {
-                    let (v, name) = match ins {
-                        Instruction::Retain(v) => (*v, "accord_x64_retain"),
-                        Instruction::Release(v) => (
-                            *v,
-                            match &f.values[v.0].ty {
-                                Ty::Text => "accord_x64_release_text",
-                                Ty::List(t) if **t == Ty::Text => "accord_x64_release_args",
-                                _ => return Err("release type"),
-                            },
-                        ),
-                        _ => return Err("count operation"),
+                    let (Instruction::Retain(v) | Instruction::Release(v)) = ins else {
+                        return Err("count");
                     };
-                    d.memory(0x8b, 1, slot(v))?;
-                    d.external(name)?;
+                    for (k, t) in frame::words(&f.values[v.0].ty, program)?.iter().enumerate() {
+                        let symbol = match t {
+                            Ty::Text | Ty::Bytes => "accord_x64_release_text",
+                            Ty::List(_) => "accord_x64_release_args",
+                            _ => continue,
+                        };
+                        d.memory(139, 1, slot(*v) - 8 * k as i32)?;
+                        d.external(if matches!(ins, Instruction::Retain(_)) {
+                            "accord_x64_retain"
+                        } else {
+                            symbol
+                        })?;
+                    }
                     d.end()?;
                     continue;
                 };
                 match (op, &operands[..]) {
-                    (Op::Length, [x]) if f.values[x.0].ty == Ty::Text => {
+                    (Op::Length, [x])
+                        if matches!(f.values[x.0].ty, Ty::Text | Ty::Bytes | Ty::List(_)) =>
+                    {
                         d.memory(0x8b, 0, slot(*x))?;
                         d.expect([72, 139, 64, 8])?;
                     }
@@ -1014,61 +1176,98 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                         d.external("accord_text_concat")?;
                     }
                     (Op::Record { arity }, args) => {
-                        require(*arity == args.len() && *arity == l.widths[value.0])?;
-                        for (k, &v) in args.iter().enumerate() {
-                            d.memory(139, 0, slot(v))?;
-                            d.memory(137, 0, slot(*value) - 8 * k as i32)?;
+                        require(
+                            *arity == args.len() && matches!(f.values[value.0].ty, Ty::Record(_)),
+                        )?;
+                        let mut homes = l.homes(*value);
+                        for (i, &v) in args.iter().enumerate() {
+                            frame::field(&f.values[value.0].ty, i, &f.values[v.0].ty, program)?;
+                            for source in l.homes(v) {
+                                d.memory(139, 0, source)?;
+                                d.memory(137, 0, homes.next().ok_or("record width")?)?;
+                            }
                         }
+                        require(homes.next().is_none())?;
                         d.end()?;
                         continue;
                     }
                     (Op::Variant { place, offsets }, args) => {
-                        let mut fields = vec![None; l.widths[value.0]];
-                        require(args.len() == offsets.len())?;
-                        for (&at, &v) in offsets.iter().zip(args) {
+                        let Ty::Variant(e) = f.values[value.0].ty else {
+                            return Err("variant");
+                        };
+                        let variants = &program.ok_or("variant")?.enums[e].fields;
+                        require(
+                            variants
+                                .get(*place)
+                                .is_some_and(|fields| fields.len() == args.len())
+                                && offsets.len() == args.len(),
+                        )?;
+                        let start = 1 + variants[..*place].iter().map(Vec::len).sum::<usize>();
+                        for (k, home) in l.homes(*value).enumerate() {
+                            d.expect([184])?;
                             require(
-                                at > 0 && at < fields.len() && fields[at].replace(v).is_none(),
+                                u32::from_le_bytes(d.take()?) as usize
+                                    == if k == 0 { *place } else { 0 },
                             )?;
+                            d.memory(137, 0, home)?;
                         }
-                        for (k, field) in fields.into_iter().enumerate() {
-                            if let Some(v) = field {
-                                d.memory(139, 0, slot(v))?;
-                            } else {
-                                d.expect([184])?;
-                                require(
-                                    u32::from_le_bytes(d.take()?) as usize
-                                        == if k == 0 { *place } else { 0 },
-                                )?;
+                        for (i, (&at, &v)) in offsets.iter().zip(args).enumerate() {
+                            require(at == start + i)?;
+                            let delta = frame::field(
+                                &f.values[value.0].ty,
+                                at,
+                                &f.values[v.0].ty,
+                                program,
+                            )?;
+                            for (j, home) in l.homes(v).enumerate() {
+                                d.memory(139, 0, home)?;
+                                d.memory(137, 0, slot(*value) + delta - 8 * j as i32)?;
                             }
-                            d.memory(137, 0, slot(*value) - 8 * k as i32)?;
                         }
                         d.end()?;
                         continue;
                     }
                     (Op::Field(at), [v]) => {
-                        require(*at < l.widths[v.0])?;
-                        d.memory(139, 0, slot(*v) - 8 * *at as i32)?;
+                        let delta =
+                            frame::field(&f.values[v.0].ty, *at, &f.values[value.0].ty, program)?;
+                        for (j, home) in l.homes(*value).enumerate() {
+                            d.memory(139, 0, slot(*v) + delta - 8 * j as i32)?;
+                            d.memory(137, 0, home)?;
+                        }
+                        d.end()?;
+                        continue;
                     }
                     (Op::Order(relation), [x, y]) => {
-                        require(
-                            matches!(f.values[x.0].ty, Ty::Record(_) | Ty::Variant(_))
-                                && f.values[x.0].ty == f.values[y.0].ty,
-                        )?;
-                        let mut target = None;
-                        for (k, (a, b)) in l.homes(*x).zip(l.homes(*y)).enumerate() {
-                            if k > 0 {
-                                d.expect([15, 133])?;
-                                let delta = i32::from_le_bytes(d.take()?);
-                                let end =
-                                    d.pc.checked_add_signed(delta as isize)
-                                        .ok_or("order jump")?;
-                                require(*target.get_or_insert(end) == end)?;
+                        let ty = &f.values[x.0].ty;
+                        require(*ty == f.values[y.0].ty)?;
+                        if *ty == Ty::Text {
+                            d.memory(139, 1, slot(*x))?;
+                            d.memory(139, 2, slot(*y))?;
+                            d.external("accord_x64_text_cmp")?;
+                            d.expect([72, 133, 192])?;
+                        } else {
+                            require(
+                                matches!(ty, Ty::Record(_) | Ty::Variant(_))
+                                    && frame::words(ty, program)?
+                                        .iter()
+                                        .all(|t| matches!(t, Ty::Int(_) | Ty::Bool | Ty::Enum)),
+                            )?;
+                            let mut target = None;
+                            for (k, (a, b)) in l.homes(*x).zip(l.homes(*y)).enumerate() {
+                                if k > 0 {
+                                    d.expect([15, 133])?;
+                                    let delta = i32::from_le_bytes(d.take()?);
+                                    let end =
+                                        d.pc.checked_add_signed(delta as isize)
+                                            .ok_or("order jump")?;
+                                    require(*target.get_or_insert(end) == end)?;
+                                }
+                                d.memory(139, 0, a)?;
+                                d.memory(139, 1, b)?;
+                                d.expect([72, 57, 200])?;
                             }
-                            d.memory(139, 0, a)?;
-                            d.memory(139, 1, b)?;
-                            d.expect([72, 57, 200])?;
+                            require(target.is_none_or(|pc| pc == d.pc))?;
                         }
-                        require(target.is_none_or(|pc| pc == d.pc))?;
                         d.expect([15])?;
                         let actual = match d.take()? {
                             [148] => Relation::Eq,
@@ -1097,10 +1296,23 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                                     .all(|(b, c)| b == (c as u32).to_le_bytes()),
                         )?;
                     }
-                    (Op::Runtime(Runtime::Write("write_stdout")), [x]) => {
-                        d.memory(0x8b, 1, slot(*x))?;
-                        d.external("accord_write_stdout")?;
-                        d.expect([0x0f, 0xb6, 0xc0])?;
+                    (
+                        Op::Runtime(_)
+                        | Op::Mark(_)
+                        | Op::Close(_)
+                        | Op::Chunk
+                        | Op::Item
+                        | Op::Failure
+                        | Op::Null
+                        | Op::Enter
+                        | Op::Leave
+                        | Op::Slice { .. }
+                        | Op::Index { .. }
+                        | Op::Next
+                        | Op::Tally,
+                        args,
+                    ) => {
+                        d.runtime(op, args, *value, f, &l)?;
                     }
                     (Op::Constant(s), []) => {
                         d.expect([0x48, 0xb8])?;
@@ -1115,42 +1327,59 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                         Op::Call {
                             code: Code::Function(j),
                             arity,
-                            message,
+                            ..
+                        }
+                        | Op::Run {
+                            code: Code::Function(j),
+                            arity,
+                        }
+                        | Op::Fold {
+                            code: Code::Function(j),
+                            arity,
+                            ..
                         },
                         args,
                     ) => {
-                        require(
-                            *arity == args.len()
-                                && fs
-                                    .get(*j)
-                                    .is_some_and(|g| g.blocks[0].params.len() == args.len()),
-                        )?;
-                        if program.is_some() {
-                            d.expect([0xff, 5])?;
-                            require(matches!(d.relocation()?, Reference::Depth))?;
-                            d.expect([0x8b, 5])?;
-                            require(matches!(d.relocation()?, Reference::Depth))?;
-                            d.expect([0x3d])?;
+                        require(*arity == args.len())?;
+                        if let Op::Call { message, .. } = op
+                            && program.is_some()
+                        {
+                            d.external("accord_x64_push")?;
+                            d.expect([61])?;
                             require(u32::from_le_bytes(d.take()?) as usize == MAX_DEPTH)?;
-                            d.guard(0x72, message)?;
+                            d.guard(114, message)?;
                         }
                         for (k, home) in l.flatten(args).enumerate() {
-                            if k < frame::REGISTERS.len() {
-                                d.memory(0x8b, frame::REGISTERS[k], home)?;
+                            if let Some(&r) = frame::REGISTERS.get(k) {
+                                d.memory(139, r, home)?;
                             } else {
-                                d.memory(0x8b, 0, home)?;
-                                d.memory(0x89, 0, 32 + 8 * (k as i32 - 4) - l.frame)?;
+                                d.memory(139, 0, home)?;
+                                d.memory(137, 0, 32 + 8 * (k as i32 - 4) - l.frame)?;
                             }
                         }
-                        d.expect([0xe8])?;
+                        if let Op::Fold { text, .. } = op {
+                            d.expect([76, 141, 29])?;
+                            let Reference::Data(data) = d.relocation()? else {
+                                return Err("fold literal");
+                            };
+                            require(
+                                data.get(..8) == Some(&(text.len() as u64).to_le_bytes()[..])
+                                    && data[8..] == *text.as_bytes(),
+                            )?;
+                        }
+                        if l.widths[value.0] != 1 {
+                            d.memory(141, 10, slot(*value))?;
+                        }
+                        d.expect([232])?;
                         d.relative(image.entries[*j])?;
-                        if program.is_some() {
-                            d.expect([0xff, 13])?;
-                            require(matches!(d.relocation()?, Reference::Depth))?;
+                        if l.widths[value.0] == 1 {
+                            d.memory(137, 0, slot(*value))?;
                         }
-                        if matches!(f.values[value.0].ty, Ty::Bool | Ty::Int(Width::U8)) {
-                            d.expect([15, 182, 192])?;
+                        if program.is_some() && matches!(op, Op::Call { .. }) {
+                            d.external("accord_x64_pop")?;
                         }
+                        d.end()?;
+                        continue;
                     }
                     (Op::Not, [x]) => {
                         d.memory(0x8b, 0, slot(*x))?;
@@ -1196,14 +1425,39 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                     d.relative(labels[otherwise.0])?;
                 }
                 Terminator::Return(v) => {
-                    require(l.widths[v.0] == 1)?;
-                    d.memory(0x8b, 0, slot(*v))?;
+                    require(f.values[v.0].ty == f.result)?;
+                    if l.widths[v.0] == 1 {
+                        d.memory(139, 0, slot(*v))?;
+                    } else {
+                        d.memory(139, 2, 16)?;
+                        for (k, home) in l.homes(*v).enumerate() {
+                            d.memory(139, 0, home)?;
+                            d.expect([72, 137, 130])?;
+                            require(i32::from_le_bytes(d.take()?) == -8 * k as i32)?;
+                        }
+                    }
                     d.expect([0x48, 0x81, 0xc4])?;
                     d.expect(l.frame.to_le_bytes())?;
                     d.expect([0x5d, 0xc3])?;
                 }
                 Terminator::Stop(msg) => d.stop(msg)?,
-                _ => return Err("refusal"),
+                Terminator::Refused { read, noun, rest } => {
+                    d.fold()?;
+                    d.expect([76, 141, 5])?;
+                    d.data(noun)?;
+                    d.expect([73, 185])?;
+                    d.size(noun)?;
+                    d.memory(139, 0, slot(*read))?;
+                    d.memory(137, 0, 32 - l.frame)?;
+                    d.expect([72, 141, 5])?;
+                    d.data(rest)?;
+                    d.memory(137, 0, 40 - l.frame)?;
+                    d.expect([72, 184])?;
+                    d.size(rest)?;
+                    d.memory(137, 0, 48 - l.frame)?;
+                    d.external("accord_refused")?;
+                    d.expect([15, 11])?;
+                }
             }
             d.end()?;
         }
@@ -1215,30 +1469,35 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
             && d.edge == image.targets.len(),
     )
 }
-#[cfg(all(test, windows))]
-mod pages {
-    use std::ffi::c_void;
+#[cfg(windows)]
+mod memory {
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn VirtualAlloc(addr: *mut c_void, len: usize, kind: u32, protect: u32) -> *mut c_void;
-        fn VirtualProtect(addr: *mut c_void, len: usize, protect: u32, old: *mut u32) -> i32;
-        fn VirtualFree(addr: *mut c_void, len: usize, kind: u32) -> i32;
-        fn FlushInstructionCache(process: *mut c_void, addr: *mut c_void, len: usize) -> i32;
-        fn GetCurrentProcess() -> *mut c_void;
+        pub(super) fn VirtualAlloc(addr: usize, len: usize, kind: u32, protect: u32) -> usize;
+        pub(super) fn VirtualProtect(addr: usize, len: usize, protect: u32, old: &mut u32) -> i32;
+        pub(super) fn VirtualFree(addr: usize, len: usize, kind: u32) -> i32;
+        pub(super) fn FlushInstructionCache(process: usize, addr: usize, len: usize) -> i32;
+        pub(super) fn GetCurrentProcess() -> usize;
     }
+}
+#[cfg(all(test, windows))]
+mod pages {
+    use super::memory::{
+        FlushInstructionCache, GetCurrentProcess, VirtualAlloc, VirtualFree, VirtualProtect,
+    };
     pub(super) unsafe fn allocate(n: usize) -> *mut u8 {
-        let p = unsafe { VirtualAlloc(std::ptr::null_mut(), n, 0x3000, 4) };
-        assert!(!p.is_null());
-        p.cast()
+        let p = unsafe { VirtualAlloc(0, n, 0x3000, 4) };
+        assert_ne!(p, 0);
+        p as *mut u8
     }
     pub(super) unsafe fn seal(p: *mut u8, n: usize) {
         unsafe {
-            assert_ne!(VirtualProtect(p.cast(), n, 0x20, &mut 0), 0);
-            assert_ne!(FlushInstructionCache(GetCurrentProcess(), p.cast(), n), 0);
+            assert_ne!(VirtualProtect(p as usize, n, 0x20, &mut 0), 0);
+            assert_ne!(FlushInstructionCache(GetCurrentProcess(), p as usize, n), 0);
         }
     }
     pub(super) unsafe fn release(p: *mut u8, _: usize) {
-        assert_ne!(unsafe { VirtualFree(p.cast(), 0, 0x8000) }, 0);
+        assert_ne!(unsafe { VirtualFree(p as usize, 0, 0x8000) }, 0);
     }
 }
 #[cfg(unix)]

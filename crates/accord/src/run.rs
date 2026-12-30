@@ -1249,6 +1249,15 @@ pub(crate) fn check_provided(
 /// proved and every example passes, as `accord build` writes one. The
 /// runtime's functions write to the real standard output and standard error.
 pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Execution, Diagnostic> {
+    if std::env::var_os("ACCORD_BACKEND").as_deref() == Some("fast_x64_ram".as_ref()) {
+        #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+        return crate::native::fast_x64::ram::run(sources, args, solvers);
+        #[cfg(not(all(windows, target_arch = "x86_64", target_env = "msvc")))]
+        return Err(Diagnostic::new(
+            0,
+            "fast_x64_ram requires Windows x86-64 MSVC",
+        ));
+    }
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
     if let Some(report) = crate::profile::timed("verify", || {
