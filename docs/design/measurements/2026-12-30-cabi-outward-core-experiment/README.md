@@ -1,8 +1,9 @@
 # Can a verified core be called from Python and Rust through a C ABI?
 
-**Status:** registered 2026-12-30 at `13687e7`, before any library was built,
-called or timed. Exploratory. The maintainers supplied the five criteria and
-their thresholds. The readings marked *chosen here* are this record's.
+**Status:** measured. [`Go`, with caveats](#result-2026-12-30). Registered
+2026-12-30 at `13687e7`, before any library was built, called or timed.
+Exploratory. The maintainers supplied the five criteria and their thresholds.
+The readings marked *chosen here* are this record's.
 
 - **Decision:** whether to plan a C-ABI target on the
   [roadmap](../../../../ROADMAP.md), or leave verified cores reachable only
@@ -100,3 +101,107 @@ The scratch folder is `%TEMP%\exp-cabi-13687e7`.
   inside, it must match on every vector. Through its exported functions it
   must match on at least 20 and throw on the rest. The core's exports became
   `pub` for this.
+
+## Result, 2026-12-30
+
+**Verdict: `Go`, with caveats.** All five criteria are met as registered. The
+guard criterion needs the generated binding for one kind of input: the
+library alone can't refuse an integer that the host has already wrapped to
+64 bits. `Go` means a C-ABI target is worth designing. Nothing here is a
+supported interface.
+
+| Criterion | Verdict | Measured |
+| --- | --- | --- |
+| 1. Parity | met | 34 of 34 vectors give the same bytes from Python, Rust, `accord run`, the native executable and the generated TypeScript program. TypeScript's exported functions match on 25 and throw on the 9 whose integers aren't safe |
+| 2. Guards | met, with the binding | 44 of 44 invalid inputs refused from Python and 35 of 35 from Rust. A correct call followed the refusals, with nothing held. Eight of Python's 44 were refused by the binding before the call |
+| 3. Memory | met | 0 live after 10,000 calls from Python and after 50,000 from Rust on five threads. The control read 1 in both |
+| 4. Latency | met | `quote` from Rust 17.1 ns and from Python 2.9 µs, `classify` from Rust 0.56 µs, all medians |
+| 5. Layout privacy | met | The DLL exports six names, all in the header, which compiles as C11 and C++17 with no warning and names nothing of Accord's layout |
+
+### Latency
+
+Nanoseconds a call, over 20 rounds after 4 of warmup. The first run is the
+registered one. Two repeats followed at once, to see how far it moves.
+
+| Workload | Median | p95 | Range | Repeat medians | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Rust, `quote` | 17.1 | 29.5 | 15.2 to 31.2 | 16.5, 17.2 | 500 |
+| Rust, `classify`, text freed | 555 | 912 | 458 to 975 | 463, 504 | 10,000 |
+| Rust, freeing null | 4.0 | 8.0 | 3.6 to 8.2 | 3.8, 4.9 | none |
+| Python, `quote` | 2,926 | 3,917 | 1,998 to 4,282 | 2,003, 2,033 | 5,000 |
+| Python, `quote`, raw `ctypes` | 1,564 | 2,326 | 1,027 to 2,556 | 1,105, 1,071 | none |
+| Python, `classify` | 6,328 | 9,274 | 4,620 to 11,806 | 4,956, 4,820 | none |
+
+The machine wasn't idle: Windows reported 76% processor load just before the
+first run. No profile was taken. The Rust figure puts the library's share of
+a Python `quote` near 1%, so `ctypes` and the binding take the rest.
+
+### Do the checks notice a fault?
+
+Each fault below was planted by itself in the library's IR and relinked. The
+unchanged IR, relinked the same way, passed every mode.
+
+| Planted fault | Noticed by |
+| --- | --- |
+| A fee rate off by one | vectors, guards |
+| `requires` not checked | guards, memory |
+| A range not checked | guards |
+| The result pointer not checked | guards |
+| The result's text never released | vectors, guards, memory: the runtime counts the value left and answers `FAULT` |
+
+### Limits
+
+- **Wrapped integers.** Raw `ctypes` turned `2**64 + 1` into 1, and the
+  library answered status 0 with the refund for 1. The generated binding
+  refuses it. Any host that truncates before the call has this hole, and no
+  `int64_t` interface can close it.
+- **Bad memory.** A dangling, wild or too short non-null pointer is
+  undefined behavior, as in any C library. Freeing an old pointer whose
+  address the library has since reused frees the new text.
+- **Ways left to end the host.** A Rust allocation inside the runtime, such
+  as the one that joins two texts, aborts the process when memory runs out.
+  Native code allows 1,000 nested calls, and a host thread with a small stack
+  could overflow before that. The core doesn't recurse, so neither was tried.
+- **Refused though valid.** A `requires` runs in the width of its operands,
+  so one that holds mathematically but overflows on the way gives `STOPPED`.
+- **A small leak.** If memory runs out while a second text of one result is
+  copied, the first stays held and `refund_live` shows it.
+- **Subset.** Parameters and results are integers, `Bool`, enums without
+  fields and `Text`, and a result can be one flat record of those. Lists,
+  maps, variants with fields, nested records and effects are refused.
+- **One machine.** Windows 11 (10.0.26300), Ryzen 5 5600X, clang 23.1.3, Rust
+  1.93.1, Python 3.13.12 and Node 24.22.1. The code has Linux and macOS
+  paths that have never run.
+- **Size.** The DLL is 1.9 MB, because the runtime is linked with its database
+  and network code included.
+- **Trust.** The guards, header and binding are generated and tested, not
+  proved. No receipt covers them.
+- **Not independent.** The author of the prototype wrote the core, the hosts
+  and the invalid inputs. Nobody has rerun it. The first run of the harness
+  passed guards, memory and layout, but its driver program had an obligation
+  that wasn't proved, so parity ran only after the driver was rewritten.
+
+### Before this becomes a target
+
+The interface with outside code is an
+[open decision](../../native-code-constraints.md) (row 13). A design has to
+settle how hosts report a failure, what a receipt says of the generated
+guards, a runtime without the parts a pure module never calls, the two ways
+left to end the host, and collections. Real use needs a core from outside
+this repository.
+
+### Run it again
+
+Set `ACCORD_Z3` and `ACCORD_CVC5` to the pinned solvers, with clang, Node and
+Python 3 on the `PATH`.
+
+```
+cargo test --locked --test cabi
+cargo test --locked --test cabi latency -- --ignored --nocapture
+```
+
+The first checks criteria 1, 2, 3 and the header. `ACCORD_CABI_DIR` names a
+folder to keep the library in, where
+`llvm-readobj --coff-exports refund.dll` lists its exports. The measured
+source is `7c0fb11`. The planted faults were made by a scratch script that
+isn't kept.

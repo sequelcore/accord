@@ -38,7 +38,7 @@ const STATUSES: [(&str, i32, &str); 10] = [
     (
         "CHARACTER",
         status::CHARACTER,
-        "a text holds a character beyond U+2FFFF",
+        "a text holds a character beyond U+2FFFF, or its length is impossible",
     ),
     (
         "REQUIRES",
