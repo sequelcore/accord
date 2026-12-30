@@ -25,6 +25,8 @@
 //! These tests need clang, found as `accord build` finds it; without one
 //! they say so and pass, except in CI (`CI` set), where they fail.
 
+mod seeded;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;

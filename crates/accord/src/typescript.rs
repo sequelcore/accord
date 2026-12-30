@@ -8,7 +8,7 @@
 
 mod boundary;
 #[cfg(test)]
-mod differential;
+pub(crate) mod differential;
 pub(crate) mod expr;
 mod inferred;
 mod keyed;

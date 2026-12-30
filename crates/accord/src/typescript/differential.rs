@@ -39,7 +39,7 @@ fn field_type<'a>(fields: &'a [(String, Type)], field: &str) -> &'a Type {
 /// `value`, of type `ty`, as the JSON the runner reads. A `Bytes` is
 /// `{"$bytes": [...]}`, which the runner turns into a `Uint8Array` and back:
 /// JSON has no such value, and no Accord name holds a `$`.
-fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
+pub(crate) fn to_json(value: &Value, ty: &Type, program: &Program) -> Json {
     match (value, ty) {
         (Value::List(items), Type::Bytes) => {
             let bytes = items
@@ -293,28 +293,44 @@ fn expected_member(
 /// Typechecks every module under `root` with the compiler `ACCORD_TSC`
 /// names, under the settings in `scripts/typecheck`, when it names one: Node
 /// strips types without checking them. CI names it.
-fn typecheck(root: &Path) {
+pub(crate) fn try_typecheck(root: &Path) -> Result<(), String> {
     let Ok(tsc) = std::env::var("ACCORD_TSC") else {
-        return;
+        return Ok(());
     };
     let settings = conformance().join("../scripts/typecheck/tsconfig.json");
-    assert!(settings.is_file(), "{} exists", settings.display());
+    if !settings.is_file() {
+        return Err(format!("{} does not exist", settings.display()));
+    }
     let config = json!({
         "extends": settings.display().to_string(),
         "include": ["**/*.ts"],
     });
     let config_path = root.join("tsconfig.json");
-    std::fs::write(&config_path, config.to_string()).expect("written");
+    std::fs::write(&config_path, config.to_string()).map_err(|e| e.to_string())?;
     let output = Command::new(&tsc)
         .arg("-p")
         .arg(&config_path)
         .output()
-        .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
-    assert!(
-        output.status.success(),
-        "the generated modules don't typecheck:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+        .map_err(|error| format!("`{tsc}` runs: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "the generated modules don't typecheck:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn typecheck(root: &Path) {
+    if let Err(err) = try_typecheck(root) {
+        panic!("{err}");
+    }
+}
+
+/// Also exercise emission on well-typed programs whose obligations prevent
+/// a public build, just as native differential tests do for checked stops.
+pub(crate) fn emit(program: &Program, names: &[String]) -> Vec<(String, String)> {
+    super::modules(program, names, &[])
 }
 
 /// The calls to make in Node for one program, written as modules in a
