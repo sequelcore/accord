@@ -1,0 +1,42 @@
+name: CI scope
+
+on:
+  workflow_call:
+    outputs:
+      docs-only:
+        value: ${{ jobs.scope.outputs.docs-only }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs-only: ${{ steps.paths.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: paths
+        name: Classify pull request changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            # Count both paths when a change moves a file into or out of docs.
+            git diff --no-renames --name-only -z "$BASE...$HEAD" > "$RUNNER_TEMP/pr-paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/*.md|README.md|ROADMAP.md|AGENTS.md|site/README.md) docs_only=true ;;
+                *) docs_only=false; break ;;
+              esac
+            done < "$RUNNER_TEMP/pr-paths"
+          fi
+          echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
