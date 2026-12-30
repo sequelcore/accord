@@ -33,6 +33,7 @@ mod ir;
 mod lower;
 mod maps;
 mod ownership;
+mod validate;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -216,8 +217,13 @@ pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
 }
 
 impl Native {
+    #[cfg(test)]
     fn emit(&self, name: &str) -> Result<String, Diagnostic> {
-        let (functions, entry) = written(&self.program, &self.names, self.index)?;
+        self.emit_with(name, None)
+    }
+
+    fn emit_with(&self, name: &str, solvers: Option<&Solvers>) -> Result<String, Diagnostic> {
+        let (functions, entry) = written(&self.program, &self.names, self.index, solvers)?;
         let Some(spec) = &self.handler else {
             return Ok(module(name, &functions, START, &entry, &[]));
         };
@@ -299,16 +305,25 @@ fn written(
     program: &Program,
     names: &[String],
     index: usize,
+    solvers: Option<&Solvers>,
 ) -> Result<(String, String), Diagnostic> {
     let mut module = ir::Module::new(program);
-    let symbol = module.function(index).map_err(|refused| {
-        unsupported(
-            refused.line,
-            refused.file,
-            names,
-            &format!("native code doesn't build {} yet", refused.what),
-        )
-    })?;
+    module.solvers = solvers;
+    let symbol = module
+        .function(index)
+        .map_err(|refused| match refused.reason {
+            ir::Reason::Unsupported(what) => unsupported(
+                refused.line,
+                refused.file,
+                names,
+                &format!("native code doesn't build {what} yet"),
+            ),
+            ir::Reason::Undecided(reason) => Diagnostic {
+                code: DiagnosticCode::ObligationUndecided,
+                ..Diagnostic::new(refused.line, reason)
+                    .in_file(names.get(refused.file).map_or("", String::as_str))
+            },
+        })?;
     Ok((module.finish(), symbol))
 }
 
@@ -321,7 +336,7 @@ pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBui
     });
     let ir = report
         .permits_execution()
-        .then(|| crate::profile::timed("lower_emit", || native.emit(name)))
+        .then(|| crate::profile::timed("lower_emit", || native.emit_with(name, Some(solvers))))
         .transpose()?;
     Ok(NativeBuild { report, ir })
 }
@@ -584,6 +599,7 @@ pub fn direct(
     if report.permits_execution() {
         direct_link(
             native,
+            solvers,
             name,
             object,
             exe,
@@ -597,12 +613,13 @@ pub fn direct(
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 fn direct_link(
     native: &Native,
+    solvers: &Solvers,
     name: &str,
     object: &Path,
     exe: &Path,
     shared: bool,
 ) -> Result<(), String> {
-    let bytes = fast_x64::object(native, name)?;
+    let bytes = fast_x64::object(native, solvers, name)?;
     if let Some(folder) = object.parent() {
         std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }

@@ -253,13 +253,18 @@ pub(crate) fn state_type(program: &Program, machine: usize) -> Result<Ty, String
     )
 }
 
-/// What native code doesn't build yet, and where.
+/// Why native emission stopped, and where.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Unsupported {
+pub(crate) struct Refusal {
     pub line: usize,
     pub file: usize,
-    /// What it is, completing "native code doesn't build … yet".
-    pub what: String,
+    pub reason: Reason,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reason {
+    Unsupported(String),
+    Undecided(String),
 }
 
 /// `ty` as native code holds it, or what it is when native code doesn't
@@ -412,7 +417,10 @@ impl Code {
 /// accepted them. A function it rejects is a fault of the compiler: the
 /// build panics, naming the function and what the verifier found, which
 /// ends `accord build` with exit code 101 before it writes anything.
-fn settled(function: Flow<super::lower::Op>, program: &Program) -> Flow<super::lower::Op> {
+pub(super) fn settled(
+    function: Flow<super::lower::Op>,
+    program: &Program,
+) -> Flow<super::lower::Op> {
     let function = super::counts::insert(function);
     let checked = super::ownership::verify(&function)
         .and_then(|()| super::lower::origins(&function, program, super::lower::Op::signature));
@@ -456,6 +464,7 @@ impl<T: Eq + Hash> Numbered<T> {
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
+    pub(super) solvers: Option<&'a crate::Solvers>,
     program: &'a Program,
     /// Each function, in the order its definition is written; those after
     /// `written` are still to write.
@@ -472,6 +481,7 @@ pub(crate) struct Module<'a> {
 impl<'a> Module<'a> {
     pub(crate) fn new(program: &'a Program) -> Module<'a> {
         Module {
+            solvers: None,
             program,
             order: Vec::new(),
             written: 0,
@@ -489,7 +499,7 @@ impl<'a> Module<'a> {
 
     /// The symbol of `program.functions[index]`, which is written along
     /// with every function it calls.
-    pub(crate) fn function(&mut self, index: usize) -> Result<String, Unsupported> {
+    pub(crate) fn function(&mut self, index: usize) -> Result<String, Refusal> {
         self.code(Code::Function(index))
     }
 
@@ -499,13 +509,13 @@ impl<'a> Module<'a> {
     /// doesn't read, then its own parameters; an init or event gives the
     /// state.
     #[cfg(test)]
-    pub(crate) fn member(&mut self, machine: usize, member: usize) -> Result<String, Unsupported> {
+    pub(crate) fn member(&mut self, machine: usize, member: usize) -> Result<String, Refusal> {
         self.code(Code::Member { machine, member })
     }
 
     /// The symbol of `code`, which is written along with every function it
     /// calls.
-    pub(super) fn code(&mut self, code: Code) -> Result<String, Unsupported> {
+    pub(super) fn code(&mut self, code: Code) -> Result<String, Refusal> {
         if !self.order.contains(&code) {
             self.order.push(code);
         }
@@ -523,14 +533,25 @@ impl<'a> Module<'a> {
                         self.code(callee)?;
                     }
                     let (function, _) = next.of(self.program);
-                    return Err(Unsupported {
+                    return Err(Refusal {
                         line: declined.line,
                         file: function.file,
-                        what: declined.what,
+                        reason: Reason::Unsupported(declined.what),
                     });
                 }
             };
-            let definition = super::emit::define(self, next, &settled(lowered, self.program))?;
+            let flow = settled(lowered, self.program);
+            if let Some(solvers) = self.solvers {
+                super::validate::gate(self.program, next, &flow, solvers).map_err(|reason| {
+                    let (f, _) = next.of(self.program);
+                    Refusal {
+                        line: f.line,
+                        file: f.file,
+                        reason: Reason::Undecided(reason),
+                    }
+                })?;
+            }
+            let definition = super::emit::define(self, next, &flow)?;
             self.definitions.push(definition);
         }
         Ok(code.symbol())
@@ -1178,8 +1199,10 @@ mod tests {
     /// A conformance program that checks, with its files' names and the
     /// record each machine's state is declared for every machine, as the
     /// differential test gives it, so that every member is lowered.
-    fn conformance_programs() -> Vec<(String, Program, Vec<String>)> {
-        conformance_sources()
+    fn conformance_programs(
+        sources: Vec<(String, crate::Sources)>,
+    ) -> Vec<(String, Program, Vec<String>)> {
+        sources
             .into_iter()
             .filter_map(|(name, sources)| {
                 let (mut program, names) = crate::package::program_of(&sources).ok()?;
@@ -1198,6 +1221,74 @@ mod tests {
                 Some((name, program, names))
             })
             .collect()
+    }
+
+    fn definitions(p: &Program) -> impl Iterator<Item = Code> + '_ {
+        let functions = (0..p.functions.len()).map(Code::Function);
+        let members = p.machines.iter().enumerate().flat_map(|(machine, m)| {
+            (0..m.members().count()).map(move |member| Code::Member { machine, member })
+        });
+        functions.chain(members).filter(|code| {
+            let (f, _) = code.of(p);
+            !f.spec && !matches!(f.body, Body::Runtime)
+        })
+    }
+
+    #[test]
+    fn validate_every_lowered_conformance_definition() {
+        use crate::native::validate::{Verdict, check};
+        // The pinned lowering corpus includes only two run cases and
+        // packages imported by programs. Also check the other roots here.
+        let mut sources = conformance_sources();
+        let root = crate::differential::conformance();
+        let mut pending = vec![root.join("run"), root.join("packages")];
+        while let Some(dir) = pending.pop() {
+            let mut has_source = false;
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() && !path.ends_with(".accord") {
+                    pending.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "accord") {
+                    has_source = true;
+                }
+            }
+            let name = dir
+                .strip_prefix(&root)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            // Some fixtures deliberately have invalid manifests or imports.
+            if has_source
+                && !sources.iter().any(|(n, _)| n == &name)
+                && let Ok(files) = crate::load(&dir)
+            {
+                sources.push((name, files));
+            }
+        }
+        sources.sort_by(|a, b| a.0.cmp(&b.0));
+        let solvers = crate::Solvers::from_env().unwrap();
+        let (mut validated, mut unsupported) = (0, 0);
+        let mut failures = vec![];
+        for (name, p, _) in conformance_programs(sources) {
+            for code in definitions(&p) {
+                let (f, _) = code.of(&p);
+                let Ok(lowered) = function(&p, code) else {
+                    continue;
+                };
+                match check(&p, code, &settled(lowered, &p), &solvers) {
+                    Verdict::Validated => validated += 1,
+                    Verdict::Unsupported => unsupported += 1,
+                    other => failures.push(format!("{name} {}: {other:?}", f.name)),
+                }
+            }
+        }
+        eprintln!(
+            "validated {validated}, unsupported {unsupported}, failed {}",
+            failures.len()
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        assert!(validated > 0 && validated + unsupported > 1400);
     }
 
     /// What native code does with every conformance program and function,
@@ -1224,22 +1315,9 @@ mod tests {
         // traversal, and how many were refused, so the sweep is known to
         // reach each.
         let (mut flow, mut heap, mut runtime, mut refusals) = (0, 0, 0, 0);
-        for (name, program, names) in conformance_programs() {
-            let functions = (0..program.functions.len())
-                .filter(|&at| !matches!(program.functions[at].body, Body::Runtime))
-                .map(Code::Function);
-            let members = program
-                .machines
-                .iter()
-                .enumerate()
-                .flat_map(|(machine, m)| {
-                    (0..m.members().count()).map(move |member| Code::Member { machine, member })
-                });
-            for code in functions.chain(members) {
+        for (name, program, names) in conformance_programs(conformance_sources()) {
+            for code in definitions(&program) {
                 let (f, machine) = code.of(&program);
-                if f.spec {
-                    continue;
-                }
                 match function(&program, code) {
                     Ok(lowered) => {
                         flow += 1;

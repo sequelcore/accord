@@ -1,13 +1,11 @@
 //! Fixed-frame x64 emitter and independent instruction and relocation decoder.
+#[cfg(test)]
+use super::{emit, ir::Module, ownership};
 use super::{
-    counts,
     flow::{Block, Function, Instruction, Terminator, Value},
     ir::{Code, Ty},
     lower::{self, Op, Runtime},
-    ownership,
 };
-#[cfg(test)]
-use super::{emit, ir::Module};
 #[cfg(test)]
 use crate::interpret;
 use crate::syntax::{Arith, MAX_DEPTH, Op as Relation, Program, Width};
@@ -17,6 +15,9 @@ const SOURCE: &str = "
 fn score(x: i64, y: i64) -> i64 { if x < y { scale(x: y - x) } else { x + y } }
 fn scale(x: i64) -> i64 { x * 3 }
 ";
+mod frame;
+#[cfg(test)]
+mod lemmas;
 type Flow = Function<Op>;
 #[cfg(all(windows, target_env = "msvc"))]
 mod coff;
@@ -24,15 +25,22 @@ mod coff;
 mod windows;
 
 #[cfg(all(windows, target_env = "msvc"))]
-pub(super) fn object(native: &super::Native, name: &str) -> std::result::Result<Vec<u8>, String> {
-    let fs = reachable(native)?;
+pub(super) fn object(
+    native: &super::Native,
+    solvers: &crate::Solvers,
+    name: &str,
+) -> std::result::Result<Vec<u8>, String> {
+    let fs = reachable(native, solvers)?;
     let image = build(&fs, false, Some(&native.program))?;
     decode(&fs, &image, false, Some(&native.program))?;
     Ok(coff::object(image, name)?)
 }
 
 #[cfg(all(windows, target_env = "msvc"))]
-fn reachable(native: &super::Native) -> std::result::Result<Vec<Flow>, String> {
+fn reachable(
+    native: &super::Native,
+    solvers: &crate::Solvers,
+) -> std::result::Result<Vec<Flow>, String> {
     if native.handler.is_some() {
         return Err("service handlers are unsupported".into());
     }
@@ -41,12 +49,12 @@ fn reachable(native: &super::Native) -> std::result::Result<Vec<Flow>, String> {
     let mut ids = vec![native.index];
     let mut fs = Vec::new();
     while let Some(&id) = ids.get(fs.len()) {
-        let mut f = counts::insert(
+        let mut f = super::ir::settled(
             lower::function(&native.program, Code::Function(id)).map_err(|e| e.what)?,
+            &native.program,
         );
-        ownership::verify(&f).map_err(|e| format!("ownership: {e:?}"))?;
-        lower::origins(&f, &native.program, super::flow::Operation::signature)
-            .map_err(|e| format!("origins: {e:?}"))?;
+        // Compare program identities before assigning dense image indices.
+        super::validate::gate(&native.program, Code::Function(id), &f, solvers)?;
         for b in &mut f.blocks {
             for ins in &mut b.instructions {
                 let Instruction::Define { op, operands, .. } = ins else {
@@ -93,10 +101,10 @@ fn fixture(source: &str) -> (Program, Vec<Flow>) {
     let program = crate::package::program_of(&sources).expect("checked").0;
     let fs = (0..program.functions.len())
         .map(|i| {
-            let f = counts::insert(lower::function(&program, Code::Function(i)).unwrap());
-            ownership::verify(&f).unwrap();
-            lower::origins(&f, &program, super::flow::Operation::signature).unwrap();
-            f
+            super::ir::settled(
+                lower::function(&program, Code::Function(i)).unwrap(),
+                &program,
+            )
         })
         .collect();
     (program, fs)
@@ -291,14 +299,21 @@ fn layout(f: &Flow, program: Option<&Program>) -> Result<Layout> {
     require(cfg!(windows) || outgoing == ARGS.len())?;
     let size = 8 * (words + max_args + if cfg!(windows) { outgoing } else { 0 });
     require(size <= 3584)?;
-    Ok(Layout {
+    let result = Layout {
         order,
         intervals,
         widths,
         words,
         slots,
         frame: size.next_multiple_of(16) as i32,
-    })
+    };
+    #[cfg(test)]
+    let result = ALLOCATION_FAULT.with(|fault| {
+        let mut result = result;
+        fault.get()(&mut result);
+        result
+    });
+    Ok(result)
 }
 
 // The nth end bounds the nth prologue, definition or terminator in RPO.
@@ -711,9 +726,55 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
     }
     Ok(image)
 }
-// Read the instruction stream once. Forward edges can use the witness
-// because each claimed destination must also coincide with the cursor
-// when the decoder reaches the corresponding IR block or prologue.
+#[cfg(test)]
+thread_local! {
+    static ALLOCATION_FAULT: std::cell::Cell<fn(&mut Layout)> = const { std::cell::Cell::new(|_| {}) };
+}
+
+#[test]
+fn faulty_allocator() {
+    let (_, fs) = fixture(SOURCE);
+    let faults: [fn(&mut Layout); 3] =
+        [|l| l.frame -= 16, |l| l.slots.swap(0, 1), |l| l.frame += 16];
+    for (i, fault) in faults.into_iter().enumerate() {
+        // Keep the bug active during decoding. Calling layout again would
+        // endorse both the bad metadata and the matching code bytes.
+        let saved = ALLOCATION_FAULT.replace(fault);
+        let image = compile(&fs).unwrap();
+        assert_eq!(layout(&fs[0], None).unwrap(), image.layouts[0]);
+        let verdict = validate(&fs, &image);
+        ALLOCATION_FAULT.set(saved);
+        assert!(verdict.is_err(), "allocator fault {i}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn outgoing_stack_arguments_need_space_beyond_shadow_space() {
+    let (_, fs) = fixture(
+        "fn caller(x:i64)->i64 { take(a:x,b:x,c:x,d:x,e:x,f:x) }
+        fn take(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64)->i64 { e + f }",
+    );
+    validate(&fs, &compile(&fs).unwrap()).unwrap();
+    // Omit the two stack arguments when reserving space in the caller.
+    // The callee still reads them at their correct ABI offsets.
+    let saved = ALLOCATION_FAULT.replace(|layout| {
+        if layout.words == 2 {
+            layout.frame = ((layout.words + 1 + 4) * 8).next_multiple_of(16) as i32;
+        }
+    });
+    let image = compile(&fs).unwrap();
+    let verdict = validate(&fs, &image);
+    ALLOCATION_FAULT.set(saved);
+    assert_eq!(
+        image.layouts[0].frame,
+        layout(&fs[0], None).unwrap().frame - 16
+    );
+    assert!(verdict.is_err());
+}
+
+// Read the instruction stream once. Every claimed destination must
+// coincide with the cursor at its IR block or prologue.
 struct Decoder<'a> {
     image: &'a Image,
     pc: usize,
@@ -866,7 +927,7 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
     if program.is_none() {
         check_calls(fs)?;
     }
-    require(image.scratch == [0, 1, 2] && image.arguments == ARGS)?;
+    require(image.scratch == [0, 1, 2] && image.arguments == frame::REGISTERS)?;
     let mut d = Decoder {
         image,
         pc: 0,
@@ -880,31 +941,16 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
             && image.layouts.len() == fs.len(),
     )?;
     for (i, f) in fs.iter().enumerate() {
-        let l = &image.layouts[i];
-        require(
-            *l == layout(f, program)?
-                && image.entries[i] == d.pc
-                && image.blocks[i].len() == f.blocks.len(),
-        )?;
-        let mut homes: Vec<_> = (0..f.values.len())
-            .flat_map(|k| l.homes(Value(k)))
-            .collect();
-        homes.sort_unstable();
-        require(
-            homes
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(k, &s)| s == -8 * (k as i32 + 1)),
-        )?;
+        require(image.entries[i] == d.pc && image.blocks[i].len() == f.blocks.len())?;
+        let l = frame::Frame::verify(fs, i, program, &image.blocks[i], &image.layouts[i])?;
         let slot = |v: Value| l.slots[v.0];
         d.expect([0x55])?;
         d.expect([0x48, 0x89, 0xe5])?;
         d.expect([0x48, 0x81, 0xec])?;
         require(i32::from_le_bytes(d.take()?) == l.frame)?;
         for (k, home) in l.flatten(&f.blocks[0].params).enumerate() {
-            if k < ARGS.len() {
-                d.memory(0x89, ARGS[k], home)?;
+            if k < frame::REGISTERS.len() {
+                d.memory(0x89, frame::REGISTERS[k], home)?;
             } else {
                 d.memory(0x8b, 0, 48 + 8 * (k as i32 - 4))?;
                 d.memory(0x89, 0, home)?;
@@ -922,7 +968,18 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                     operands,
                 } = ins
                 else {
-                    let (v, name) = count_call(f, ins)?;
+                    let (v, name) = match ins {
+                        Instruction::Retain(v) => (*v, "accord_x64_retain"),
+                        Instruction::Release(v) => (
+                            *v,
+                            match &f.values[v.0].ty {
+                                Ty::Text => "accord_x64_release_text",
+                                Ty::List(t) if **t == Ty::Text => "accord_x64_release_args",
+                                _ => return Err("release type"),
+                            },
+                        ),
+                        _ => return Err("count operation"),
+                    };
                     d.memory(0x8b, 1, slot(v))?;
                     d.external(name)?;
                     d.end()?;
@@ -1076,8 +1133,8 @@ fn decode(fs: &[Flow], image: &Image, rem: bool, program: Option<&Program>) -> R
                             d.guard(0x72, message)?;
                         }
                         for (k, home) in l.flatten(args).enumerate() {
-                            if k < ARGS.len() {
-                                d.memory(0x8b, ARGS[k], home)?;
+                            if k < frame::REGISTERS.len() {
+                                d.memory(0x8b, frame::REGISTERS[k], home)?;
                             } else {
                                 d.memory(0x8b, 0, home)?;
                                 d.memory(0x89, 0, 32 + 8 * (k as i32 - 4) - l.frame)?;
