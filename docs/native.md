@@ -116,7 +116,9 @@ pages read-execute and data pages read-only, then registers Windows
 unwind information. Each execution holds its image until it returns or
 unwinds. An unsuccessful replacement leaves the current image in place.
 One CLI invocation runs once. The [Bet 5 measurement](design/measurements/2026-12-29-next-horizon-experiments/bet-5-ram-dev.md)
-exercises repeated publication inside one process.
+exercises repeated publication inside one process; it missed both
+adoption thresholds (47.1 ms median against the 10 ms limit and
+48.1 ms p95 saved against the 50 ms target), so this mode remains opt-in.
 
 ### Default backend
 
