@@ -28,6 +28,51 @@ fn files_read_owns_handles_even_when_the_body_is_scalar() {
 }
 
 #[test]
+fn byte_counting_events_with_work_before_count_never_reject() {
+    let solvers = Solvers::from_env().unwrap();
+    let cases = [
+        ("not on", Verdict::Validated),
+        ("length(chunk) > 0", Verdict::Validated),
+        ("if on { false } else { true }", Verdict::Unsupported),
+    ];
+    for (on_expr, expected) in cases {
+        let source = format!(
+            "runtime type Chunks
+            runtime fn stdin_chunks() -> Chunks / {{ stdin }}
+            machine Counter {{
+                state {{ on: Bool, lines: i64, bytes: i64 }}
+                init start() {{ next {{ on: true, lines: 0, bytes: 0 }} }}
+                event feed(chunk: Bytes)
+                    requires bytes + length(chunk) <= 9223372036854775807
+                {{
+                    next {{
+                        on: {on_expr},
+                        lines: lines + (count k in indices(chunk): chunk[k] == 10),
+                        bytes: bytes + length(chunk)
+                    }}
+                }}
+            }}
+            fn lines() -> i64 / {{ stdin }} {{
+                let fed = fold chunk in stdin_chunks() from Counter.start(): feed(chunk: chunk)
+                match fed {{
+                    | Ended(c) => c.lines
+                    | Interrupted(state: c, message: _) => c.lines
+                }}
+            }}"
+        );
+        let sources = crate::Sources::files(vec![("main.accord".into(), source)]);
+        let p = crate::package::program_of(&sources).unwrap().0;
+        let code = Code::Member {
+            machine: 0,
+            member: 1,
+        };
+        let f = counts::insert(lower::function(&p, code).unwrap());
+        assert_eq!(check(&p, code, &f, &solvers), expected, "{on_expr}");
+        super::gate(&p, code, &f, &solvers).unwrap();
+    }
+}
+
+#[test]
 fn width_tree_fits_the_default_budgets() {
     let (p, f) = fixture(include_str!(
         "../../../../../conformance/packages/wc-data/widths/widths.accord"

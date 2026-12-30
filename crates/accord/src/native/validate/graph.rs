@@ -224,7 +224,19 @@ pub(super) fn simulate(
                 }
                 continue;
             };
-            if count && at == ENTRY && !matches!(op, Op::Length | Op::Constant(_)) {
+            if count
+                && at == ENTRY
+                && !matches!(
+                    op,
+                    Op::Length
+                        | Op::Constant(_)
+                        | Op::Not
+                        | Op::And
+                        | Op::Or
+                        | Op::Implies
+                        | Op::Compare(_)
+                )
+            {
                 return None;
             }
             let args = operands

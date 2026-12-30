@@ -218,6 +218,7 @@ struct Source<'a> {
     trace: Trace,
     bytes: Option<String>,
     counted: bool,
+    branched: bool,
 }
 
 impl Source<'_> {
@@ -241,6 +242,7 @@ impl Source<'_> {
                 r
             }
             Expr::If(c, t, f) => {
+                self.branched = true;
                 let c = self.value(q, c, false)?;
                 let before = self.trace.live.clone();
                 self.trace.live = q.guard(format!("(and {before} (= {c} 1))"));
@@ -334,7 +336,11 @@ impl Source<'_> {
                 // A single unconditional count over the sole byte input.
                 // Cut at its header. Base and step share the same obligation
                 // with disjoint phases and arbitrary valid prefix lengths.
-                if self.counted || self.trace.live != "base" || !self.trace.calls.is_empty() {
+                if self.counted
+                    || self.branched
+                    || self.trace.live != "base"
+                    || !self.trace.calls.is_empty()
+                {
                     return None;
                 }
                 let Expr::Binary(Binary::Eq, index, literal) = &**predicate else {
@@ -394,6 +400,7 @@ fn source(p: &Program, code: Code, q: &mut Query) -> Option<(Trace, Vec<Ty>, Ty,
         trace: Trace::default(),
         bytes: None,
         counted: false,
+        branched: false,
     };
     let mut params = vec![];
     for (i, (name, t)) in f.params.iter().enumerate() {
