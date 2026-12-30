@@ -31,7 +31,15 @@ fn overflow_stop() {
         };
         let dir = Scratch::runtime(&std::env::temp_dir()).unwrap();
         let exe = dir.0.join("main.exe");
-        direct_link(&n, "main.accord", &dir.0.join("main.obj"), &exe, true).unwrap();
+        direct_link(
+            &n,
+            &crate::Solvers::from_env().unwrap(),
+            "main.accord",
+            &dir.0.join("main.obj"),
+            &exe,
+            true,
+        )
+        .unwrap();
         let out = Command::new(exe).output().unwrap();
         assert_eq!(out.status.code(), Some(4), "{case}: {out:?}");
         assert!(out.stdout.is_empty());
@@ -58,7 +66,15 @@ fn linked_timings() {
             let i = (round + j) % 4;
             let start = Instant::now();
             if i < 2 {
-                direct_link(&n, "main.accord", &obj, &exe, i == 0).unwrap();
+                direct_link(
+                    &n,
+                    &crate::Solvers::from_env().unwrap(),
+                    "main.accord",
+                    &obj,
+                    &exe,
+                    i == 0,
+                )
+                .unwrap();
             } else {
                 std::fs::write(&ll, n.emit("main.accord").unwrap()).unwrap();
                 compile(
@@ -136,7 +152,7 @@ fn multi_function_faults() {
     let n = native(include_str!(
         "../../../tests/fixtures/fast_x64_multi.accord"
     ));
-    let fs = super::reachable(&n).unwrap();
+    let fs = super::reachable(&n, &crate::Solvers::from_env().unwrap()).unwrap();
     let mut image = super::build(&fs, false, Some(&n.program)).unwrap();
     let check = |image: &super::Image| super::decode(&fs, image, false, Some(&n.program));
     check(&image).unwrap();
