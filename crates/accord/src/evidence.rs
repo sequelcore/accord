@@ -2,6 +2,7 @@
 //! example's run, and the standing they add up to.
 
 mod machine;
+pub(crate) use machine::{callee_view, member_hash};
 mod stand_in;
 mod standing;
 

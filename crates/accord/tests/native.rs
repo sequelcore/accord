@@ -317,3 +317,120 @@ fn a_fold_reads_more_input_than_its_memory_holds() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Exercise the real optimizer, including the two full-size Experiment B
+/// cases. The frozen large outputs run on every CI job. Set ACCORD_WC_ORACLE
+/// to a release CLI to also interpret all 128 MiB (several CPU hours).
+#[test]
+fn proved_byte_fold_matches_checked_native_and_interpreter() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/programs/wc");
+    let dir = std::env::temp_dir().join(format!("accord-fold-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let cli = env!("CARGO_BIN_EXE_accord");
+    let mut variants = vec![];
+    for (name, mode) in [
+        ("checked", Some("0")),
+        ("scalar", Some("scalar")),
+        ("fused", None),
+    ] {
+        let mut cmd = Command::new(cli);
+        cmd.env_remove("ACCORD_OPT_PROOFS")
+            .env_remove("ACCORD_BACKEND");
+        if let Some(mode) = mode {
+            cmd.env("ACCORD_OPT_PROOFS", mode);
+        }
+        let output = cmd
+            .current_dir(&dir)
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "native", "--out", name])
+            .output()
+            .unwrap();
+        if without_clang(&output) {
+            return;
+        }
+        assert!(output.status.success(), "{output:?}");
+        let ir = read(&dir.join(name).join("wc.ll"));
+        let scan = ir
+            .split_once("; scan\n")
+            .unwrap()
+            .1
+            .split_once("\n}")
+            .unwrap()
+            .0;
+        assert_eq!(proof_flag(&ir), None);
+        assert_eq!(scan.contains("with.overflow"), name == "checked");
+        assert_eq!(
+            scan.contains("ascii.fold:"),
+            name == "fused" && cfg!(target_endian = "little")
+        );
+        assert!(scan.contains("@accord.depth"));
+        assert_eq!(
+            scan.matches("call void @accord_stop").count(),
+            if name == "checked" { 3 } else { 1 }
+        );
+        variants.push(
+            dir.join(name)
+                .join(format!("wc{}", std::env::consts::EXE_SUFFIX)),
+        );
+    }
+    let mut edges: Vec<u8> = (0..128).collect();
+    edges.extend_from_slice(b"\xff\xc0\x80\xed\xa0\x80");
+    edges.extend_from_slice("\u{3000}abc\u{a0}\u{1f642}\n".as_bytes());
+    edges.extend_from_slice(b"\xe2\x80");
+    fs::write(dir.join("edges.txt"), edges).unwrap();
+    let mut boundary = vec![b'a'; 65535];
+    boundary.extend_from_slice("\u{1f642}\u{3000}tail\n".as_bytes());
+    fs::write(dir.join("boundary.txt"), boundary).unwrap();
+    let mut pattern = b"Accord counts words and columns\twith ASCII text. ".repeat(20);
+    pattern.extend_from_slice(
+        "caf\u{e9}\u{a0}\u{3b4}\u{3bf}\u{3ba}\u{3b9}\u{3bc}\u{3ae}\u{3000}\u{754c}\u{1f642}\r\n"
+            .as_bytes(),
+    );
+    let size = 64 * 1024 * 1024;
+    fs::write(
+        dir.join("64m.txt"),
+        &pattern.repeat(size / pattern.len() + 1)[..size],
+    )
+    .unwrap();
+    let oracle = std::env::var_os("ACCORD_WC_ORACLE");
+    for (flag, file, expected) in [
+        ("-lwcm", "edges.txt", "  2   6 135 149 edges.txt\n"),
+        ("-L", "edges.txt", "103 edges.txt\n"),
+        (
+            "-lwcm",
+            "boundary.txt",
+            "    1     2 65542 65547 boundary.txt\n",
+        ),
+        (
+            "-lwcm",
+            "64m.txt",
+            "   66378 10819729 66113194 67108864 64m.txt\n",
+        ),
+        ("-L", "64m.txt", "1130 64m.txt\n"),
+    ] {
+        let compare = |cmd: &mut Command| {
+            let out = cmd
+                .current_dir(&dir)
+                .env("LC_ALL", "C.UTF-8")
+                .env_remove("POSIXLY_CORRECT")
+                .args([flag, file])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{cmd:?} {out:?}");
+            assert!(out.stderr.is_empty(), "{cmd:?} {out:?}");
+            assert_eq!(out.stdout, expected.as_bytes(), "{cmd:?}");
+        };
+        for exe in &variants {
+            compare(&mut Command::new(exe));
+        }
+        if file != "64m.txt" || oracle.is_some() {
+            compare(
+                Command::new(oracle.as_deref().unwrap_or(cli.as_ref()))
+                    .arg("run")
+                    .arg(&root),
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

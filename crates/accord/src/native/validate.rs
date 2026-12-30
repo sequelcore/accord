@@ -19,7 +19,9 @@ use crate::{
 };
 use std::collections::HashMap;
 
+pub(super) mod fold;
 mod graph;
+pub(super) mod proofs;
 #[cfg(test)]
 mod tests;
 
@@ -51,8 +53,60 @@ struct Query {
     script: String,
     terms: HashMap<String, String>,
     differences: Vec<String>,
+    rows: HashMap<String, Vec<String>>,
+    extended: bool,
+    math: bool,
 }
 impl Query {
+    // Flat records are tuples of scalar terms. Their handles never enter SMT.
+    fn row(&mut self, fields: Vec<String>) -> String {
+        let name = format!("row{}", self.rows.len());
+        self.rows.insert(name.clone(), fields);
+        name
+    }
+    fn flatten(&self, args: Vec<String>) -> Vec<String> {
+        args.into_iter()
+            .flat_map(|a| self.rows.get(&a).cloned().unwrap_or_else(|| vec![a]))
+            .collect()
+    }
+    fn select(&mut self, condition: &str, a: &str, b: &str) -> Option<String> {
+        match (self.rows.get(a), self.rows.get(b)) {
+            (None, None) => Some(self.int(format!("(ite {condition} {a} {b})"))),
+            (Some(x), Some(y)) if x.len() == y.len() => {
+                let pairs = x.clone().into_iter().zip(y.clone());
+                let fields = pairs
+                    .map(|(x, y)| self.int(format!("(ite {condition} {x} {y})")))
+                    .collect();
+                Some(self.row(fields))
+            }
+            _ => None,
+        }
+    }
+    fn ty(&self, p: &Program, t: &Type) -> Option<Ty> {
+        if self.extended
+            && let Type::Record(name) = t
+        {
+            let r = p.records.iter().position(|r| r.name == *name)?;
+            let fields = &p.records[r].fields;
+            return (!fields.is_empty() && fields.iter().all(|(_, t)| scalar(t).is_some()))
+                .then_some(Ty::Record(r));
+        }
+        scalar(t)
+    }
+    fn parameter(&mut self, p: &Program, name: &str, ty: &Ty) -> Option<()> {
+        if let Ty::Record(r) = ty {
+            let mut fields = vec![];
+            for (i, (_, t)) in p.records.get(*r)?.fields.iter().enumerate() {
+                let n = format!("{name}_{i}");
+                self.input(&n, &scalar(t)?)?;
+                fields.push(n);
+            }
+            self.rows.insert(name.to_owned(), fields);
+            Some(())
+        } else {
+            self.input(name, ty)
+        }
+    }
     fn input(&mut self, name: &str, ty: &Ty) -> Option<()> {
         let (lo, hi) = match ty {
             Ty::Bool => (0, 1),
@@ -145,7 +199,7 @@ impl Query {
 #[derive(PartialEq, Eq, Hash)]
 enum Kind {
     Return,
-    Stop(String),
+    Stop(String, usize),
     Tail,
     Count,
     Call(usize, String),
@@ -159,9 +213,10 @@ pub(super) fn gate(
     code: Code,
     f: &Function<Op>,
     solvers: &Solvers,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     match check(p, code, f, solvers) {
-        Verdict::Validated | Verdict::Unsupported => Ok(()),
+        Verdict::Validated => Ok(true),
+        Verdict::Unsupported => Ok(false),
         Verdict::Rejected => panic!(
             "compiler fault: {}: lowered flow fails translation validation; this is a bug in Accord, please report it",
             f.name
@@ -191,14 +246,24 @@ impl Trace {
             args,
         });
     }
-    fn checked(&mut self, q: &mut Query, expr: String, w: Width, msg: String) -> String {
+    fn checked(
+        &mut self,
+        q: &mut Query,
+        expr: String,
+        w: Width,
+        msg: String,
+        origin: usize,
+    ) -> String {
         let n = q.int(expr);
         let ok = q.guard(format!("(<= {} {n} {})", number(w.min()), w.max()));
+        self.require(q, &ok, msg, origin);
+        n
+    }
+    fn require(&mut self, q: &mut Query, ok: &str, msg: String, origin: usize) {
         let before = self.live.clone();
         self.live = q.guard(format!("(and {before} (not {ok}))"));
-        self.exit(Kind::Stop(msg), vec![]);
+        self.exit(Kind::Stop(msg, origin), vec![]);
         self.live = q.guard(format!("(and {before} {ok})"));
-        n
     }
     fn call(&mut self, id: usize, msg: String, args: Vec<String>) -> String {
         let reply = format!("reply{}", self.calls.len());
@@ -219,6 +284,7 @@ struct Source<'a> {
     bytes: Option<String>,
     counted: bool,
     branched: bool,
+    inline: Option<(usize, &'a proofs::Proofs)>,
 }
 
 impl Source<'_> {
@@ -234,7 +300,7 @@ impl Source<'_> {
                 .1
                 .clone(),
             Expr::Let(n, Some(ty), v, rest, _) => {
-                scalar(ty)?;
+                q.ty(self.p, ty)?;
                 let val = self.value(q, v, false)?;
                 self.names.push((n.clone(), val));
                 let r = self.value(q, rest, tail)?;
@@ -252,12 +318,22 @@ impl Source<'_> {
                 self.trace.live = q.guard(format!("(and {before} (= {c} 0))"));
                 let else_guard = self.trace.live.clone();
                 let b = self.value(q, f, tail)?;
+                let other = self.trace.live.clone();
                 self.trace.live = if yes == then_guard && self.trace.live == else_guard {
                     before
                 } else {
                     q.guard(format!("(or {yes} {})", self.trace.live))
                 };
-                q.int(format!("(ite (= {c} 1) {a} {b})"))
+                if tail && (q.rows.contains_key(&a) || q.rows.contains_key(&b)) {
+                    self.trace.live = yes;
+                    self.trace.exit(Kind::Return, q.flatten(vec![a]));
+                    self.trace.live = other;
+                    self.trace.exit(Kind::Return, q.flatten(vec![b]));
+                    self.trace.live = "false".into();
+                    "0".into()
+                } else {
+                    q.select(&format!("(= {c} 1)"), &a, &b)?
+                }
             }
             Expr::Not(x) => {
                 let a = self.value(q, x, false)?;
@@ -266,6 +342,9 @@ impl Source<'_> {
             Expr::Binary(op, x, y) => {
                 let a = self.value(q, x, false)?;
                 let b = self.value(q, y, false)?;
+                if q.rows.contains_key(&a) || q.rows.contains_key(&b) {
+                    return None;
+                }
                 let op = match op {
                     Binary::And => format!("(and (= {a} 1) (= {b} 1))"),
                     Binary::Or => format!("(or (= {a} 1) (= {b} 1))"),
@@ -281,7 +360,6 @@ impl Source<'_> {
                 q.int(format!("(ite {op} 1 0)"))
             }
             Expr::Arith(_, _, _, site) | Expr::Neg(_, site) => {
-                let w = site.width?;
                 let expr = match e {
                     Expr::Arith(op, x, y, _) => {
                         let a = self.value(q, x, false)?;
@@ -297,23 +375,76 @@ impl Source<'_> {
                     Expr::Neg(x, _) => format!("(- {})", self.value(q, x, false)?),
                     _ => return None,
                 };
-                self.trace.checked(
-                    q,
-                    expr,
-                    w,
-                    format!("`{}` overflows `{}`", site.text, w.name()),
-                )
+                if q.math {
+                    return Some(q.int(expr));
+                }
+                let w = site.width?;
+                let msg = format!("`{}` overflows `{}`", site.text, w.name());
+                if let Some((_, proofs)) = self.inline
+                    && !proofs
+                        .sites
+                        .get(&self.code.of(self.p).0.name)
+                        .is_some_and(|s| s.contains_key(&(site.origin, msg.clone())))
+                {
+                    q.differences.push(self.trace.live.clone());
+                }
+                self.trace.checked(q, expr, w, msg, site.origin)
             }
-            Expr::Call(name, args, site) => {
+            Expr::Field(x, Some(crate::syntax::Owner::Record(name)), field, _) if q.extended => {
+                let r = self.p.records.iter().find(|r| r.name == *name)?;
+                let i = r.fields.iter().position(|(n, _)| n == field)?;
+                let x = self.value(q, x, false)?;
+                q.rows.get(&x)?.get(i)?.clone()
+            }
+            Expr::Record(name, fields, _) if q.extended => {
+                let r = self.p.records.iter().find(|r| r.name == *name)?;
+                if r.fields
+                    .iter()
+                    .map(|(n, _)| n)
+                    .ne(fields.iter().map(|(n, _)| n))
+                {
+                    return None;
+                }
+                let xs = fields
+                    .iter()
+                    .map(|(_, e)| self.value(q, e, false))
+                    .collect::<Option<_>>()?;
+                q.row(xs)
+            }
+            Expr::Index(xs, i, site) if q.extended && !q.math => {
+                let n = self.value(q, xs, false)?;
+                if Some(&n) != self.bytes.as_ref() {
+                    return None;
+                }
+                let k = self.value(q, i, false)?;
+                self.trace.require(
+                    q,
+                    &format!("(and (<= 0 {k}) (< {k} {n}))"),
+                    format!("`{}` is out of range", site.text),
+                    site.origin,
+                );
+                q.int(format!("(byte {k})"))
+            }
+            Expr::Call(name, args, site) if !q.math => {
                 let id = self.p.functions.iter().position(|g| g.name == *name)?;
                 let g = &self.p.functions[id];
-                if g.spec || g.is_runtime() || g.params.iter().any(|(_, t)| scalar(t).is_none()) {
+                if g.spec
+                    || g.is_runtime()
+                    || g.params.iter().any(|(_, t)| {
+                        q.ty(self.p, t).is_none()
+                            && !(tail && self.code == Code::Function(id) && *t == Type::Bytes)
+                    })
+                {
                     return None;
                 }
                 let args = args
                     .iter()
                     .map(|(_, e)| self.value(q, e, false))
                     .collect::<Option<Vec<_>>>()?;
+                if let Some((depth, _)) = self.inline {
+                    return self.expand(q, id, args, depth);
+                }
+                let args = q.flatten(args);
                 if tail && self.code == Code::Function(id) {
                     self.trace.exit(Kind::Tail, args);
                     self.trace.live = "false".into();
@@ -324,7 +455,7 @@ impl Source<'_> {
                         site.text
                     );
                     let reply = self.trace.call(id, msg, args);
-                    q.input(&reply, &scalar(&g.ret)?)?;
+                    q.parameter(self.p, &reply, &q.ty(self.p, &g.ret)?)?;
                     reply
                 }
             }
@@ -401,21 +532,26 @@ fn source(p: &Program, code: Code, q: &mut Query) -> Option<(Trace, Vec<Ty>, Ty,
         bytes: None,
         counted: false,
         branched: false,
+        inline: None,
     };
     let mut params = vec![];
     for (i, (name, t)) in f.params.iter().enumerate() {
         let n = format!("p{i}");
-        let ty = if *t == Type::Bytes && machine.is_some() && source.bytes.is_none() {
+        let ty = if *t == Type::Bytes && (machine.is_some() || q.extended) && source.bytes.is_none()
+        {
             source.bytes = Some(n.clone());
             Ty::Bytes
         } else {
-            scalar(t)?
+            q.ty(p, t)?
         };
-        q.input(&n, &ty)?;
+        q.parameter(p, &n, &ty)?;
         params.push(ty);
         source.names.push((name.clone(), n));
     }
-    source.trace.live = if source.bytes.is_some() {
+    if source.bytes.is_some() && machine.is_none() {
+        q.script += "(declare-fun byte (Int) Int)\n";
+    }
+    source.trace.live = if source.bytes.is_some() && machine.is_some() {
         q.script += "(declare-const base Bool)\n";
         "base".into()
     } else {
@@ -437,12 +573,12 @@ fn source(p: &Program, code: Code, q: &mut Query) -> Option<(Trace, Vec<Ty>, Ty,
         source.trace.exit(Kind::Return, values);
         Ty::Record(record)
     } else {
-        let ty = scalar(&f.ret)?;
+        let ty = q.ty(p, &f.ret)?;
         let value = source.value(q, body, true)?;
-        source.trace.exit(Kind::Return, vec![value]);
+        source.trace.exit(Kind::Return, q.flatten(vec![value]));
         ty
     };
-    if source.bytes.is_some() != source.counted {
+    if machine.is_some() && source.bytes.is_some() != source.counted {
         return None;
     }
     Some((source.trace, params, result, source.counted))
@@ -450,7 +586,8 @@ fn source(p: &Program, code: Code, q: &mut Query) -> Option<(Trace, Vec<Ty>, Ty,
 
 pub(super) fn check(p: &Program, code: Code, f: &Function<Op>, solvers: &Solvers) -> Verdict {
     let mut q = Query {
-        script: "(set-logic QF_NIA)\n".into(),
+        script: "(set-logic QF_UFNIA)\n".into(),
+        extended: matches!(code, Code::Function(_)),
         ..Default::default()
     };
     let Some((expected, params, result, count)) = source(p, code, &mut q) else {

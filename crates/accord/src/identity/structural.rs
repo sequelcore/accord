@@ -84,6 +84,15 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
         }
     }
     encoding.display.push(repeated as u8);
+    // Every script declares each runtime type of the program.
+    let runtime = &index.program.runtime_types;
+    encoding
+        .display
+        .extend((runtime.len() as u64).to_be_bytes());
+    for t in runtime {
+        encoding.display.extend((t.name.len() as u64).to_be_bytes());
+        encoding.display.extend(t.name.as_bytes());
+    }
     Node {
         uses,
         measures: crate::obligation::measures(&f, true)

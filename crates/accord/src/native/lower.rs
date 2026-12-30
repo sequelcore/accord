@@ -82,6 +82,7 @@ pub(crate) enum Op {
     /// Arithmetic in `width` that stops the run with `message` when the
     /// result doesn't fit.
     Checked {
+        origin: usize,
         arith: Arith,
         width: Width,
         message: String,
@@ -123,6 +124,7 @@ pub(crate) enum Op {
     /// always with a `message`, which the run stops with when the map
     /// doesn't hold the key.
     Index {
+        origin: usize,
         message: Option<String>,
     },
     /// The map or set, the first operand, with the key, and for a map the
@@ -434,8 +436,10 @@ impl fmt::Display for Op {
             Op::Slice { .. } => write!(f, "slice"),
             Op::StartsWith => write!(f, "starts_with"),
             Op::Length => write!(f, "length"),
-            Op::Index { message: Some(_) } => write!(f, "index"),
-            Op::Index { message: None } => write!(f, "element"),
+            Op::Index {
+                message: Some(_), ..
+            } => write!(f, "index"),
+            Op::Index { message: None, .. } => write!(f, "element"),
             Op::Insert { .. } => write!(f, "insert"),
             Op::Keys => write!(f, "keys"),
             Op::List { .. } => write!(f, "list"),
@@ -1449,6 +1453,7 @@ impl<'a> Lowering<'a> {
                 }
                 let k = self.integer(index)?;
                 let op = Op::Index {
+                    origin: site.origin,
                     message: Some(format!("`{}` is out of range", site.text)),
                 };
                 Ok(self.define(op, vec![value, k], of))
@@ -1600,6 +1605,7 @@ impl<'a> Lowering<'a> {
                 value: value.is_some(),
             },
             Keyed::Get => Op::Index {
+                origin: site.origin,
                 message: Some(format!(
                     "`{}` looks up a key the map doesn't hold",
                     site.text
@@ -1650,6 +1656,7 @@ impl<'a> Lowering<'a> {
     fn checked(&mut self, arith: Arith, width: Width, l: Value, r: Value, site: &Site) -> Value {
         let message = format!("`{}` overflows `{}`", site.text, width.name());
         let op = Op::Checked {
+            origin: site.origin,
             arith,
             width,
             message,
@@ -1744,9 +1751,14 @@ impl<'a> Lowering<'a> {
         });
         self.at = body;
         let bound = match range {
-            Range::Elements(_) => {
-                self.define(Op::Index { message: None }, vec![list, k], of.clone())
-            }
+            Range::Elements(_) => self.define(
+                Op::Index {
+                    message: None,
+                    origin: 0,
+                },
+                vec![list, k],
+                of.clone(),
+            ),
             Range::Indices(_) => k,
         };
         self.names.push((name.to_string(), bound));
@@ -1894,6 +1906,7 @@ impl<'a> Lowering<'a> {
                     |this, _, acc| {
                         let val = this.value(&build.body, Some(acc_ty.clone()))?;
                         let op = Op::Checked {
+                            origin: 0,
                             arith: Arith::Add,
                             width,
                             message: message.clone(),

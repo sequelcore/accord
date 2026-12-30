@@ -640,6 +640,7 @@ fn build(fs: &[Flow], remainder: bool, program: Option<&Program>) -> Result<Imag
                                 arith,
                                 width,
                                 message,
+                                ..
                             } => out.arithmetic(*arith, *width, remainder, message),
                             Op::Compare(p) => {
                                 let cc = match *p {
@@ -889,6 +890,7 @@ impl Decoder<'_> {
                 arith,
                 width,
                 message,
+                ..
             } => self.checked(*arith, *width, rem, message),
             Op::Compare(predicate) => {
                 self.expect([0x48, 0x39, 0xc8, 0x0f])?;
@@ -1347,7 +1349,8 @@ fn timings() {
     };
     let llvm = || {
         let mut module = Module::new(&p);
-        let body = emit::define(&mut module, Code::Function(0), &fs[0]).unwrap();
+        let body =
+            emit::define(&mut module, Code::Function(0), &fs[0], &Default::default()).unwrap();
         let mut ir = module.finish();
         ir.push_str(&body);
         ir

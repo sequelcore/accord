@@ -2,10 +2,9 @@
 //! compiled and linked by clang with the native runtime, which `accord`
 //! embeds (`crates/accord-runtime`, built by `build.rs`).
 //!
-//! The IR relies on no proof: it holds no `nsw`, `nuw`, `!range` or
-//! unreachable default, so a wrong proof can't become undefined behavior
-//! (condition 6 of the native code constraints). Native code is tested
-//! against the interpreter, not proved equivalent to it.
+//! Only sites authorized by the proof cone and translation validator may
+//! lose their checks. No proof-dependent LLVM flags are emitted. Native code
+//! is tested against the interpreter, not proved equivalent to it.
 //!
 //! So far it builds `Bool`, `u8`, `i32`, `i64`, enums, records, `Text`,
 //! `Bytes`, lists, `if`, `let`, `match`, decision tables, calls, the
@@ -219,11 +218,16 @@ pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
 impl Native {
     #[cfg(test)]
     fn emit(&self, name: &str) -> Result<String, Diagnostic> {
-        self.emit_with(name, None)
+        self.emit_with(name, None, None)
     }
 
-    fn emit_with(&self, name: &str, solvers: Option<&Solvers>) -> Result<String, Diagnostic> {
-        let (functions, entry) = written(&self.program, &self.names, self.index, solvers)?;
+    fn emit_with(
+        &self,
+        name: &str,
+        solvers: Option<&Solvers>,
+        proofs: Option<validate::proofs::Proofs>,
+    ) -> Result<String, Diagnostic> {
+        let (functions, entry) = written(&self.program, &self.names, self.index, solvers, proofs)?;
         let Some(spec) = &self.handler else {
             return Ok(module(name, &functions, START, &entry, &[]));
         };
@@ -306,9 +310,11 @@ fn written(
     names: &[String],
     index: usize,
     solvers: Option<&Solvers>,
+    proofs: Option<validate::proofs::Proofs>,
 ) -> Result<(String, String), Diagnostic> {
     let mut module = ir::Module::new(program);
     module.solvers = solvers;
+    module.proofs = proofs;
     let symbol = module
         .function(index)
         .map_err(|refused| match refused.reason {
@@ -331,12 +337,32 @@ fn written(
 /// and every example passes. `name` is what the executable calls the
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
+    let mode = validate::proofs::ProofOpt::from_env().map_err(|msg| Diagnostic::new(0, msg))?;
     let report = crate::profile::timed("verify", || {
         crate::report(&native.program, None, &native.names, solvers)
     });
     let ir = report
         .permits_execution()
-        .then(|| crate::profile::timed("lower_emit", || native.emit_with(name, Some(solvers))))
+        .then(|| {
+            crate::profile::timed("lower_emit", || {
+                let proofs = match mode {
+                    validate::proofs::ProofOpt::Off => None,
+                    validate::proofs::ProofOpt::Scalar => Some(validate::proofs::Proofs::new(
+                        &native.program,
+                        &report,
+                        native.index,
+                        false,
+                    )),
+                    validate::proofs::ProofOpt::All => Some(validate::proofs::Proofs::new(
+                        &native.program,
+                        &report,
+                        native.index,
+                        true,
+                    )),
+                };
+                native.emit_with(name, Some(solvers), proofs)
+            })
+        })
         .transpose()?;
     Ok(NativeBuild { report, ir })
 }
@@ -367,7 +393,7 @@ fn module(
     format!(
         "; Every obligation of this program is proved. This IR is not proved
 ; equivalent to it: Accord tests its native code against its interpreter.
-; It relies on no proof: no flag or metadata in it assumes one.
+; No LLVM flag or metadata assumes a proof.
 
 @accord.program = private unnamed_addr constant [{length} x i8] c\"{name}\\00\"
 {functions}

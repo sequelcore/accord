@@ -20,6 +20,8 @@
 //! are laid out, allocated, counted and compared as [`super::ir`] describes,
 //! through the same runtime functions and helpers.
 
+mod ascii;
+
 use super::flow::{Block, Function, Instruction, Terminator, Value};
 use super::ir::{Code, Helper, Lines, Module, Refusal, Ty};
 use super::lower::{Answer, Op, Runtime};
@@ -31,6 +33,7 @@ pub(crate) fn define(
     module: &mut Module,
     code: Code,
     function: &Function<Op>,
+    plan: &super::validate::proofs::Plan,
 ) -> Result<String, Refusal> {
     // Constants are written where they are used, which may come before
     // the block that defines them in the text.
@@ -47,6 +50,7 @@ pub(crate) fn define(
         }
     }
     let mut writer = Writer {
+        plan,
         function,
         out: Lines::new(),
         constants,
@@ -64,6 +68,9 @@ pub(crate) fn define(
     incoming[0].push(("entry".to_string(), entry_args));
     for (at, block) in function.blocks.iter().enumerate() {
         writer.label = label(Block(at));
+        if at == 0 && plan.fold {
+            incoming[0].push(writer.ascii());
+        }
         for instruction in &block.instructions {
             writer.instruction(module, instruction)?;
         }
@@ -124,6 +131,7 @@ fn label(block: Block) -> String {
 }
 
 struct Writer<'f> {
+    plan: &'f super::validate::proofs::Plan,
     function: &'f Function<Op>,
     out: Lines,
     /// The constant each value defined by [`Op::Constant`] is.
@@ -245,6 +253,7 @@ impl Writer<'_> {
                 arith,
                 width,
                 message,
+                origin,
             } => {
                 let signed = if *width == Width::U8 { "u" } else { "s" };
                 let op = match arith {
@@ -254,6 +263,11 @@ impl Writer<'_> {
                     Arith::Div => unreachable!("lowering declines division"),
                 };
                 let t = self.llvm(operands[0]);
+                if self.plan.sites.contains(&(*origin, message.clone())) {
+                    self.out
+                        .emit(format!("{out} = {op} {t} {}, {}", names[0], names[1]));
+                    return Ok(());
+                }
                 let pair = self.out.temp();
                 self.out.emit(format!(
                     "{pair} = call {{{t}, i1}} @llvm.{signed}{op}.with.overflow.{t}({t} {}, {t} {})",
@@ -314,7 +328,7 @@ impl Writer<'_> {
                 ));
                 self.out.emit(format!("{out} = load i64, ptr {at}"));
             }
-            Op::Index { message } if matches!(self.ty(operands[0]), Ty::Map(..)) => {
+            Op::Index { message, .. } if matches!(self.ty(operands[0]), Ty::Map(..)) => {
                 let place = self.find(module, operands[0], operands[1]);
                 let message = message.as_ref().expect("a lookup is checked");
                 let missing = self.out.temp();
@@ -324,10 +338,13 @@ impl Writer<'_> {
                 self.out
                     .emit(format!("{out} = load {}, ptr {place}", self.llvm(value)));
             }
-            Op::Index { message } => {
+            Op::Index { message, origin } => {
                 let of = self.ty(value).clone();
                 let k = self.widened(operands[1]);
-                if let Some(message) = message {
+                if let Some(message) = message
+                    && !(*self.ty(operands[0]) == Ty::Bytes
+                        && self.plan.sites.contains(&(*origin, message.clone())))
+                {
                     let length = self.out.length(&names[0]);
                     let outside = self.out.temp();
                     self.out
