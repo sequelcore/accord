@@ -538,7 +538,7 @@ impl Env<'_> {
                     budget: self.budget,
                 };
                 if self.depth == 0 && self.functions.iter().any(measured) {
-                    return deep(|| body(callee, &env));
+                    return deep(false, || body(callee, &env));
                 }
                 body(callee, &env)
             }
@@ -825,17 +825,46 @@ fn measured(function: &Function) -> bool {
 
 // The browser's whole check already runs in a disposable worker.
 #[cfg(target_arch = "wasm32")]
-fn deep<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+fn deep<T>(_share_while_idle: bool, run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     run()
 }
 
-/// `run` on a thread of its own with `DEEP_STACK`.
+/// `run` on a thread of its own with `DEEP_STACK`, or on the current
+/// `DEEP_STACK` thread when it is idle (between tail steps of a bounded
+/// recursive run). Nested recursion while the stack is in use always gets
+/// a fresh stack so deep code + recursive contracts never share one.
 #[cfg(not(target_arch = "wasm32"))]
-fn deep<T: Send>(run: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
+fn deep<T: Send>(
+    share_while_idle: bool,
+    run: impl FnOnce() -> Result<T, String> + Send,
+) -> Result<T, String> {
+    thread_local! {
+        static DEEP_STACK_IDLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEEP_STACK_IDLE.set(true);
+        }
+    }
+    if DEEP_STACK_IDLE.replace(false) {
+        let _restore = Restore;
+        return run();
+    }
+    #[cfg(test)]
+    let starts = tests::SPAWNS.with_borrow(Arc::clone);
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(DEEP_STACK)
-            .spawn_scoped(scope, run)
+            .spawn_scoped(scope, move || {
+                #[cfg(test)]
+                {
+                    starts.fetch_add(1, Ordering::Relaxed);
+                    tests::SPAWNS.replace(starts);
+                }
+                DEEP_STACK_IDLE.set(share_while_idle);
+                run()
+            })
             .map_err(|e| format!("the interpreter couldn't start a thread: {e}"))?
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -858,6 +887,15 @@ enum Tail {
 /// it calls itself in tail position if no parameter can carry them on.
 /// `items` needs no effect, so any function may own some.
 pub(super) fn body(function: &Function, env: &Env) -> Result<Value, String> {
+    // Keep the stack around for the whole bounded replay. A stalled
+    // recursive mutant can call a helper on every one of its tail steps.
+    if env.depth == 0 && env.budget.is_some() && measured(function) {
+        return deep(true, || run_body(function, env));
+    }
+    run_body(function, env)
+}
+
+fn run_body(function: &Function, env: &Env) -> Result<Value, String> {
     let Some(host) = env.host else {
         return frame(function, env, &mut || {});
     };
@@ -969,6 +1007,70 @@ mod tests {
 
     use super::{Env, Mode, Value};
     use crate::syntax::Expr;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    thread_local! {
+        // Include threads started from inside the replay, isolated from
+        // unrelated tests running concurrently.
+        pub(super) static SPAWNS: std::cell::RefCell<Arc<super::AtomicUsize>> = Default::default();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stalled_scan_shares_one_stack_across_tail_steps() {
+        // Like wc's scan mutant 3, k stalls but the accumulator changes.
+        let mut program = crate::syntax::parse(
+            "fn step(p: i64) -> i64 { p + 1 }
+             fn scan(k: i64, p: i64) -> i64
+                 decreases 1 - k
+             { if k == 1 { p } else { scan(k: k + 0, p: step(p: p)) } }",
+        )
+        .unwrap();
+        crate::check::check(&mut program, &[]).expect("checks");
+        let names = vec![("k".into(), Value::Int(0)), ("p".into(), Value::Int(0))];
+        let budget = super::Budget::new(2_000);
+        let starts = Arc::new(super::AtomicUsize::new(0));
+        SPAWNS.replace(starts.clone());
+        let err = crate::interpret::execute(
+            &program.functions[1],
+            &names,
+            &program.functions,
+            Some(&budget),
+        )
+        .unwrap_err();
+        assert!(budget.exhausted(), "{err}");
+        assert_eq!(starts.load(super::Ordering::Relaxed), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn deep_recursion_into_recursive_requires_gets_its_own_stack() {
+        let mut program = crate::syntax::parse(
+            "spec fn s(n: i64) -> i64
+                 decreases n
+             { if n <= 0 { 0 } else { s(n: n - 1) + 0 } }
+             fn g(x: i64) -> i64
+                 requires s(n: 50) >= 0
+             { x }
+             fn f(n: i64) -> i64
+                 requires n >= 0
+                 decreases n
+             { if n == 0 { g(x: 0) } else { f(n: n - 1) + 0 } }",
+        )
+        .unwrap();
+        crate::check::check(&mut program, &[]).expect("checks");
+        let names = vec![("n".into(), Value::Int(50))];
+        let starts = Arc::new(super::AtomicUsize::new(0));
+        SPAWNS.replace(starts.clone());
+        let value =
+            crate::interpret::execute(&program.functions[2], &names, &program.functions, None)
+                .expect("runs");
+        assert_eq!(value, Value::Int(0));
+        assert!(
+            starts.load(super::Ordering::Relaxed) >= 2,
+            "nested recursive requires must not reuse an active deep stack"
+        );
+    }
 
     #[test]
     fn reading_a_list_shares_it_instead_of_copying_it() {
