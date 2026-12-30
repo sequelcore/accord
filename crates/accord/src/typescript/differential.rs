@@ -293,28 +293,38 @@ fn expected_member(
 /// Typechecks every module under `root` with the compiler `ACCORD_TSC`
 /// names, under the settings in `scripts/typecheck`, when it names one: Node
 /// strips types without checking them. CI names it.
-pub(crate) fn typecheck(root: &Path) {
+pub(crate) fn try_typecheck(root: &Path) -> Result<(), String> {
     let Ok(tsc) = std::env::var("ACCORD_TSC") else {
-        return;
+        return Ok(());
     };
     let settings = conformance().join("../scripts/typecheck/tsconfig.json");
-    assert!(settings.is_file(), "{} exists", settings.display());
+    if !settings.is_file() {
+        return Err(format!("{} does not exist", settings.display()));
+    }
     let config = json!({
         "extends": settings.display().to_string(),
         "include": ["**/*.ts"],
     });
     let config_path = root.join("tsconfig.json");
-    std::fs::write(&config_path, config.to_string()).expect("written");
+    std::fs::write(&config_path, config.to_string()).map_err(|e| e.to_string())?;
     let output = Command::new(&tsc)
         .arg("-p")
         .arg(&config_path)
         .output()
-        .unwrap_or_else(|error| panic!("`{tsc}` runs: {error}"));
-    assert!(
-        output.status.success(),
-        "the generated modules don't typecheck:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+        .map_err(|error| format!("`{tsc}` runs: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "the generated modules don't typecheck:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn typecheck(root: &Path) {
+    if let Err(err) = try_typecheck(root) {
+        panic!("{err}");
+    }
 }
 
 /// Also exercise emission on well-typed programs whose obligations prevent

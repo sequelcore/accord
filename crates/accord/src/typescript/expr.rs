@@ -430,32 +430,26 @@ impl Scope<'_> {
                 );
                 format!("{l} {symbol} {r}")
             }
-            Expr::If(condition, then, otherwise) => format!(
-                "{} ? {} : {}",
-                self.wrapped(condition, None),
-                self.assuming(condition, true, |scope| scope.wrapped(then, want)),
-                self.assuming(condition, false, |scope| scope.wrapped(otherwise, want))
-            ),
+            Expr::If(condition, then, otherwise) => {
+                // Widen a statically-constant boolean condition so TypeScript
+                // doesn't mark the untaken branch unreachable and disable union
+                // narrowing inside `match` expressions there.
+                let cond = if is_const_bool(condition) {
+                    format!("({} as boolean)", self.wrapped(condition, None))
+                } else {
+                    self.wrapped(condition, None)
+                };
+                format!(
+                    "{cond} ? {} : {}",
+                    self.assuming(condition, true, |scope| scope.wrapped(then, want)),
+                    self.assuming(condition, false, |scope| scope.wrapped(otherwise, want))
+                )
+            }
             Expr::Let(name, ty, value, rest, _) => {
                 let (inner, value_want) = self.binding(name, ty.as_ref());
                 let body = arrow_body(inner.with(|scope| scope.bare(rest, want)));
                 let suspending = inner.with(|scope| scope.suspending(rest));
-                let ret = if has_bare_variant(rest) {
-                    inner.with(|scope| {
-                        scope
-                            .ty(rest)
-                            .and_then(|ty| scope.missing(rest, Some(&ty)))
-                            .map_or(String::new(), |ty| {
-                                if suspending {
-                                    format!(": Promise<{ty}>")
-                                } else {
-                                    format!(": {ty}")
-                                }
-                            })
-                    })
-                } else {
-                    String::new()
-                };
+                let ret = inner.with(|scope| arrow_return(scope, rest, suspending));
                 let name = self.annotated(&local(name), value, ty.as_ref());
                 let value = self.part(value, value_want);
                 if suspending {
@@ -604,13 +598,15 @@ impl Scope<'_> {
                 };
                 let matched = Expr::Match(Box::new(bound), arms, *line);
                 let body = arrow_body(inner.bare(&matched, want));
-                if inner.suspending(&matched) {
+                let suspending = inner.suspending(&matched);
+                let ret = arrow_return(&inner, &matched, suspending);
+                if suspending {
                     format!(
-                        "(await (async ({param}) => {body})({}))",
+                        "(await (async ({param}){ret} => {body})({}))",
                         self.bare(value, None)
                     )
                 } else {
-                    format!("(({param}) => {body})({})", self.bare(value, None))
+                    format!("(({param}){ret} => {body})({})", self.bare(value, None))
                 }
             }
             // The arms' tests cover every variant, so the last arm needs none.
@@ -841,6 +837,36 @@ pub(super) fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
     for child in expr.children_mut() {
         replace(child, target, with);
     }
+}
+
+/// Whether TypeScript can statically narrow `expr` to literal `true` or `false`,
+/// which would mark the untaken branch of `?:` unreachable and disable narrowing.
+fn is_const_bool(expr: &Expr) -> bool {
+    match expr {
+        Expr::Bool(_) => true,
+        Expr::Not(inner) => is_const_bool(inner),
+        Expr::Binary(Op::And | Op::Or, l, r) => is_const_bool(l) || is_const_bool(r),
+        _ => false,
+    }
+}
+
+/// Return-type annotation for an IIFE arrow (`let` or rebinding `match`)
+/// whose body can yield a bare enum variant literal that TypeScript would
+/// otherwise widen to `string`.
+fn arrow_return(scope: &Scope, expr: &Expr, suspending: bool) -> String {
+    if !has_bare_variant(expr) {
+        return String::new();
+    }
+    scope
+        .ty(expr)
+        .and_then(|ty| scope.missing(expr, Some(&ty)))
+        .map_or(String::new(), |ty| {
+            if suspending {
+                format!(": Promise<{ty}>")
+            } else {
+                format!(": {ty}")
+            }
+        })
 }
 
 /// Whether `expr` can evaluate to a bare enum variant literal (a string

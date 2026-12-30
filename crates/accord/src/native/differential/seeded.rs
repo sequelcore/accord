@@ -15,21 +15,47 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 
-use super::{Streamed, build, call, clang, harness, mismatch, run, scratch};
+use super::{Streamed, call, clang, harness, mismatch, run, scratch};
 use crate::Sources;
 use crate::differential::inputs::Seeded;
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
+use crate::native::compile;
 use crate::native::ir as native_ir;
 use crate::native::ir::{Module, Ty, lower};
 use crate::parallel::{in_parallel, threads};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Arith, Body, Expr, Op, Program, Range, Traversal, Width};
-use crate::typescript::differential::{emit as emit_ts, to_json, typecheck};
+use crate::typescript::differential::{emit as emit_ts, to_json, try_typecheck};
+
+static SCRATCH_ID: AtomicUsize = AtomicUsize::new(0);
+
+/// RAII temporary folder with a per-call unique ID so concurrent tests never
+/// collide and panics never leak directories.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
+        Self(scratch(&format!("{tag}-{id}")))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// Fixed seeds run in CI. Covers every feature family and catches all six
 /// planted faults well within [`CI_BUDGET`].
@@ -1356,19 +1382,35 @@ impl Generator {
                 }
             }
             3 => {
-                let ord_types = [
-                    GenTy::U8,
-                    GenTy::I32,
-                    GenTy::I64,
-                    GenTy::Text,
-                    GenTy::Tone,
-                    GenTy::Card,
-                ];
-                let t = ord_types[self.pick(ord_types.len())];
-                let l = self.gen_expr(t, depth - 1, in_comp, env);
-                let r = self.gen_expr(t, depth - 1, in_comp, env);
-                let ops = [CmpOp::Lt, CmpOp::Le, CmpOp::Gt, CmpOp::Ge];
-                GenExpr::Order(ops[self.pick(ops.len())], Box::new(l), Box::new(r))
+                // Include boundary cases: equal operands (catches `<` vs `<=`)
+                // and UTF-16 vs code-point order (`\u{ff5a}` vs `\u{1d11e}`).
+                match self.pick(4) {
+                    0 => {
+                        let t = [GenTy::U8, GenTy::I32, GenTy::I64, GenTy::Tone][self.pick(4)];
+                        let v = self.gen_expr(t, depth - 1, in_comp, env);
+                        GenExpr::Order(CmpOp::Lt, Box::new(v.clone()), Box::new(v))
+                    }
+                    1 => GenExpr::Order(
+                        CmpOp::Lt,
+                        Box::new(GenExpr::Text("\u{ff5a}".to_string())),
+                        Box::new(GenExpr::Text("\u{1d11e}".to_string())),
+                    ),
+                    _ => {
+                        let ord_types = [
+                            GenTy::U8,
+                            GenTy::I32,
+                            GenTy::I64,
+                            GenTy::Text,
+                            GenTy::Tone,
+                            GenTy::Card,
+                        ];
+                        let t = ord_types[self.pick(ord_types.len())];
+                        let l = self.gen_expr(t, depth - 1, in_comp, env);
+                        let r = self.gen_expr(t, depth - 1, in_comp, env);
+                        let ops = [CmpOp::Lt, CmpOp::Le, CmpOp::Gt, CmpOp::Ge];
+                        GenExpr::Order(ops[self.pick(ops.len())], Box::new(l), Box::new(r))
+                    }
+                }
             }
             4 => GenExpr::StartsWith(
                 Box::new(self.gen_expr(GenTy::Text, depth - 1, in_comp, env)),
@@ -1746,6 +1788,59 @@ fn expr_uses_var(expr: &GenExpr, name: &str) -> bool {
     }
 }
 
+fn expr_ty(expr: &GenExpr) -> GenTy {
+    match expr {
+        GenExpr::Bool(_)
+        | GenExpr::Not(_)
+        | GenExpr::And(..)
+        | GenExpr::Or(..)
+        | GenExpr::Eq(..)
+        | GenExpr::Ne(..)
+        | GenExpr::Order(..)
+        | GenExpr::StartsWith(..)
+        | GenExpr::ListIn(..)
+        | GenExpr::ListAll { .. }
+        | GenExpr::ListAny { .. } => GenTy::Bool,
+        GenExpr::Int(Width::U8, _)
+        | GenExpr::Arith(Width::U8, ..)
+        | GenExpr::Neg(Width::U8, _)
+        | GenExpr::ListSum {
+            width: Width::U8, ..
+        } => GenTy::U8,
+        GenExpr::Int(Width::I32, _)
+        | GenExpr::Arith(Width::I32, ..)
+        | GenExpr::Neg(Width::I32, _)
+        | GenExpr::CardScore(_)
+        | GenExpr::ListSum {
+            width: Width::I32, ..
+        } => GenTy::I32,
+        GenExpr::Int(Width::I64, _)
+        | GenExpr::Arith(Width::I64, ..)
+        | GenExpr::Neg(Width::I64, _)
+        | GenExpr::TextLen(_)
+        | GenExpr::ListLen(_)
+        | GenExpr::ListCount { .. }
+        | GenExpr::ListSum {
+            width: Width::I64, ..
+        } => GenTy::I64,
+        GenExpr::Text(_)
+        | GenExpr::Concat(..)
+        | GenExpr::Slice(..)
+        | GenExpr::Decimal(_)
+        | GenExpr::CardTag(_) => GenTy::Text,
+        GenExpr::Tone(_) | GenExpr::CardTone(_) => GenTy::Tone,
+        GenExpr::TokenBlank | GenExpr::TokenNum(_) | GenExpr::TokenNote(..) => GenTy::Token,
+        GenExpr::Card(..) => GenTy::Card,
+        GenExpr::List(ty, _) | GenExpr::ListFor { out_ty: ty, .. } => *ty,
+        GenExpr::Var(_, ty) => *ty,
+        GenExpr::If(_, a, _) | GenExpr::Let(_, _, a) => expr_ty(a),
+        GenExpr::MatchTone { low, .. } => expr_ty(low),
+        GenExpr::MatchToken { blank, .. } => expr_ty(blank),
+        GenExpr::ListIndex(list, _) => expr_ty(list).elem().expect("list elem"),
+        GenExpr::ListSort { list, .. } => expr_ty(list),
+    }
+}
+
 /// Structurally smaller well-typed candidates for `expr` of type `ty`.
 fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
     let mut out = Vec::new();
@@ -1754,33 +1849,25 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
         out.push(lit);
     }
     match expr {
-        GenExpr::If(_, a, b) => {
+        GenExpr::If(c, a, b) => {
             out.push((**a).clone());
             out.push((**b).clone());
+            for c2 in smaller_expr(c, GenTy::Bool) {
+                out.push(GenExpr::If(Box::new(c2), a.clone(), b.clone()));
+            }
             for a2 in smaller_expr(a, ty) {
-                out.push(GenExpr::If(
-                    match expr {
-                        GenExpr::If(c, _, _) => c.clone(),
-                        _ => unreachable!(),
-                    },
-                    Box::new(a2),
-                    b.clone(),
-                ));
+                out.push(GenExpr::If(c.clone(), Box::new(a2), b.clone()));
             }
             for b2 in smaller_expr(b, ty) {
-                out.push(GenExpr::If(
-                    match expr {
-                        GenExpr::If(c, _, _) => c.clone(),
-                        _ => unreachable!(),
-                    },
-                    a.clone(),
-                    Box::new(b2),
-                ));
+                out.push(GenExpr::If(c.clone(), a.clone(), Box::new(b2)));
             }
         }
         GenExpr::Let(name, val, body) => {
             if !expr_uses_var(body, name) {
                 out.push((**body).clone());
+            }
+            for val2 in smaller_expr(val, expr_ty(val)) {
+                out.push(GenExpr::Let(name.clone(), Box::new(val2), body.clone()));
             }
             for body2 in smaller_expr(body, ty) {
                 out.push(GenExpr::Let(name.clone(), val.clone(), Box::new(body2)));
@@ -1795,6 +1882,14 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
             out.push((**low).clone());
             out.push((**mid).clone());
             out.push((**high).clone());
+            for s2 in smaller_expr(scrutinee, GenTy::Tone) {
+                out.push(GenExpr::MatchTone {
+                    scrutinee: Box::new(s2),
+                    low: low.clone(),
+                    mid: mid.clone(),
+                    high: high.clone(),
+                });
+            }
             for low2 in smaller_expr(low, ty) {
                 out.push(GenExpr::MatchTone {
                     scrutinee: scrutinee.clone(),
@@ -1836,6 +1931,17 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
             if !expr_uses_var(note_body, note_label) && !expr_uses_var(note_body, note_weight) {
                 out.push((**note_body).clone());
             }
+            for s2 in smaller_expr(scrutinee, GenTy::Token) {
+                out.push(GenExpr::MatchToken {
+                    scrutinee: Box::new(s2),
+                    blank: blank.clone(),
+                    num_var: num_var.clone(),
+                    num_body: num_body.clone(),
+                    note_label: note_label.clone(),
+                    note_weight: note_weight.clone(),
+                    note_body: note_body.clone(),
+                });
+            }
             for b2 in smaller_expr(blank, ty) {
                 out.push(GenExpr::MatchToken {
                     scrutinee: scrutinee.clone(),
@@ -1845,6 +1951,28 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
                     note_label: note_label.clone(),
                     note_weight: note_weight.clone(),
                     note_body: note_body.clone(),
+                });
+            }
+            for n2 in smaller_expr(num_body, ty) {
+                out.push(GenExpr::MatchToken {
+                    scrutinee: scrutinee.clone(),
+                    blank: blank.clone(),
+                    num_var: num_var.clone(),
+                    num_body: Box::new(n2),
+                    note_label: note_label.clone(),
+                    note_weight: note_weight.clone(),
+                    note_body: note_body.clone(),
+                });
+            }
+            for nb2 in smaller_expr(note_body, ty) {
+                out.push(GenExpr::MatchToken {
+                    scrutinee: scrutinee.clone(),
+                    blank: blank.clone(),
+                    num_var: num_var.clone(),
+                    num_body: num_body.clone(),
+                    note_label: note_label.clone(),
+                    note_weight: note_weight.clone(),
+                    note_body: Box::new(nb2),
                 });
             }
         }
@@ -1858,52 +1986,312 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
                 out.push(GenExpr::Arith(*w, *op, l.clone(), Box::new(r2)));
             }
         }
-        GenExpr::Neg(_, inner) | GenExpr::Not(inner) => {
+        GenExpr::Neg(w, inner) => {
             out.push((**inner).clone());
+            for i2 in smaller_expr(inner, ty) {
+                out.push(GenExpr::Neg(*w, Box::new(i2)));
+            }
         }
-        GenExpr::And(l, r) | GenExpr::Or(l, r) | GenExpr::Concat(l, r) => {
+        GenExpr::Not(inner) => {
+            out.push((**inner).clone());
+            for i2 in smaller_expr(inner, GenTy::Bool) {
+                out.push(GenExpr::Not(Box::new(i2)));
+            }
+        }
+        GenExpr::And(l, r) => {
             out.push((**l).clone());
             out.push((**r).clone());
+            for l2 in smaller_expr(l, GenTy::Bool) {
+                out.push(GenExpr::And(Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, GenTy::Bool) {
+                out.push(GenExpr::And(l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::Or(l, r) => {
+            out.push((**l).clone());
+            out.push((**r).clone());
+            for l2 in smaller_expr(l, GenTy::Bool) {
+                out.push(GenExpr::Or(Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, GenTy::Bool) {
+                out.push(GenExpr::Or(l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::Concat(l, r) => {
+            out.push((**l).clone());
+            out.push((**r).clone());
+            for l2 in smaller_expr(l, GenTy::Text) {
+                out.push(GenExpr::Concat(Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, GenTy::Text) {
+                out.push(GenExpr::Concat(l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::Eq(l, r) => {
+            let child_ty = expr_ty(l);
+            for l2 in smaller_expr(l, child_ty) {
+                out.push(GenExpr::Eq(Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, child_ty) {
+                out.push(GenExpr::Eq(l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::Ne(l, r) => {
+            let child_ty = expr_ty(l);
+            for l2 in smaller_expr(l, child_ty) {
+                out.push(GenExpr::Ne(Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, child_ty) {
+                out.push(GenExpr::Ne(l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::Order(op, l, r) => {
+            let child_ty = expr_ty(l);
+            for l2 in smaller_expr(l, child_ty) {
+                out.push(GenExpr::Order(*op, Box::new(l2), r.clone()));
+            }
+            for r2 in smaller_expr(r, child_ty) {
+                out.push(GenExpr::Order(*op, l.clone(), Box::new(r2)));
+            }
+        }
+        GenExpr::StartsWith(t, p) => {
+            for t2 in smaller_expr(t, GenTy::Text) {
+                out.push(GenExpr::StartsWith(Box::new(t2), p.clone()));
+            }
+            for p2 in smaller_expr(p, GenTy::Text) {
+                out.push(GenExpr::StartsWith(t.clone(), Box::new(p2)));
+            }
+        }
+        GenExpr::TextLen(t) => {
+            for t2 in smaller_expr(t, GenTy::Text) {
+                out.push(GenExpr::TextLen(Box::new(t2)));
+            }
+        }
+        GenExpr::Decimal(i) => {
+            let child_ty = expr_ty(i);
+            for i2 in smaller_expr(i, child_ty) {
+                out.push(GenExpr::Decimal(Box::new(i2)));
+            }
+        }
+        GenExpr::CardTone(c) => {
+            for c2 in smaller_expr(c, GenTy::Card) {
+                out.push(GenExpr::CardTone(Box::new(c2)));
+            }
+        }
+        GenExpr::CardScore(c) => {
+            for c2 in smaller_expr(c, GenTy::Card) {
+                out.push(GenExpr::CardScore(Box::new(c2)));
+            }
+        }
+        GenExpr::CardTag(c) => {
+            for c2 in smaller_expr(c, GenTy::Card) {
+                out.push(GenExpr::CardTag(Box::new(c2)));
+            }
+        }
+        GenExpr::TokenNum(n) => {
+            for n2 in smaller_expr(n, GenTy::I32) {
+                out.push(GenExpr::TokenNum(Box::new(n2)));
+            }
+        }
+        GenExpr::TokenNote(l, w) => {
+            for l2 in smaller_expr(l, GenTy::Text) {
+                out.push(GenExpr::TokenNote(Box::new(l2), w.clone()));
+            }
+            for w2 in smaller_expr(w, GenTy::I64) {
+                out.push(GenExpr::TokenNote(l.clone(), Box::new(w2)));
+            }
+        }
+        GenExpr::Card(t, s, g) => {
+            for t2 in smaller_expr(t, GenTy::Tone) {
+                out.push(GenExpr::Card(Box::new(t2), s.clone(), g.clone()));
+            }
+            for s2 in smaller_expr(s, GenTy::I32) {
+                out.push(GenExpr::Card(t.clone(), Box::new(s2), g.clone()));
+            }
+            for g2 in smaller_expr(g, GenTy::Text) {
+                out.push(GenExpr::Card(t.clone(), s.clone(), Box::new(g2)));
+            }
         }
         GenExpr::List(lty, items) => {
+            let elem_ty = lty.elem().expect("list elem");
             for i in 0..items.len() {
                 let mut next = items.clone();
                 next.remove(i);
                 out.push(GenExpr::List(*lty, next));
+            }
+            for (i, item) in items.iter().enumerate() {
+                for item2 in smaller_expr(item, elem_ty) {
+                    let mut next = items.clone();
+                    next[i] = item2;
+                    out.push(GenExpr::List(*lty, next));
+                }
+            }
+        }
+        GenExpr::ListLen(list) => {
+            let lty = expr_ty(list);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListLen(Box::new(l2)));
+            }
+        }
+        GenExpr::ListIndex(list, idx) => {
+            let lty = expr_ty(list);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListIndex(Box::new(l2), *idx));
+            }
+        }
+        GenExpr::ListIn(item, list) => {
+            let item_ty = expr_ty(item);
+            let lty = expr_ty(list);
+            for i2 in smaller_expr(item, item_ty) {
+                out.push(GenExpr::ListIn(Box::new(i2), list.clone()));
+            }
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListIn(item.clone(), Box::new(l2)));
+            }
+        }
+        GenExpr::ListCount { var, list, pred } => {
+            let lty = expr_ty(list);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListCount {
+                    var: var.clone(),
+                    list: Box::new(l2),
+                    pred: pred.clone(),
+                });
+            }
+            for p2 in smaller_expr(pred, GenTy::Bool) {
+                out.push(GenExpr::ListCount {
+                    var: var.clone(),
+                    list: list.clone(),
+                    pred: Box::new(p2),
+                });
+            }
+        }
+        GenExpr::ListAll { var, list, pred } => {
+            let lty = expr_ty(list);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListAll {
+                    var: var.clone(),
+                    list: Box::new(l2),
+                    pred: pred.clone(),
+                });
+            }
+            for p2 in smaller_expr(pred, GenTy::Bool) {
+                out.push(GenExpr::ListAll {
+                    var: var.clone(),
+                    list: list.clone(),
+                    pred: Box::new(p2),
+                });
+            }
+        }
+        GenExpr::ListAny { var, list, pred } => {
+            let lty = expr_ty(list);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListAny {
+                    var: var.clone(),
+                    list: Box::new(l2),
+                    pred: pred.clone(),
+                });
+            }
+            for p2 in smaller_expr(pred, GenTy::Bool) {
+                out.push(GenExpr::ListAny {
+                    var: var.clone(),
+                    list: list.clone(),
+                    pred: Box::new(p2),
+                });
             }
         }
         GenExpr::ListFor {
             var,
             out_ty,
             list,
-            filter: Some(_),
+            filter,
             body,
         } => {
-            out.push(GenExpr::ListFor {
-                var: var.clone(),
-                out_ty: *out_ty,
-                list: list.clone(),
-                filter: None,
-                body: body.clone(),
-            });
+            let lty = expr_ty(list);
+            let elem_ty = out_ty.elem().expect("out elem");
+            if filter.is_some() {
+                out.push(GenExpr::ListFor {
+                    var: var.clone(),
+                    out_ty: *out_ty,
+                    list: list.clone(),
+                    filter: None,
+                    body: body.clone(),
+                });
+            }
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListFor {
+                    var: var.clone(),
+                    out_ty: *out_ty,
+                    list: Box::new(l2),
+                    filter: filter.clone(),
+                    body: body.clone(),
+                });
+            }
+            for b2 in smaller_expr(body, elem_ty) {
+                out.push(GenExpr::ListFor {
+                    var: var.clone(),
+                    out_ty: *out_ty,
+                    list: list.clone(),
+                    filter: filter.clone(),
+                    body: Box::new(b2),
+                });
+            }
         }
         GenExpr::ListSum {
             width,
             var,
             list,
-            filter: Some(_),
+            filter,
             body,
         } => {
-            out.push(GenExpr::ListSum {
-                width: *width,
-                var: var.clone(),
-                list: list.clone(),
-                filter: None,
-                body: body.clone(),
-            });
+            let lty = expr_ty(list);
+            if filter.is_some() {
+                out.push(GenExpr::ListSum {
+                    width: *width,
+                    var: var.clone(),
+                    list: list.clone(),
+                    filter: None,
+                    body: body.clone(),
+                });
+            }
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListSum {
+                    width: *width,
+                    var: var.clone(),
+                    list: Box::new(l2),
+                    filter: filter.clone(),
+                    body: body.clone(),
+                });
+            }
+            for b2 in smaller_expr(body, ty) {
+                out.push(GenExpr::ListSum {
+                    width: *width,
+                    var: var.clone(),
+                    list: list.clone(),
+                    filter: filter.clone(),
+                    body: Box::new(b2),
+                });
+            }
         }
-        GenExpr::ListSort { list, .. } => {
+        GenExpr::ListSort { var, list, key } => {
             out.push((**list).clone());
+            let lty = expr_ty(list);
+            let kty = expr_ty(key);
+            for l2 in smaller_expr(list, lty) {
+                out.push(GenExpr::ListSort {
+                    var: var.clone(),
+                    list: Box::new(l2),
+                    key: key.clone(),
+                });
+            }
+            for k2 in smaller_expr(key, kty) {
+                out.push(GenExpr::ListSort {
+                    var: var.clone(),
+                    list: list.clone(),
+                    key: Box::new(k2),
+                });
+            }
         }
         _ => {}
     }
@@ -1992,16 +2380,8 @@ fn mutate_expr(expr: &mut Expr, fault: Fault) -> bool {
             }
             false
         }
-        (Fault::SharedOrderLtToLe, Expr::Order(op, ..) | Expr::Binary(op, ..))
-            if matches!(*op, Op::Lt | Op::Le | Op::Gt | Op::Ge) =>
-        {
-            *op = match *op {
-                Op::Lt => Op::Gt,
-                Op::Le => Op::Gt,
-                Op::Gt => Op::Lt,
-                Op::Ge => Op::Lt,
-                other => other,
-            };
+        (Fault::SharedOrderLtToLe, Expr::Order(op, ..) | Expr::Binary(op, ..)) if *op == Op::Lt => {
+            *op = Op::Le;
             true
         }
         (Fault::InterpreterAddToSub, Expr::Arith(op, _, _, _)) if *op == Arith::Add => {
@@ -2111,16 +2491,10 @@ fn mutate_typescript(source: &str, fault: Fault) -> String {
     if fault != Fault::TypeScriptCorruptCodePointOrder {
         return source.to_string();
     }
-    // Simulate a TypeScript codegen bug (like #280): corrupt code-point
-    // ordering/length or a return expression in `entry`.
-    if source.contains("compareText(") {
-        source.replacen(
-            "compareText(",
-            "((a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0))(",
-            1,
-        )
-    } else if source.contains(" + ") {
-        source.replacen(" + ", " - ", 1)
+    // Simulate a real JS/TS codegen bug: replace Accord's code-point `text$less`
+    // helper with raw UTF-16 `<` comparison (disagrees on `\u{ff5a}` vs `\u{1d11e}`).
+    if source.contains("text$less(") {
+        source.replacen("text$less(", "((a: string, b: string) => a < b)(", 1)
     } else {
         source.to_string()
     }
@@ -2249,33 +2623,39 @@ fn check_case(
     }
 
     // 2. TypeScript (Node + optional tsc)
-    let ts_dir = scratch(&format!(
+    let ts_dir = TempDir::new(&format!(
         "seeded-ts-{}-{}",
         case.seed,
         fault.map_or("clean", Fault::name)
     ));
-    std::fs::write(ts_dir.join("package.json"), "{\"type\":\"module\"}\n").expect("written");
+    std::fs::write(
+        ts_dir.path().join("package.json"),
+        "{\"type\":\"module\"}\n",
+    )
+    .expect("written");
     for (file, content) in emit_ts(&program, &names) {
         let content = match fault {
             Some(f) => mutate_typescript(&content, f),
             None => content,
         };
-        let path = ts_dir.join(&file);
+        let path = ts_dir.path().join(&file);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("dir");
         }
         std::fs::write(path, content).expect("written");
     }
-    if fault.is_none() {
-        typecheck(&ts_dir);
+    if fault.is_none()
+        && let Err(err) = try_typecheck(ts_dir.path())
+    {
+        return Err(CheckError::Mismatch(format!("seed {}: {err}", case.seed)));
     }
-    let runner = ts_dir.join("runner.mjs");
+    let runner = ts_dir.path().join("runner.mjs");
     std::fs::write(&runner, SEEDED_NODE_RUNNER).expect("written");
     let node = std::env::var("ACCORD_NODE").unwrap_or_else(|_| "node".to_string());
     let mut child = Command::new(&node)
         .arg("--experimental-strip-types")
         .arg(&runner)
-        .arg(ts_dir.join("main.ts"))
+        .arg(ts_dir.path().join("main.ts"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2285,7 +2665,6 @@ fn check_case(
         child_stdin.write_all(&stdin).expect("write stdin");
     }
     let output = child.wait_with_output().expect("node exits");
-    let _ = std::fs::remove_dir_all(&ts_dir);
     if !output.status.success() {
         return Err(CheckError::Mismatch(format!(
             "seed {}: TypeScript failed: {}",
@@ -2350,18 +2729,27 @@ fn check_case(
     if let Some(f) = fault {
         llvm = mutate_native_ir(&llvm, &symbol, f);
     }
-    let native_dir = scratch(&format!(
+    let native_dir = TempDir::new(&format!(
         "seeded-native-{}-{}",
         case.seed,
         fault.map_or("clean", Fault::name)
     ));
-    let executable = build(clang, &native_dir, &llvm, &[]);
+    let ll_path = native_dir.path().join("main.ll");
+    let executable = native_dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&ll_path, &llvm).expect("written");
+    if let Err(words) = compile(clang, &ll_path, &executable, &[]) {
+        return Err(CheckError::Mismatch(format!(
+            "seed {}: clang failed to build native IR: {words}",
+            case.seed
+        )));
+    }
     let got = if case.fold.is_some() {
-        run(&executable, &native_dir, &["x"], &stdin)
+        run(&executable, native_dir.path(), &["x"], &stdin)
     } else {
-        run(&executable, &native_dir, &[], b"")
+        run(&executable, native_dir.path(), &[], b"")
     };
-    let _ = std::fs::remove_dir_all(&native_dir);
     if got != (Some(0), String::new(), String::new()) {
         let detail = mismatch(&calls, &got.2)
             .or_else(|| (!got.2.is_empty()).then_some(got.2.as_str()))
@@ -2375,6 +2763,18 @@ fn check_case(
     Ok(())
 }
 
+fn format_failure_report(case: &Case, err: &str) -> String {
+    let stdin_note = match &case.fold {
+        Some(f) => format!("\nShrunk stdin lines: {:?}", f.lines),
+        None => String::new(),
+    };
+    format!(
+        "seeded differential failure on seed {}:\n{err}{stdin_note}\n\nShrunk program:\n{}",
+        case.seed,
+        render_case(case)
+    )
+}
+
 fn run_seed_batch(seeds: Vec<u64>) {
     let Some(clang) = clang() else { return };
     let cases: Vec<Case> = seeds
@@ -2384,13 +2784,10 @@ fn run_seed_batch(seeds: Vec<u64>) {
     let results = in_parallel(&cases, threads(), |case| check_case(&clang, case, None));
     for (case, result) in cases.iter().zip(results) {
         if let Err(err) = result {
-            let shrunk = shrink(case, smaller_case, |c| check_case(&clang, c, None).is_err());
-            panic!(
-                "seeded differential failure on seed {}:\n{}\n\nShrunk program:\n{}",
-                case.seed,
-                err.message(),
-                render_case(&shrunk)
-            );
+            let shrunk = shrink(case, smaller_case, |c| {
+                matches!(check_case(&clang, c, None), Err(CheckError::Mismatch(_)))
+            });
+            panic!("{}", format_failure_report(&shrunk, err.message()));
         }
     }
 }
@@ -2495,10 +2892,14 @@ fn seeded_generator_finds_at_least_five_of_six_planted_faults() {
         caught.len(),
         caught
     );
+    assert!(
+        shrunk_example.is_some(),
+        "expected at least one shrunk planted-fault case"
+    );
     if let Some((before, after)) = shrunk_example {
         assert!(
-            after <= before,
-            "shrinker must not grow a failing case ({before} -> {after} bytes)"
+            after < before,
+            "shrinker must strictly reduce a failing case ({before} -> {after} bytes)"
         );
     }
 }
