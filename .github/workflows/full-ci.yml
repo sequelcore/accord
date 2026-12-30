@@ -1,26 +1,12 @@
 name: Full CI
 
-# Windows, macOS and the browser: when a pull request gets the `full-ci`
-# label, in the merge queue, or by hand. Once before merging, rather than on
-# every push. A push to main only keeps the solver the browser job starts from.
-#
-# `full-ci` passes only when all of these jobs passed, and is a required
-# check. GitHub counts a skipped check as passing, so it is never skipped: a
-# run that didn't ask for the jobs reports it under another name, and the
-# required one stays missing, which blocks the merge.
-#
-# GitHub reads only the latest run of this workflow on a commit. Another label
-# added after `full-ci` starts a run without the check, so `full-ci` has to be
-# removed and added again.
-#
-# The Rust test groups are those of ci.yml. Running the workspace serially
-# exceeded the 30-minute limit on both Windows and macOS.
+# Keep the required full-ci result in its own workflow. A docs-only PR
+# substitutes Linux lint, documentation and site checks for the heavy jobs.
 
 on:
   push:
     branches: [main]
   pull_request:
-    types: [labeled]
   merge_group:
   workflow_dispatch:
 
@@ -28,46 +14,22 @@ permissions:
   contents: read
 
 concurrency:
-  # A label has its own group, so adding another doesn't cancel `full-ci`.
-  group: full-ci-${{ github.ref }}-${{ github.event.label.name }}
+  group: full-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # A pull request can restore caches from `main`, but not from another pull
-  # request. So `main` keeps the cvc5 build that `browser` starts from, and
-  # makes it again only when its key changes or GitHub has removed it.
-  browser-solver:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - &solver-cache
-        uses: actions/cache@v6.1.0
-        id: solver
-        with:
-          path: |
-            target/playground/cvc5.js
-            target/playground/cvc5.wasm
-            target/playground/distribution
-          key: cvc5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/wasm/cvc5.Dockerfile', 'site/wasm/build-cvc5.js', 'site/wasm/package-cvc5.sh') }}
-      - uses: actions/setup-node@v4.4.0
-        if: steps.solver.outputs.cache-hit != 'true'
-        with:
-          node-version: 24
-      - name: Build cvc5 for the browser
-        if: steps.solver.outputs.cache-hit != 'true'
-        run: node site/wasm/build-cvc5.js
+  scope:
+    uses: ./.github/workflows/scope.yml
 
-  # The first cvc5 WebAssembly build can exceed the regular Linux timeout,
-  # so the browser checker runs with Windows and macOS, on the `full-ci`
-  # label, and caches only the solver. `linux (lint)` still compiles the
-  # WebAssembly target on every push.
+  documentation:
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # Main's browser run seeds the WebAssembly solver cache for pull requests.
   browser:
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event_name == 'merge_group'
-      || github.event.label.name == 'full-ci'
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -79,6 +41,11 @@ jobs:
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: 24
+      - &native-solvers
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/solvers
+          key: solvers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-solvers.sh') }}
       - name: Install the pinned native solvers
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
       - name: Prepare native Accord and Chromium
@@ -87,7 +54,14 @@ jobs:
           npm ci --prefix site
           npm ci --prefix site/wasm
           node site/wasm/node_modules/playwright-core/cli.js install --with-deps chromium
-      - *solver-cache
+      - uses: actions/cache@v6.1.0
+        id: solver
+        with:
+          path: |
+            target/playground/cvc5.js
+            target/playground/cvc5.wasm
+            target/playground/distribution
+          key: cvc5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('site/wasm/cvc5.Dockerfile', 'site/wasm/build-cvc5.js', 'site/wasm/package-cvc5.sh') }}
       - name: Build the browser checker
         run: |
           if [ "${{ steps.solver.outputs.cache-hit }}" = true ]; then
@@ -100,19 +74,16 @@ jobs:
       - name: Check the static export and editor stylesheet
         run: npm run export --prefix site/wasm
 
-  platforms:
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || github.event_name == 'merge_group'
-      || github.event.label.name == 'full-ci'
+  windows:
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'false'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        shard: [lib, native-differential, conformance, programs, integration]
-    runs-on: ${{ matrix.os }}
+        shard: &platform-shards [lib, native-differential, conformance, programs, integration]
+    runs-on: windows-latest
     timeout-minutes: 45
-    steps:
+    steps: &platform-steps
       - uses: actions/checkout@v7.0.1
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
@@ -121,6 +92,7 @@ jobs:
           key: ${{ matrix.shard }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         if: matrix.shard == 'integration'
+      - *native-solvers
       - name: Install the pinned solvers
         shell: bash
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
@@ -144,21 +116,40 @@ jobs:
         shell: bash
         run: bash scripts/test-shard.sh "${{ matrix.shard }}"
 
-  # A required check. A push gives the pull request a commit
-  # without it, so the label is added again.
+  macos:
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'false'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: *platform-shards
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *platform-steps
+
   full-ci:
     if: always()
-    name: ${{ needs.platforms.result == 'skipped' && 'full-ci (not requested)' || 'full-ci' }}
-    needs: [browser, platforms]
+    needs: [scope, documentation, browser, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every Windows, macOS and browser job to pass
-        if: needs.platforms.result != 'skipped'
+      - name: Require the selected full CI jobs to pass
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.scope.result }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs-only }}
+          DOCUMENTATION: ${{ needs.documentation.result }}
+          BROWSER: ${{ needs.browser.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          MACOS: ${{ needs.macos.result }}
         run: |
-          echo "Browser and platform jobs: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
+          echo "Scope: $SCOPE ($DOCS_ONLY), documentation: $DOCUMENTATION, browser: $BROWSER, Windows: $WINDOWS, macOS: $MACOS"
+          [ "$SCOPE" = success ] || exit 1
+          case "$DOCS_ONLY" in
+            true)  [ "$DOCUMENTATION" = success ] || exit 1; expected=skipped ;;
+            false) [ "$DOCUMENTATION" = skipped ] || exit 1; expected=success ;;
+            *)     exit 1 ;;
+          esac
+          for result in "$BROWSER" "$WINDOWS" "$MACOS"; do
+            [ "$result" = "$expected" ] || exit 1
           done

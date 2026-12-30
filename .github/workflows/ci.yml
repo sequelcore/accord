@@ -1,7 +1,7 @@
 name: CI
 
 # Linux runs on every pull request, in the merge queue and on main. Windows,
-# macOS and the browser run in full-ci.yml, once before merging.
+# macOS and the browser run in full-ci.yml.
 #
 # `linux` passes only when every Linux job passed. It and `full-ci` are the
 # required checks. They need separate workflows: GitHub reads only the latest
@@ -13,22 +13,28 @@ on:
   pull_request:
   merge_group:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    uses: ./.github/workflows/scope.yml
+
   lint:
     name: linux (lint)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Install the pinned toolchain
+      - &checkout
+        uses: actions/checkout@v7.0.1
+      - &rust
+        name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
       - run: cargo fmt --all --check
@@ -48,6 +54,8 @@ jobs:
 
   # E2 uses a release build and runs separately from the Rust tests.
   test:
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'false'
     name: linux (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -65,10 +73,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.shard }}
-      - name: Install the pinned solvers
+      - &native-solvers
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/solvers
+          key: solvers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-solvers.sh') }}
+      - &install-solvers
+        name: Install the pinned solvers
         shell: bash
         run: scripts/install-solvers.sh "$RUNNER_TEMP/solvers"
-      - name: Install Node, which runs the generated TypeScript
+      - &node
+        name: Install Node, which runs the generated TypeScript
         uses: actions/setup-node@v4.4.0
         with:
           node-version: 24
@@ -103,7 +118,7 @@ jobs:
 
       - name: Check documentation links and the local playground
         if: matrix.shard == 'conformance'
-        run: |
+        run: &site-checks |
           cargo build --locked --bin accord
           npm ci --prefix site
           npm test --prefix site
@@ -127,18 +142,43 @@ jobs:
         env:
           ACCORD_CLANG: /usr/bin/clang-20
 
-  # A required check. A job that was skipped or cancelled fails it too.
+  documentation:
+    name: linux (documentation)
+    needs: scope
+    if: needs.scope.outputs.docs-only == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: documentation
+      - *native-solvers
+      - *install-solvers
+      - *node
+      - run: cargo test --locked --test documentation
+      - name: Check documentation links and the local playground
+        run: *site-checks
+
   linux:
     if: always()
-    needs: [lint, test]
+    needs: [scope, lint, test, documentation]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every Linux job to pass
+      - name: Require the selected Linux jobs to pass
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.scope.result }}
+          DOCS_ONLY: ${{ needs.scope.outputs.docs-only }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          DOCUMENTATION: ${{ needs.documentation.result }}
         run: |
-          echo "Linux jobs: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
+          echo "Scope: $SCOPE ($DOCS_ONLY), lint: $LINT, test: $TEST, documentation: $DOCUMENTATION"
+          [ "$SCOPE" = success ] && [ "$LINT" = success ] || exit 1
+          case "$DOCS_ONLY" in
+            true)  [ "$DOCUMENTATION" = success ] && [ "$TEST" = skipped ] ;;
+            false) [ "$DOCUMENTATION" = skipped ] && [ "$TEST" = success ] ;;
+            *)     exit 1 ;;
+          esac
