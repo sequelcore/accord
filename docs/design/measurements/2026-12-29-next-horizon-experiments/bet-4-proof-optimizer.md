@@ -38,11 +38,18 @@ direct Windows emitter and the map implementation are unchanged.
 **Keep Bet 4.** The fused scan reached 11.288529193× on 2026-12-29
 (America/Tijuana), above 6.01×. This is an end-to-end wall-clock
 comparison on a Ryzen 5 5600X running Windows 11 Pro build 26300 with
-clang 23.1.3 at `-O2`, Z3 5.4.1 and cvc5 1.4.2. Two release interpreter
-runs were active during timing, and the native differential suite
-finished near the end of the run. This shared desktop and warm file
-cache limit any claim about absolute time. The input favors ASCII.
-These results say nothing about other byte distributions or maps.
+clang 23.1.3 at `-O2`, Z3 5.4.1 and local cvc5 1.4.2 (note:
+`scripts/install-solvers.sh` pins cvc5 1.5.0; the fold was separately
+confirmed to prove under cvc5 1.5.0 during review). Two release
+interpreter runs were active during timing, and the native differential
+suite finished near the end of the run. This shared desktop and warm
+file cache limit any claim about absolute time. The input favors ASCII.
+In separate 32 MiB cross-vendor review checks, the default fused build
+still beat checked code on Cyrillic (1,115 ms → 856 ms) and 10-byte
+lines (902 ms → 540 ms), but trailed `scalar` (699 ms and 377 ms)
+because each rejected 16-byte test retries after one scalar byte, while
+plain ASCII reached 19.7× (924 ms → 47 ms). These results say nothing
+about other byte distributions or maps.
 
 | Build | Median (ms) | p95 (ms) | Checked / median |
 | --- | ---: | ---: | ---: |

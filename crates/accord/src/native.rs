@@ -337,6 +337,7 @@ fn written(
 /// and every example passes. `name` is what the executable calls the
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
+    let mode = validate::proofs::ProofOpt::from_env().map_err(|msg| Diagnostic::new(0, msg))?;
     let report = crate::profile::timed("verify", || {
         crate::report(&native.program, None, &native.names, solvers)
     });
@@ -344,9 +345,21 @@ pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBui
         .permits_execution()
         .then(|| {
             crate::profile::timed("lower_emit", || {
-                let proofs = std::env::var_os("ACCORD_OPT_PROOFS")
-                    .is_none_or(|v| v != "0")
-                    .then(|| validate::proofs::Proofs::new(&native.program, &report, native.index));
+                let proofs = match mode {
+                    validate::proofs::ProofOpt::Off => None,
+                    validate::proofs::ProofOpt::Scalar => Some(validate::proofs::Proofs::new(
+                        &native.program,
+                        &report,
+                        native.index,
+                        false,
+                    )),
+                    validate::proofs::ProofOpt::All => Some(validate::proofs::Proofs::new(
+                        &native.program,
+                        &report,
+                        native.index,
+                        true,
+                    )),
+                };
                 native.emit_with(name, Some(solvers), proofs)
             })
         })

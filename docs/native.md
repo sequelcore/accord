@@ -58,8 +58,14 @@ The emitter uses a word mask with the previous word flag as carry and
 counts printable bytes separately for display columns.
 
 Set `ACCORD_OPT_PROOFS=0` **when building** to keep the checked LLVM
-instructions. `ACCORD_OPT_PROOFS=scalar` allows only scalar check
-removal. These settings have no effect on an existing executable or
+instructions, `ACCORD_OPT_PROOFS=scalar` to allow only scalar check
+removal, or leave it unset for scalar removal plus the 16-byte ASCII
+fold. Any other value is rejected with an error. On predominantly
+non-ASCII or very short-line (<16-byte) inputs, retrying the 16-byte
+vector test after a rejected block adds overhead relative to `scalar`
+(while still remaining faster than checked code); use
+`ACCORD_OPT_PROOFS=scalar` if you optimize specifically for those
+inputs. These settings have no effect on an existing executable or
 the direct Windows emitter.
 
 ### Experimental direct Windows build

@@ -366,6 +366,21 @@ fn flat_record_scan_checks_the_byte_and_tail_state() {
 }
 
 #[test]
+fn proof_opt_env_rejects_unknown_values() {
+    use super::proofs::ProofOpt;
+    use std::ffi::OsStr;
+    assert_eq!(ProofOpt::parse(None), Ok(ProofOpt::All));
+    assert_eq!(ProofOpt::parse(Some(OsStr::new("0"))), Ok(ProofOpt::Off));
+    assert_eq!(
+        ProofOpt::parse(Some(OsStr::new("scalar"))),
+        Ok(ProofOpt::Scalar)
+    );
+    for bad in ["", "off", "false", "Scalar", "1"] {
+        assert!(ProofOpt::parse(Some(OsStr::new(bad))).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn proof_cone_rejects_missing_stale_withheld_and_external_sites() {
     use super::proofs::Proofs;
     let (p, _) = fixture(
@@ -376,7 +391,7 @@ fn proof_cone_rejects_missing_stale_withheld_and_external_sites() {
     );
     let solvers = Solvers::from_env().unwrap();
     let report = crate::report(&p, None, &[], &solvers);
-    let sites = |r: &crate::Report, entry| Proofs::new(&p, r, entry).sites;
+    let sites = |r: &crate::Report, entry| Proofs::new(&p, r, entry, true).sites;
     let ok = sites(&report, 3);
     assert!(
         ok.contains_key("bump") && ok.contains_key("first"),
@@ -417,7 +432,7 @@ fn only_the_proved_ascii_transition_fuses() {
     let id = p.functions.iter().position(|f| f.name == "scan").unwrap();
     let code = Code::Function(id);
     let flow = counts::insert(lower::function(&p, code).unwrap());
-    let proofs = super::proofs::Proofs::new(&p, &report, usize::MAX);
+    let proofs = super::proofs::Proofs::new(&p, &report, usize::MAX, true);
     assert_eq!(check(&p, code, &flow, &solvers), Verdict::Validated);
     let plan = proofs
         .plan(&p, code, &flow, &solvers)
@@ -432,7 +447,7 @@ fn only_the_proved_ascii_transition_fuses() {
         .unwrap();
     missing.verdicts.remove(i);
     assert!(
-        super::proofs::Proofs::new(&p, &missing, usize::MAX)
+        super::proofs::Proofs::new(&p, &missing, usize::MAX, true)
             .sites
             .is_empty()
     );
@@ -458,7 +473,7 @@ fn entry_requires_survives_and_unproved_ir_keeps_both_stops() {
             &[],
             idx,
             Some(&solvers),
-            Some(super::proofs::Proofs::new(&p, r, 1)),
+            Some(super::proofs::Proofs::new(&p, r, 1, true)),
         )
         .unwrap()
         .0

@@ -10,9 +10,37 @@ use std::collections::{HashMap, HashSet};
 
 type Sites = HashMap<(usize, String), usize>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::native) enum ProofOpt {
+    Off,
+    Scalar,
+    All,
+}
+
+impl ProofOpt {
+    pub(in crate::native) fn parse(value: Option<&std::ffi::OsStr>) -> Result<Self, String> {
+        match value.map(std::ffi::OsStr::to_str) {
+            None => Ok(Self::All),
+            Some(Some("0")) => Ok(Self::Off),
+            Some(Some("scalar")) => Ok(Self::Scalar),
+            Some(Some(other)) => Err(format!(
+                "unknown `ACCORD_OPT_PROOFS` value `{other}`; expected `0`, `scalar`, or unset"
+            )),
+            Some(None) => {
+                Err("invalid `ACCORD_OPT_PROOFS` value; expected `0`, `scalar`, or unset".into())
+            }
+        }
+    }
+
+    pub(in crate::native) fn from_env() -> Result<Self, String> {
+        Self::parse(std::env::var_os("ACCORD_OPT_PROOFS").as_deref())
+    }
+}
+
 #[derive(Default)]
 pub(in crate::native) struct Proofs {
     pub(super) sites: HashMap<String, Sites>,
+    allow_fold: bool,
 }
 
 #[derive(Default)]
@@ -39,11 +67,14 @@ fn matches_claim(v: &Verdict, name: &str, hash: &str, o: &obligation::Obligation
 }
 
 impl Proofs {
-    pub(in crate::native) fn new(p: &Program, r: &Report, entry: usize) -> Self {
+    pub(in crate::native) fn new(p: &Program, r: &Report, entry: usize, allow_fold: bool) -> Self {
         if !r.permits_execution() {
             return Self::default();
         }
-        let mut out = Self::default();
+        let mut out = Self {
+            sites: HashMap::new(),
+            allow_fold,
+        };
         let mut verdicts = r.verdicts.iter();
         // Report order is stable display order. Recover the structural ID
         // before matching the original token span (preserved through let
@@ -206,8 +237,8 @@ impl Proofs {
         if sites.is_empty() || !q.proved(solvers) {
             return None;
         }
-        let fold = std::env::var_os("ACCORD_OPT_PROOFS").is_none_or(|x| x != "scalar")
-            && super::fold::recognize(p, code, &sites, self, solvers).is_some();
+        let fold =
+            self.allow_fold && super::fold::recognize(p, code, &sites, self, solvers).is_some();
         Some(Plan { sites, fold })
     }
 }
