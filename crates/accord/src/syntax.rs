@@ -1017,11 +1017,6 @@ impl Function {
         matches!(self.body, Body::Runtime | Body::Fold(_))
     }
 
-    /// Whether it is an `until` of a normalized unit ([`stop_name`]).
-    pub fn is_stop(&self) -> bool {
-        self.name.ends_with(STOP)
-    }
-
     /// The expressions whose value is the function's value: its body, or
     /// each row's result; then both branches of an `if` and each arm's
     /// result of a `match` in one of them, and so on. A call there is the

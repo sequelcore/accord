@@ -228,7 +228,8 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
             changed_spec_callers,
         });
     }
-    // A removed function whose definition reappears under a new name was renamed.
+    // Compare the structural identities captured before trimming to contracts.
+    // Equal result terms alone can hide an edited, evaluated initializer.
     for (_, old_unit) in old_units
         .iter()
         .enumerate()

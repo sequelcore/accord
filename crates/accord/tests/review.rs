@@ -177,7 +177,10 @@ fn review_identity_changes_with_the_values_variants_have_outside() {
     let same = hashes("enum Verdict { Allow = \"allow\", Block = \"block\" }");
     let swapped = hashes("enum Verdict { Allow = \"block\", Block = \"allow\" }");
     assert_eq!(plain, same, "writing out the default changes nothing");
-    assert_eq!(plain.0, swapped.0, "no proof reads a written value");
+    assert_ne!(
+        plain.0, swapped.0,
+        "wire values belong to the representation"
+    );
     assert_ne!(plain.1, swapped.1, "a reviewer's packet does");
 }
 

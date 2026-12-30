@@ -21,7 +21,8 @@ never records acceptance; that stays with the person.
 ## What the program says
 
 - **Definition:** a named function, type or state machine. Its identity is
-  the hash of its normalized meaning, so a rename doesn't change it.
+  the hash of its [normalized structure](receipt-json.md#definition-identity).
+  Renaming a local binding leaves that hash unchanged.
 - **Contract:** a function's `requires` and `ensures`.
 - **Invariant:** a property every value of a type, or every reachable state
   of a machine, must have.

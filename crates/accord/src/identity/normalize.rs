@@ -1,10 +1,10 @@
-//! Normalizing a function: its names replaced by positions, and the
-//! canonical text its identity hashes.
+//! Normalizing a function: its names replaced by positions, for
+//! structural identity or for solver lowering.
 
-use super::number_effectful_calls;
+use super::{Index, number_effectful_calls};
 use crate::syntax::{
-    Body, CHUNKS_TYPE, ClauseKind, Enum, Expr, Fed, Function, ITEM, Ordered, Owner, Program,
-    Record, STATE, Stepped, Traversal, Type, stop_name,
+    Body, CHUNKS_TYPE, Enum, Expr, Fed, Function, Ordered, Owner, Record, STATE, Traversal, Type,
+    stop_name,
 };
 
 fn normalized(b: &crate::Binder) -> crate::Binder {
@@ -32,25 +32,38 @@ fn position(fields: &[(String, Type)], name: &str) -> usize {
         .unwrap_or_default()
 }
 
-#[derive(Clone)]
-pub(super) struct Renamer<'a> {
-    pub(super) program: &'a Program,
+pub(super) struct Renamer<'a, 'i> {
+    pub(super) index: &'i Index<'a>,
+    inline_lets: bool,
+    observers: Vec<String>,
     pub(super) enums: Vec<&'a Enum>,
     pub(super) records: Vec<&'a Record>,
     pub(super) functions: Vec<&'a Function>,
 }
 
-impl<'a> Renamer<'a> {
+impl<'a, 'i> Renamer<'a, 'i> {
+    pub(super) fn new(index: &'i Index<'a>, inline_lets: bool) -> Self {
+        Self {
+            index,
+            inline_lets,
+            observers: Vec::new(),
+            enums: vec![],
+            records: vec![],
+            functions: vec![],
+        }
+    }
+
     /// The enum's position, found or added; the types its fields hold are
     /// added with it.
     fn enum_index(&mut self, name: &str) -> usize {
         if let Some(index) = self.enums.iter().position(|e| e.name == name) {
             return index;
         }
-        let Some(e) = self.program.enums.iter().find(|e| e.name == name) else {
+        let Some(e) = self.index.enums.get(name).copied() else {
             unreachable!("`check` rejects the unknown enum `{name}`")
         };
         self.enums.push(e);
+        self.register_arguments(&e.generic);
         for (_, ty) in e.fields.iter().flatten() {
             self.ty(ty);
         }
@@ -66,10 +79,11 @@ impl<'a> Renamer<'a> {
         if let Some(index) = self.records.iter().position(|r| r.name == name) {
             return index;
         }
-        let Some(r) = self.program.records.iter().find(|r| r.name == name) else {
+        let Some(r) = self.index.records.get(name).copied() else {
             unreachable!("`check` rejects the unknown record `{name}`")
         };
         self.records.push(r);
+        self.register_arguments(&r.generic);
         for (_, ty) in &r.fields {
             self.ty(ty);
         }
@@ -77,6 +91,27 @@ impl<'a> Renamer<'a> {
             .iter()
             .position(|o| o.name == name)
             .unwrap_or_default()
+    }
+
+    // A type argument need not occur in a field. Discover it before
+    // emitting the table lengths, even for a nested application.
+    fn register_arguments(&mut self, generic: &crate::syntax::Generics) {
+        if !self.inline_lets
+            && let Some((_, args)) = &generic.instance
+        {
+            for ty in args {
+                self.ty(ty);
+            }
+        }
+    }
+
+    pub(super) fn arguments(&mut self, generic: &crate::syntax::Generics) -> Vec<Type> {
+        generic
+            .instance
+            .iter()
+            .flat_map(|(_, args)| args)
+            .map(|t| self.ty(t))
+            .collect()
     }
 
     /// The enum at `index` with its names replaced by positions: `E{index}`,
@@ -127,7 +162,7 @@ impl<'a> Renamer<'a> {
         if let Some(index) = self.functions.iter().position(|f| f.name == name) {
             return index;
         }
-        let Some(f) = self.program.functions.iter().find(|f| f.name == name) else {
+        let Some(f) = self.index.functions.get(name).copied() else {
             unreachable!("`check` rejects the unknown function `{name}`")
         };
         self.functions.push(f);
@@ -150,7 +185,7 @@ impl<'a> Renamer<'a> {
         match expr {
             Expr::Fold(_) => unreachable!("`check` turns every `fold` into a call"),
             Expr::Name(name, _) if name != "result" => {
-                if let Some(index) = params.iter().position(|(n, _)| n == name) {
+                if let Some(index) = params.iter().rposition(|(n, _)| n == name) {
                     *name = format!("p{index}");
                 }
             }
@@ -208,6 +243,18 @@ impl<'a> Renamer<'a> {
                     self.expr(&mut arm.result, params);
                 }
             }
+            // Keep references distinct even when two initializers are equal.
+            // Only the solver view substitutes a value at its uses.
+            Expr::Let(name, ty, value, rest, _) if !self.inline_lets => {
+                self.expr(value, params);
+                if let Some(t) = ty {
+                    *t = self.ty(t);
+                }
+                let mut inner = params.to_vec();
+                inner.push((std::mem::take(name), Type::Bool));
+                *name = format!("p{}", params.len());
+                self.expr(rest, &inner);
+            }
             // A proof reads a `let`'s value wherever its name is in scope.
             // The name never reaches a script or a hash. The value stays where it was
             // written too, so its obligations hold once, whether or not the
@@ -259,7 +306,10 @@ impl<'a> Renamer<'a> {
                     self.expr(arg, params);
                     *label = None;
                 }
-                *name = format!("f{}", self.function_index(name));
+                *name = match self.observers.iter().position(|n| n == name) {
+                    Some(i) => format!("observer{i}"),
+                    None => format!("f{}", self.function_index(name)),
+                };
             }
             // A quantifier's name takes the next position after those in
             // scope, so its normalized name is unique where it is bound. Only
@@ -323,7 +373,7 @@ impl<'a> Renamer<'a> {
 
     /// The source enum named `name`.
     fn source_enum(&self, name: &str) -> &'a Enum {
-        let Some(e) = self.program.enums.iter().find(|e| e.name == name) else {
+        let Some(e) = self.index.enums.get(name).copied() else {
             unreachable!("`check` rejects the unknown enum `{name}`")
         };
         e
@@ -344,8 +394,20 @@ impl<'a> Renamer<'a> {
     /// `source` with its parameters, types and clauses normalized, and its
     /// body as written.
     pub(super) fn contract(&mut self, source: &Function) -> Function {
-        let mut function = source.clone();
+        self.normalize_contract(source, source.clone())
+    }
+
+    pub(super) fn normalize_contract(
+        &mut self,
+        source: &Function,
+        mut function: Function,
+    ) -> Function {
         function.generic.params = source.generic.params.iter().map(normalized).collect();
+        if !self.inline_lets
+            && let Some((_, args)) = &mut function.generic.instance
+        {
+            *args = self.arguments(&source.generic);
+        }
         function.params = source
             .params
             .iter()
@@ -357,70 +419,6 @@ impl<'a> Renamer<'a> {
             self.expr(&mut clause.expr, &source.params);
         }
         function
-    }
-
-    /// What the `fold`s that thread a state, among the first `direct`
-    /// functions, say beyond their traversals' contracts: for each, its step,
-    /// the positions of the step's parameters that take the state and the
-    /// item, and `until`; then what those rely on, as far as it goes: the
-    /// contract of each function past `direct`, with the body of a spec
-    /// function, and each type not found before. Empty without such a `fold`.
-    ///
-    /// The caller writes these, so they are part of its identity. No script
-    /// reads them, so this consumes a copy, made before any callee's body is
-    /// normalized: what a body names can't change a position here.
-    pub(super) fn folds(mut self, direct: usize) -> String {
-        let (enums, records) = (self.enums.len(), self.records.len());
-        let mut out = String::new();
-        for index in 0..direct {
-            let source = self.functions[index];
-            if let Body::Fold(traversal) = &source.body
-                && let Traversal::State(stepped) = &**traversal
-            {
-                out += &format!(" (fold f{index}{})", self.stepped(stepped, &source.params));
-            }
-        }
-        if out.is_empty() {
-            return out;
-        }
-        let mut index = direct;
-        while index < self.functions.len() {
-            let source = self.functions[index];
-            let mut function = self.contract(source);
-            if source.spec {
-                self.body(&mut function, &source.params);
-            }
-            out += &format!(" (callee f{index}{})", canonical(&function, source.spec));
-            index += 1;
-        }
-        for index in enums..self.enums.len() {
-            out += &enum_shape(&self.enumeration(index));
-        }
-        for index in records..self.records.len() {
-            out += &record_shape(&self.record(index));
-        }
-        out
-    }
-
-    /// The step of `stepped`, the positions of its parameters that take the
-    /// state and the item, and `until`, which reads the traversal's `params`.
-    fn stepped(&mut self, stepped: &Stepped, params: &[(String, Type)]) -> String {
-        let Expr::Call(_, args, _) = &stepped.call else {
-            unreachable!("`check` makes the step's call")
-        };
-        let taking = |name: &str| {
-            args.iter()
-                .position(|(_, arg)| matches!(arg, Expr::Name(n, _) if n == name))
-                .expect("`check` gives the step the state and the item")
-        };
-        let step = self.function_index(&stepped.step);
-        let mut out = format!(" f{step} {} {}", taking(STATE), taking(ITEM));
-        if let Some(until) = &stepped.until {
-            let mut until = until.clone();
-            self.expr(&mut until, params);
-            out += &format!(" (until {})", crate::obligation::term(&until));
-        }
-        out
     }
 
     /// The `until` of `traversal`, a `fold`'s, as a normalized function, and
@@ -470,7 +468,7 @@ impl<'a> Renamer<'a> {
             body: Body::Expr(until),
             ..traversal.clone()
         };
-        let repeated = number_effectful_calls(self.program, &mut stop, &mut numbered);
+        let repeated = number_effectful_calls(self.index, &mut stop, &mut numbered);
         let mut names = vec![(String::new(), Type::Bool); taken + 2];
         names.push((STATE.to_string(), Type::Bool));
         self.body(&mut stop, &names);
@@ -496,8 +494,35 @@ impl<'a> Renamer<'a> {
     pub(super) fn body(&mut self, function: &mut Function, params: &[(String, Type)]) {
         match &mut function.body {
             Body::Runtime => {}
-            // A machine's traversal keeps its names, which are the machine's.
             Body::Fold(traversal) => {
+                // Replay uses the machine's source names. The structural view
+                // uses member positions and links calls outside the machine.
+                if !self.inline_lets
+                    && let Traversal::Machine(feed) = &mut **traversal
+                {
+                    let machine = &mut feed.machine;
+                    self.observers = machine.observers.iter().map(|f| f.name.clone()).collect();
+                    let position = |members: &[Function], name: &str| {
+                        members
+                            .iter()
+                            .position(|f| f.name == name)
+                            .expect("checked machine member")
+                            .to_string()
+                    };
+                    feed.init = position(&machine.inits, &feed.init);
+                    feed.event = position(&machine.events, &feed.event);
+                    for member in machine
+                        .inits
+                        .iter_mut()
+                        .chain(&mut machine.events)
+                        .chain(&mut machine.observers)
+                    {
+                        let mut normalized = self.contract(member);
+                        self.body(&mut normalized, &member.params);
+                        *member = normalized;
+                    }
+                    self.observers.clear();
+                }
                 if let Traversal::State(stepped) = &mut **traversal {
                     self.expr(&mut stepped.call, params);
                     if let Some(until) = &mut stepped.until {
@@ -517,94 +542,6 @@ impl<'a> Renamer<'a> {
             }
         }
     }
-}
-
-/// The canonical text of a normalized enum.
-pub(super) fn enum_shape(e: &Enum) -> String {
-    let mut out = format!(" (enum {} {}", e.name, e.variants.len());
-    if !e.generic.params.is_empty() {
-        out += &format!(" (parameters {:?})", e.generic.params);
-    }
-    if e.has_fields() {
-        out += &format!(" {:?}", e.fields);
-    }
-    out + ")"
-}
-
-/// The canonical text of a normalized record.
-pub(super) fn record_shape(r: &Record) -> String {
-    let mut out = format!(" (record {} {:?})", r.name, r.fields);
-    if !r.generic.params.is_empty() {
-        out += &format!(" (parameters {:?})", r.generic.params);
-    }
-    out
-}
-
-/// The canonical text of a normalized function's specification and body,
-/// or of its contract alone.
-pub(super) fn canonical(function: &Function, with_body: bool) -> String {
-    let mut out = String::new();
-    for binder in &function.generic.params {
-        out += &format!(" (type {} {:?})", binder.name, binder.bound);
-    }
-    for (_, ty) in &function.params {
-        out += &format!(" (param {ty:?})");
-    }
-    out += &format!(" (returns {:?})", function.ret);
-    if function.is_runtime() {
-        out += " (runtime)";
-    }
-    if !function.effects.is_empty() {
-        let names: Vec<&str> = function.effects.iter().map(|e| e.name()).collect();
-        out += &format!(" (effects {})", names.join(" "));
-    }
-    if function.spec {
-        out += " (spec)";
-    }
-    if let Some(member) = function.machine {
-        out += &format!(" (member {:?})", member.role);
-    }
-    for clause in &function.clauses {
-        // A measure concerns only the calls in the function's own body, so
-        // its callers' identities leave it out.
-        if with_body || !matches!(clause.kind, ClauseKind::Open | ClauseKind::Decreases) {
-            out += &format!(
-                " ({:?}{} {})",
-                clause.kind,
-                if clause.helper { " helper" } else { "" },
-                crate::obligation::term(&clause.expr)
-            );
-        }
-    }
-    if !with_body {
-        return out;
-    }
-    match &function.body {
-        Body::Runtime => {}
-        // A replay runs the step again and again until `until` holds.
-        Body::Fold(traversal) => {
-            if let Traversal::State(stepped) = &**traversal {
-                out += &format!(" (step {}", crate::obligation::term(&stepped.call));
-                if let Some(until) = &stepped.until {
-                    out += &format!(" (until {})", crate::obligation::term(until));
-                }
-                out += ")";
-            }
-        }
-        Body::Expr(body) => out += &format!(" (body {})", crate::obligation::term(body)),
-        Body::Decide(rows, _) => {
-            out += " (decide";
-            for row in rows {
-                let condition = row
-                    .condition
-                    .as_ref()
-                    .map_or("otherwise".to_string(), crate::obligation::term);
-                out += &format!(" ({condition} {})", crate::obligation::term(&row.result));
-            }
-            out += ")";
-        }
-    }
-    out
 }
 
 /// `expr` with every `name` it reads replaced by `value`.

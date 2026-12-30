@@ -49,15 +49,16 @@ pub struct Determinacy {
 }
 
 pub(crate) fn search(unit: &Unit, solvers: &Solvers) -> Option<Determinacy> {
-    let function = unit.program.functions.first()?;
-    let functions = &unit.program.functions;
-    if !function
+    if !unit
+        .source
         .clauses
         .iter()
         .any(|c| c.kind == ClauseKind::Ensures)
     {
         return None;
     }
+    let function = unit.program.functions.first()?;
+    let functions = &unit.program.functions;
     let script = obligation::open_script(
         function,
         &unit.program,

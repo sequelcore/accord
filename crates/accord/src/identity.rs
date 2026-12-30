@@ -1,4 +1,4 @@
-//! A definition's identity is its meaning, not its names. Each function is
+//! A definition identifies its normalized checked structure. Each function is
 //! normalized before any obligation is generated: parameters become `p0`,
 //! `p1`, ..., the functions it calls `f0`, `f1`, ... in order of first call,
 //! the enums it uses become `E0`, `E1`, ... in order of first use, and their
@@ -15,32 +15,21 @@
 
 mod normalize;
 mod source;
+mod structural;
 
-use normalize::{Renamer, canonical, enum_shape, record_shape};
+use normalize::Renamer;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use crate::syntax::{Body, Enum, Expr, Function, Program, Record};
 
 /// One function, normalized, with what's needed to read results back.
 pub(crate) struct Unit<'a> {
-    /// The normalized function first, then every function it calls, directly
-    /// or not, as `f0`, `f1`, ...; its direct callees come first among them.
-    /// Its enums are those the function and its direct callees' contracts
-    /// use, the only ones a script declares. After the callees comes the
-    /// `until` of each `fold` it holds, as a function of its own
-    /// ([`Renamer::stop`]): the function's obligations read it.
-    pub program: Program,
     /// The function as written.
     pub source: &'a Function,
     /// A single call number cannot distinguish successive iterations.
     pub repeated_effect: bool,
-    /// Each normalized enum's source declaration, by index, including those
-    /// only a callee's body uses.
-    enums: Vec<&'a Enum>,
-    /// Each normalized record's source declaration, by index.
-    records: Vec<&'a Record>,
-    /// The source name of each normalized callee, by index.
-    pub callees: Vec<String>,
     /// The hash of every callee's body, directly called or not, which a
     /// replayed model depends on; empty when it calls nothing.
     pub callee_bodies: String,
@@ -48,6 +37,159 @@ pub(crate) struct Unit<'a> {
     /// what its `fold`s pass their steps and stop at: its definition's
     /// identity.
     pub hash: String,
+    pub manifest: String,
+    pub measures_text: bool,
+    pub assumes_decimal_length: bool,
+    inventory: OnceLock<Inventory<'a>>,
+    index: Arc<Index<'a>>,
+    lowered: OnceLock<Lowered<'a>>,
+}
+
+/// Only consumers of solver terms and replay need a common namespace for
+/// every reachable body. Structural identities never construct this view.
+pub(crate) struct Lowered<'a> {
+    /// The normalized function first, then every function it calls, directly
+    /// or not, as `f0`, `f1`, ...; its direct callees come first among them.
+    /// Its enums are those the function and its direct callees' contracts
+    /// use, the only ones a script declares. After the callees comes the
+    /// `until` of each `fold` it holds, as a function of its own
+    /// ([`Renamer::stop`]): the function's obligations read it.
+    pub program: Program,
+    /// Each normalized enum's source declaration, by index, including those
+    /// only a callee's body uses.
+    enums: Vec<&'a Enum>,
+    /// Each normalized record's source declaration, by index.
+    records: Vec<&'a Record>,
+    /// The source name of each normalized callee, by index.
+    pub callees: Vec<String>,
+}
+
+impl<'a> std::ops::Deref for Unit<'a> {
+    type Target = Lowered<'a>;
+    fn deref(&self) -> &Self::Target {
+        self.lowered.get_or_init(|| lower(&self.index, self.source))
+    }
+}
+
+impl std::ops::DerefMut for Unit<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        if self.lowered.get().is_none() {
+            self.lowered = OnceLock::from(lower(&self.index, self.source));
+        }
+        self.lowered.get_mut().expect("initialized above")
+    }
+}
+
+/// Names needed to report standing and types, without a replay program.
+#[derive(Default)]
+struct Uses<'a> {
+    calls: Vec<&'a Function>,
+    enums: Vec<&'a Enum>,
+    contract_calls: usize,
+    contract_enums: usize,
+}
+
+pub(crate) struct Inventory<'a> {
+    pub callees: Vec<String>,
+    enums: Vec<&'a Enum>,
+}
+
+impl<'a> Unit<'a> {
+    pub fn inventory(&self) -> &Inventory<'a> {
+        self.inventory.get_or_init(|| {
+            let uses = &self.index.uses;
+            let root = &uses[self.source.name.as_str()];
+            let mut seen = HashSet::new();
+            let mut types = HashSet::new();
+            let mut callees = Vec::new();
+            let mut enums = Vec::new();
+            let mut add = |u: &Uses<'a>, contract: bool, queue: &mut Vec<&'a Function>| {
+                let (calls, declared) = if contract {
+                    (&u.calls[..u.contract_calls], &u.enums[..u.contract_enums])
+                } else {
+                    (&u.calls[..], &u.enums[..])
+                };
+                for &f in calls {
+                    if seen.insert(f.name.as_str()) {
+                        queue.push(f);
+                        callees.push(f.origin().to_owned());
+                    }
+                }
+                enums.extend(
+                    declared
+                        .iter()
+                        .copied()
+                        .filter(|e| types.insert(e.name.as_str())),
+                );
+            };
+            // Preserve first-use order: direct contracts precede bodies.
+            let mut queue = Vec::new();
+            add(root, false, &mut queue);
+            let direct = queue.len();
+            for i in 0..direct {
+                let f = queue[i];
+                add(&uses[f.name.as_str()], true, &mut queue);
+            }
+            let mut i = 0;
+            while i < queue.len() {
+                let f = queue[i];
+                add(&uses[f.name.as_str()], false, &mut queue);
+                i += 1;
+            }
+            Inventory { callees, enums }
+        })
+    }
+}
+
+struct Index<'a> {
+    program: &'a Program,
+    functions: HashMap<&'a str, &'a Function>,
+    enums: HashMap<&'a str, &'a Enum>,
+    records: HashMap<&'a str, &'a Record>,
+    varying: HashSet<&'a str>,
+    uses: HashMap<&'a str, Uses<'a>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(program: &'a Program) -> Self {
+        let functions: HashMap<_, _> = program
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f))
+            .collect();
+        // Propagate runtime reachability once, including through self calls.
+        let mut callers = HashMap::<String, Vec<&str>>::new();
+        let mut pending = Vec::new();
+        for f in &program.functions {
+            if f.is_runtime() || !f.effects.is_empty() {
+                pending.push(f.name.as_str());
+            } else {
+                for name in crate::check::body_callees(f) {
+                    callers.entry(name).or_default().push(&f.name);
+                }
+            }
+        }
+        let mut varying = HashSet::new();
+        while let Some(name) = pending.pop() {
+            if varying.insert(name)
+                && let Some(next) = callers.get(name)
+            {
+                pending.extend(next);
+            }
+        }
+        Self {
+            program,
+            functions,
+            varying,
+            uses: HashMap::new(),
+            enums: program.enums.iter().map(|e| (e.name.as_str(), e)).collect(),
+            records: program
+                .records
+                .iter()
+                .map(|r| (r.name.as_str(), r))
+                .collect(),
+        }
+    }
 }
 
 /// SHA-256 of `text`, in hex.
@@ -57,37 +199,38 @@ pub(crate) fn hash(text: &str) -> String {
 
 /// SHA-256 of `bytes`, in hex.
 pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_encode(&Sha256::digest(bytes))
+}
+
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"0123456789abcdef";
+    let mut out = String::with_capacity(2 * bytes.len());
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 15) as usize] as char);
+    }
+    out
 }
 
 /// Every function of a checked program, normalized, in source order.
 pub(crate) fn units(program: &Program) -> Vec<Unit<'_>> {
-    let sources: Vec<_> = program
-        .functions
-        .iter()
-        .filter(|source| !source.is_runtime() && source.generic.instance.is_none())
-        .collect();
-    crate::parallel::in_parallel(&sources, crate::parallel::threads(), |source| {
-        unit(program, source)
-    })
+    structural::units(program, None)
 }
 
-/// `source` normalized, with the functions of `program` it calls. `source`
-/// needn't be among them: a machine's function is analysed with its
-/// invariants, and called without them.
-pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
-    let mut renamer = Renamer {
-        program,
-        enums: Vec::new(),
-        records: Vec::new(),
-        functions: Vec::new(),
-    };
+/// A machine's member is analysed with its invariants and called without them.
+pub(crate) fn members<'a>(
+    program: &'a Program,
+    machine: &'a crate::syntax::Machine,
+) -> Vec<Unit<'a>> {
+    structural::units(program, Some(machine))
+}
+
+fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
+    let program = index.program;
+    let mut renamer = Renamer::new(index, true);
     let mut function = renamer.contract(source);
     let mut numbered = 0;
-    let mut repeated_effect = number_effectful_calls(program, &mut function, &mut numbered);
+    number_effectful_calls(index, &mut function, &mut numbered);
     renamer.body(&mut function, &source.params);
     // A function that calls itself takes the name its calls give it, so
     // they name it rather than a copy of its contract.
@@ -109,13 +252,11 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized
         })
         .collect();
-    let folds = renamer.clone().folds(direct);
     let mut stops = Vec::new();
     for (index, callee) in callees.iter().enumerate() {
         let traversal = renamer.functions[index];
         let taken = source.params.len();
-        if let Some((stop, repeated)) = renamer.stop(traversal, &callee.name, taken, numbered) {
-            repeated_effect |= repeated;
+        if let Some((stop, _)) = renamer.stop(traversal, &callee.name, taken, numbered) {
             stops.push(stop);
         }
     }
@@ -139,7 +280,7 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             normalized.name = format!("f{index}");
             callees.push(normalized);
         }
-        number_effectful_calls(program, &mut callees[index], &mut 0);
+        number_effectful_calls(renamer.index, &mut callees[index], &mut 0);
         // A `fold`'s names its step and what its `until` calls, so they are
         // callees too: it rests on them.
         renamer.body(&mut callees[index], &callee.params);
@@ -147,42 +288,15 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
     }
     let enums: Vec<Enum> = (0..visible).map(|i| renamer.enumeration(i)).collect();
     let records: Vec<Record> = (0..visible_records).map(|i| renamer.record(i)).collect();
-    let mut text = String::from("(fn");
-    text.extend(enums.iter().map(enum_shape));
-    text.extend(records.iter().map(record_shape));
-    text += &canonical(&function, true);
-    for callee in &callees[..direct] {
-        text += &format!(" (callee {}{})", callee.name, canonical(callee, false));
-    }
-    // What its names past the direct callees mean is written with it.
-    if !folds.is_empty() {
-        text += &format!(" (folds{folds})");
-    }
-    // A spec function is its own definition: whatever calls it, directly
-    // or through another, is proved through its body.
-    for callee in callees.iter().filter(|c| c.spec) {
-        text += &format!(" (spec {}{})", callee.name, canonical(callee, true));
-    }
-    let hash = hash(&(text + ")"));
     let callee_names = renamer
         .functions
         .iter()
         .map(|f| f.origin().to_owned())
         .collect();
-    let callee_bodies = if callees.is_empty() {
-        String::new()
-    } else {
-        self::hash(
-            &callees
-                .iter()
-                .map(|c| format!("(callee {}{})", c.name, canonical(c, true)))
-                .collect::<String>(),
-        )
-    };
     let mut functions = vec![function];
     functions.extend(callees);
     functions.extend(stops);
-    Unit {
+    Lowered {
         program: Program {
             runtime_types: program.runtime_types.clone(),
             enums,
@@ -192,13 +306,9 @@ pub(crate) fn unit<'a>(program: &'a Program, source: &'a Function) -> Unit<'a> {
             examples: Vec::new(),
             machine_examples: Vec::new(),
         },
-        source,
-        repeated_effect,
         enums: renamer.enums,
         records: renamer.records,
         callees: callee_names,
-        callee_bodies,
-        hash,
     }
 }
 
@@ -226,30 +336,27 @@ pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
 /// from `next`, which becomes the number after the last.
 /// Detect repeated calls here too: a binding outside a quantifier can be
 /// read inside it without repeating the call.
-fn number_effectful_calls(program: &Program, function: &mut Function, next: &mut usize) -> bool {
-    fn number(program: &Program, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
+fn number_effectful_calls(index: &Index, function: &mut Function, next: &mut usize) -> bool {
+    fn number(index: &Index, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
         if let Expr::Quantified(_, _, range, condition, _) = expr {
-            number(program, range.list_mut(), next, repeated);
+            number(index, range.list_mut(), next, repeated);
             let before = *next;
-            number(program, condition, next, repeated);
+            number(index, condition, next, repeated);
             *repeated |= *next != before;
             return;
         }
         if let Expr::Call(name, _, site) = expr
-            && program
-                .functions
-                .iter()
-                .any(|f| f.name == *name && may_vary(program, f))
+            && index.varying.contains(name.as_str())
         {
             site.call = Some(*next);
             *next += 1;
         }
         for child in expr.children_mut() {
-            number(program, child, next, repeated);
+            number(index, child, next, repeated);
         }
     }
     let mut repeated = false;
-    let mut visit = |expr: &mut Expr| number(program, expr, next, &mut repeated);
+    let mut visit = |expr: &mut Expr| number(index, expr, next, &mut repeated);
     match &mut function.body {
         Body::Runtime | Body::Fold(_) => {}
         Body::Expr(body) => visit(body),
@@ -291,6 +398,45 @@ mod tests {
             .into_iter()
             .map(|(_, hash, keys)| (hash, keys))
             .collect()
+    }
+
+    #[test]
+    fn unused_type_arguments_still_identify_a_concrete_type() {
+        let source = "record Marker<T> { keep: Bool }\nfn f(x: Marker<i32>) -> Bool { x.keep }";
+        assert_ne!(
+            identities(source),
+            identities(&source.replace("i32", "i64"))
+        );
+    }
+
+    #[test]
+    fn binding_references_distinguish_equal_initializers() {
+        let a = "fn f(n: i32) -> i32 { let a = n\n let b = n\n a }";
+        assert_ne!(identities(a), identities(&a.replace(" a }", " b }")));
+        assert_eq!(identities(a), identities(&a.replace(" a ", " renamed ")));
+    }
+
+    #[test]
+    fn obligation_sites_ignore_layout_and_keep_identical_operations_distinct() {
+        let sites = |source: &str| {
+            let mut program = syntax::parse(source).unwrap();
+            check::check(&mut program, &[]).unwrap();
+            let units = units(&program);
+            let mut ids = obligation::unit_obligations(&units[0].program)
+                .into_iter()
+                .map(|o| (o.site, o.script))
+                .collect::<Vec<_>>();
+            ids.sort();
+            ids
+        };
+        let one = "fn f(x: i32) -> i32 ensures result >= x { let a = x + 1 x + 1 }";
+        let first = sites(one);
+        assert_eq!(first.len(), 3);
+        assert!(first.windows(2).all(|w| w[0].0 != w[1].0));
+        assert_eq!(
+            first,
+            sites(&one.replace(" x + 1 }", "\n x + 1 }").replace("x", "n"))
+        );
     }
 
     const ORIGINAL: &str = "enum Light { Red, Amber, Green }

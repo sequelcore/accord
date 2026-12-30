@@ -506,3 +506,21 @@ fn a_rename_does_not_hide_swapped_written_values() {
     assert_eq!(result.functions[1].change, Change::Removed);
     assert_eq!(result.verdict, Verdict::Weakened);
 }
+
+#[test]
+fn a_rename_cannot_hide_an_edit_to_an_evaluated_expression() {
+    for source in [
+        "fn f(a: u8, b: u8) -> Bool { let unused = a + 1\n true }",
+        "enum Tag { A(value: u8) }\nfn f(a: u8, b: u8) -> Bool { match Tag.A(value: a + 1) { | A(_) => true } }",
+    ] {
+        let renamed = source.replace("fn f(", "fn g(");
+        assert_eq!(
+            only(&compare(source, &renamed)),
+            &Change::Renamed("f".into())
+        );
+        let edited = compare(source, &renamed.replace("a + 1", "a + b"));
+        assert_eq!(edited.functions[0].change, Change::Added);
+        assert_eq!(edited.functions[1].change, Change::Removed);
+        assert_eq!(edited.verdict, Verdict::Weakened);
+    }
+}

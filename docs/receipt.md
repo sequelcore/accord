@@ -211,11 +211,12 @@ evicting older entries in each shard after writes. Changing the cache
 directory does not change the solver budget.
 
 For units whose obligations are all `proved`, Accord also stores an
-authenticated pre-SMT manifest under `manifests/`, keyed by the compiler
-and solver builds and the full normalized unit program (including source
-names and line numbers, so shifting lines above a definition misses the
-manifest and falls back to the per-query ledger), so warm checks and
-builds skip rebuilding SMT scripts while still recomputing standing,
+authenticated manifest under `manifests/`. Its key binds the compiler and
+solver builds, the [structural identity](receipt-json.md#definition-identity) of the
+unit, all bodies a replay can run, and the source names, lines and clause
+text used to restore the receipt. Moving a clause can miss the manifest
+even when the per-query ledger still has the proof. A hit skips building
+SMT scripts for those obligations. Accord still recomputes standing,
 withholding, examples and execution permission. Set `ACCORD_MANIFEST=0` to
 bypass manifest reads and writes (`--cross-check` also bypasses them).
 

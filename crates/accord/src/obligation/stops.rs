@@ -224,6 +224,7 @@ pub(super) fn stop_obligations<'a>(
                 ending(&named)
             );
             out.push(Obligation {
+                site: 0,
                 function,
                 program,
                 clause,

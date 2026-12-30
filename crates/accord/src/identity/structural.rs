@@ -1,0 +1,363 @@
+//! Normalize each definition in its own namespace. Edges follow first use,
+//! never map iteration or file order. A proof reads contracts and expands
+//! specifications. Replay also runs ordinary bodies. A manifest restores
+//! source-facing claims, so it additionally binds their text and locations.
+
+mod encode;
+
+use super::{Index, Renamer, Unit, Uses, number_effectful_calls};
+use crate::syntax::{ClauseKind, Function, Program};
+use encode::Encoding;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+type Hash = [u8; 32];
+
+#[cfg(test)]
+thread_local! {
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct Local {
+    tree: Hash,
+    edges: Vec<usize>,
+}
+
+struct Node<'a> {
+    uses: Uses<'a>,
+    measures: bool,
+    decimal: bool,
+    contract_measures: bool,
+    full: Local,
+    contract: Option<Local>,
+    display: Hash,
+    repeated: bool,
+}
+
+fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) -> Node<'a> {
+    let local = |names: &Renamer, encoding: &Encoding| Local {
+        tree: Sha256::digest(&encoding.tree).into(),
+        edges: names
+            .functions
+            .iter()
+            .map(|f| ids[f.name.as_str()])
+            .collect(),
+    };
+    // A measure and declared freedom belong only to the definition itself.
+    // A spec or a traversal contributes its entire tree at a call.
+    let contract = (!source.spec && !source.is_runtime()).then(|| {
+        let mut names = Renamer::new(index, false);
+        let mut signature = source.clone();
+        signature
+            .clauses
+            .retain(|c| !matches!(c.kind, ClauseKind::Open | ClauseKind::Decreases));
+        let mut encoding = Encoding::default();
+        encoding.contract(&names.normalize_contract(source, signature));
+        encoding.types(&mut names);
+        local(&names, &encoding)
+    });
+    let mut names = Renamer::new(index, false);
+    let mut f = names.contract(source);
+    let contract_calls = names.functions.len();
+    let contract_enums = names.enums.len();
+    let mut numbered = 0;
+    let mut repeated = number_effectful_calls(index, &mut f, &mut numbered);
+    names.body(&mut f, &source.params);
+    let mut encoding = Encoding::default();
+    encoding.contract(&f);
+    encoding.body(&f.body);
+    encoding.types(&mut names);
+    let full = local(&names, &encoding);
+    let uses = Uses {
+        calls: names.functions.clone(),
+        enums: names.enums.clone(),
+        contract_calls,
+        contract_enums,
+    };
+    let mut stops = Vec::new();
+    for i in 0..names.functions.len() {
+        let traversal = names.functions[i];
+        if let Some((stop, again)) = names.stop(traversal, "", source.params.len(), numbered) {
+            stops.push(stop);
+            repeated |= again;
+        }
+    }
+    encoding.display.push(repeated as u8);
+    Node {
+        uses,
+        measures: crate::obligation::measures(&f, true)
+            || stops.iter().any(|s| crate::obligation::measures(s, true)),
+        contract_measures: crate::obligation::measures(&f, f.spec),
+        decimal: !f.spec
+            && std::iter::once(&f)
+                .chain(&stops)
+                .any(crate::obligation::decimal_in_body),
+        full,
+        contract,
+        display: Sha256::digest(encoding.display).into(),
+        repeated,
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Linked {
+    definition: Hash,
+    exported: Hash,
+    replay: Hash,
+    manifest: Hash,
+}
+
+// Find components iteratively so a long chain needs no extra call stack.
+// Checked bodies allow only self recursion. A measure can add a spec edge
+// outside the body graph, so handle nontrivial components too.
+fn components(nodes: &[Node]) -> Vec<Vec<usize>> {
+    let mut callers = vec![Vec::new(); nodes.len()];
+    let mut seen = vec![false; nodes.len()];
+    let mut order = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        for &j in &node.full.edges {
+            callers[j].push(i);
+        }
+        let mut stack = vec![(i, false)];
+        while let Some((at, done)) = stack.pop() {
+            if done {
+                order.push(at);
+            } else if !std::mem::replace(&mut seen[at], true) {
+                stack.push((at, true));
+                stack.extend(nodes[at].full.edges.iter().map(|&j| (j, false)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for i in order.into_iter().rev() {
+        if !seen[i] {
+            continue;
+        }
+        let mut group = vec![];
+        let mut stack = vec![i];
+        while let Some(j) = stack.pop() {
+            if std::mem::take(&mut seen[j]) {
+                group.push(j);
+                stack.extend(&callers[j]);
+            }
+        }
+        out.push(group);
+    }
+    out.reverse();
+    out
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Definition,
+    Contract,
+    Replay,
+    Manifest,
+}
+
+fn link(nodes: &[Node], linked: &[Option<Linked>], root: usize, view: View) -> Hash {
+    let mut h = Sha256::new();
+    h.update(b"accord.structural.v1");
+    h.update([view as u8]);
+    // Within a component write back references by position in the ordered
+    // traversal from this root. All outgoing edges already have a digest.
+    let mut group = vec![root];
+    let mut i = 0;
+    while i < group.len() {
+        let node = &nodes[group[i]];
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1 + node.full.edges.len());
+        let local = if matches!(view, View::Contract) {
+            node.contract.as_ref().unwrap_or(&node.full)
+        } else {
+            &node.full
+        };
+        h.update(local.tree);
+        if matches!(view, View::Manifest) {
+            h.update(node.display);
+        }
+        h.update((local.edges.len() as u64).to_be_bytes());
+        for &target in &local.edges {
+            if let Some(child) = linked[target] {
+                h.update([0]);
+                h.update(match view {
+                    View::Definition | View::Contract => child.exported,
+                    View::Replay => child.replay,
+                    View::Manifest => child.manifest,
+                });
+            } else {
+                let pos = group.iter().position(|&j| j == target).unwrap_or_else(|| {
+                    group.push(target);
+                    group.len() - 1
+                });
+                h.update([1]);
+                h.update((pos as u64).to_be_bytes());
+            }
+        }
+        i += 1;
+    }
+    h.finalize().into()
+}
+
+pub(super) fn units<'a>(
+    program: &'a Program,
+    machine: Option<&'a crate::syntax::Machine>,
+) -> Vec<Unit<'a>> {
+    let mut index = Index::new(program);
+    let ids: HashMap<_, _> = program
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.as_str(), i))
+        .collect();
+    let mut nodes: Vec<_> = program
+        .functions
+        .iter()
+        .chain(machine.into_iter().flat_map(|m| m.members()))
+        .map(|f| node(&index, &ids, f))
+        .collect();
+    let mut linked = vec![None; nodes.len()];
+    let mut measures = vec![false; nodes.len()];
+    for group in components(&nodes) {
+        let any_measure = group.iter().any(|&i| {
+            nodes[i].contract_measures || nodes[i].full.edges.iter().any(|&j| measures[j])
+        });
+        for &i in &group {
+            measures[i] = any_measure;
+        }
+        let mut results = Vec::with_capacity(group.len());
+        for &i in &group {
+            let digest = |view| link(&nodes, &linked, i, view);
+            let definition = digest(View::Definition);
+            results.push(Linked {
+                definition,
+                exported: if nodes[i].contract.is_some() {
+                    digest(View::Contract)
+                } else {
+                    definition
+                },
+                replay: digest(View::Replay),
+                manifest: digest(View::Manifest),
+            });
+        }
+        for (i, result) in group.into_iter().zip(results) {
+            linked[i] = Some(result);
+        }
+    }
+    for (f, node) in program.functions.iter().zip(&mut nodes) {
+        index.uses.insert(&f.name, std::mem::take(&mut node.uses));
+    }
+    let index = Arc::new(index);
+    program
+        .functions
+        .iter()
+        .chain(machine.into_iter().flat_map(|m| m.members()))
+        .enumerate()
+        .filter(|(i, f)| {
+            if machine.is_some() {
+                *i >= program.functions.len()
+            } else {
+                !f.is_runtime() && f.generic.instance.is_none()
+            }
+        })
+        .map(|(i, source)| {
+            let hash = linked[i].expect("every component was linked");
+            let edges = &nodes[i].full.edges;
+            let callee_bodies = if edges.is_empty() {
+                String::new()
+            } else {
+                let mut h = Sha256::new();
+                for &j in edges {
+                    h.update(linked[j].expect("linked callee").replay);
+                }
+                format!("{:x}", h.finalize())
+            };
+            Unit {
+                source,
+                index: index.clone(),
+                lowered: OnceLock::new(),
+                inventory: OnceLock::new(),
+                measures_text: nodes[i].measures || measures[i],
+                assumes_decimal_length: nodes[i].decimal,
+                repeated_effect: nodes[i].repeated,
+                callee_bodies,
+                hash: super::hex_encode(&hash.definition),
+                manifest: super::hex_encode(&hash.manifest),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VISITS, units};
+    use crate::{check, syntax};
+
+    fn graph(size: usize, diamond: bool) -> syntax::Program {
+        let mut source = String::from("fn f0(x: Bool) -> Bool { x }\n");
+        for i in 1..size {
+            let previous = i - 1;
+            let other = if diamond && i > 1 {
+                format!(" and f{}(x: x)", i - 2)
+            } else {
+                String::new()
+            };
+            source += &format!("fn f{i}(x: Bool) -> Bool {{ f{previous}(x: x){other} }}\n");
+        }
+        let mut program = syntax::parse(&source).unwrap();
+        check::check(&mut program, &[]).unwrap();
+        program
+    }
+
+    #[test]
+    fn bounded_degree_identity_work_scales_linearly() {
+        for diamond in [false, true] {
+            let mut previous = None;
+            for size in [16, 32, 64, 128] {
+                let program = graph(size, diamond);
+                VISITS.set(0);
+                let all = units(&program, None);
+                assert_eq!(all.len(), size);
+                assert!(
+                    all.iter()
+                        .all(|u| u.lowered.get().is_none() && u.inventory.get().is_none())
+                );
+                let visits = VISITS.get();
+                assert!(visits >= size);
+                if let Some(before) = previous {
+                    assert!(10 * visits <= 23 * before);
+                }
+                previous = Some(visits);
+                eprintln!("diamond={diamond} size={size} visits={visits}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "measure in release mode on an idle host"]
+    fn identity_wall_time() {
+        for diamond in [false, true] {
+            let programs = [32, 64, 128, 256].map(|size| graph(size, diamond));
+            let mut samples: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
+            for round in 0..21 {
+                for step in 0..4 {
+                    let i = (step + round) % 4;
+                    let start = std::time::Instant::now();
+                    for _ in 0..(32 >> i) {
+                        std::hint::black_box(units(&programs[i], None));
+                    }
+                    samples[i].push(start.elapsed() / (32 >> i));
+                }
+            }
+            let medians = samples.map(|mut times| {
+                times.sort();
+                times[10]
+            });
+            eprintln!("diamond={diamond} medians={medians:?}");
+            for pair in medians.windows(2) {
+                assert!(pair[1] <= pair[0].mul_f64(2.3));
+            }
+        }
+    }
+}

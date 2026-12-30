@@ -136,8 +136,7 @@ pub(crate) fn term(expr: &Expr) -> String {
         Expr::StartsWith(text, prefix, _) => {
             format!("(str.prefixof {} {})", term(prefix), term(text))
         }
-        // Identity reads a `next` as one term; a script reads it field by
-        // field (`meets_invariants`).
+        // Invariant obligations read a transition field by field.
         Expr::Next(values, _) => format!(
             "(next {})",
             values

@@ -37,7 +37,7 @@ fn expression(expr: &mut Expr, args: &[Type]) {
     }
 }
 
-pub(super) fn search(unit: &Unit, index: usize) -> Option<Witness> {
+pub(super) fn search(unit: &Unit, site: usize) -> Option<Witness> {
     let int = Type::Int(Width::I64);
     for (first, rest) in [
         (int.clone(), Type::Bool),
@@ -98,9 +98,9 @@ pub(super) fn search(unit: &Unit, index: usize) -> Option<Witness> {
             }
         }
         // Substitution changes no expression, clause or guard, so the
-        // corresponding claim has the same position in the obligation list.
+        // corresponding claim has the same structural site.
         let claims = obligation::unit_obligations(&program);
-        let claim = claims.get(index)?;
+        let claim = claims.iter().find(|claim| claim.site == site)?;
         if claim.polarity != obligation::Polarity::Universal {
             return None;
         }

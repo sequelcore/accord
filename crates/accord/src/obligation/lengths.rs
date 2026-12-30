@@ -18,26 +18,17 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use crate::syntax::{Body, Expr, Function, Program};
+use crate::syntax::{Body, Expr, Function};
 
 /// The most code points a text holds, which every script assumes.
 pub(crate) const MAX_TEXT_LENGTH: u64 = 9_007_199_254_740_991;
 
-/// Whether a unit's function, the first of `program`, assumes the trusted
-/// length of a `decimal` in its code, an `until` it holds included.
-pub(crate) fn takes_decimal(program: &Program) -> bool {
+/// Whether the body assumes the trusted length of a decimal.
+pub(crate) fn decimal_in_body(function: &Function) -> bool {
     fn decimal(expr: &Expr) -> bool {
         matches!(expr, Expr::Decimal(..)) || expr.children().into_iter().any(decimal)
     }
-    let Some(function) = program.functions.first().filter(|f| !f.spec) else {
-        return false;
-    };
-    let stops = program.functions.iter().filter(|f| f.is_stop());
-    [function]
-        .into_iter()
-        .chain(stops)
-        .flat_map(body)
-        .any(decimal)
+    body(function).into_iter().any(decimal)
 }
 
 /// The expressions `function`'s body holds at its top.
@@ -52,31 +43,14 @@ fn body(function: &Function) -> Vec<&Expr> {
     }
 }
 
-/// Whether a unit's proofs can rest on the limit: its function, the first of
-/// `program`, takes a text's length or joins texts, or a callee's contract
-/// does, or a spec function's body or an `until` it holds.
-pub(crate) fn takes_text_length(program: &Program) -> bool {
-    fn measures(expr: &Expr) -> bool {
+/// The contract and, when read by a proof, the body.
+pub(crate) fn measures(function: &Function, include_body: bool) -> bool {
+    fn measured(expr: &Expr) -> bool {
         matches!(expr, Expr::TextLength(..) | Expr::Concat(..))
-            || expr.children().into_iter().any(measures)
+            || expr.children().into_iter().any(measured)
     }
-    let mut functions = program.functions.iter();
-    let Some(function) = functions.next() else {
-        return false;
-    };
-    let read = program
-        .functions
-        .iter()
-        .filter(|f| f.spec || f.is_stop())
-        .flat_map(body);
-    function
-        .clauses
-        .iter()
-        .chain(functions.flat_map(|callee| &callee.clauses))
-        .map(|clause| &clause.expr)
-        .chain(body(function))
-        .chain(read)
-        .any(measures)
+    function.clauses.iter().any(|c| measured(&c.expr))
+        || include_body && body(function).into_iter().any(measured)
 }
 
 #[derive(Clone, Debug, PartialEq)]

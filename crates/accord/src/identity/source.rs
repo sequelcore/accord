@@ -7,9 +7,17 @@ use crate::syntax::{Enum, Type, default_text};
 use crate::{Inputs, Outcome, Refutation};
 
 impl Unit<'_> {
+    fn receipt_enums(&self) -> &[&Enum] {
+        if self.source.machine.is_some() {
+            &self.enums
+        } else {
+            &self.inventory().enums
+        }
+    }
+
     /// Source names and variants of the enums this unit uses.
     pub fn source_enums(&self) -> Vec<(String, Vec<String>)> {
-        self.enums
+        self.receipt_enums()
             .iter()
             .map(|e| (Type::Enum(e.name.clone()).name(), e.variants.clone()))
             .collect()
@@ -27,7 +35,10 @@ impl Unit<'_> {
                 .map(|(v, text)| (format!("{owner}.{v}"), text))
                 .collect()
         };
-        self.enums.iter().flat_map(|e| written(e)).collect()
+        self.receipt_enums()
+            .iter()
+            .flat_map(|e| written(e))
+            .collect()
     }
 
     /// A solver's inputs for the normalized function, in source terms.

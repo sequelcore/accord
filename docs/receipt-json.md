@@ -46,11 +46,11 @@ Each definition has these fields:
 | `signature` | Function name, labeled parameters, and result type, as `spec fn …` for a spec function; no body |
 | `parameters[]` | Parameter name and structured type; a machine's are its state's fields |
 | `result_type` | Structured result type; null for a machine |
-| `types[]` | Used enums, each with name and source variants |
+| `types[]` | Used enums, each with name and source variants; for functions, includes enums referenced anywhere in the typed tree (such as unused type arguments) |
 | `intent` | Unchecked declared purpose, or null |
 | `specification[]` | Each source clause, with text and 1-based line; a machine's are its invariants; a spec function's end with its body as written, the definition its callers rely on |
 | `support[]` | A machine's helper invariants, each with text and line: support for proving its invariants, not claims. Both are assumed and proved alike; empty for a function |
-| `hash` | SHA-256 of normalized checked semantics; names and intent do not affect it |
+| `hash` | SHA-256 of the [normalized checked structure](#definition-identity) |
 | `review_hash` | SHA-256 of this definition's review facts, excluding cache-use markers. It also covers each value a variant in `types[]` is [given outside Accord](types.md#records-enums-and-match) that isn't its default; the receipt doesn't list those values |
 | `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
 | `unverified_callees[]` | Functions it calls, directly or not, that aren't verified; its own proofs assume their contracts |
@@ -62,6 +62,28 @@ Each definition has these fields:
 | `openness` | Open-case search result and all declared freedoms; null if no ensures |
 | `strength` | Mutation result; null when not run |
 | `not_proved[]` | Limits, each with a stable kind and explanatory message |
+
+### Definition identity
+
+Accord hashes the typed tree before translating it to solver terms. It
+includes every evaluated expression, even the initializer of an unused
+`let` and the value tested by a one-arm `match`. It also records which
+binding each use reads, integer widths, effects, contracts, invariants
+and the ordered shapes of records and enums. Public field names and
+variant values, and explicit overrides of default variant values, count
+as part of the representation. Local names, intent and layout do not.
+
+Calls link to the callee's contract. A `spec fn` contributes its body
+through every level of calls, and a `fold` over a machine hashes that
+machine's member bodies (a step `fold` links only to the step function's
+contract). Changing ordinary code alone preserves a caller's hash unless
+it changes how the caller must number evaluations that can reach the
+runtime. The [manifest](receipt.md) also covers those ordinary bodies
+because replay can run them.
+
+The switch to structural hashing replaces earlier definition hashes.
+Recheck both revisions with the same compiler before comparing hashes.
+The field is still a hexadecimal SHA-256 digest.
 
 ## Trusted operations and axioms
 

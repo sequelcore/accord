@@ -48,7 +48,7 @@ mod stops;
 use calls::{CallFacts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
-pub(crate) use lengths::{MAX_TEXT_LENGTH, limit_lengths, takes_decimal, takes_text_length};
+pub(crate) use lengths::{MAX_TEXT_LENGTH, decimal_in_body, limit_lengths, measures};
 pub(crate) use lists::MAX_LENGTH;
 use lists::{list_facts, result_facts};
 pub(crate) use operations::Guard;
@@ -72,6 +72,9 @@ pub(crate) enum Polarity {
 /// One logical statement that must hold, written as an SMT-LIB script, with
 /// what it claims in source terms so a solver's model can be replayed.
 pub(crate) struct Obligation<'a> {
+    /// Within a definition, structural claim order before sorting for display.
+    /// Zero is reserved for the separate domain admission query.
+    pub site: usize,
     pub function: &'a Function,
     /// The program: the functions a call runs and the types a value has.
     pub program: &'a Program,
@@ -183,6 +186,7 @@ fn collect_obligations<'a>(
             .map(|index| format!("(declare-const {index} Int)\n"))
             .collect();
         Obligation {
+            site: 0,
             function,
             program,
             clause: clause.to_string(),
@@ -392,6 +396,10 @@ fn collect_obligations<'a>(
             format!("(not (< {} {MAX_DEPTH}))", term(&measure.expr)),
         ));
     }
+    // Distinguish even identical claims. Reflow can change display order.
+    for (site, claim) in out.iter_mut().enumerate() {
+        claim.site = site + 1;
+    }
     // Stable, so obligations on one line keep the order above.
     out.sort_by_key(|o| o.line);
     out
@@ -481,6 +489,7 @@ pub(crate) fn admission(program: &Program) -> Option<Obligation<'_>> {
         ending(&params)
     );
     Some(Obligation {
+        site: 0,
         function,
         program,
         clause: format!("`{}` is allowed for some input", function.name),
