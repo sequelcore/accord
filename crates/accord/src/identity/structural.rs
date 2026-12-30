@@ -6,7 +6,7 @@
 mod encode;
 
 use super::{Index, Renamer, Unit, Uses, number_effectful_calls};
-use crate::syntax::{ClauseKind, Function, Program};
+use crate::syntax::{ClauseKind, Example, Function, Program};
 use encode::Encoding;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -257,6 +257,18 @@ pub(super) fn units<'a>(
     for (f, node) in program.functions.iter().zip(&mut nodes) {
         index.uses.insert(&f.name, std::mem::take(&mut node.uses));
     }
+    if machine.is_none() {
+        // Concrete generic instances have a replay graph but no proof unit.
+        for example in &program.examples {
+            let name = example.function.as_str();
+            if !index.varying.contains(name) {
+                let replay = linked[ids[name]]
+                    .expect("every component was linked")
+                    .replay;
+                index.example_replays.insert(name, replay);
+            }
+        }
+    }
     let index = Arc::new(index);
     program
         .functions
@@ -296,6 +308,26 @@ pub(super) fn units<'a>(
             }
         })
         .collect()
+}
+
+/// All proof units share the checked program's index. A replay follows
+/// implementations at every call, including calls made by preconditions.
+pub(crate) fn example_hash(units: &[Unit], example: &Example) -> Option<String> {
+    let index = &units.first()?.index;
+    let replay = index.example_replays.get(example.function.as_str())?;
+    let mut names = Renamer::new(index, false);
+    let mut encoding = Encoding::default();
+    encoding.example(example, &mut names);
+    // Arguments and the expectation are checked without a function scope.
+    if !names.functions.is_empty() {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(b"accord.example.v1");
+    h.update((encoding.tree.len() as u64).to_be_bytes());
+    h.update(encoding.tree);
+    h.update(replay);
+    Some(super::hex_encode(&h.finalize()))
 }
 
 #[cfg(test)]

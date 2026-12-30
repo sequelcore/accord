@@ -4,7 +4,8 @@
 
 use super::super::Renamer;
 use crate::syntax::{
-    Binder, Body, Expr, Function, Ordered, Owner, Range, Site, Traversal, Type, default_text,
+    Binder, Body, Example, Expr, Function, Ordered, Owner, Range, Site, Traversal, Type,
+    default_text,
 };
 
 #[derive(Default)]
@@ -22,6 +23,21 @@ fn text(out: &mut Vec<u8>, s: &str) {
 }
 
 impl Encoding {
+    pub(super) fn example(&mut self, example: &Example, names: &mut Renamer) {
+        self.str(&example.function);
+        // The checker orders arguments by parameter. Bind private variants
+        // and fields by position too, just as the replay tree does.
+        let mut args = example.args.clone();
+        for (_, arg) in &mut args {
+            names.expr(arg, &[]);
+        }
+        let mut expected = example.expected.clone();
+        names.expr(&mut expected, &[]);
+        self.args(&args);
+        self.expr(&expected);
+        self.types(names);
+    }
+
     fn tag(&mut self, tag: u8) {
         self.tree.push(tag);
     }

@@ -16,6 +16,7 @@
 mod normalize;
 mod source;
 mod structural;
+pub(crate) use structural::example_hash;
 
 use normalize::Renamer;
 use sha2::{Digest, Sha256};
@@ -148,6 +149,7 @@ struct Index<'a> {
     records: HashMap<&'a str, &'a Record>,
     varying: HashSet<&'a str>,
     uses: HashMap<&'a str, Uses<'a>>,
+    example_replays: HashMap<&'a str, [u8; 32]>,
 }
 
 impl<'a> Index<'a> {
@@ -182,6 +184,7 @@ impl<'a> Index<'a> {
             functions,
             varying,
             uses: HashMap::new(),
+            example_replays: HashMap::new(),
             enums: program.enums.iter().map(|e| (e.name.as_str(), e)).collect(),
             records: program
                 .records

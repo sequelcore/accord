@@ -394,6 +394,11 @@ fn check_with_units(
     }
     // Each run with whether it is reported: an example in the target's files.
     let runs = crate::profile::timed("examples", || {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ledger = solvers.example_ledger();
+        let executions = std::env::var_os("ACCORD_PROFILE")
+            .is_some_and(|v| v == "1")
+            .then(|| AtomicUsize::new(0));
         let examples: Vec<_> = program
             .examples
             .iter()
@@ -407,22 +412,42 @@ fn check_with_units(
                 ))
             })
             .collect();
-        crate::parallel::in_parallel(
+        let runs = crate::parallel::in_parallel(
             &examples,
             solvers.batch_workers(),
             |&(example, reported, function)| {
+                let execute = || {
+                    if let Some(count) = &executions {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
+                    match interpret::run(example, function, &program.functions) {
+                        Ok(()) => Run::Passed,
+                        Err(reason) => Run::Failed { reason },
+                    }
+                };
+                let run = if let Some(ledger) = ledger
+                    && let Some(hash) = identity::example_hash(all_units, example)
+                {
+                    ledger.example_run(&hash, execute)
+                } else {
+                    execute()
+                };
                 let run = ExampleRun {
                     function: function.origin().to_owned(),
                     text: example.text.clone(),
                     line: example.line,
-                    run: match interpret::run(example, function, &program.functions) {
-                        Ok(()) => Run::Passed,
-                        Err(reason) => Run::Failed { reason },
-                    },
+                    run,
                 };
                 (run, reported)
             },
-        )
+        );
+        if let Some(executions) = executions {
+            eprintln!(
+                "accord profile: example executions={}",
+                executions.into_inner()
+            );
+        }
+        runs
     });
     let slots: Vec<_> = units.iter().zip(manifests).collect();
     let openness = crate::profile::timed("openness", || {

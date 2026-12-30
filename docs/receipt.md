@@ -188,7 +188,8 @@ Set `ACCORD_PROFILE=1` to print elapsed milliseconds on standard error.
 `check` and `build` time parsing and type checking. `check`, `build` and
 `run` time opening the proof ledger and break out verification into
 normalization, obligation generation, decisions, examples, openness and
-mutation. Text checks time empty-domain and idle-ensures warnings separately.
+mutation. The `example executions` count shows how many function examples
+the interpreter ran. Text checks time empty-domain and idle-ensures warnings separately.
 Builds time code generation after verification. Native builds also time the
 clang compile and link step.
 
@@ -199,16 +200,18 @@ For example, `4 reused from the ledger (3 blocked, 1 refuted)` counts
 zero proofs. A blocked line marked `[ledger result withheld]` means
 Accord read a conclusion but could not use it as evidence.
 
-The `check`, `run`, `serve` and `build` commands share a proof cache across
+The `check`, `run`, `serve` and `build` commands share a cache across
 projects and worktrees for the same OS user. Windows uses
 `%LOCALAPPDATA%\accord\cache`. Linux and macOS
 use `$XDG_CACHE_HOME/accord` or `~/.cache/accord`. To isolate a project,
 set `ACCORD_LEDGER_DIR` to an absolute local directory you control. A
 relative path or unavailable cache disables disk reuse. Keep this directory
 private because cached evidence can include input values. Each cache
-namespace (`evidence` and `manifests`) targets 1 GiB (up to 2 GiB total),
-evicting older entries in each shard after writes. Changing the cache
-directory does not change the solver budget.
+namespace (`evidence/`, `manifests/` and `examples/`) targets 1 GiB, for
+3 GiB in total. Accord evicts older entries after writes to each of the
+256 shards per namespace, targeting 4 MiB per shard. Set `ACCORD_LEDGER=0`
+to disable all three caches. Changing the cache directory does not change
+the solver budget.
 
 For units whose obligations are all `proved`, Accord also stores an
 authenticated manifest under `manifests/`. Its key binds the compiler and
@@ -217,15 +220,26 @@ unit, all bodies a replay can run, and the source names, lines and clause
 text used to restore the receipt. Moving a clause can miss the manifest
 even when the per-query ledger still has the proof. A hit skips building
 SMT scripts for those obligations. Accord still recomputes standing,
-withholding, examples and execution permission. Set `ACCORD_MANIFEST=0` to
+withholding and execution permission. Set `ACCORD_MANIFEST=0` to
 bypass manifest reads and writes (`--cross-check` also bypasses them).
+
+Accord stores authenticated passes for pure function examples under
+`examples/`. The key binds the compiler binary, interpreter, checked
+arguments and expected result, and the complete implementation the example
+can run. This includes preconditions, every reachable callee body and
+the types they use. A solver upgrade alone leaves these passes current.
+Failed examples and machine examples always run. A missing or invalid
+entry makes Accord run the example again. Set `ACCORD_EXAMPLE_CACHE=0`
+to bypass example reads and writes. `--cross-check` also bypasses them.
+The receipt lists examples in source order and counts only reused
+obligations in its ledger total.
 
 On Linux and macOS, Accord skips disk reuse if the cache or key directory
 is writable by the group or other users. If an older installation created
 such a directory, verify that you own it and remove group and other write
 access before checking again.
 
-The ledger caches only `proved`, `refuted` and `weak_callee`
+For solver queries, the ledger caches only `proved`, `refuted` and `weak_callee`
 outcomes. The key holds the normalized script, whether the claim is
 universal or existential, and the compiler and solver builds.
 
@@ -239,7 +253,7 @@ reachable in one table and that another table misses a case. A script holds a
 callee's contract, never its body; an outcome resting on a replayed model, which
 runs the body, is also keyed by every callee's body, and one about the `until`
 of a `fold` by that whole `fold`. An unreadable or nonmatching entry
-is recomputed; undecided checks run again. Examples always execute. Deleting
+is recomputed; undecided checks run again. Deleting
 the ledger costs time only.
 
 Changing intent updates the report without invalidating proof evidence, since

@@ -1,10 +1,10 @@
-//! The evidence ledger: a local cache of what the solvers established, so an
-//! obligation that hasn't changed isn't decided again.
+//! The evidence ledger caches solver evidence and pure example passes.
+//! Examples depend on the interpreter and replay graph alone.
 //!
-//! An entry's key binds the obligation's polarity and script to the
+//! A proof entry's key binds the obligation's polarity and script to the
 //! exact tools that decided it: Z3's and cvc5's versions and the hash of the
 //! running program, so a rebuilt compiler or another solver re-checks
-//! everything. Only proved, refuted and weak-callee outcomes are stored; an
+//! each obligation. Only proved, refuted and weak-callee outcomes are stored; an
 //! undecided obligation is evidence of nothing and is decided again on every
 //! run. Each entry is a
 //! file of its own, written whole and then renamed into place, so an entry
@@ -14,6 +14,7 @@
 //! them and they read back in the new names.
 
 mod collect;
+mod examples;
 mod manifest;
 mod publish;
 pub(crate) use manifest::{Manifest, ManifestProof};
@@ -39,7 +40,9 @@ use crate::{Inputs, Outcome, Refutation};
 #[derive(Clone, Debug)]
 pub(crate) struct Ledger {
     dir: PathBuf,
-    /// The tools that decide obligations, as part of every key.
+    /// The running executable, independent of the solver builds.
+    compiler: String,
+    /// The tools that decide obligations, as part of every proof key.
     tools: String,
     /// Per-user local secret stored outside repositories, used to authenticate
     /// each entry so hand-edited, swapped, or untrusted entries are rejected.
@@ -234,9 +237,12 @@ fn hex_decode_32(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
     let mut diff = 0u8;
-    for i in 0..32 {
+    for i in 0..a.len() {
         diff |= a[i] ^ b[i];
     }
     diff == 0
@@ -268,6 +274,9 @@ impl Ledger {
     /// A ledger in `dir`, or `None` when the tools or local key can't be
     /// identified: then nothing is reused.
     pub fn open(dir: &Path, z3: &Path, cvc5: &Path) -> Option<Ledger> {
+        if std::env::var_os("ACCORD_LEDGER").is_some_and(|v| v == "0") {
+            return None;
+        }
         let secret = local_secret()?;
         // Probe versions and hash all three executables independently. The
         // running executable's hash is memoized by binary_hash within this
@@ -312,6 +321,7 @@ impl Ledger {
         ]);
         Some(Ledger {
             dir: dir.join("evidence"),
+            compiler: program_hash,
             tools,
             secret,
             #[cfg(not(target_arch = "wasm32"))]
@@ -354,6 +364,7 @@ impl Ledger {
     pub fn for_check(&self) -> Self {
         Self {
             dir: self.dir.clone(),
+            compiler: self.compiler.clone(),
             tools: self.tools.clone(),
             secret: self.secret,
             managed: self.managed,
@@ -364,7 +375,25 @@ impl Ledger {
     }
 
     fn path(&self, key: &str) -> PathBuf {
-        self.dir.join(&key[..2]).join(format!("{key}.json"))
+        Self::entry_path(&self.dir, key)
+    }
+
+    fn entry_path(root: &Path, key: &str) -> PathBuf {
+        root.join(&key[..2]).join(format!("{key}.json"))
+    }
+
+    fn read(root: &Path, key: &str) -> Option<Vec<u8>> {
+        let path = Self::entry_path(root, key);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::local::check(root, true).ok()?;
+            crate::local::check(path.parent()?, true).ok()?;
+            crate::local::check(&path, false).ok()?;
+        }
+        if path.metadata().ok()?.len() > collect::LIMIT {
+            return None;
+        }
+        std::fs::read(path).ok()
     }
 
     fn key(&self, polarity: Polarity, script: &str) -> String {
@@ -454,17 +483,7 @@ impl Ledger {
         if let Some(outcome) = entries.read().ok()?.get(&key) {
             return Some(outcome.clone());
         }
-        let path = self.path(&key);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            crate::local::check(&self.dir, true).ok()?;
-            crate::local::check(path.parent()?, true).ok()?;
-            crate::local::check(&path, false).ok()?;
-        }
-        if path.metadata().ok()?.len() > collect::LIMIT {
-            return None;
-        }
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = Self::read(&self.dir, &key)?;
         let outcome = verify_entry(
             &self.secret,
             &key,
@@ -669,6 +688,7 @@ mod tests {
     fn ledger(name: &str) -> Ledger {
         Ledger {
             dir: std::env::temp_dir().join(format!("accord-{name}-{}", std::process::id())),
+            compiler: "test".to_owned(),
             tools: "test".to_owned(),
             secret: [0x5au8; 32],
             #[cfg(not(target_arch = "wasm32"))]
@@ -923,6 +943,7 @@ mod tests {
         // Different compiler version / binary hash in `tools`.
         let other_compiler = Ledger {
             dir: first.dir.clone(),
+            compiler: "other-hash".to_owned(),
             tools: "accord 9.9.9 other-hash".to_owned(),
             secret: first.secret,
             #[cfg(not(target_arch = "wasm32"))]
@@ -935,6 +956,7 @@ mod tests {
         // Different local secret (e.g. a ledger shipped in an untrusted repo).
         let other_machine = Ledger {
             dir: first.dir.clone(),
+            compiler: first.compiler.clone(),
             tools: first.tools.clone(),
             secret: [0xa5u8; 32],
             #[cfg(not(target_arch = "wasm32"))]
