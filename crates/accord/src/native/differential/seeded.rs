@@ -2201,6 +2201,11 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
                 });
             }
         }
+        GenExpr::Slice(t, from, to) => {
+            for t2 in smaller_expr(t, GenTy::Text) {
+                out.push(GenExpr::Slice(Box::new(t2), *from, *to));
+            }
+        }
         GenExpr::ListFor {
             var,
             out_ty,
@@ -2210,7 +2215,7 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
         } => {
             let lty = expr_ty(list);
             let elem_ty = out_ty.elem().expect("out elem");
-            if filter.is_some() {
+            if let Some(f) = filter {
                 out.push(GenExpr::ListFor {
                     var: var.clone(),
                     out_ty: *out_ty,
@@ -2218,6 +2223,15 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
                     filter: None,
                     body: body.clone(),
                 });
+                for f2 in smaller_expr(f, GenTy::Bool) {
+                    out.push(GenExpr::ListFor {
+                        var: var.clone(),
+                        out_ty: *out_ty,
+                        list: list.clone(),
+                        filter: Some(Box::new(f2)),
+                        body: body.clone(),
+                    });
+                }
             }
             for l2 in smaller_expr(list, lty) {
                 out.push(GenExpr::ListFor {
@@ -2246,7 +2260,7 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
             body,
         } => {
             let lty = expr_ty(list);
-            if filter.is_some() {
+            if let Some(f) = filter {
                 out.push(GenExpr::ListSum {
                     width: *width,
                     var: var.clone(),
@@ -2254,6 +2268,15 @@ fn smaller_expr(expr: &GenExpr, ty: GenTy) -> Vec<GenExpr> {
                     filter: None,
                     body: body.clone(),
                 });
+                for f2 in smaller_expr(f, GenTy::Bool) {
+                    out.push(GenExpr::ListSum {
+                        width: *width,
+                        var: var.clone(),
+                        list: list.clone(),
+                        filter: Some(Box::new(f2)),
+                        body: body.clone(),
+                    });
+                }
             }
             for l2 in smaller_expr(list, lty) {
                 out.push(GenExpr::ListSum {
@@ -2783,11 +2806,25 @@ fn run_seed_batch(seeds: Vec<u64>) {
         .collect();
     let results = in_parallel(&cases, threads(), |case| check_case(&clang, case, None));
     for (case, result) in cases.iter().zip(results) {
-        if let Err(err) = result {
-            let shrunk = shrink(case, smaller_case, |c| {
-                matches!(check_case(&clang, c, None), Err(CheckError::Mismatch(_)))
-            });
-            panic!("{}", format_failure_report(&shrunk, err.message()));
+        match result {
+            Ok(()) => {}
+            Err(CheckError::Invalid(msg)) => {
+                panic!(
+                    "generated case {} is invalid:\n{msg}\n\nProgram:\n{}",
+                    case.seed,
+                    render_case(case)
+                );
+            }
+            Err(CheckError::Mismatch(orig_err)) => {
+                let shrunk = shrink(case, smaller_case, |c| {
+                    matches!(check_case(&clang, c, None), Err(CheckError::Mismatch(_)))
+                });
+                let shrunk_err = match check_case(&clang, &shrunk, None) {
+                    Err(err) => err.message().to_string(),
+                    Ok(()) => orig_err,
+                };
+                panic!("{}", format_failure_report(&shrunk, &shrunk_err));
+            }
         }
     }
 }
@@ -2922,6 +2959,62 @@ fn double_negation_agrees_across_oracle_interpreter_typescript_and_native() {
         fold: None,
     };
     check_case(&clang, &case, None).expect("double negation agrees across all backends");
+}
+
+#[test]
+fn constant_bool_if_with_payload_match_typechecks_and_agrees() {
+    let Some(clang) = clang() else { return };
+    // Regression found by seeds 44 and 106 with `ACCORD_TSC`: `if false or true`
+    // caused TypeScript to mark the `else` branch unreachable and stop narrowing
+    // payload-enum `match` expressions (`typeof m === "object"` / `m.$kind`).
+    let case = Case {
+        seed: 44,
+        ret: GenTy::I32,
+        body: GenExpr::If(
+            Box::new(GenExpr::Or(
+                Box::new(GenExpr::Bool(false)),
+                Box::new(GenExpr::Bool(true)),
+            )),
+            Box::new(GenExpr::Int(Width::I32, 0)),
+            Box::new(GenExpr::MatchToken {
+                scrutinee: Box::new(GenExpr::TokenBlank),
+                blank: Box::new(GenExpr::Int(Width::I32, 1)),
+                num_var: "n0".into(),
+                num_body: Box::new(GenExpr::Var("n0".into(), GenTy::I32)),
+                note_label: "s1".into(),
+                note_weight: "w2".into(),
+                note_body: Box::new(GenExpr::Int(Width::I32, 2)),
+            }),
+        ),
+        fold: None,
+    };
+    check_case(&clang, &case, None)
+        .expect("payload match in constant-bool if branch typechecks and agrees");
+}
+
+#[test]
+fn rebinding_match_returning_bare_variant_typechecks_and_agrees() {
+    let Some(clang) = clang() else { return };
+    // Regression for rebinding `match` IIFE arrow functions: when every arm
+    // returns a bare enum variant, TypeScript widens the arrow return type to
+    // `string` unless `arrow_return` annotates it.
+    let case = Case {
+        seed: 0,
+        ret: GenTy::Tone,
+        body: GenExpr::MatchTone {
+            scrutinee: Box::new(GenExpr::CardTone(Box::new(GenExpr::Card(
+                Box::new(GenExpr::Tone(ToneVal::Low)),
+                Box::new(GenExpr::Int(Width::I32, 1)),
+                Box::new(GenExpr::Text("a".into())),
+            )))),
+            low: Box::new(GenExpr::Tone(ToneVal::Low)),
+            mid: Box::new(GenExpr::Tone(ToneVal::Low)),
+            high: Box::new(GenExpr::Tone(ToneVal::Low)),
+        },
+        fold: None,
+    };
+    check_case(&clang, &case, None)
+        .expect("rebinding match returning bare variant typechecks and agrees");
 }
 
 #[test]
