@@ -5,39 +5,27 @@ enum Plan { Free, Pro, Enterprise }
 enum Verdict { Approve, Review, Deny }
 
 /// A refund and the fee kept from it, in hundredths of a cent.
-record Quote {
-    refund: i64,
-    fee: i64,
-    days: i32,
-    failures: u8,
-    waived: Bool,
-}
+record Quote { refund: i64, fee: i64, days: i32, failures: u8, waived: Bool }
 
 /// A verdict and the words an agent reads.
-record Ruling {
-    verdict: Verdict,
-    reason: Text,
-    limit: i64,
-}
+record Ruling { verdict: Verdict, reason: Text, limit: i64 }
 
-/// Splits `amount` cents into a refund and a fee of `fee_bp` basis points.
-fn quote(amount: i64, fee_bp: i64, days: i32, failures: u8) -> Quote
+/// Splits `amount` cents into a refund and a fee: none after three failures
+/// or on the first day, 10% for two weeks, then 25%.
+fn quote(amount: i64, days: i32, failures: u8) -> Quote
     requires amount >= 0 and amount <= 900000000000000
-    requires fee_bp >= 0 and fee_bp <= 10000
     requires days >= 0
     ensures result.refund + result.fee == amount * 10000
     ensures result.refund >= 0 and result.fee >= 0
-    ensures failures >= 3 implies result.fee == 0
+    ensures result.waived == (failures >= 3 or days == 0)
+    ensures result.waived implies result.fee == 0
+    ensures not result.waived and days <= 14 implies result.fee == amount * 1000
+    ensures not result.waived and days > 14 implies result.fee == amount * 2500
+    ensures result.days == days and result.failures == failures
 {
     let waived = failures >= 3 or days == 0
-    let fee = if waived { 0 } else { amount * fee_bp }
-    Quote {
-        refund: amount * 10000 - fee,
-        fee: fee,
-        days: days,
-        failures: failures,
-        waived: waived,
-    }
+    let fee = if waived { 0 } else if days <= 14 { amount * 1000 } else { amount * 2500 }
+    Quote { refund: amount * 10000 - fee, fee: fee, days: days, failures: failures, waived: waived }
 }
 
 /// Takes `cost` tokens from a rate limiter that keeps `reserve` back.
@@ -52,7 +40,9 @@ fn spend(balance: i64, cost: i64, reserve: i64) -> i64
 
 /// The most cents a plan refunds without a person.
 fn ceiling(plan: Plan) -> i64
-    ensures result >= 0
+    ensures plan == Free implies result == 5000
+    ensures plan == Pro implies result == 50000
+    ensures plan == Enterprise implies result == 1000000
 decide {
     | plan == Free => 5000
     | plan == Pro  => 50000
@@ -63,9 +53,17 @@ decide {
 fn classify(plan: Plan, note: Text, amount: i64, risk: u8, repeat: Bool) -> Ruling
     requires length(note) <= 280
     requires amount >= 0
-    ensures risk >= 200 implies result.verdict == Deny
-    ensures result.verdict == Approve implies amount <= result.limit
-    ensures result.verdict == Review implies starts_with(result.reason, "review: ")
+    ensures plan == Free implies result.limit == 5000
+    ensures plan == Pro implies result.limit == 50000
+    ensures plan == Enterprise implies result.limit == 1000000
+    ensures (result.verdict == Deny) == (risk >= 200)
+    ensures risk < 200 and (repeat or amount > result.limit or starts_with(note, "legal"))
+        implies result.verdict == Review
+    ensures result.verdict == Review
+        implies repeat or amount > result.limit or starts_with(note, "legal")
+    ensures result.verdict == Approve implies result.reason == ""
+    ensures result.verdict == Review implies result.reason == "review: " + note
+    ensures result.verdict == Deny implies result.reason == "risk " + decimal(risk)
 {
     let limit = ceiling(plan: plan)
     if risk >= 200 {
@@ -79,7 +77,8 @@ fn classify(plan: Plan, note: Text, amount: i64, risk: u8, repeat: Bool) -> Ruli
 
 /// The cheapest plan that covers `limit` cents.
 fn plan_for(limit: i64) -> Plan
-    ensures result == Free implies limit <= 5000
+    ensures (result == Free) == (limit <= 5000)
+    ensures (result == Enterprise) == (limit > 50000)
 decide {
     | limit <= 5000  => Free
     | limit <= 50000 => Pro

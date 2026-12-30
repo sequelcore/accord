@@ -82,3 +82,14 @@ so the p95 describes rounds, not single calls. `classify` takes a
 the floor. Every call's status and result are checked in the timed loop.
 
 The scratch folder is `%TEMP%\exp-cabi-13687e7`.
+
+## Changes after registration
+
+- **2026-12-30, before any library existed.** Z3 proved all 24 obligations of
+  the registered core, but cvc5 reached its resource limit on `quote`'s
+  `result.refund >= 0 and result.fee >= 0`, because its fee multiplied two
+  variables. `quote` now picks one of three constant rates and loses its
+  `fee_bp` parameter. The contracts of `ceiling`, `classify` and `plan_for`
+  also became exact. Both solvers now prove 38 of 38 obligations in
+  cross-check mode, and no mutant survives. No parity, guard, memory or
+  latency result had been seen.
