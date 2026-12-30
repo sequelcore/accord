@@ -102,6 +102,7 @@ fn rows() -> String {
 
 /// The core with a `main` that makes every call and writes the line the
 /// hosts do, for `accord run`, the generated TypeScript and the executable.
+/// It writes each cell by itself: the solvers can't bound a joined line.
 fn driver() -> String {
     let mut out = format!(
         "{CORE}
@@ -118,21 +119,47 @@ fn verdict_text(verdict: Verdict) -> Text {{
 }}
 
 fn quote_line(q: Quote) -> Bool / {{ stdout }} {{
-    write_stdout(text: \"quote|\" + decimal(q.refund) + \"|\" + decimal(q.fee) + \"|\"
-        + decimal(q.days) + \"|\" + decimal(q.failures) + \"|\" + bit(b: q.waived) + \"\\n\")
+    let cell_0 = write_stdout(text: \"quote\")
+    let cell_1 = write_stdout(text: \"|\")
+    let cell_2 = write_stdout(text: decimal(q.refund))
+    let cell_3 = write_stdout(text: \"|\")
+    let cell_4 = write_stdout(text: decimal(q.fee))
+    let cell_5 = write_stdout(text: \"|\")
+    let cell_6 = write_stdout(text: decimal(q.days))
+    let cell_7 = write_stdout(text: \"|\")
+    let cell_8 = write_stdout(text: decimal(q.failures))
+    let cell_9 = write_stdout(text: \"|\")
+    let cell_10 = write_stdout(text: bit(b: q.waived))
+    let cell_11 = write_stdout(text: \"\\n\")
+    cell_11
 }}
 
 fn spend_line(n: i64) -> Bool / {{ stdout }} {{
-    write_stdout(text: \"spend|\" + decimal(n) + \"\\n\")
+    let cell_0 = write_stdout(text: \"spend\")
+    let cell_1 = write_stdout(text: \"|\")
+    let cell_2 = write_stdout(text: decimal(n))
+    let cell_3 = write_stdout(text: \"\\n\")
+    cell_3
 }}
 
 fn classify_line(r: Ruling) -> Bool / {{ stdout }} {{
-    write_stdout(text: \"classify|\" + verdict_text(verdict: r.verdict) + \"|\" + r.reason
-        + \"|\" + decimal(r.limit) + \"\\n\")
+    let cell_0 = write_stdout(text: \"classify\")
+    let cell_1 = write_stdout(text: \"|\")
+    let cell_2 = write_stdout(text: verdict_text(verdict: r.verdict))
+    let cell_3 = write_stdout(text: \"|\")
+    let cell_4 = write_stdout(text: r.reason)
+    let cell_5 = write_stdout(text: \"|\")
+    let cell_6 = write_stdout(text: decimal(r.limit))
+    let cell_7 = write_stdout(text: \"\\n\")
+    cell_7
 }}
 
 fn plan_for_line(plan: Plan) -> Bool / {{ stdout }} {{
-    write_stdout(text: \"plan_for|\" + plan_text(plan: plan) + \"\\n\")
+    let cell_0 = write_stdout(text: \"plan_for\")
+    let cell_1 = write_stdout(text: \"|\")
+    let cell_2 = write_stdout(text: plan_text(plan: plan))
+    let cell_3 = write_stdout(text: \"\\n\")
+    cell_3
 }}
 
 "
