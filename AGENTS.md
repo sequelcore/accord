@@ -2,6 +2,11 @@
 
 ## Rules
 
+- **This is a research project.** Start from first principles and current
+  papers and tools, and recommend the most ambitious design the evidence
+  supports, even if it replaces existing syntax, architecture or code. State
+  its risks and the experiment that would refute it; don't offer an
+  incremental option merely because it is safer.
 - **Fail closed.** A result claims only what was checked: an obligation is
   proved only when a solver proved it. A timeout, an unknown answer, an
   unsupported construct or a disagreement between solvers is reported as
@@ -17,9 +22,11 @@
   [native code constraints](docs/design/native-code-constraints.md) and
   settle any decision it lists as costly to reverse.
 - **Grow by the roadmap's target.** Add only what the current stage's target
-  needs. The roadmap plans every stage's target in advance; a change to a
-  target is a roadmap change, not a decision made inside a stage. From stage
-  7 each stage takes at least one target from outside Tesota.
+  needs. This limits what a stage merges, not what you may propose: when
+  evidence favors a redesign, propose the roadmap change. The roadmap plans
+  every stage's target in advance; a change to a target is a roadmap change,
+  not a decision made inside a stage. From stage 7 each stage takes at least
+  one target from outside Tesota.
 - **Independent of Tesota.** No Tesota code or vocabulary in Accord's API.
 - **Design on merit.** How Tesota or quint-ts solves something is a reference,
   not a template; a Tesota rule is a target to port, not a design to copy.
