@@ -1,18 +1,18 @@
 /// The customer's plan.
-enum Plan { Free, Pro, Enterprise }
+pub enum Plan { Free, Pro, Enterprise }
 
 /// What to do with a refund request.
-enum Verdict { Approve, Review, Deny }
+pub enum Verdict { Approve, Review, Deny }
 
 /// A refund and the fee kept from it, in hundredths of a cent.
-record Quote { refund: i64, fee: i64, days: i32, failures: u8, waived: Bool }
+pub record Quote { refund: i64, fee: i64, days: i32, failures: u8, waived: Bool }
 
 /// A verdict and the words an agent reads.
-record Ruling { verdict: Verdict, reason: Text, limit: i64 }
+pub record Ruling { verdict: Verdict, reason: Text, limit: i64 }
 
 /// Splits `amount` cents into a refund and a fee: none after three failures
 /// or on the first day, 10% for two weeks, then 25%.
-fn quote(amount: i64, days: i32, failures: u8) -> Quote
+pub fn quote(amount: i64, days: i32, failures: u8) -> Quote
     requires amount >= 0 and amount <= 900000000000000
     requires days >= 0
     ensures result.refund + result.fee == amount * 10000
@@ -29,7 +29,7 @@ fn quote(amount: i64, days: i32, failures: u8) -> Quote
 }
 
 /// Takes `cost` tokens from a rate limiter that keeps `reserve` back.
-fn spend(balance: i64, cost: i64, reserve: i64) -> i64
+pub fn spend(balance: i64, cost: i64, reserve: i64) -> i64
     requires cost >= 0
     requires balance - cost >= reserve
     ensures result == balance - cost
@@ -50,7 +50,7 @@ decide {
 }
 
 /// Decides a refund request from the customer's own words.
-fn classify(plan: Plan, note: Text, amount: i64, risk: u8, repeat: Bool) -> Ruling
+pub fn classify(plan: Plan, note: Text, amount: i64, risk: u8, repeat: Bool) -> Ruling
     requires length(note) <= 280
     requires amount >= 0
     ensures plan == Free implies result.limit == 5000
@@ -76,7 +76,7 @@ fn classify(plan: Plan, note: Text, amount: i64, risk: u8, repeat: Bool) -> Ruli
 }
 
 /// The cheapest plan that covers `limit` cents.
-fn plan_for(limit: i64) -> Plan
+pub fn plan_for(limit: i64) -> Plan
     ensures (result == Free) == (limit <= 5000)
     ensures (result == Enterprise) == (limit > 50000)
 decide {

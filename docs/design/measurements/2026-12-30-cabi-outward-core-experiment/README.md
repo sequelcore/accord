@@ -93,3 +93,10 @@ The scratch folder is `%TEMP%\exp-cabi-13687e7`.
   also became exact. Both solvers now prove 38 of 38 obligations in
   cross-check mode, and no mutant survives. No parity, guard, memory or
   latency result had been seen.
+- **2026-12-30, before the first call of the library.** Generated TypeScript
+  takes and gives an `i64` as a `number`, and throws a `RangeError` for one
+  that isn't a [safe integer](../../../typescript.md). So TypeScript runs the
+  vectors twice. As a whole generated program, whose integers are `bigint`s
+  inside, it must match on every vector. Through its exported functions it
+  must match on at least 20 and throw on the rest. The core's exports became
+  `pub` for this.

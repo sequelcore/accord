@@ -48,6 +48,7 @@ pub use collections::{
     accord_pairs_push, accord_pairs_sort_gather, accord_vec_freeze, accord_vec_new,
     accord_vec_push,
 };
+pub mod cabi;
 pub mod db;
 pub use db::{
     accord_apply, accord_databases_mark, accord_databases_release, accord_open_database,
@@ -1096,7 +1097,12 @@ pub unsafe extern "C-unwind" fn accord_item(
 
 /// Ends the process because the runtime itself can't go on, even while a
 /// service handles other requests: what it holds may be wrong from here on.
+/// A process that isn't Accord's isn't ended: the call it made is
+/// ([`request::hosted`]).
 fn halt(reason: &str) -> ! {
+    if request::hosting() {
+        request::fault();
+    }
     let program = PROGRAM.get().map_or("", String::as_str);
     report(program, &format!("the native runtime stopped: {reason}"));
     exit_stopped();
@@ -1265,6 +1271,11 @@ impl Alive {
         COUNT.replace(COUNT.get() + n)
     }
 
+    /// Says no value is alive.
+    fn reset(&self) {
+        COUNT.set(0);
+    }
+
     /// Takes `n` away and gives the count before.
     fn fetch_sub(&self, n: i64, order: Ordering) -> i64 {
         self.fetch_add(-n, order)
@@ -1357,6 +1368,8 @@ mod request {
     thread_local! {
         /// Whether this thread is handling a service's request.
         static HANDLING: Cell<bool> = const { Cell::new(false) };
+        /// Whether it runs a call another language's process made.
+        static HOSTING: Cell<bool> = const { Cell::new(false) };
         /// What the request allocated and hasn't freed.
         static LIVE: RefCell<Live> = RefCell::new(Live::default());
     }
@@ -1370,8 +1383,20 @@ mod request {
     /// Why a request stopped, as [`stop`] unwinds with it.
     struct Stopped(String);
 
+    /// Why a hosted call ended, when the runtime itself is at fault.
+    struct Faulted;
+
     pub(super) fn handling() -> bool {
         HANDLING.get()
+    }
+
+    pub(super) fn hosting() -> bool {
+        HOSTING.get()
+    }
+
+    /// Ends the hosted call, through the compiled code, to [`hosted`].
+    pub(super) fn fault() -> ! {
+        resume_unwind(Box::new(Faulted))
     }
 
     /// Records memory allocated for a value, or for a builder of a size.
@@ -1425,6 +1450,31 @@ mod request {
             halt(&format!("inputs or databases never closed: {open}"));
         }
         ended
+    }
+
+    /// Runs a call another language's process made, as `run`, and gives its
+    /// status ([`crate::cabi`]). Unlike [`handled`] it never ends the
+    /// process. A call that leaves a value behind is a fault, and what it
+    /// left is freed.
+    pub(crate) fn hosted(run: impl FnOnce() -> i32) -> i32 {
+        use crate::cabi::{FAULT, OK, STOPPED};
+        WITHIN.set(None);
+        HANDLING.set(true);
+        HOSTING.set(true);
+        let ran = catch_unwind(AssertUnwindSafe(run));
+        HOSTING.set(false);
+        HANDLING.set(false);
+        let status = match ran {
+            Ok(OK) if LIVE.with_borrow(Live::is_empty) => return OK,
+            Ok(OK) => FAULT,
+            Ok(status) => status,
+            Err(payload) if payload.is::<Stopped>() => STOPPED,
+            Err(_) => FAULT,
+        };
+        release();
+        // A fault can leave the count wrong, and no value is alive now.
+        ALIVE.reset();
+        status
     }
 
     /// Lets go of everything the request that stopped still held, which the
@@ -1631,7 +1681,7 @@ mod request {
 /// A value of `length` elements of `size` bytes each, counted once, its
 /// elements not yet written. A value too large to allocate stops the run.
 #[unsafe(no_mangle)]
-pub extern "C" fn accord_alloc(length: i64, size: i64) -> *mut Header {
+pub extern "C-unwind" fn accord_alloc(length: i64, size: i64) -> *mut Header {
     let bytes = usize::try_from(length)
         .ok()
         .zip(usize::try_from(size).ok())
@@ -1661,7 +1711,7 @@ pub extern "C" fn accord_alloc(length: i64, size: i64) -> *mut Header {
 ///
 /// `value` must come from [`accord_alloc`] and not have been freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn accord_free(value: *mut Header) {
+pub unsafe extern "C-unwind" fn accord_free(value: *mut Header) {
     let known = request::freed(value.cast());
     if ALIVE.fetch_sub(1, Ordering::Relaxed) <= 0 || !known {
         halt("a value was freed more often than allocated");
@@ -1871,7 +1921,7 @@ pub unsafe extern "C" fn accord_text_starts_with(t: *const Header, prefix: *cons
 
 /// `n`'s decimal text, as a new `Text`.
 #[unsafe(no_mangle)]
-pub extern "C" fn accord_decimal(n: i64) -> *mut Header {
+pub extern "C-unwind" fn accord_decimal(n: i64) -> *mut Header {
     let digits = n.to_string();
     text(
         digits

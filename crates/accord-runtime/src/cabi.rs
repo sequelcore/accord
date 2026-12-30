@@ -1,0 +1,254 @@
+//! The runtime's side of an experimental C library
+//! (`crates/accord/src/native/cabi.rs`): it runs one exported call inside a
+//! host process that isn't Accord's, so nothing here ends that process. A
+//! stop, or a fault of the runtime, unwinds to [`accord_cabi_call`] and
+//! becomes a status.
+//!
+//! No value crosses with its [`Header`]: text comes in as UTF-8 the host
+//! keeps, and goes out as a UTF-8 buffer of its own, which the host frees
+//! through [`accord_cabi_free`].
+
+use std::collections::BTreeSet;
+use std::ffi::c_void;
+use std::sync::{Mutex, PoisonError};
+
+use super::{ALIVE, Header, accord_alloc, elements, halt, heap, request};
+
+/// The call gave its result.
+pub const OK: i32 = 0;
+/// A pointer is null, or isn't aligned for what it points to.
+pub const POINTER: i32 = 1;
+/// An integer or a `Bool` is outside its type.
+pub const RANGE: i32 = 2;
+/// An enum's number names no variant.
+pub const VARIANT: i32 = 3;
+/// A text isn't UTF-8.
+pub const ENCODING: i32 = 4;
+/// A text holds a character beyond U+2FFFF, or is too long to address.
+pub const CHARACTER: i32 = 5;
+/// The arguments break a `requires`.
+pub const REQUIRES: i32 = 6;
+/// The compiled code stopped, as at an operation that overflows.
+pub const STOPPED: i32 = 7;
+/// The runtime or the compiler is at fault, or memory ran out.
+pub const FAULT: i32 = 8;
+/// The buffer to free isn't one the library gave, or was freed already.
+pub const FOREIGN: i32 = 9;
+
+/// An export's compiled body: it reads its arguments from `frame`.
+pub type Body = unsafe extern "C-unwind" fn(frame: *mut c_void) -> i32;
+
+/// The buffers hosts hold, of every thread.
+static HELD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+
+/// Runs `body` on `frame` and gives its status. Whatever happens, no value
+/// this thread allocated for the call outlives it.
+///
+/// # Safety
+///
+/// `frame` must be what `body` reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn accord_cabi_call(body: Body, frame: *mut c_void) -> i32 {
+    // SAFETY: the caller passes the frame the body reads.
+    request::hosted(|| unsafe { body(frame) })
+}
+
+/// Reads `length` bytes of UTF-8 at `bytes` as a new `Text` written to `to`:
+/// [`OK`], or why it can't.
+///
+/// # Safety
+///
+/// `bytes` must be null or point to `length` readable bytes, and `to` be
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn accord_cabi_text(
+    bytes: *const u8,
+    length: usize,
+    to: *mut *mut Header,
+) -> i32 {
+    if bytes.is_null() {
+        return POINTER;
+    }
+    // A slice can't be longer.
+    if isize::try_from(length).is_err() {
+        return CHARACTER;
+    }
+    // SAFETY: the caller passes `length` readable bytes, not null.
+    let Ok(given) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(bytes, length) })
+    else {
+        return ENCODING;
+    };
+    let mut count = 0;
+    for c in given.chars() {
+        if u32::from(c) > 0x2FFFF {
+            return CHARACTER;
+        }
+        count += 1;
+    }
+    let value = accord_alloc(count, 4);
+    // SAFETY: `accord_alloc` gave room for `count` code points after the
+    // header, and `to` is writable.
+    unsafe {
+        let start = value.add(1).cast::<u32>();
+        for (at, c) in given.chars().enumerate() {
+            start.add(at).write(u32::from(c));
+        }
+        to.write(value);
+    }
+    OK
+}
+
+/// Writes `text` as a new UTF-8 buffer for the host to `data`, and its
+/// length in bytes to `length`. `text` stays the caller's. An empty text has
+/// a buffer too, so a null pointer never means one.
+///
+/// # Safety
+///
+/// `text` must be a `Text`, and `data` and `length` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn accord_cabi_give(
+    text: *const Header,
+    data: *mut *mut u8,
+    length: *mut usize,
+) {
+    // SAFETY: the caller passes a `Text`.
+    let points = unsafe { elements::<u32>(text) };
+    let character = |&point: &u32| match char::from_u32(point) {
+        Some(c) => c,
+        None => halt(&format!("a `Text` holds {point}, which is no character")),
+    };
+    let size: usize = points.iter().map(|p| character(p).len_utf8()).sum();
+    // SAFETY: `malloc` takes any size.
+    let buffer = unsafe { heap::malloc(size.max(1)) }.cast::<u8>();
+    if buffer.is_null() {
+        halt(&format!("out of memory allocating {size} bytes"));
+    }
+    let mut at = 0;
+    for point in points {
+        let mut encoded = [0; 4];
+        let encoded = character(point).encode_utf8(&mut encoded).as_bytes();
+        // SAFETY: the buffer holds the encodings of every character, one
+        // after another, and this one starts at `at`.
+        unsafe { std::ptr::copy_nonoverlapping(encoded.as_ptr(), buffer.add(at), encoded.len()) };
+        at += encoded.len();
+    }
+    held().insert(buffer.addr());
+    // SAFETY: the caller passes somewhere to write.
+    unsafe {
+        data.write(buffer);
+        length.write(size);
+    }
+}
+
+/// Frees a buffer [`accord_cabi_give`] gave, from any thread: [`OK`], for a
+/// null pointer too, or [`FOREIGN`] for one no host holds, which is left
+/// alone.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_cabi_free(data: *mut u8) -> i32 {
+    if data.is_null() {
+        return OK;
+    }
+    if !held().remove(&data.addr()) {
+        return FOREIGN;
+    }
+    // SAFETY: `malloc` gave it, and it left the set of those not yet freed.
+    unsafe { heap::free(data.cast()) };
+    OK
+}
+
+/// How many buffers hosts hold, and values this thread's calls left behind.
+#[unsafe(no_mangle)]
+pub extern "C" fn accord_cabi_live() -> i64 {
+    held().len() as i64 + ALIVE.load()
+}
+
+fn held() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{accord_free, accord_stop};
+
+    unsafe extern "C-unwind" fn stops(_: *mut c_void) -> i32 {
+        accord_alloc(4, 4);
+        // SAFETY: the message is UTF-8.
+        unsafe { accord_stop(b"stop".as_ptr(), 4) }
+    }
+
+    unsafe extern "C-unwind" fn too_large(_: *mut c_void) -> i32 {
+        accord_alloc(4, 4);
+        accord_alloc(i64::MAX, 8);
+        OK
+    }
+
+    unsafe extern "C-unwind" fn frees_twice(_: *mut c_void) -> i32 {
+        let value = accord_alloc(4, 4);
+        // SAFETY: the first is right, and the second is refused before it
+        // touches the memory.
+        unsafe {
+            accord_free(value);
+            accord_free(value);
+        }
+        OK
+    }
+
+    unsafe extern "C-unwind" fn leaks(_: *mut c_void) -> i32 {
+        accord_alloc(4, 4);
+        OK
+    }
+
+    unsafe extern "C-unwind" fn refuses(_: *mut c_void) -> i32 {
+        accord_alloc(4, 4);
+        REQUIRES
+    }
+
+    unsafe extern "C-unwind" fn panics(_: *mut c_void) -> i32 {
+        accord_alloc(4, 4);
+        std::panic::resume_unwind(Box::new("a bug"));
+    }
+
+    #[test]
+    fn nothing_a_call_does_ends_the_process_or_outlives_it() {
+        let bodies: [(Body, i32); 6] = [
+            (stops, STOPPED),
+            (too_large, FAULT),
+            (frees_twice, FAULT),
+            (leaks, FAULT),
+            (refuses, REQUIRES),
+            (panics, FAULT),
+        ];
+        for _ in 0..3 {
+            for (body, status) in bodies {
+                // SAFETY: no body reads its frame.
+                let got = unsafe { accord_cabi_call(body, std::ptr::null_mut()) };
+                assert_eq!(got, status);
+                assert_eq!(ALIVE.load(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_buffer_is_freed_once_and_a_foreign_one_never() {
+        let mut value = std::ptr::null_mut();
+        let (mut data, mut length) = (std::ptr::null_mut(), 0);
+        let given = "é\u{0}界😀";
+        // SAFETY: each pointer is what its function asks for.
+        unsafe {
+            assert_eq!(
+                accord_cabi_text(given.as_ptr(), given.len(), &mut value),
+                OK
+            );
+            accord_cabi_give(value, &mut data, &mut length);
+            accord_free(value);
+            let read = std::slice::from_raw_parts(data, length);
+            assert_eq!(read, given.as_bytes());
+        }
+        let mut own = 7_u8;
+        assert_eq!(accord_cabi_free(&mut own), FOREIGN);
+        assert_eq!(accord_cabi_free(data), OK);
+        assert_eq!(accord_cabi_free(data), FOREIGN);
+        assert_eq!(accord_cabi_free(std::ptr::null_mut()), OK);
+    }
+}
