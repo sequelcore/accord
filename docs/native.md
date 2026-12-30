@@ -12,14 +12,37 @@ describes what builds today.
 accord build <file or folder> --target native --out <folder> [--entry main|handle]
 ```
 
+### What the translation checks cover
+
+Both native backends compare supported definitions in the checked source
+with their lowered control flow. Z3 and cvc5 must both rule out a difference
+for every input of the declared widths. A mismatch, disagreement, timeout
+or unknown answer stops the build for that definition.
+
+The check covers Boolean and integer expressions, branches, local calls
+with scalar arguments and results, and self calls in tail position. It
+compares results, overflow stops and messages, and the order, targets and
+arguments of calls. Each matched call can return any value of its type.
+The check compares the next arguments at a tail jump. It also handles
+flat scalar machine states and the byte-counting loop in `wc`'s `Tally`,
+checking the initial counters, one arbitrary iteration and the exit.
+
+Other source constructs, including text operations and general collection
+loops, are outside this check. They still use the ordinary checked
+instructions. The receipt covers source verification only. These checks
+do not prove the whole executable equivalent or remove runtime checks.
+
 ### Experimental direct Windows build
 
 On Windows x86-64 MSVC, set `ACCORD_BACKEND=fast_x64` to try the direct
 emitter for `main`. It needs `lld-link` on the path and the MSVC and Windows
-SDK libraries. It runs the usual verification and ownership checks, checks
-the emitted instructions against the lowered functions, then writes a COFF
-`.obj`, an `.exe` and the verification receipt. The receipt covers the
-source check only. The machine code isn't proved equivalent.
+SDK libraries. After verification and ownership checks, a decoder checks
+the emitted instructions against the lowered functions. It independently
+computes stack slots, space for parallel copies and outgoing arguments,
+and the aligned frame size. Tests use both solvers to check the arithmetic,
+overflow, comparison and branch templates against a bit-vector model of
+the instructions. The build writes a COFF `.obj`, an `.exe` and the
+verification receipt.
 
 This experiment accepts scalar arithmetic, comparisons, branches, plain
 enums, flat scalar records and variants, local and recursive calls (checked

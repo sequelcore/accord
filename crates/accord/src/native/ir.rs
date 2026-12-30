@@ -456,6 +456,7 @@ impl<T: Eq + Hash> Numbered<T> {
 /// The functions written so far, the messages they stop with, and the
 /// functions still to write.
 pub(crate) struct Module<'a> {
+    pub(super) solvers: Option<&'a crate::Solvers>,
     program: &'a Program,
     /// Each function, in the order its definition is written; those after
     /// `written` are still to write.
@@ -472,6 +473,7 @@ pub(crate) struct Module<'a> {
 impl<'a> Module<'a> {
     pub(crate) fn new(program: &'a Program) -> Module<'a> {
         Module {
+            solvers: None,
             program,
             order: Vec::new(),
             written: 0,
@@ -530,7 +532,18 @@ impl<'a> Module<'a> {
                     });
                 }
             };
-            let definition = super::emit::define(self, next, &settled(lowered, self.program))?;
+            let flow = settled(lowered, self.program);
+            if let Some(solvers) = self.solvers {
+                super::validate::gate(self.program, next, &flow, solvers).map_err(|reason| {
+                    let (f, _) = next.of(self.program);
+                    Unsupported {
+                        line: f.line,
+                        file: f.file,
+                        what: reason,
+                    }
+                })?;
+            }
+            let definition = super::emit::define(self, next, &flow)?;
             self.definitions.push(definition);
         }
         Ok(code.symbol())

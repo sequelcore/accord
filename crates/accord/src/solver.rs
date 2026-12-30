@@ -902,6 +902,17 @@ impl Solvers {
         matches!(answers, (Answer::Unsat, Answer::Unsat, ..))
     }
 
+    /// Translation validation accepts only two definitive answers to this
+    /// exact query. No replay, retry or inference from a partial answer.
+    pub(crate) fn validates_translation(&self, script: &str) -> bool {
+        let (z3, cvc5, ..) = self.cached_answers(script, &[]);
+        Self::translation_agreement(&z3, &cvc5)
+    }
+
+    fn translation_agreement(z3: &Answer, cvc5: &Answer) -> bool {
+        matches!((z3, cvc5), (Answer::Unsat, Answer::Unsat))
+    }
+
     fn query_key(&self, script: &str, params: &[String]) -> QueryKey {
         QueryKey {
             #[cfg(not(target_arch = "wasm32"))]
@@ -1054,6 +1065,22 @@ mod tests {
     #[cfg(unix)]
     use std::path::PathBuf;
     use std::time::Duration;
+
+    #[test]
+    fn validate_translation_needs_two_proofs() {
+        let answers = [
+            Answer::Unsat,
+            Answer::Sat(vec![]),
+            Answer::Unknown(super::reply::TIMEOUT.into()),
+            Answer::Unknown("incomplete".into()),
+            Answer::Guess("resource limit".into(), vec![]),
+        ];
+        for (i, z3) in answers.iter().enumerate() {
+            for (j, cvc5) in answers.iter().enumerate() {
+                assert_eq!(Solvers::translation_agreement(z3, cvc5), i == 0 && j == 0);
+            }
+        }
+    }
 
     #[test]
     fn scheduling_state_follows_the_check_not_the_pool() {
