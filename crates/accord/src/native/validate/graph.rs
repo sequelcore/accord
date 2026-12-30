@@ -180,7 +180,8 @@ pub(super) fn simulate(
     let mut incoming: Vec<Vec<(String, Vec<String>)>> = vec![vec![]; f.blocks.len()];
     let mut done = vec![false; f.blocks.len()];
     let mut trace = Trace::default();
-    for at in order(f, head)? {
+    let order = order(f, head)?;
+    for &at in &order {
         let block = &f.blocks[at.0];
         done[at.0] = true;
         trace.live = if at == ENTRY {
@@ -292,6 +293,38 @@ pub(super) fn simulate(
             }
             Terminator::Refused { .. } => return None,
         }
+    }
+    // For a branching scalar function whose only exits are returns,
+    // reconstruct the result backwards. A single selection per branch
+    // avoids asking the solvers to rediscover that hundreds of leaf
+    // guards partition the input. Calls still have their forward guards.
+    if matches!(f.result, Ty::Bool | Ty::Int(_))
+        && trace.exits.iter().all(|e| e.kind == Kind::Return)
+        && f.blocks
+            .iter()
+            .all(|b| matches!(b.end, Terminator::Branch { .. } | Terminator::Return(_)))
+    {
+        let mut results: Vec<Option<String>> = vec![None; f.blocks.len()];
+        for at in order.into_iter().rev() {
+            let result = match f.blocks[at.0].end {
+                Terminator::Return(v) => terms[v.0].clone()?,
+                Terminator::Branch {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    let cond = terms[condition.0].as_ref()?;
+                    let a = results[then.0].as_ref()?;
+                    let b = results[otherwise.0].as_ref()?;
+                    q.int(format!("(ite (= {cond} 1) {a} {b})"))
+                }
+                _ => return None,
+            };
+            results[at.0] = Some(result);
+        }
+        trace.exits.clear();
+        trace.live = "true".into();
+        trace.exit(Kind::Return, vec![results[ENTRY.0].take()?]);
     }
     Some(trace)
 }

@@ -21,7 +21,7 @@
 //! through the same runtime functions and helpers.
 
 use super::flow::{Block, Function, Instruction, Terminator, Value};
-use super::ir::{Code, Helper, Lines, Module, Ty, Unsupported};
+use super::ir::{Code, Helper, Lines, Module, Refusal, Ty};
 use super::lower::{Answer, Op, Runtime};
 use crate::obligation::MAX_LENGTH;
 use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
@@ -31,7 +31,7 @@ pub(crate) fn define(
     module: &mut Module,
     code: Code,
     function: &Function<Op>,
-) -> Result<String, Unsupported> {
+) -> Result<String, Refusal> {
     // Constants are written where they are used, which may come before
     // the block that defines them in the text.
     let mut constants = vec![None; function.values.len()];
@@ -200,7 +200,7 @@ impl Writer<'_> {
         &mut self,
         module: &mut Module,
         instruction: &Instruction<Op>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<(), Refusal> {
         let (value, op, operands) = match instruction {
             Instruction::Define {
                 value,

@@ -1,13 +1,11 @@
 //! Fixed-frame x64 emitter and independent instruction and relocation decoder.
+#[cfg(test)]
+use super::{emit, ir::Module, ownership};
 use super::{
-    counts,
     flow::{Block, Function, Instruction, Terminator, Value},
     ir::{Code, Ty},
     lower::{self, Op, Runtime},
-    ownership,
 };
-#[cfg(test)]
-use super::{emit, ir::Module};
 #[cfg(test)]
 use crate::interpret;
 use crate::syntax::{Arith, MAX_DEPTH, Op as Relation, Program, Width};
@@ -51,12 +49,10 @@ fn reachable(
     let mut ids = vec![native.index];
     let mut fs = Vec::new();
     while let Some(&id) = ids.get(fs.len()) {
-        let mut f = counts::insert(
+        let mut f = super::ir::settled(
             lower::function(&native.program, Code::Function(id)).map_err(|e| e.what)?,
+            &native.program,
         );
-        ownership::verify(&f).map_err(|e| format!("ownership: {e:?}"))?;
-        lower::origins(&f, &native.program, super::flow::Operation::signature)
-            .map_err(|e| format!("origins: {e:?}"))?;
         // Compare program identities before assigning dense image indices.
         super::validate::gate(&native.program, Code::Function(id), &f, solvers)?;
         for b in &mut f.blocks {
@@ -105,10 +101,10 @@ fn fixture(source: &str) -> (Program, Vec<Flow>) {
     let program = crate::package::program_of(&sources).expect("checked").0;
     let fs = (0..program.functions.len())
         .map(|i| {
-            let f = counts::insert(lower::function(&program, Code::Function(i)).unwrap());
-            ownership::verify(&f).unwrap();
-            lower::origins(&f, &program, super::flow::Operation::signature).unwrap();
-            f
+            super::ir::settled(
+                lower::function(&program, Code::Function(i)).unwrap(),
+                &program,
+            )
         })
         .collect();
     (program, fs)
@@ -750,6 +746,31 @@ fn faulty_allocator() {
         ALLOCATION_FAULT.set(saved);
         assert!(verdict.is_err(), "allocator fault {i}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn outgoing_stack_arguments_need_space_beyond_shadow_space() {
+    let (_, fs) = fixture(
+        "fn caller(x:i64)->i64 { take(a:x,b:x,c:x,d:x,e:x,f:x) }
+        fn take(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64)->i64 { e + f }",
+    );
+    validate(&fs, &compile(&fs).unwrap()).unwrap();
+    // Omit the two stack arguments when reserving space in the caller.
+    // The callee still reads them at their correct ABI offsets.
+    let saved = ALLOCATION_FAULT.replace(|layout| {
+        if layout.words == 2 {
+            layout.frame = ((layout.words + 1 + 4) * 8).next_multiple_of(16) as i32;
+        }
+    });
+    let image = compile(&fs).unwrap();
+    let verdict = validate(&fs, &image);
+    ALLOCATION_FAULT.set(saved);
+    assert_eq!(
+        image.layouts[0].frame,
+        layout(&fs[0], None).unwrap().frame - 16
+    );
+    assert!(verdict.is_err());
 }
 
 // Read the instruction stream once. Every claimed destination must

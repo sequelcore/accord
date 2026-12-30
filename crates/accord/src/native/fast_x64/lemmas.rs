@@ -93,13 +93,16 @@ fn checked_templates() {
             };
             let script = arithmetic(binary(&image), arith, width);
             assert!(
-                solvers.validates_translation(&script),
+                solvers.validates_translation(&script).unwrap(),
                 "{ty} {operator}: {script}"
             );
             if operator == "+" && ty == "i64" {
                 image.bytes[image.ends[0] + 15] = 0x29; // SUB in place of ADD
                 assert!(validate(&fs, &image).is_err());
-                assert!(!solvers.validates_translation(&arithmetic(binary(&image), arith, width)));
+                assert_eq!(
+                    solvers.validates_translation(&arithmetic(binary(&image), arith, width)),
+                    Ok(false)
+                );
             }
         }
     }
@@ -154,7 +157,7 @@ fn comparison_and_branch_templates() {
                 panic!()
             };
             let script = comparison(binary(&image), pred);
-            assert!(solvers.validates_translation(&script), "{script}");
+            assert!(solvers.validates_translation(&script).unwrap(), "{script}");
         }
     }
     let (_, image) = template("fn choose(b:Bool)->i64 { if b { 42 } else { 7 } }");
@@ -167,12 +170,16 @@ fn comparison_and_branch_templates() {
         0x84 => "zf",
         _ => panic!(),
     };
-    assert!(solvers.validates_translation(&format!(
-        "(set-logic QF_BV)
+    assert!(
+        solvers
+            .validates_translation(&format!(
+                "(set-logic QF_BV)
 (declare-const b (_ BitVec 1))
 (define-fun r () (_ BitVec 64) ((_ zero_extend 63) b))
 (define-fun zf () Bool (= (bvand r r) (_ bv0 64)))
 (assert (distinct {taken} (= b #b1)))
 (check-sat)\n"
-    )));
+            ))
+            .unwrap()
+    );
 }

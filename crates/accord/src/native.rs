@@ -309,14 +309,21 @@ fn written(
 ) -> Result<(String, String), Diagnostic> {
     let mut module = ir::Module::new(program);
     module.solvers = solvers;
-    let symbol = module.function(index).map_err(|refused| {
-        unsupported(
-            refused.line,
-            refused.file,
-            names,
-            &format!("native code doesn't build {} yet", refused.what),
-        )
-    })?;
+    let symbol = module
+        .function(index)
+        .map_err(|refused| match refused.reason {
+            ir::Reason::Unsupported(what) => unsupported(
+                refused.line,
+                refused.file,
+                names,
+                &format!("native code doesn't build {what} yet"),
+            ),
+            ir::Reason::Undecided(reason) => Diagnostic {
+                code: DiagnosticCode::ObligationUndecided,
+                ..Diagnostic::new(refused.line, reason)
+                    .in_file(names.get(refused.file).map_or("", String::as_str))
+            },
+        })?;
     Ok((module.finish(), symbol))
 }
 

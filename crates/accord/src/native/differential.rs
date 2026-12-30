@@ -387,9 +387,10 @@ fn members(program: &Program) -> impl Iterator<Item = (usize, usize)> {
 fn none_callable(program: &Program) -> String {
     let refused = |(machine, member): (usize, usize)| {
         let built = Module::new(program).member(machine, member);
-        built
-            .err()
-            .map(|refused| format!("a machine member: {}", refused.what))
+        built.err().map(|refused| match refused.reason {
+            super::ir::Reason::Unsupported(what) => format!("a machine member: {what}"),
+            super::ir::Reason::Undecided(reason) => panic!("{reason}"),
+        })
     };
     let reasons: BTreeSet<String> = (0..program.functions.len())
         .filter_map(|index| left_out(program, index).map(str::to_string))

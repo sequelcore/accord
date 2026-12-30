@@ -14,6 +14,54 @@ fn fixture(source: &str) -> (Program, Function<Op>) {
 }
 
 #[test]
+fn files_read_owns_handles_even_when_the_body_is_scalar() {
+    let (p, f) = fixture(
+        "fn size(x: i64) -> i64 / { files_read } { x }
+        fn main(args: List<Text>) -> i32 / { files_read } { if size(1) == 1 { 0 } else { 1 } }",
+    );
+    let solvers = Solvers::from_env().unwrap();
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &solvers),
+        Verdict::Unsupported
+    );
+    super::gate(&p, Code::Function(0), &f, &solvers).unwrap();
+}
+
+#[test]
+fn width_tree_fits_the_default_budgets() {
+    let (p, f) = fixture(include_str!(
+        "../../../../../conformance/packages/wc-data/widths/widths.accord"
+    ));
+    assert_eq!(f.name, "display_width");
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &Solvers::from_env().unwrap()),
+        Verdict::Validated
+    );
+}
+
+#[test]
+fn merged_return_keeps_the_branch_direction() {
+    let (p, mut f) =
+        fixture("fn classify(x:i64)->i64 { if x < 0 { 1 } else if x == 0 { 2 } else { 3 } }");
+    let solvers = Solvers::from_env().unwrap();
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &solvers),
+        Verdict::Validated
+    );
+    let Terminator::Branch {
+        then, otherwise, ..
+    } = &mut f.blocks[0].end
+    else {
+        panic!()
+    };
+    std::mem::swap(then, otherwise);
+    assert_eq!(
+        check(&p, Code::Function(0), &f, &solvers),
+        Verdict::Rejected
+    );
+}
+
+#[test]
 fn semantic_faults() {
     let solvers = Solvers::from_env().unwrap();
     let (p, f) = fixture("fn diff(x:i64,y:i64)->i64 { if x < y { x + y } else { x - y } }");
@@ -95,7 +143,43 @@ fn calls_match_arguments_even_when_the_result_is_dead() {
         check(&p, Code::Function(0), &f, &solvers),
         Verdict::Rejected
     );
-    assert!(super::gate(&p, Code::Function(0), &f, &solvers).is_err());
+}
+
+#[test]
+#[should_panic(expected = "compiler fault: sum: lowered flow fails translation validation")]
+fn confirmed_mismatch_is_a_compiler_fault() {
+    let (p, mut f) = fixture("fn sum(x:i64,y:i64)->i64 { x + y }");
+    let Instruction::Define {
+        op: Op::Checked { arith, .. },
+        ..
+    } = &mut f.blocks[0].instructions[0]
+    else {
+        panic!()
+    };
+    *arith = Arith::Sub;
+    let _ = super::gate(&p, Code::Function(0), &f, &Solvers::from_env().unwrap());
+}
+
+#[test]
+#[should_panic(expected = "compiler fault: sum: lowered flow fails translation validation")]
+fn malformed_flow_is_a_compiler_fault() {
+    let (p, mut f) = fixture("fn sum(x:i64,y:i64)->i64 { x + y }");
+    f.blocks.clear();
+    let _ = super::gate(&p, Code::Function(0), &f, &Solvers::from_env().unwrap());
+}
+
+#[test]
+fn undecided_translation_is_not_an_unsupported_feature() {
+    let (p, _) = fixture("fn sum(x:i64,y:i64)->i64 { x + y }");
+    let exhausted = Solvers::from_env().unwrap().with_resource_limits(1, 1);
+    let error = crate::native::written(&p, &[], 0, Some(&exhausted)).unwrap_err();
+    assert_eq!(error.code, crate::DiagnosticCode::ObligationUndecided);
+    assert!(
+        error.message.contains("sum")
+            && error.message.contains("Z3")
+            && error.message.contains("cvc5")
+    );
+    assert!(!error.message.contains("typescript"));
 }
 
 #[test]
@@ -111,10 +195,10 @@ fn equivalent_rewrite_and_exhausted_budget() {
         Verdict::Validated
     );
     let exhausted = solvers.with_resource_limits(1, 1);
-    assert_eq!(
+    assert!(matches!(
         check(&p, Code::Function(0), &f, &exhausted),
-        Verdict::Rejected
-    );
+        Verdict::Undecided(_)
+    ));
 }
 
 #[test]

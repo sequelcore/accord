@@ -28,6 +28,7 @@ pub(super) enum Verdict {
     Validated,
     Unsupported,
     Rejected,
+    Undecided(String),
 }
 
 fn scalar(t: &Type) -> Option<Ty> {
@@ -96,24 +97,36 @@ impl Query {
                 .push(format!("(distinct {} {})", x.guard, y.guard));
             self.payload(x, y)?;
         }
-        for trace in [a, b] {
-            let guards = trace
-                .exits
-                .iter()
-                .map(|e| e.guard.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.differences.push(format!("(not (or false {guards}))"));
+        // Compare one symbolic outcome per side. Tag 0 means no exit,
+        // and is an error even if both sides lack an exit. Guards on a
+        // trace are disjoint by construction. Zero-pad shorter tuples,
+        // distinguishing their arities in the tag.
+        let mut tags = HashMap::new();
+        let mut arity = 0;
+        for e in a.exits.iter().chain(&b.exits) {
+            let next = tags.len() + 1;
+            tags.entry((&e.kind, e.args.len())).or_insert(next);
+            arity = arity.max(e.args.len());
         }
-        for x in &a.exits {
-            for y in &b.exits {
-                if x.kind != y.kind {
-                    self.differences
-                        .push(format!("(and {} {})", x.guard, y.guard));
-                } else {
-                    self.payload(x, y)?;
+        let mut outcome = |trace: &Trace| {
+            let mut tag = "0".to_owned();
+            let mut values = vec!["0".to_owned(); arity];
+            for e in trace.exits.iter().rev() {
+                let id = tags[&(&e.kind, e.args.len())];
+                tag = self.int(format!("(ite {} {id} {tag})", e.guard));
+                for (i, val) in values.iter_mut().enumerate() {
+                    let arg = e.args.get(i).map_or("0", String::as_str);
+                    *val = self.int(format!("(ite {} {arg} {val})", e.guard));
                 }
             }
+            (tag, values)
+        };
+        let (left, xs) = outcome(a);
+        let (right, ys) = outcome(b);
+        self.differences
+            .push(format!("(or (= {left} 0) (distinct {left} {right}))"));
+        for (x, y) in xs.iter().zip(ys) {
+            self.differences.push(format!("(distinct {x} {y})"));
         }
         Some(())
     }
@@ -129,7 +142,7 @@ impl Query {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Eq, Hash)]
 enum Kind {
     Return,
     Stop(String),
@@ -149,8 +162,12 @@ pub(super) fn gate(
 ) -> Result<(), String> {
     match check(p, code, f, solvers) {
         Verdict::Validated | Verdict::Unsupported => Ok(()),
-        Verdict::Rejected => Err(format!(
-            "function `{}` without agreement from both solvers on its lowering",
+        Verdict::Rejected => panic!(
+            "compiler fault: {}: lowered flow fails translation validation; this is a bug in Accord, please report it",
+            f.name
+        ),
+        Verdict::Undecided(reason) => Err(format!(
+            "translation validation for `{}` was undecided ({reason})",
             f.name
         )),
     }
@@ -227,11 +244,17 @@ impl Source<'_> {
                 let c = self.value(q, c, false)?;
                 let before = self.trace.live.clone();
                 self.trace.live = q.guard(format!("(and {before} (= {c} 1))"));
+                let then_guard = self.trace.live.clone();
                 let a = self.value(q, t, tail)?;
                 let yes = self.trace.live.clone();
                 self.trace.live = q.guard(format!("(and {before} (= {c} 0))"));
+                let else_guard = self.trace.live.clone();
                 let b = self.value(q, f, tail)?;
-                self.trace.live = q.guard(format!("(or {yes} {})", self.trace.live));
+                self.trace.live = if yes == then_guard && self.trace.live == else_guard {
+                    before
+                } else {
+                    q.guard(format!("(or {yes} {})", self.trace.live))
+                };
                 q.int(format!("(ite (= {c} 1) {a} {b})"))
             }
             Expr::Not(x) => {
@@ -361,7 +384,7 @@ fn source(p: &Program, code: Code, q: &mut Query) -> Option<(Trace, Vec<Ty>, Ty,
     let Body::Expr(body) = &f.body else {
         return None;
     };
-    if f.spec {
+    if f.spec || crate::check::owns_files(f) {
         return None;
     }
     let mut source = Source {
@@ -436,9 +459,9 @@ pub(super) fn check(p: &Program, code: Code, f: &Function<Op>, solvers: &Solvers
         return Verdict::Rejected;
     }
     q.script += &format!("(assert (or {}))\n(check-sat)\n", q.differences.join(" "));
-    if solvers.validates_translation(&q.script) {
-        Verdict::Validated
-    } else {
-        Verdict::Rejected
+    match solvers.validates_translation(&q.script) {
+        Ok(true) => Verdict::Validated,
+        Ok(false) => Verdict::Rejected,
+        Err(reason) => Verdict::Undecided(reason),
     }
 }

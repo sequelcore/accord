@@ -904,13 +904,24 @@ impl Solvers {
 
     /// Translation validation accepts only two definitive answers to this
     /// exact query. No replay, retry or inference from a partial answer.
-    pub(crate) fn validates_translation(&self, script: &str) -> bool {
+    pub(crate) fn validates_translation(&self, script: &str) -> Result<bool, String> {
         let (z3, cvc5, ..) = self.cached_answers(script, &[]);
         Self::translation_agreement(&z3, &cvc5)
     }
 
-    fn translation_agreement(z3: &Answer, cvc5: &Answer) -> bool {
-        matches!((z3, cvc5), (Answer::Unsat, Answer::Unsat))
+    fn translation_agreement(z3: &Answer, cvc5: &Answer) -> Result<bool, String> {
+        fn status(answer: &Answer) -> &str {
+            match answer {
+                Answer::Sat(_) => "sat",
+                Answer::Unsat => "unsat",
+                Answer::Unknown(reason) | Answer::Guess(reason, _) => reason,
+            }
+        }
+        match (z3, cvc5) {
+            (Answer::Unsat, Answer::Unsat) => Ok(true),
+            (Answer::Sat(_), Answer::Sat(_)) => Ok(false),
+            _ => Err(format!("Z3 {}, cvc5 {}", status(z3), status(cvc5))),
+        }
     }
 
     fn query_key(&self, script: &str, params: &[String]) -> QueryKey {
@@ -1077,7 +1088,12 @@ mod tests {
         ];
         for (i, z3) in answers.iter().enumerate() {
             for (j, cvc5) in answers.iter().enumerate() {
-                assert_eq!(Solvers::translation_agreement(z3, cvc5), i == 0 && j == 0);
+                let expected = match (i, j) {
+                    (0, 0) => Some(true),
+                    (1, 1) => Some(false),
+                    _ => None,
+                };
+                assert_eq!(Solvers::translation_agreement(z3, cvc5).ok(), expected);
             }
         }
     }

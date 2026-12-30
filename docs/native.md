@@ -16,8 +16,10 @@ accord build <file or folder> --target native --out <folder> [--entry main|handl
 
 Both native backends compare supported definitions in the checked source
 with their lowered control flow. Z3 and cvc5 must both rule out a difference
-for every input of the declared widths. A mismatch, disagreement, timeout
-or unknown answer stops the build for that definition.
+for every input of the declared widths. A malformed graph or a mismatch
+confirmed by both solvers stops the build as a compiler fault. If the
+solvers disagree, time out or answer unknown, the build stops and reports
+both answers.
 
 The check covers Boolean and integer expressions, branches, local calls
 with scalar arguments and results, and self calls in tail position. It
@@ -27,8 +29,9 @@ The check compares the next arguments at a tail jump. It also handles
 flat scalar machine states and the byte-counting loop in `wc`'s `Tally`,
 checking the initial counters, one arbitrary iteration and the exit.
 
-Other source constructs, including text operations and general collection
-loops, are outside this check. They still use the ordinary checked
+Other source constructs, including text operations, general collection
+loops and functions that own file handles through `files_read`, are
+outside this check. They still use the ordinary checked
 instructions. The receipt covers source verification only. These checks
 do not prove the whole executable equivalent or remove runtime checks.
 
@@ -210,7 +213,8 @@ and only a program native code can build; otherwise it writes nothing.
 | 1 | An obligation refuted or an example failed; nothing written |
 | 3 | An obligation undecided or unsupported; nothing written |
 | 2 | Usage error, an unknown `--target` included |
-| 4 | Source rejected, input or output unreadable, solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build yet (ACC0018), or clang failing on the IR, which is kept |
+| 4 | Source rejected, input or output unreadable, translation validation undecided (ACC0003), solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build yet (ACC0018), or clang failing on the IR, which is kept |
+| 101 | Compiler fault, including malformed control flow or a confirmed lowering mismatch |
 
 ## clang
 
