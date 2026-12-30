@@ -409,7 +409,14 @@ impl Scope<'_> {
             Expr::Arith(op, l, r, site) if site.width.is_none() => {
                 format!("rat{op:?}$({}, {})", self.bare(l, None), self.bare(r, None))
             }
-            Expr::Neg(inner, site) => format!("-{}", self.wrapped(inner, site.width)),
+            Expr::Neg(inner, site) => {
+                let value = self.wrapped(inner, site.width);
+                if value.starts_with('-') {
+                    format!("-({value})")
+                } else {
+                    format!("-{value}")
+                }
+            }
             Expr::Arith(arith, left, right, site) => {
                 let symbol = match arith {
                     Arith::Add => "+",
@@ -432,12 +439,29 @@ impl Scope<'_> {
             Expr::Let(name, ty, value, rest, _) => {
                 let (inner, value_want) = self.binding(name, ty.as_ref());
                 let body = arrow_body(inner.with(|scope| scope.bare(rest, want)));
+                let suspending = inner.with(|scope| scope.suspending(rest));
+                let ret = if has_bare_variant(rest) {
+                    inner.with(|scope| {
+                        scope
+                            .ty(rest)
+                            .and_then(|ty| scope.missing(rest, Some(&ty)))
+                            .map_or(String::new(), |ty| {
+                                if suspending {
+                                    format!(": Promise<{ty}>")
+                                } else {
+                                    format!(": {ty}")
+                                }
+                            })
+                    })
+                } else {
+                    String::new()
+                };
                 let name = self.annotated(&local(name), value, ty.as_ref());
                 let value = self.part(value, value_want);
-                if inner.with(|scope| scope.suspending(rest)) {
-                    format!("(await (async ({name}) => {body})({value}))")
+                if suspending {
+                    format!("(await (async ({name}){ret} => {body})({value}))")
                 } else {
-                    format!("(({name}) => {body})({value})")
+                    format!("(({name}){ret} => {body})({value})")
                 }
             }
             Expr::Binary(op, left, right) => self.binary(*op, left, right),
@@ -816,6 +840,19 @@ pub(super) fn replace(expr: &mut Expr, target: &Expr, with: &Expr) {
     }
     for child in expr.children_mut() {
         replace(child, target, with);
+    }
+}
+
+/// Whether `expr` can evaluate to a bare enum variant literal (a string
+/// literal that TypeScript widens to `string` unless its arrow function is
+/// return-typed).
+fn has_bare_variant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Variant(..) => true,
+        Expr::If(_, then, otherwise) => has_bare_variant(then) || has_bare_variant(otherwise),
+        Expr::Match(_, arms, _) => arms.iter().any(|arm| has_bare_variant(&arm.result)),
+        Expr::Let(_, _, _, rest, _) => has_bare_variant(rest),
+        _ => false,
     }
 }
 

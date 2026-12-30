@@ -73,7 +73,7 @@ impl Scope<'_> {
 
     /// The type to write for `expr`, of `ty`, where TypeScript would infer
     /// another.
-    fn missing(&self, expr: &Expr, ty: Option<&Type>) -> Option<String> {
+    pub(super) fn missing(&self, expr: &Expr, ty: Option<&Type>) -> Option<String> {
         let ty = ty.filter(|ty| self.loses(ty))?;
         (!self.typed(expr)).then(|| inner(ty, self.program))
     }
