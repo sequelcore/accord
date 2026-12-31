@@ -577,6 +577,51 @@ function fn$listed(bytes: readonly number[], b: number, order: Uint8Array): bool
   return new Uint8Array(bytes).length === order.length && new Uint8Array(bytes).every((list$item, list$index) => list$item === order[list$index]);
 }
 
+export function zeroKeys(m: readonly (readonly [number, number])[], s: readonly number[]): readonly boolean[] {
+  if (!Array.isArray(m)) {
+    throw new TypeError("zeroKeys: m must be a Map<i64, i64>");
+  }
+  const checked$m = keyed$checked("zeroKeys: m", Array.from({ length: m.length }, (_, index0$) => {
+    const entry0$ = m[index0$] as unknown;
+    if (!Array.isArray(entry0$) || entry0$.length !== 2) {
+      throw new TypeError(`zeroKeys: m[${index0$}] must be a key and its value`);
+    }
+    const key0$ = entry0$[0] as number;
+    if (typeof key0$ !== "number") {
+      throw new TypeError(`zeroKeys: m[${index0$}][0] must be an i64`);
+    }
+    if (!Number.isSafeInteger(key0$)) {
+      throw new RangeError(`zeroKeys: m[${index0$}][0] must be a safe integer`);
+    }
+    const value0$ = entry0$[1] as number;
+    if (typeof value0$ !== "number") {
+      throw new TypeError(`zeroKeys: m[${index0$}][1] must be an i64`);
+    }
+    if (!Number.isSafeInteger(value0$)) {
+      throw new RangeError(`zeroKeys: m[${index0$}][1] must be a safe integer`);
+    }
+    return [BigInt(key0$), BigInt(value0$)] as const;
+  }), (entry$) => entry$[0], (x$: bigint, y$: bigint): boolean => x$ < y$);
+  if (!Array.isArray(s)) {
+    throw new TypeError("zeroKeys: s must be a Set<i64>");
+  }
+  const checked$s = keyed$checked("zeroKeys: s", Array.from({ length: s.length }, (_, index0$) => {
+    const item0$ = s[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`zeroKeys: s[${index0$}] must be an i64`);
+    }
+    if (!Number.isSafeInteger(item0$)) {
+      throw new RangeError(`zeroKeys: s[${index0$}] must be a safe integer`);
+    }
+    return BigInt(item0$);
+  }), (item$) => item$, (x$: bigint, y$: bigint): boolean => x$ < y$);
+  return fn$zeroKeys(checked$m, checked$s);
+}
+
+function fn$zeroKeys(m: readonly (readonly [bigint, bigint])[], s: readonly bigint[]): readonly boolean[] {
+  return [map$has(0n, m, (x$: bigint, y$: bigint): boolean => x$ < y$) ? (map$get(m, 0n, (x$: bigint, y$: bigint): boolean => x$ < y$) === 0n) : false, set$has(0n, s, (x$: bigint, y$: bigint): boolean => x$ < y$), (BigInt(m.map((entry$) => entry$[0]).length) > 0n) ? (m.map((entry$) => entry$[0])[Number(0n)]! === 0n) : false, (BigInt(s.length) > 0n) ? (0n === s[Number(0n)]!) : false];
+}
+
 function checkMark$(where$: string, value$: unknown): Mark$in {
   if (value$ === "unmarked") {
     return value$;
@@ -788,6 +833,12 @@ function set$insert<T>(set: readonly T[], value: T, less$: (a: T, b: T) => boole
     return set;
   }
   return [...set.slice(0, at), value, ...set.slice(at)];
+}
+
+// Whether `value` is in `set`.
+function set$has<T>(value: T, set: readonly T[], less$: (a: T, b: T) => boolean): boolean {
+  const at = keyed$place(set, (item) => item, value, less$);
+  return at < set.length && !less$(value, set[at]!);
 }
 
 // `items`, a map's entries or a set's values a caller gave, checked to hold

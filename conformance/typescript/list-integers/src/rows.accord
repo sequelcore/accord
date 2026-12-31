@@ -13,10 +13,47 @@ pub fn row(rows: List<List<i32>>, r: i64) -> List<i32>
 
 /// The two values as a list.
 pub fn pair(a: i64, b: i64) -> List<i64>
+    ensures length(result) == 2
 {
     [a, b]
+}
+
+/// Compare the first element with zero in both operand positions.
+pub fn compare_first(xs: List<i64>) -> List<Bool>
+    requires length(xs) > 0
+{
+    [xs[0] == 0, 0 != xs[0], xs[0] < 0, 0 <= xs[0], xs[0] > 0, 0 >= xs[0]]
+}
+
+/// Adjacent integers past the safe range must stay distinct inside the core.
+pub fn exact() -> Bool
+{
+    let xs = pair(a: 9007199254740992, b: 9007199254740993)
+    xs[0] < 9007199254740993 and 9007199254740993 <= xs[1]
+        and decimal(9007199254740993) == decimal(xs[1])
+}
+
+/// Compare values read directly, through a binding and through a branch.
+pub fn zeroes(xs: List<i64>) -> List<Bool>
+    requires length(xs) > 0
+{
+    let first = xs[0]
+    ([
+        first == 0,
+        (if xs[0] < 0 { 0 } else { xs[0] }) == 0,
+        xs[0] * 1 == 0,
+        0 in xs,
+        first_or(xs: xs, fallback: 0) == 0,
+        (count x in xs: x == 0) != 0,
+    ])
 }
 
 example first_or(xs: [4, 5], fallback: 0) == 4
 example row(rows: [[1], [2, 3]], r: 1) == [2, 3]
 example pair(a: 1, b: 2) == [1, 2]
+example compare_first(xs: [0]) == [true, false, false, true, false, true]
+example compare_first(xs: [-1]) == [false, true, true, false, false, true]
+example compare_first(xs: [1]) == [false, true, false, true, true, false]
+example exact() == true
+example zeroes(xs: [-1, 0]) == [false, true, false, true, false, true]
+example zeroes(xs: [0]) == [true, true, true, true, true, true]

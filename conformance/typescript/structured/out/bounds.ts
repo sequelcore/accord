@@ -80,6 +80,31 @@ function fn$numeric(ids: readonly Id[]): bigint {
   return BigInt(ids.filter((id) => (id.$kind === "numeric") ? true : false).length);
 }
 
+export function startsAtZero(window: Window, xs: readonly number[]): boolean {
+  const checked$window = checkWindow$("startsAtZero: window", window);
+  if (!Array.isArray(xs)) {
+    throw new TypeError("startsAtZero: xs must be a List<i64>");
+  }
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`startsAtZero: xs[${index0$}] must be an i64`);
+    }
+    if (!Number.isSafeInteger(item0$)) {
+      throw new RangeError(`startsAtZero: xs[${index0$}] must be a safe integer`);
+    }
+    return BigInt(item0$);
+  });
+  if (!(BigInt(checked$xs.length) > 0n)) {
+    throw new RangeError("startsAtZero: requires length(xs) > 0");
+  }
+  return fn$startsAtZero(checked$window, checked$xs);
+}
+
+function fn$startsAtZero(window: Window$in, xs: readonly bigint[]): boolean {
+  return (window.low === 0n) && ((((match$2$) => (match$2$ === "open") ? xs[Number(0n)]! : match$2$.limit)(window.high)) === 0n);
+}
+
 function checkBound$(where$: string, value$: unknown): Bound$in {
   if (value$ === "open") {
     return value$;

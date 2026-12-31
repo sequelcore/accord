@@ -198,15 +198,12 @@ impl Scope<'_> {
     /// the two share.
     pub(super) fn widened(&self, written: &str, left: &Expr, right: &Expr) -> String {
         let ty = self.ty(left).or_else(|| self.ty(right));
-        let ty = match (ty, left, right) {
-            (Some(Type::Int(_)) | None, ..) if self.context == Context::Spec => {
+        let ty = match ty {
+            Some(Type::Int(_)) | None if self.context == Context::Spec => {
                 self.primitive(left, right, "bigint")
             }
-            (Some(ty), ..) => inner(&ty, self.program),
-            (None, ..) => {
-                let wide = self.width(left).or_else(|| self.width(right)) == Some(Width::I64);
-                self.primitive(left, right, if wide { "bigint" } else { "number" })
-            }
+            Some(ty) => inner(&ty, self.program),
+            None => self.primitive(left, right, "number"),
         };
         at(written, &ty)
     }
