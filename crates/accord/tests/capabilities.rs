@@ -530,7 +530,7 @@ fn caller() -> i64 / { A }
         let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
         assert_eq!(definition.unverified_callees, [callee]);
     }
-    // One with no provider in its package closes no cycle.
+    // One with no provider closes no cycle.
     let alone = "capability Log {
     fn log() -> Bool
 }
@@ -1203,6 +1203,63 @@ fn outer() -> i64 / { clock.Clock } {
         .unwrap_err()
         .message;
     assert!(message.contains("ambiguous"), "{message}");
+}
+
+/// A capability that promises nothing closes a cycle whatever package its
+/// provider is in.
+#[test]
+fn a_cycle_over_two_packages_witnesses_no_promise() {
+    let clock = "pub capability B {
+    fn b() -> i64
+}
+";
+    let root = "import clock
+
+capability A {
+    fn a() -> i64
+        ensures result == 1
+}
+
+provider P for A needs { clock.B } {
+    fn a() -> i64 {
+        if b() == 1 { 1 } else { 1 }
+    }
+}
+
+provider Q for clock.B needs { A } {
+    fn b() -> i64 {
+        a()
+    }
+}
+
+fn caller() -> i64 / { A }
+    ensures result == 1
+{
+    a()
+}
+";
+    let report = program(root, clock).unwrap();
+    // `Q.b` has nothing to prove, so it is unverified whatever it calls.
+    for (name, callee, want) in [
+        ("P.a", "clock.B.b", Standing::Incomplete),
+        ("Q.b", "A.a", Standing::Unverified),
+        ("caller", "A.a", Standing::Incomplete),
+    ] {
+        assert_eq!(standing(&report, name), want, "{name}");
+        let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(definition.unverified_callees, [callee]);
+    }
+    // Another provider that needs nothing breaks it, and so does having none.
+    let grounded = "\nprovider Zero for clock.B {\n    fn b() -> i64 {\n        0\n    }\n}\n";
+    let (before, rest) = root.split_once("provider Q").unwrap();
+    let (_, after) = rest.split_once("\nfn caller").unwrap();
+    let none = format!("{before}fn caller{after}");
+    for root in [format!("{root}{grounded}"), none] {
+        let report = program(&root, clock).unwrap();
+        for name in ["P.a", "caller"] {
+            assert_eq!(standing(&report, name), Standing::Verified, "{name}");
+        }
+    }
 }
 
 // ---- Running and building ----

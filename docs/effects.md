@@ -168,7 +168,7 @@ example elapsed() with Fixed == 1000
   [`unverified_callees`](receipt-json.md) and stay incomplete. Two
   providers that list each other's capability in `needs` show nothing for
   each other, even when a body doesn't call it or one of the two promises
-  nothing.
+  nothing, in whichever package each is.
 - A capability's operation has no `ensures` to prove when it states none,
   and needs no provider to be declared.
 

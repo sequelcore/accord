@@ -202,8 +202,19 @@ fn runtime_dependencies(
     out
 }
 
+/// Whether the capability `name` promises something: an operation of it has
+/// an `ensures`.
+fn promises(program: &syntax::Program, name: &str) -> bool {
+    program
+        .functions
+        .iter()
+        .filter(|f| f.is_abstract_operation() && f.capabilities.iter().any(|c| c == name))
+        .any(|f| f.clauses.iter().any(|c| c.kind == ClauseKind::Ensures))
+}
+
 /// The providers of `program` that can show the promises of the capability
-/// `name` can be kept: those of its own package.
+/// `name` can be kept: those of its own package. One that promises nothing
+/// can be shown by any package's, as any can close a cycle of needs.
 fn witnesses<'p>(
     program: &'p syntax::Program,
     name: &str,
@@ -212,10 +223,10 @@ fn witnesses<'p>(
         name.rsplit_once('.')
             .map(|(package, _)| package.to_string())
     };
-    program
-        .providers
-        .iter()
-        .filter(move |p| p.capability == name && package(&p.name) == package(&p.capability))
+    let anywhere = !promises(program, name);
+    program.providers.iter().filter(move |p| {
+        p.capability == name && (anywhere || package(&p.name) == package(&p.capability))
+    })
 }
 
 /// `needed`, with the operations of every provider that can show that the
@@ -260,8 +271,8 @@ fn with_witnesses<'u>(
 }
 
 /// The capabilities' operations whose promises some provider keeps, by name.
-/// One of a capability that promises nothing counts too, unless its package
-/// has providers and each needs something that isn't shown.
+/// One of a capability that promises nothing counts too, unless the program
+/// has providers of it and each needs something that isn't shown.
 ///
 /// A provider's proof may assume the promises of what it needs, so it shows
 /// nothing until those are kept, whether or not its body calls them: what it
@@ -321,24 +332,19 @@ fn witnessed<'p>(
                             })
                         })
             };
-            let promises = |f: &&syntax::Function| {
-                f.is_abstract_operation() && f.capabilities.contains(&capability.name)
-            };
-            let operations: Vec<&syntax::Function> =
-                program.functions.iter().filter(promises).collect();
-            let free = operations
-                .iter()
-                .all(|f| f.clauses.iter().all(|c| c.kind != ClauseKind::Ensures));
             // One that promises nothing has nothing to prove, and still can't
             // close a cycle of needs.
             let mut providers = witnesses(program, &capability.name).peekable();
-            let is_shown = if free {
-                providers.peek().is_none() || providers.any(needs_shown)
-            } else {
+            let is_shown = if promises(program, &capability.name) {
                 providers.any(keeps)
+            } else {
+                providers.peek().is_none() || providers.any(needs_shown)
             };
             if is_shown {
-                kept.extend(operations.iter().map(|f| f.name.as_str()));
+                let operations = program.functions.iter().filter(|f| {
+                    f.is_abstract_operation() && f.capabilities.contains(&capability.name)
+                });
+                kept.extend(operations.map(|f| f.name.as_str()));
                 shown.insert(&capability.name);
             }
         }
