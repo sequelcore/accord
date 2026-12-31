@@ -10,7 +10,11 @@ describes what builds today.
 
 ```
 accord build <file or folder> --target native --out <folder> [--entry main|handle]
+accord build <file or folder> --target c --out <folder>
 ```
+
+`--target native` writes an executable, described first. `--target c` writes
+[a library other languages call](#build-a-c-library).
 
 ### What the translation checks cover
 
@@ -157,7 +161,7 @@ beyond the list above and names the unsupported construct (ACC0018).
 Functions `main` doesn't reach aren't written, so they may use anything.
 
 `--target` takes `typescript`, the default ([TypeScript output](typescript.md)),
-or `native`. `--target`, `--out` and `--entry` come once each, in any order.
+`native` or `c`. `--target`, `--out` and `--entry` come once each, in any order.
 `--entry` needs `--target native`: it takes `main`, the default, or
 [`handle`](#serving-a-request).
 
@@ -205,6 +209,142 @@ A `handle` that stops ends its own request, not the process: its values and
 the inputs it opened are let go, the client gets a
 [`500`](serve.md#many-requests-at-once), and standard error says why. With
 `--once` it ends the process with exit code 4, as a `main` that stops does.
+
+## Build a C library
+
+```
+accord build <file or folder> --target c --out <folder>
+```
+
+This writes a program's `pub fn`s as a shared library that Python, Rust, C,
+C++ and any language that calls C can load. The program needs no `main`:
+
+```accord
+/// How a parcel travels.
+pub enum Service { Pickup, Courier(zone: i32, note: Text) }
+
+/// The price of a parcel, in cents.
+pub fn price(service: Service, grams: List<i32>) -> i64
+    requires all g in grams: g > 0
+    ensures service == Pickup implies result == 0
+    ensures service != Pickup implies result == 500
+{
+    if service == Pickup { 0 } else { 500 }
+}
+```
+
+Saved as `parcel.accord` and built into `build`, it is called from Python
+like this:
+
+```python
+import sys
+sys.path.insert(0, "build")
+import parcel
+
+library = parcel.Library("build/parcel.dll")  # libparcel.so, libparcel.dylib
+courier = (parcel.SERVICE_COURIER, 3, "ring twice")
+print(library.price(courier, [250, 100]))  # (0, 500)
+print(library.price(courier, [250, 0]))    # (6, None): STATUS_REQUIRES
+```
+
+A proof says nothing about a caller outside Accord, so the library checks
+every argument before the proved code runs: each pointer, number, tag, text
+and list, in the order of the parameters, then every `requires`. It keeps
+every runtime check, whatever `ACCORD_OPT_PROOFS` says.
+
+### What it writes for C
+
+In `--out`, named after the file or the folder, listed on standard output:
+
+| File | What it is |
+| --- | --- |
+| `parcel.dll`, `libparcel.so` or `libparcel.dylib` | The library, for Windows, Linux or macOS. On Windows, `parcel.lib` beside it is what a linker reads |
+| `parcel.h` | The header, for C11 and C++17 |
+| `parcel.py` | The Python binding, a module that needs only `ctypes` |
+| `parcel.rs` | The Rust binding, a module for Rust 1.82 or later. Declare it with `mod parcel;` and pass the library's folder to the linker (`-L`) |
+| `parcel.ll` | The LLVM IR the library was compiled from |
+| `parcel.receipt.json` | The check's [receipt](receipt-json.md). It covers the source alone: neither the library nor a binding is proved |
+
+Every name in the library starts with the file's or folder's name, which must
+be lower-case letters, digits and `_`.
+
+### What crosses
+
+| Accord | Given by the host | Given by the library | Python | Rust |
+| --- | --- | --- | --- | --- |
+| `Bool`, `u8`, `i32`, `i64` | `int64_t` | `uint8_t`, `int32_t` or `int64_t` | `bool`, `int` | The same type |
+| An enum without fields | `int64_t`, a variant's constant | `int32_t` | The constant | An `enum` |
+| `Text` | A pointer and a length in bytes, UTF-8 | The same, in a struct | `str` | `&str`, `String` |
+| `List<T>` | A pointer and a length in elements | The same, in a struct | `list` | `&[T]`, `Vec<T>` |
+| A record | A pointer to a struct | A struct | A `tuple` of its fields | A `struct` |
+| An enum with fields | A pointer to a struct: `tag`, then a member for each variant that has fields | The same, as a struct | A `tuple`: the constant, then the variant's fields | An `enum` |
+
+Lists, records and enums can hold one another. A host's numbers are all
+`int64_t`, so that C can't cut one to a narrower type before the library
+sees it. The structs a host fills have names ending in `_in_t`. In an enum
+with fields the library reads only the member that `tag` names, and gives
+the others as zero.
+
+The build exports every `pub fn` or nothing. It refuses (ACC0018), naming the
+function and the type, a `pub fn` that has effects, is generic, or takes or
+gives `Rat`, `Bytes`, a map, a set or a runtime type. It also refuses a
+`pub machine`, a name that C, Python or Rust keeps, such as `class`, and one
+that is also the name of a type the library declares, such as `parcel_text_t`. A
+`pub spec fn` isn't code, so none is exported. An imported package's functions
+aren't either.
+
+### Status codes
+
+Every function returns a status and writes its result through its last
+parameter, `out`. When the status isn't 0, the result is all zeros, unless
+`out` itself is the bad pointer. `out` is written only once every argument
+has been read, so it can point into one. No call ends the host's process
+([with two exceptions](#limits-of-a-c-library)).
+
+| Status | Name | Meaning |
+| --- | --- | --- |
+| 0 | `OK` | The result is written |
+| 1 | `POINTER` | A pointer is null or unaligned, that of an empty text or list included |
+| 2 | `RANGE` | A number is outside its type, or a `Bool` isn't 0 or 1 |
+| 3 | `VARIANT` | An enum's number or a `tag` names no variant |
+| 4 | `ENCODING` | A text isn't UTF-8 |
+| 5 | `CHARACTER` | A text holds a character beyond U+2FFFF, or its length is impossible |
+| 6 | `REQUIRES` | The arguments break a `requires` |
+| 7 | `STOPPED` | An operation can't be computed, such as one in a `requires` that overflows |
+| 8 | `FAULT` | The library is at fault, or memory ran out |
+| 9 | `FOREIGN` | `parcel_free` was given a buffer the host doesn't hold |
+| 10 | `LENGTH` | A list has more than 4,294,967,295 elements, the most a [proof assumes](semantics.md#lists), or its length is impossible |
+| 11 | `TYPE` | Only from the Python binding: a value isn't a `list` or a `tuple` of the right length |
+
+The Python methods return the status and the result. They accept only
+Python's own `int`, `bool`, `str`, `bytes`, `list` and `tuple`, and refuse a
+value of a subclass, which can lie about its number or length. They also
+refuse an integer beyond 64 bits, which `ctypes` would cut silently. The Rust
+functions return `Result<T, i32>`.
+
+### Who frees what
+
+The library copies what it is given and keeps none of it after the call.
+What it gives back in a text or a list is the host's to free: pass each
+`data` to `parcel_free`, once, on any thread. A list's `data` frees everything
+inside the list, so a text or list inside it can't be freed by itself
+(`FOREIGN`). A null pointer is free already, so the members of the variants a
+result isn't can be passed too. `parcel_live` counts the buffers not yet
+freed, a list as one. Both bindings copy the result and free it themselves.
+
+### Limits of a C library
+
+- **Bad memory.** A dangling pointer, or a length longer than what it points
+  to, is undefined behavior, as in any C library.
+- **Numbers cut by the host.** The library can't tell a number that was cut
+  to 64 bits before the call. The bindings refuse or prevent it.
+- **Two ways left to end the host.** Memory running out inside some of the
+  runtime's own allocations aborts the process, and deeply nested calls can
+  overflow a thread whose stack is small.
+- **Tested, not proved.** The checks, the header and the bindings are
+  generated code that the tests call from Python and Rust and compare with
+  `accord run`.
+- **64-bit hosts only**, and the interface can change until the first release.
 
 ## How it runs
 
@@ -255,8 +395,8 @@ last to go frees the value; a literal is a constant, never counted or
 freed. The runtime counts the values allocated and not yet freed: a run
 that ends with any, or frees one more often than it was allocated, stops
 with exit code 4 (`values never freed: 2`), since that is a fault in the
-compiler, not in the program. This layout is native code's own: no value
-crosses to code outside Accord yet.
+compiler, not in the program. This layout is native code's own: what a
+[C library](#what-crosses) takes and gives is copied.
 
 Apart from `main`'s (`handle` has none), and those of the events and steps a `fold` applies,
 `requires` and `ensures` aren't checked inside the program: its proof
@@ -271,11 +411,11 @@ and only a program native code can build; otherwise it writes nothing.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The executable, its IR and its receipt written; each path printed on stdout |
+| 0 | The executable or library and the files beside it written; each path printed on stdout |
 | 1 | An obligation refuted or an example failed; nothing written |
 | 3 | An obligation undecided or unsupported; nothing written |
 | 2 | Usage error, an unknown `--target` included |
-| 4 | Source rejected, input or output unreadable, translation validation undecided (ACC0003), solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build yet (ACC0018), or clang failing on the IR, which is kept |
+| 4 | Source rejected, input or output unreadable, translation validation undecided (ACC0003), solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build or a C library doesn't export yet (ACC0018), or clang failing on the IR, which is kept |
 | 101 | Compiler fault, including malformed control flow or a confirmed lowering mismatch |
 
 ## clang

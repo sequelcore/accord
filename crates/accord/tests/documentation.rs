@@ -154,12 +154,28 @@ fn reference_examples_meet_their_obligations_and_pass_their_examples() {
     }
 }
 
+/// `tests/cabi.rs` builds it and runs the guide's Python: that needs clang.
+#[test]
+fn native_guide_proves_what_its_library_exports() {
+    let solvers = Solvers::from_env().expect("solvers");
+    let [_, parcel] = programs(NATIVE).try_into().expect("two programs");
+    let report = verify(&parcel, &solvers).expect("the library checks");
+    assert_eq!(report.verdicts.len(), 2);
+    for verdict in report.verdicts {
+        assert!(
+            matches!(verdict.outcome, Outcome::Proved { .. }),
+            "{verdict:?}"
+        );
+    }
+}
+
 #[test]
 fn documented_programs_run_with_the_expected_output_and_exit_code() {
     let dir = std::env::temp_dir().join(format!("accord-docs-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("temporary folder");
     fs::write(dir.join("seats.accord"), program(RUN)).expect("run guide");
-    fs::write(dir.join("light.accord"), program(NATIVE)).expect("native guide");
+    let [light, _] = programs(NATIVE).try_into().expect("two programs");
+    fs::write(dir.join("light.accord"), light).expect("native guide");
     for (file, args, code, stdout) in [
         ("seats.accord", &["Ada", "Ben", "Cam"][..], 0, "3\n"),
         ("seats.accord", &["Ada"][..], 0, "2\n"),

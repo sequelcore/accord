@@ -1,0 +1,222 @@
+
+// What follows `checkout.accord` to make a program: the calls the Python and
+// Rust hosts make, writing what each gives in the same cells.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+fn cell(text: Text) -> Bool / { stdout } {
+    let written = write_stdout(text: text)
+    write_stdout(text: "|")
+}
+
+fn end() -> Bool / { stdout } { write_stdout(text: "\n") }
+
+fn number(n: i64) -> Bool / { stdout } { cell(text: decimal(n)) }
+
+fn bit(b: Bool) -> Bool / { stdout } { cell(text: if b { "1" } else { "0" }) }
+
+fn size_cell(size: Size) -> Bool / { stdout } {
+    match size { | Small => cell(text: "0") | Medium => cell(text: "1") | Large => cell(text: "2") }
+}
+
+fn payment_cells(payment: Payment) -> Bool / { stdout } {
+    match payment {
+        | Cash => cell(text: "0")
+        | Card(digits: digits, holder: holder) => card_cells(digits: digits, holder: holder)
+        | Split(parts: parts, first: first, gift: gift) => split_cells(parts: parts, first: first, gift: gift)
+    }
+}
+
+fn card_cells(digits: i32, holder: Text) -> Bool / { stdout } {
+    let a = cell(text: "1")
+    let b = cell(text: decimal(digits))
+    cell(text: holder)
+}
+
+fn split_cells(parts: u8, first: i64, gift: Bool) -> Bool / { stdout } {
+    let a = cell(text: "2")
+    let b = cell(text: decimal(parts))
+    let c = number(n: first)
+    bit(b: gift)
+}
+
+fn line_cells(line: Line) -> Bool / { stdout } {
+    let a = cell(text: line.sku)
+    let b = cell(text: decimal(line.units))
+    let c = size_cell(size: line.size)
+    bit(b: line.fragile)
+}
+
+fn line_list(lines: List<Line>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(lines)
+    decreases length(lines) - at
+{
+    if at == length(lines) { cell(text: ";") } else {
+        let a = line_cells(line: lines[at])
+        line_list(lines: lines, at: at + 1)
+    }
+}
+
+fn text_list(texts: List<Text>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(texts)
+    decreases length(texts) - at
+{
+    if at == length(texts) { cell(text: ";") } else {
+        let a = cell(text: texts[at])
+        text_list(texts: texts, at: at + 1)
+    }
+}
+
+fn row_list(rows: List<List<Text>>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(rows)
+    decreases length(rows) - at
+{
+    if at == length(rows) { cell(text: ";") } else {
+        let a = text_list(texts: rows[at], at: 0)
+        row_list(rows: rows, at: at + 1)
+    }
+}
+
+fn payment_list(payments: List<Payment>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(payments)
+    decreases length(payments) - at
+{
+    if at == length(payments) { cell(text: ";") } else {
+        let a = payment_cells(payment: payments[at])
+        payment_list(payments: payments, at: at + 1)
+    }
+}
+
+fn size_list(sizes: List<Size>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(sizes)
+    decreases length(sizes) - at
+{
+    if at == length(sizes) { cell(text: ";") } else {
+        let a = size_cell(size: sizes[at])
+        size_list(sizes: sizes, at: at + 1)
+    }
+}
+
+fn number_list(numbers: List<i64>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(numbers)
+    decreases length(numbers) - at
+{
+    if at == length(numbers) { cell(text: ";") } else {
+        let a = number(n: numbers[at])
+        number_list(numbers: numbers, at: at + 1)
+    }
+}
+
+fn level_list(levels: List<i32>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(levels)
+    decreases length(levels) - at
+{
+    if at == length(levels) { cell(text: ";") } else {
+        let a = cell(text: decimal(levels[at]))
+        level_list(levels: levels, at: at + 1)
+    }
+}
+
+fn bit_list(bits: List<Bool>, at: i64) -> Bool / { stdout }
+    requires at >= 0 and at <= length(bits)
+    decreases length(bits) - at
+{
+    if at == length(bits) { cell(text: ";") } else {
+        let a = bit(b: bits[at])
+        bit_list(bits: bits, at: at + 1)
+    }
+}
+
+fn accepted_cells(total: i64, note: Text) -> Bool / { stdout } {
+    let a = cell(text: "0")
+    let b = number(n: total)
+    cell(text: note)
+}
+
+fn refused_cells(reason: Text, by: Payment) -> Bool / { stdout } {
+    let a = cell(text: "1")
+    let b = cell(text: reason)
+    payment_cells(payment: by)
+}
+
+fn outcome_line(outcome: Outcome) -> Bool / { stdout } {
+    let a = match outcome {
+        | Accepted(total: total, note: note) => accepted_cells(total: total, note: note)
+        | Refused(reason: reason, by: by) => refused_cells(reason: reason, by: by)
+        | Waiting => cell(text: "2")
+    }
+    end()
+}
+
+fn basket_line(basket: Basket) -> Bool / { stdout } {
+    let a = line_list(lines: basket.lines, at: 0)
+    let b = payment_cells(payment: basket.type)
+    let c = text_list(texts: basket.tags, at: 0)
+    end()
+}
+
+fn just_cells(value: Text) -> Bool / { stdout } {
+    let a = cell(text: "1")
+    cell(text: value)
+}
+
+fn maybe_line(maybe: Maybe<Text>) -> Bool / { stdout } {
+    let a = match maybe { | Nothing => cell(text: "0") | Just(value) => just_cells(value: value) }
+    end()
+}
+
+fn lines() -> List<Line>
+    ensures length(result) == 3
+{
+    [
+        Line { sku: "té ☕", units: 3, size: Medium, fragile: true },
+        Line { sku: "", units: -2147483648, size: Small, fragile: false },
+        Line { sku: "\u{0}\u{2FFFF}😀", units: 2147483647, size: Large, fragile: true },
+    ]
+}
+
+fn payments() -> List<Payment> {
+    [
+        Payment.Card(digits: 2147483647, holder: "Zoë 😀"),
+        Payment.Cash,
+        Payment.Card(digits: -2147483648, holder: ""),
+        Payment.Split(parts: 255, first: -9223372036854775808, gift: true),
+        Payment.Split(parts: 0, first: 9223372036854775807, gift: false),
+    ]
+}
+
+fn settled() -> Bool / { stdout } {
+    let a = outcome_line(outcome: settle(payment: Payment.Cash, amount: 0))
+    let b = outcome_line(outcome: settle(payment: Payment.Card(digits: 4242, holder: "Zoë 😀"), amount: 9223372036854775807))
+    let c = outcome_line(outcome: settle(payment: Payment.Card(digits: -1, holder: "界"), amount: 5))
+    let d = outcome_line(outcome: settle(payment: Payment.Split(parts: 255, first: 40, gift: true), amount: 100))
+    let e = outcome_line(outcome: settle(payment: Payment.Split(parts: 2, first: 100, gift: false), amount: 100))
+    outcome_line(outcome: settle(payment: Payment.Split(parts: 0, first: -9223372036854775808, gift: true), amount: 100))
+}
+
+fn packed() -> Bool / { stdout } {
+    let a = basket_line(basket: pack(basket: Basket { lines: lines(), type: Payment.Card(digits: 7, holder: "é"), tags: ["", "ñandú", "x"] }, least: 3))
+    basket_line(basket: pack(basket: Basket { lines: [], type: Payment.Cash, tags: [] }, least: 1))
+}
+
+fn listed() -> Bool / { stdout } {
+    let a = text_list(texts: names(lines: lines()), at: 0)
+    let b = size_list(sizes: sizes(lines: lines()), at: 0)
+    let c = line_cells(line: line_at(lines: lines(), at: 2))
+    let d = payment_list(payments: traced(payments: payments()), at: 0)
+    let e = number_list(numbers: raised(prices: [0, -9223372036854775808, 9223372036854775800], by: 7), at: 0)
+    let f = level_list(levels: capped(levels: [0, 2147483647, 7, -2147483648], most: 7), at: 0)
+    let g = bit_list(bits: negative(numbers: [-2147483648, 0, 2147483647, -1]), at: 0)
+    let h = number(n: agreed(votes: [true, false, true]))
+    let i = row_list(rows: filled(rows: [["a", ""], [], ["界"]]), at: 0)
+    let j = end()
+    let k = maybe_line(maybe: first(texts: []))
+    maybe_line(maybe: first(texts: ["primero 😀", "b"]))
+}
+
+fn main(args: List<Text>) -> i32 / { stdout }
+{
+    let a = settled()
+    let b = packed()
+    let c = listed()
+    if a and b and c { 0 } else { 1 }
+}

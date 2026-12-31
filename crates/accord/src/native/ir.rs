@@ -25,8 +25,8 @@
 //! variant's place, then every variant's fields in turn, the fields of
 //! the variants it isn't zero (a null pointer for a value on the heap), so
 //! equality and the built-in order read every field without asking which
-//! variant holds. This layout is native code's own: no value crosses to
-//! code outside Accord yet.
+//! variant holds. This layout is native code's own: a C library copies
+//! what crosses to code outside Accord ([`super::cabi`]).
 //!
 //! A `Text`, `Bytes` or a list is a pointer to the heap: a header of two
 //! `i64`, the count of references and the number of elements, then the

@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -134,6 +134,7 @@ fn run() -> ExitCode {
             Ok((path, flags)) => match build_flags(flags) {
                 Ok((Target::TypeScript, out)) => build_modules(path, out),
                 Ok((Target::Native(entry), out)) => build_native(path, out, entry),
+                Ok((Target::C, out)) => build_c(path, out),
                 Err(problem) => misused(problem.trim_end()),
             },
             Err(problem) => misused(&problem),
@@ -297,6 +298,8 @@ fn unwritable(path: &str, error: &std::io::Error) -> ExitCode {
 enum Target {
     TypeScript,
     Native(Entry),
+    /// A shared library with a C interface.
+    C,
 }
 
 /// What a native executable runs.
@@ -309,8 +312,8 @@ enum Entry {
 }
 
 /// `build`'s flags, each once and in any order: `--out <folder>`, required,
-/// `--target typescript|native`, `typescript` when not given, and, for native
-/// code alone, `--entry main|handle`, `main` when not given. Gives what is
+/// `--target typescript|native|c`, `typescript` when not given, and, for an
+/// executable alone, `--entry main|handle`, `main` when not given. Gives what is
 /// wrong, as a line to print before the usage, when they don't parse.
 fn build_flags(flags: &[String]) -> Result<(Target, &str), String> {
     let (mut target, mut out, mut entry) = (None, None, None);
@@ -338,14 +341,15 @@ fn build_flags(flags: &[String]) -> Result<(Target, &str), String> {
         }
     };
     let target = match target {
-        None | Some("typescript") if entry.is_some() => {
+        None | Some("typescript" | "c") if entry.is_some() => {
             return Err("`--entry` needs `--target native`\n".to_string());
         }
         None | Some("typescript") => Target::TypeScript,
         Some("native") => Target::Native(native),
+        Some("c") => Target::C,
         Some(other) => {
             return Err(format!(
-                "`--target` takes typescript or native, not `{other}`
+                "`--target` takes typescript, native or c, not `{other}`
 "
             ));
         }
@@ -409,6 +413,89 @@ fn program_name(path: &str) -> String {
             || "program".to_string(),
             |name| name.to_string_lossy().into_owned(),
         )
+}
+
+/// The clang native code is compiled with, or the exit code once standard
+/// error says why there is none.
+fn clang(path: &str) -> Result<native::Clang, ExitCode> {
+    native::Clang::from_env().map_err(|message| {
+        let missing = Diagnostic {
+            code: DiagnosticCode::ToolchainUnavailable,
+            file: None,
+            line: 0,
+            message,
+        };
+        check_error(path, false, missing)
+    })
+}
+
+/// Writes a file, or a folder as one program, as a shared library in `out`,
+/// with its C header, its Python and Rust bindings, its LLVM IR and its
+/// receipt, once every obligation is proved and every example passes. Nothing
+/// is written when clang can't be found or a `pub fn` can't be exported.
+fn build_c(path: &str, out: &str) -> ExitCode {
+    let sources = match sources(Path::new(path), true) {
+        Ok(sources) => sources,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
+    let solvers = match solvers(path, false) {
+        Ok(solvers) => solvers,
+        Err(code) => return code,
+    };
+    let clang = match clang(path) {
+        Ok(clang) => clang,
+        Err(code) => return code,
+    };
+    let full = program_name(path);
+    let name = full.strip_suffix(".accord").unwrap_or(&full);
+    let built = match native::cabi::build(&sources, &solvers.with_shared_ledger(), name) {
+        Ok(built) => built,
+        Err(diagnostic) => return check_error(path, false, diagnostic),
+    };
+    let Some(files) = built.files else {
+        eprintln!(
+            "{path}: nothing written: an obligation isn't proved or an example didn't pass; `accord check {path}` shows which"
+        );
+        return match built.report.standing {
+            Standing::Failed => ExitCode::from(1),
+            _ => ExitCode::from(3),
+        };
+    };
+    let folder = Path::new(out);
+    let ll = folder.join(format!("{name}.ll"));
+    let library = folder.join(native::cabi::file_name(name));
+    if let Err(error) =
+        std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&ll, &files.ir))
+    {
+        return unwritable(out, &error);
+    }
+    if let Err(words) = native::cabi::link(&clang, &ll, &library) {
+        eprintln!(
+            "{path}: clang {} couldn't build {}, which is kept: {words}",
+            clang.version(),
+            ll.display()
+        );
+        return ExitCode::from(4);
+    }
+    println!("{}", library.display());
+    if cfg!(windows) {
+        // The linker wrote it: what a program links to use the library.
+        println!("{}", folder.join(format!("{name}.lib")).display());
+    }
+    println!("{}", ll.display());
+    for (extension, content) in [
+        ("h", files.header),
+        ("py", files.python),
+        ("rs", files.rust),
+        ("receipt.json", receipt::json(&built.report, path)),
+    ] {
+        let file = folder.join(format!("{name}.{extension}"));
+        if let Err(error) = std::fs::write(&file, content) {
+            return unwritable(out, &error);
+        }
+        println!("{}", file.display());
+    }
+    ExitCode::SUCCESS
 }
 
 /// Writes a file, or a folder as one program, as a native executable in
@@ -484,20 +571,9 @@ fn build_native(path: &str, out: &str, entry: Entry) -> ExitCode {
             return ExitCode::from(4);
         }
     }
-    let clang = match native::Clang::from_env() {
+    let clang = match clang(path) {
         Ok(clang) => clang,
-        Err(message) => {
-            return check_error(
-                path,
-                false,
-                Diagnostic {
-                    code: DiagnosticCode::ToolchainUnavailable,
-                    file: None,
-                    line: 0,
-                    message,
-                },
-            );
-        }
+        Err(code) => return code,
     };
     let built = match native::build(&program, &solvers.with_shared_ledger(), &name) {
         Ok(built) => built,

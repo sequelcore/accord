@@ -1,15 +1,16 @@
-//! The runtime's side of an experimental C library
+//! The runtime's side of a C library
 //! (`crates/accord/src/native/cabi.rs`): it runs one exported call inside a
 //! host process that isn't Accord's, so nothing here ends that process. A
 //! stop, or a fault of the runtime, unwinds to [`accord_cabi_call`] and
 //! becomes a status.
 //!
-//! No value crosses with its [`Header`]: text comes in as UTF-8 the host
-//! keeps, and goes out as a UTF-8 buffer of its own, which the host frees
-//! through [`accord_cabi_free`].
+//! No value crosses with its [`Header`]: a text or a list comes in as memory
+//! the host keeps, and goes out as a buffer of its own, which the host frees
+//! through [`accord_cabi_free`]. A list's buffer owns those of the texts and
+//! lists inside it, so the host frees one buffer for the whole list.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
@@ -21,7 +22,7 @@ pub const OK: i32 = 0;
 pub const POINTER: i32 = 1;
 /// An integer or a `Bool` is outside its type.
 pub const RANGE: i32 = 2;
-/// An enum's number names no variant.
+/// An enum's number or tag names no variant.
 pub const VARIANT: i32 = 3;
 /// A text isn't UTF-8.
 pub const ENCODING: i32 = 4;
@@ -35,13 +36,21 @@ pub const STOPPED: i32 = 7;
 pub const FAULT: i32 = 8;
 /// The buffer to free isn't one the library gave, or was freed already.
 pub const FOREIGN: i32 = 9;
+/// A list is longer than [`LONGEST`], or too long to address.
+pub const LENGTH: i32 = 10;
+/// A binding was given a value of the wrong shape. The library never gives it.
+pub const TYPE: i32 = 11;
+
+/// The most elements a list holds, which every proof about one assumes.
+pub const LONGEST: u64 = 4_294_967_295;
 
 /// An export's compiled body: it reads its arguments from `frame`.
 pub type Body = unsafe extern "C-unwind" fn(frame: *mut c_void) -> i32;
 
-/// The buffers not yet freed, of every thread: those hosts hold, and those
-/// of calls still running.
-static HELD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+/// The buffers a host frees and hasn't, of every thread: those hosts hold,
+/// and those of calls still running. Each has the buffers it owns, which are
+/// freed with it.
+static HELD: Mutex<BTreeMap<usize, Vec<usize>>> = Mutex::new(BTreeMap::new());
 
 thread_local! {
     /// The buffers of the call this thread runs, which no host has yet.
@@ -114,10 +123,69 @@ pub unsafe extern "C-unwind" fn accord_cabi_text(
     OK
 }
 
+/// Whether the host's `length` elements at `data`, each of `size` bytes
+/// aligned to `align`, can be read as a list: [`OK`], or why not.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn accord_cabi_list(
+    data: *const u8,
+    length: usize,
+    size: usize,
+    align: usize,
+) -> i32 {
+    if data.is_null() || !data.addr().is_multiple_of(align) {
+        return POINTER;
+    }
+    let bytes = length.checked_mul(size).map(isize::try_from);
+    if length as u64 > LONGEST || !matches!(bytes, Some(Ok(_))) {
+        return LENGTH;
+    }
+    OK
+}
+
+/// A new buffer of `size` bytes, all zero. The buffer `owner` frees it, or
+/// the host when `owner` is null.
+fn buffer(size: usize, owner: *mut u8) -> *mut u8 {
+    // SAFETY: `malloc` takes any size.
+    let new = unsafe { heap::malloc(size.max(1)) }.cast::<u8>();
+    if new.is_null() {
+        halt(&format!("out of memory allocating {size} bytes"));
+    }
+    // SAFETY: the buffer holds at least that many bytes.
+    unsafe { new.write_bytes(0, size.max(1)) };
+    let address = new.expose_provenance();
+    if owner.is_null() {
+        held().insert(address, Vec::new());
+        PENDING.with_borrow_mut(|pending| pending.push(new));
+        return new;
+    }
+    let owned = held()
+        .get_mut(&owner.addr())
+        .map(|parts| parts.push(address));
+    if owned.is_none() {
+        // SAFETY: `malloc` gave it and nothing else knows it.
+        unsafe { heap::free(new.cast()) };
+        halt("a buffer's owner isn't held");
+    }
+    new
+}
+
+/// A new buffer for the host with room for a list's `length` elements of
+/// `size` bytes each, all zero. An empty list has a buffer too. `owner` is
+/// the list's buffer it is inside, null for none. It is the host's once the
+/// call that made it gives [`OK`].
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn accord_cabi_row(length: usize, size: usize, owner: *mut u8) -> *mut u8 {
+    match length.checked_mul(size) {
+        Some(bytes) => buffer(bytes, owner),
+        None => halt(&format!("a list of {length} elements is too large to give")),
+    }
+}
+
 /// Writes `text` as a new UTF-8 buffer for the host to `data`, and its
 /// length in bytes to `length`. `text` stays the caller's. An empty text has
-/// a buffer too, so a null pointer never means one. The buffer is the host's
-/// once the call that made it gives [`OK`].
+/// a buffer too, so a null pointer never means one. `owner` is the list's
+/// buffer it is inside, null for none. The buffer is the host's once the call
+/// that made it gives [`OK`].
 ///
 /// # Safety
 ///
@@ -127,6 +195,7 @@ pub unsafe extern "C-unwind" fn accord_cabi_give(
     text: *const Header,
     data: *mut *mut u8,
     length: *mut usize,
+    owner: *mut u8,
 ) {
     // SAFETY: the caller passes a `Text`.
     let points = unsafe { elements::<u32>(text) };
@@ -135,11 +204,7 @@ pub unsafe extern "C-unwind" fn accord_cabi_give(
         None => halt(&format!("a `Text` holds {point}, which is no character")),
     };
     let size: usize = points.iter().map(|p| character(p).len_utf8()).sum();
-    // SAFETY: `malloc` takes any size.
-    let buffer = unsafe { heap::malloc(size.max(1)) }.cast::<u8>();
-    if buffer.is_null() {
-        halt(&format!("out of memory allocating {size} bytes"));
-    }
+    let buffer = buffer(size, owner);
     let mut at = 0;
     for point in points {
         let mut encoded = [0; 4];
@@ -149,8 +214,6 @@ pub unsafe extern "C-unwind" fn accord_cabi_give(
         unsafe { std::ptr::copy_nonoverlapping(encoded.as_ptr(), buffer.add(at), encoded.len()) };
         at += encoded.len();
     }
-    held().insert(buffer.addr());
-    PENDING.with_borrow_mut(|pending| pending.push(buffer));
     // SAFETY: the caller passes somewhere to write.
     unsafe {
         data.write(buffer);
@@ -158,29 +221,36 @@ pub unsafe extern "C-unwind" fn accord_cabi_give(
     }
 }
 
-/// Frees a buffer [`accord_cabi_give`] gave, from any thread: [`OK`], for a
-/// null pointer too, or [`FOREIGN`] for one no host holds, which is left
-/// alone.
+/// Frees a buffer a call gave, and those it owns, from any thread: [`OK`],
+/// for a null pointer too, or [`FOREIGN`] for one that isn't the host's to
+/// free, which is left alone. A text inside a list goes with the list.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_cabi_free(data: *mut u8) -> i32 {
     if data.is_null() {
         return OK;
     }
-    if !held().remove(&data.addr()) {
+    // The lock goes with this statement, before anything is freed.
+    let Some(parts) = held().remove(&data.addr()) else {
         return FOREIGN;
+    };
+    // SAFETY: `malloc` gave each, and they left those not yet freed.
+    unsafe {
+        for part in parts {
+            heap::free(std::ptr::with_exposed_provenance_mut(part));
+        }
+        heap::free(data.cast());
     }
-    // SAFETY: `malloc` gave it, and it left the set of those not yet freed.
-    unsafe { heap::free(data.cast()) };
     OK
 }
 
-/// How many buffers aren't freed, and values this thread's calls left behind.
+/// How many buffers hosts haven't freed, a list and all in it as one, and
+/// values this thread's calls left behind.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_cabi_live() -> i64 {
     held().len() as i64 + ALIVE.load()
 }
 
-fn held() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
+fn held() -> std::sync::MutexGuard<'static, BTreeMap<usize, Vec<usize>>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -252,6 +322,7 @@ mod tests {
     /// What [`gives`] reads and writes.
     struct Frame {
         end: fn(*mut Header) -> i32,
+        listed: bool,
         data: *mut u8,
         length: usize,
     }
@@ -266,15 +337,25 @@ mod tests {
                 accord_cabi_text(GIVEN.as_ptr(), GIVEN.len(), &mut value),
                 OK
             );
-            accord_cabi_give(value, &mut frame.data, &mut frame.length);
+            // The text stands alone, or in a list of one.
+            let mut owner = std::ptr::null_mut();
+            if frame.listed {
+                owner = accord_cabi_row(1, size_of::<*mut u8>(), owner);
+            }
+            accord_cabi_give(value, &mut frame.data, &mut frame.length, owner);
+            if frame.listed {
+                owner.cast::<*mut u8>().write(frame.data);
+                frame.data = owner;
+            }
             (frame.end)(value)
         }
     }
 
     /// Calls [`gives`], which ends as `end` does: the status and the buffer.
-    fn call(end: fn(*mut Header) -> i32) -> (i32, *mut u8, usize) {
+    fn call(end: fn(*mut Header) -> i32, listed: bool) -> (i32, *mut u8, usize) {
         let mut frame = Frame {
             end,
+            listed,
             data: std::ptr::null_mut(),
             length: 0,
         };
@@ -299,13 +380,22 @@ mod tests {
             |_| halt("out of memory"),
         ];
         for end in faults {
-            let (status, data, _) = call(end);
-            assert_eq!(status, FAULT);
-            assert!(!data.is_null());
-            assert_eq!(accord_cabi_live(), 0);
-            assert_eq!(accord_cabi_free(data), FOREIGN);
+            for listed in [false, true] {
+                let (status, data, _) = call(end, listed);
+                assert_eq!(status, FAULT);
+                assert!(!data.is_null());
+                assert_eq!(accord_cabi_live(), 0);
+                assert_eq!(accord_cabi_free(data), FOREIGN);
+            }
         }
-        let (status, data, length) = call(frees);
+        let (status, list, _) = call(frees, true);
+        assert_eq!((status, accord_cabi_live()), (OK, 1));
+        // SAFETY: the list holds the text's buffer.
+        let inside = unsafe { list.cast::<*mut u8>().read() };
+        assert_eq!(accord_cabi_free(inside), FOREIGN);
+        assert_eq!(accord_cabi_free(list), OK);
+        assert_eq!((accord_cabi_free(list), accord_cabi_live()), (FOREIGN, 0));
+        let (status, data, length) = call(frees, false);
         assert_eq!((status, accord_cabi_live()), (OK, 1));
         // SAFETY: the call gave the buffer, not yet freed.
         let read = unsafe { std::slice::from_raw_parts(data, length) };
@@ -315,5 +405,26 @@ mod tests {
         assert_eq!(accord_cabi_free(data), OK);
         assert_eq!(accord_cabi_free(data), FOREIGN);
         assert_eq!(accord_cabi_free(std::ptr::null_mut()), OK);
+    }
+
+    #[test]
+    fn a_list_no_proof_covers_or_no_memory_holds_is_refused() {
+        let room = [0_u64; 2];
+        let at = room.as_ptr().cast::<u8>();
+        let longest = LONGEST as usize;
+        for (data, length, size, align, status) in [
+            (at, 2, 8, 8, OK),
+            (at, 0, 8, 8, OK),
+            (std::ptr::null(), 0, 8, 8, POINTER),
+            (at.wrapping_add(4), 1, 8, 8, POINTER),
+            (at.wrapping_add(4), 1, 4, 4, OK),
+            (at, longest, 8, 8, OK),
+            (at, longest + 1, 1, 1, LENGTH),
+            (at, longest, usize::MAX / longest, 8, LENGTH),
+            (at, usize::MAX, 8, 8, LENGTH),
+        ] {
+            let got = accord_cabi_list(data, length, size, align);
+            assert_eq!(got, status, "{length} of {size}");
+        }
     }
 }
