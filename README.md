@@ -53,7 +53,9 @@ in the browser, or export the static site, see
   The interpreter runs `main` once every obligation is proved and every example passes.
 - [Build TypeScript modules](docs/typescript.md) with
   `accord build <file or folder> --out <folder>`. Add `--target native`
-  to [build an executable](docs/native.md) for a program with a `main`.
+  to [build an executable](docs/native.md) for a program with a `main`, or
+  `--target c` to [build a C library](docs/native.md#build-a-c-library) with
+  Python and Rust bindings.
 - [Compare contracts](docs/diff.md) to see what changed between revisions.
 - [Format code](docs/fmt.md) with `accord fmt <file or folder>`. Add `--check`
   to find unformatted files without writing them.

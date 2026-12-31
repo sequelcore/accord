@@ -1020,7 +1020,7 @@ fn build_s_flags_each_come_once_with_a_value_and_a_known_target() {
         (vec!["--out", &out, "--target"], "usage"),
         (
             vec!["--out", &out, "--target", "wasm"],
-            "typescript or native",
+            "typescript, native or c",
         ),
         (
             vec!["--target", "native", "--target", "native", "--out", &out],
@@ -1029,6 +1029,11 @@ fn build_s_flags_each_come_once_with_a_value_and_a_known_target() {
         (vec!["--out", &out, "--out", &out], "usage"),
         (vec!["--out", &out, "--bogus"], "usage"),
         (vec!["--target", "native"], "usage"),
+        (vec!["--target", "c"], "usage"),
+        (
+            vec!["--target", "c", "--entry", "main", "--out", &out],
+            "`--entry` needs `--target native`",
+        ),
     ] {
         let mut line = vec!["build", source.as_str()];
         line.extend(args.iter().copied());
@@ -1066,6 +1071,67 @@ fn build_s_target_typescript_writes_what_build_writes_without_it() {
         );
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Each way a C library isn't built has its own exit code, and writes
+/// nothing. `tests/cabi.rs` builds and calls the ones that are.
+#[test]
+fn a_c_library_refused_writes_nothing_and_says_why() {
+    let folder = Folder::new("c-refused");
+    let build = |name: &str, source: &str| {
+        std::fs::write(folder.0.join(name), source).expect("written");
+        accord_in(&folder.0, &["build", name, "--target", "c", "--out", "out"])
+    };
+    for (name, source, code, says) in [
+        (
+            "refuted.accord",
+            "pub fn f(n: i64) -> i64 { n + 1 }",
+            1,
+            "nothing written",
+        ),
+        (
+            "unsupported.accord",
+            "pub fn f(m: Map<i64, i64>) -> i64 { 0 }",
+            4,
+            "unsupported.accord:1: a C library doesn't export `f` yet: in the parameter `m`",
+        ),
+        (
+            "nothing.accord",
+            "fn f(n: i64) -> i64 { n }",
+            4,
+            "no `pub fn` to export",
+        ),
+        (
+            "my-lib.accord",
+            "pub fn f(n: i64) -> i64 { n }",
+            4,
+            "`my-lib`, from the file's or folder's name",
+        ),
+    ] {
+        let (got, stdout, stderr) = build(name, source);
+        assert_eq!(got, Some(code), "{name}: {stderr}");
+        assert!(stderr.contains(says), "{name}: {stderr}");
+        assert_eq!(stdout, "", "{name}");
+        assert!(!folder.0.join("out").exists(), "{name}");
+    }
+    let (_, _, stderr) = build("rat.accord", "pub fn f(x: Rat) -> i64 { 0 }");
+    assert!(stderr.contains("[ACC0018]"), "{stderr}");
+    let missing = folder.0.join("no-such-clang");
+    let output = accord_with_clang(
+        &[
+            "build",
+            &native_case("zero"),
+            "--target",
+            "c",
+            "--out",
+            &folder.0.join("out").to_string_lossy(),
+        ],
+        missing.as_os_str(),
+    );
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("[ACC0017]"), "{stderr}");
+    assert!(!folder.0.join("out").exists());
 }
 
 #[test]

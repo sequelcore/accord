@@ -1,0 +1,111 @@
+/// How an order is paid.
+pub enum Payment { Cash, Card(digits: i32, holder: Text), Split(parts: u8, first: i64, gift: Bool) }
+
+/// How big a line's box is.
+pub enum Size { Small, Medium, Large }
+
+/// A line of an order.
+pub record Line { sku: Text, units: i32, size: Size, fragile: Bool }
+
+/// An order: a list, an enum with fields and another list within a record.
+pub record Basket { lines: List<Line>, type: Payment, tags: List<Text> }
+
+/// What became of a payment.
+pub enum Outcome { Accepted(total: i64, note: Text), Refused(reason: Text, by: Payment), Waiting }
+
+/// A value that may be missing.
+pub enum Maybe<T> { Nothing, Just(value: T) }
+
+/// Takes a payment of `amount` cents.
+pub fn settle(payment: Payment, amount: i64) -> Outcome
+    requires amount >= 0
+    ensures (result == Waiting) == (payment == Cash)
+{
+    match payment {
+        | Cash => Waiting
+        | Card(digits: digits, holder: holder) => if digits < 0 { Refused(reason: holder, by: payment) } else { Accepted(total: amount, note: holder) }
+        | Split(parts: parts, first: first, gift: gift) => if first < 0 or first > amount or parts == 0 { Refused(reason: "split", by: payment) } else { Accepted(total: amount - first, note: if gift { "gift" } else { "" }) }
+    }
+}
+
+/// The order with only its lines of at least `least` units.
+pub fn pack(basket: Basket, least: i32) -> Basket
+    requires least > 0
+    ensures result.type == basket.type and result.tags == basket.tags
+    ensures all line in result.lines: line.units >= least
+{
+    Basket { lines: for line in basket.lines where line.units >= least: line, type: basket.type, tags: basket.tags }
+}
+
+/// Each line's name.
+pub fn names(lines: List<Line>) -> List<Text>
+    ensures length(result) == length(lines)
+{
+    for line in lines: line.sku
+}
+
+/// Each line's box.
+pub fn sizes(lines: List<Line>) -> List<Size>
+    ensures length(result) == length(lines)
+{
+    for line in lines: line.size
+}
+
+/// The line at `at`.
+pub fn line_at(lines: List<Line>, at: i64) -> Line
+    requires at >= 0 and at < length(lines)
+    ensures result == lines[at]
+{
+    lines[at]
+}
+
+/// Every payment but cash.
+pub fn traced(payments: List<Payment>) -> List<Payment>
+    ensures all p in result: p != Cash
+{
+    for p in payments where p != Cash: p
+}
+
+/// Each price raised by `by`.
+pub fn raised(prices: List<i64>, by: i64) -> List<i64>
+    requires by >= 0
+    requires all p in prices: p <= 9223372036854775807 - by
+    ensures length(result) == length(prices)
+{
+    for p in prices: p + by
+}
+
+/// The levels up to `most`.
+pub fn capped(levels: List<i32>, most: i32) -> List<i32>
+    ensures all l in result: l <= most
+{
+    for l in levels where l <= most: l
+}
+
+/// Whether each number is below zero.
+pub fn negative(numbers: List<i32>) -> List<Bool>
+    ensures length(result) == length(numbers)
+{
+    for n in numbers: n < 0
+}
+
+/// How many are true.
+pub fn agreed(votes: List<Bool>) -> i64
+    ensures result >= 0 and result <= length(votes)
+{
+    count v in votes: v
+}
+
+/// The first text, if there is one.
+pub fn first(texts: List<Text>) -> Maybe<Text>
+    ensures (result == Nothing) == (length(texts) == 0)
+{
+    if length(texts) == 0 { Nothing } else { Just(value: texts[0]) }
+}
+
+/// The rows that hold something.
+pub fn filled(rows: List<List<Text>>) -> List<List<Text>>
+    ensures all row in result: length(row) > 0
+{
+    for row in rows where length(row) > 0: row
+}

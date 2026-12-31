@@ -1,7 +1,10 @@
-//! The experimental C library (`accord::native::cabi`): one proved module,
-//! `fixtures/cabi/refund.accord`, built as a shared library and called from a
-//! Python process and a Rust one. The record of what this measures is
+//! C libraries (`accord build --target c`, `accord::native::cabi`), called
+//! from a Python process and a Rust one. `fixtures/cabi/refund.accord` has
+//! numbers, texts and flat records, and its Rust host declares the library by
+//! hand from the header; its measurements are recorded in
 //! `docs/design/measurements/2026-12-30-cabi-outward-core-experiment`.
+//! `fixtures/cabi/checkout.accord` has enums with fields and lists, and both
+//! its hosts use the generated bindings.
 //!
 //! Needs both solvers, clang, rustc, Node and Python 3 (`ACCORD_PYTHON`, or
 //! `python3` or `python` on the `PATH`). Without clang or Python these say so
@@ -17,7 +20,6 @@ use accord::native::{Clang, cabi};
 use accord::{Solvers, Sources};
 
 const CORE: &str = include_str!("fixtures/cabi/refund.accord");
-const EXPORTS: [&str; 4] = ["quote", "spend", "classify", "plan_for"];
 
 /// A valid call: the export and its arguments. A text is written as itself.
 type Vector = (&'static str, &'static [&'static str]);
@@ -216,15 +218,17 @@ fn plan_for_line(plan: Plan) -> Bool / {{ stdout }} {{
     out
 }
 
-/// What the library's tests share: the folder it was built in, and Python.
+/// What a library's tests share: its name, the folder it was built in, and
+/// Python.
 struct Built {
+    name: &'static str,
     dir: PathBuf,
     python: String,
 }
 
 impl Built {
     fn library(&self) -> PathBuf {
-        self.dir.join(cabi::file_name("refund"))
+        self.dir.join(cabi::file_name(self.name))
     }
 
     fn python(&self, args: &[&str]) -> String {
@@ -236,10 +240,28 @@ impl Built {
         let mut command = Command::new(&self.python);
         command
             .arg("-B")
-            .arg(fixture("host.py"))
+            .arg(fixture(match self.name {
+                "refund" => "host.py",
+                _ => "checkout_host.py",
+            }))
             .arg(library)
             .args(args);
         self.ran("Python", command)
+    }
+
+    /// Compiles the Rust host at `source`, linked to the library.
+    fn compile(&self, source: &Path) {
+        let mut rustc = Command::new("rustc");
+        rustc
+            .args(["--edition", "2024", "-O", "-D", "warnings", "-L"])
+            .arg(&self.dir)
+            .arg("-o")
+            .arg(self.dir.join(format!("host{EXE}")))
+            .arg(source);
+        if cfg!(unix) {
+            rustc.arg(format!("-Clink-arg=-Wl,-rpath,{}", self.dir.display()));
+        }
+        succeeded("rustc", &rustc.output().expect("rustc runs"));
     }
 
     fn rust(&self, args: &[&str]) -> String {
@@ -292,50 +314,84 @@ fn python() -> Option<String> {
     })
 }
 
+/// Python, once clang is found too; otherwise says what is missing.
+fn tools() -> Option<String> {
+    if let Err(why) = Clang::from_env() {
+        missing(&why);
+        return None;
+    }
+    let python = python();
+    if python.is_none() {
+        missing("no Python 3");
+    }
+    python
+}
+
+/// A folder for the library `name`. `ACCORD_CABI_DIR` names what holds them,
+/// for a look at them afterwards.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::var_os("ACCORD_CABI_DIR").map_or_else(
+        || std::env::temp_dir().join(format!("accord-cabi-{}", std::process::id())),
+        PathBuf::from,
+    );
+    let dir = dir.join(name);
+    fs::create_dir_all(&dir).expect("a folder");
+    dir
+}
+
+fn accord(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_accord"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("accord runs")
+}
+
+/// Checks that clang takes `source`, which includes a header in `dir`, as C
+/// and as C++ with no warning.
+fn compiles_alone(dir: &Path, source: &str) {
+    let clang = std::env::var("ACCORD_CLANG").unwrap_or_else(|_| "clang".into());
+    for (language, standard, assertion) in [
+        ("c", "-std=c11", "_Static_assert"),
+        ("c++", "-std=c++17", "static_assert"),
+    ] {
+        let file = dir.join(format!("uses-{standard}"));
+        fs::write(&file, source.replace("ASSERT", assertion)).expect("written");
+        let checked = Command::new(&clang)
+            .args(["-x", language, standard, "-fsyntax-only"])
+            .args(["-Wall", "-Wextra", "-Wpedantic", "-Werror"])
+            .arg(&file)
+            .output()
+            .expect("clang runs");
+        succeeded(standard, &checked);
+    }
+}
+
 /// The library, its header and binding, and the Rust host linked to it, built
-/// once. `ACCORD_CABI_DIR` names where, for a look at them afterwards.
+/// once.
 fn built() -> Option<&'static Built> {
     static BUILT: OnceLock<Option<Built>> = OnceLock::new();
     BUILT
         .get_or_init(|| {
-            let clang = match Clang::from_env() {
-                Ok(clang) => clang,
-                Err(why) => {
-                    missing(&why);
-                    return None;
-                }
-            };
-            let Some(python) = python() else {
-                missing("no Python 3");
-                return None;
-            };
-            let dir = std::env::var_os("ACCORD_CABI_DIR").map_or_else(
-                || std::env::temp_dir().join(format!("accord-cabi-{}", std::process::id())),
-                PathBuf::from,
-            );
-            fs::create_dir_all(&dir).expect("a folder");
+            let python = tools()?;
+            let clang = Clang::from_env().expect("found just now");
+            let dir = scratch("refund");
             let solvers = Solvers::from_env().expect("Z3 and cvc5").with_cross_check();
-            let library = cabi::build(&sources(CORE), &solvers, "refund", &EXPORTS)
+            let library = cabi::build(&sources(CORE), &solvers, "refund")
                 .unwrap_or_else(|refused| panic!("{refused:?}"));
             let files = library.files.expect("every obligation is proved");
             fs::write(dir.join("refund.ll"), files.ir).expect("written");
             fs::write(dir.join("refund.h"), files.header).expect("written");
             fs::write(dir.join("refund.py"), files.python).expect("written");
             fs::write(dir.join("vectors.tsv"), rows()).expect("written");
-            let built = Built { dir, python };
+            let built = Built {
+                name: "refund",
+                dir,
+                python,
+            };
             cabi::link(&clang, &built.dir.join("refund.ll"), &built.library())
                 .unwrap_or_else(|words| panic!("{words}"));
-            let mut rustc = Command::new("rustc");
-            rustc
-                .args(["--edition", "2024", "-O", "-L"])
-                .arg(&built.dir)
-                .arg("-o")
-                .arg(built.dir.join(format!("host{EXE}")))
-                .arg(fixture("host.rs"));
-            if cfg!(unix) {
-                rustc.arg(format!("-Clink-arg=-Wl,-rpath,{}", built.dir.display()));
-            }
-            succeeded("rustc", &rustc.output().expect("rustc runs"));
+            built.compile(&fixture("host.rs"));
             Some(built)
         })
         .as_ref()
@@ -352,11 +408,7 @@ fn every_caller_gives_what_the_interpreter_does() {
     fs::create_dir_all(&dir).expect("a folder");
     fs::write(dir.join("driver.accord"), driver()).expect("written");
     let accord = |args: &[&str]| {
-        let ran = Command::new(env!("CARGO_BIN_EXE_accord"))
-            .current_dir(&dir)
-            .args(args)
-            .output()
-            .expect("accord runs");
+        let ran = accord(&dir, args);
         succeeded(args[0], &ran);
         String::from_utf8(ran.stdout).expect("UTF-8")
     };
@@ -477,86 +529,348 @@ fn the_header_compiles_alone_and_shows_no_layout() {
     let Some(built) = built() else { return };
     let header = fs::read_to_string(built.dir.join("refund.h")).expect("a header");
     let lower = header.to_lowercase();
-    for word in [
-        "accord_", "refcount", "count", "header", "llvm", "%", "void *",
-    ] {
+    for word in ["accord_", "refcount", "count", "header", "llvm", "%"] {
         assert!(!lower.contains(word), "`{word}` in {header}");
     }
-    let clang = std::env::var("ACCORD_CLANG").unwrap_or_else(|_| "clang".into());
-    for (language, standard, assertion) in [
-        ("c", "-std=c11", "_Static_assert"),
-        ("c++", "-std=c++17", "static_assert"),
-    ] {
-        let source = built.dir.join(format!("uses-{standard}"));
-        let uses = format!(
-            "#include \"refund.h\"
-{assertion}(sizeof(refund_quote_t) == 24, \"quote\");
-{assertion}(sizeof(refund_ruling_t) == 32, \"ruling\");
-{assertion}(REFUND_PLAN_ENTERPRISE == 2, \"plan\");
-int main(void) {{
+    // Only what frees a buffer takes one of any type.
+    assert_eq!(lower.matches("void *").count(), 1, "{header}");
+    compiles_alone(
+        &built.dir,
+        "#include \"refund.h\"
+ASSERT(sizeof(refund_quote_t) == 24, \"quote\");
+ASSERT(sizeof(refund_ruling_t) == 32, \"ruling\");
+ASSERT(REFUND_PLAN_ENTERPRISE == 2, \"plan\");
+int main(void) {
     refund_ruling_t out;
     if (refund_classify(REFUND_PLAN_PRO, 0, 0, 0, 0, 0, &out) != REFUND_STATUS_POINTER) return 1;
     return (int)refund_free(out.reason.data);
-}}
-"
+}
+",
+    );
+    let Some(built) = checkout() else { return };
+    compiles_alone(
+        &built.dir,
+        "#include \"checkout.h\"
+ASSERT(sizeof(checkout_payment_in_t) == 56, \"payment given\");
+ASSERT(sizeof(checkout_payment_t) == 56, \"payment\");
+ASSERT(sizeof(checkout_line_t) == 32, \"line\");
+int main(void) {
+    const int64_t prices[2] = {1, 2};
+    checkout_payment_in_t payment = {CHECKOUT_PAYMENT_CARD, {42, {0, 0}}, {0, 0, 0}};
+    checkout_outcome_t outcome;
+    checkout_list_i64_t raised;
+    if (checkout_settle(&payment, 1, &outcome) != CHECKOUT_STATUS_POINTER) return 1;
+    if (checkout_raised(prices, 2, 1, &raised) != CHECKOUT_STATUS_OK) return 1;
+    return (int)checkout_free(raised.data);
+}
+",
+    );
+}
+
+/// `checkout.accord`, whose values are lists, enums with fields and records
+/// that hold both, built by the command, and a Rust host compiled with the
+/// binding it wrote.
+fn checkout() -> Option<&'static Built> {
+    static BUILT: OnceLock<Option<Built>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let python = tools()?;
+            let dir = scratch("checkout");
+            let source = fixture("checkout.accord").display().to_string();
+            let ran = accord(&dir, &["build", &source, "--target", "c", "--out", "."]);
+            succeeded("accord build", &ran);
+            let mut listed = vec![cabi::file_name("checkout")];
+            if cfg!(windows) {
+                listed.push("checkout.lib".into());
+            }
+            for extension in ["ll", "h", "py", "rs", "receipt.json"] {
+                listed.push(format!("checkout.{extension}"));
+            }
+            let wrote = String::from_utf8(ran.stdout).expect("UTF-8");
+            let wrote: Vec<&Path> = wrote.lines().map(Path::new).collect();
+            let expected: Vec<PathBuf> = listed.iter().map(|f| Path::new(".").join(f)).collect();
+            assert_eq!(wrote, expected);
+            for file in wrote {
+                assert!(dir.join(file).is_file(), "{} isn't there", file.display());
+            }
+            fs::copy(fixture("checkout_host.rs"), dir.join("host.rs")).expect("copied");
+            let built = Built {
+                name: "checkout",
+                dir,
+                python,
+            };
+            built.compile(&built.dir.join("host.rs"));
+            Some(built)
+        })
+        .as_ref()
+}
+
+#[test]
+fn payloads_and_lists_cross_as_the_interpreter_holds_them() {
+    let Some(built) = checkout() else { return };
+    let dir = built.dir.join("driver");
+    fs::create_dir_all(&dir).expect("a folder");
+    let read = |name| fs::read_to_string(fixture(name)).expect("a fixture");
+    let driver = read("checkout.accord") + &read("checkout-driver.accord");
+    fs::write(dir.join("driver.accord"), driver).expect("written");
+    let ran = accord(&dir, &["run", "driver.accord"]);
+    succeeded("accord run", &ran);
+    let interpreted = String::from_utf8(ran.stdout).expect("UTF-8");
+    assert_eq!(interpreted.lines().count(), 11);
+    assert_eq!(built.python(&["vectors"]), interpreted, "Python");
+    assert_eq!(built.rust(&["vectors"]), interpreted, "Rust");
+}
+
+#[test]
+fn a_broken_payload_or_list_gives_a_status_and_the_host_goes_on() {
+    let Some(built) = checkout() else { return };
+    assert_eq!(built.python(&["guards"]).trim_end(), "refused 62");
+    assert_eq!(built.rust(&["guards"]).trim_end(), "refused 25");
+}
+
+#[test]
+fn a_list_freed_once_leaves_nothing_inside_it_held() {
+    let Some(built) = checkout() else { return };
+    for (calls, wrote) in [
+        (4000, built.python(&["memory"])),
+        (15000, built.rust(&["memory"])),
+    ] {
+        assert_eq!(
+            wrote.trim_end(),
+            format!("calls {calls} live 0 control 1 after 0")
         );
-        fs::write(&source, uses).expect("written");
-        let checked = Command::new(&clang)
-            .args(["-x", language, standard, "-fsyntax-only"])
-            .args(["-Wall", "-Wextra", "-Wpedantic", "-Werror"])
-            .arg(&source)
-            .output()
-            .expect("clang runs");
-        succeeded(standard, &checked);
     }
+}
+
+/// The checks notice a fault: each guard taken out of the library's IR by
+/// itself makes the Python host fail.
+#[test]
+fn a_payload_or_list_check_left_out_is_noticed() {
+    let Some(built) = checkout() else { return };
+    let ir = fs::read_to_string(built.dir.join("checkout.ll")).expect("the IR");
+    let clang = Clang::from_env().expect("it built the library");
+    let planted = [
+        // An unknown tag reads as the first variant.
+        ("tag", "label %unknown [", "label %variant.0 ["),
+        // Any list passes.
+        ("list", "icmp eq i32 %usable, 0", "icmp eq i32 0, 0"),
+        // An element's status is ignored.
+        ("element", "icmp eq i32 %read, 0", "icmp eq i32 0, 0"),
+        // An inner buffer is the host's to free, which it doesn't.
+        (
+            "owner",
+            "select i1 %alone, ptr %row, ptr %owner",
+            "select i1 %alone, ptr null, ptr null",
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (name, from, to) in planted {
+            let (ir, clang) = (&ir, &clang);
+            scope.spawn(move || {
+                assert!(ir.contains(from), "{name}");
+                let dir = built.dir.join(format!("fault-{name}"));
+                fs::create_dir_all(&dir).expect("a folder");
+                fs::write(dir.join("checkout.ll"), ir.replace(from, to)).expect("written");
+                fs::copy(built.dir.join("checkout.py"), dir.join("checkout.py")).expect("copied");
+                let library = dir.join(cabi::file_name("checkout"));
+                cabi::link(clang, &dir.join("checkout.ll"), &library)
+                    .unwrap_or_else(|words| panic!("{words}"));
+                let mut host = Command::new(&built.python);
+                host.arg("-B").arg(fixture("checkout_host.py"));
+                let ran = host.arg(&library).arg("guards").output().expect("it runs");
+                assert!(!ran.status.success(), "the host didn't notice `{name}`");
+            });
+        }
+    });
+}
+
+/// Names one language keeps, or that a binding could use itself.
+#[test]
+fn a_program_s_names_don_t_clash_with_a_binding_s() {
+    let Some(python) = tools() else { return };
+    let source = r#"
+pub enum Option<T> { None, Some(value: T) }
+pub enum Result { Ok(string: Text), Err(type: i32) }
+pub record String { impl: Text, move: List<Vec> }
+pub record Vec { len: i64, tag: Bool }
+pub enum Box { Default, Null }
+pub fn text(len: Text, list: List<Bool>, tuple: Vec, keep: i64) -> Option<i64> { Some(value: keep) }
+pub fn type(value: String, ctypes: Result) -> String { value }
+pub fn row(data: Option<i64>, range: Box, status: List<List<i64>>) -> List<Box> { [range] }
+pub fn yes(tag: Option<List<Text>>) -> Bool { tag != None }
+"#;
+    let solvers = Solvers::from_env().expect("Z3 and cvc5");
+    let library = cabi::build(&sources(source), &solvers, "names")
+        .unwrap_or_else(|refused| panic!("{refused:?}"));
+    let files = library.files.expect("nothing to prove");
+    let built = Built {
+        name: "names",
+        dir: scratch("names"),
+        python,
+    };
+    let at = |file: &str| built.dir.join(file);
+    fs::write(at("names.ll"), files.ir).expect("written");
+    fs::write(at("names.h"), files.header).expect("written");
+    fs::write(at("names.py"), files.python).expect("written");
+    fs::write(at("names.rs"), files.rust).expect("written");
+    let clang = Clang::from_env().expect("it is here");
+    cabi::link(&clang, &at("names.ll"), &built.library()).unwrap_or_else(|words| panic!("{words}"));
+    let host = r#"
+mod names;
+use names::{Box, OptionI64, OptionListText, Result, String, Vec};
+fn main() {
+    let vec = Vec { len: 1, tag: true };
+    assert_eq!(names::text("a", &[true], &vec, 7), Ok(OptionI64::Some { value: 7 }));
+    let string = String { r#impl: "é".into(), r#move: vec![vec] };
+    let result = Result::Err { r#type: 3 };
+    assert_eq!(names::r#type(&string, &result), Ok(string.clone()));
+    assert_eq!(names::row(&OptionI64::None, Box::Null, &[vec![1], vec![]]), Ok(vec![Box::Null]));
+    assert_eq!(names::yes(&OptionListText::Some { value: vec![] }), Ok(true));
+    assert_eq!(names::live(), 0);
+}
+"#;
+    fs::write(at("host.rs"), host).expect("written");
+    built.compile(&at("host.rs"));
+    assert_eq!(built.rust(&[]), "");
+    let script = "
+import os, sys
+sys.path.insert(0, '.')
+import names as n
+lib = n.Library(os.path.abspath(sys.argv[1]))
+vec = (1, True)
+assert lib.text('a', [True], vec, 7) == (0, (n.OPTION_I64_SOME, 7))
+string = ('é', [vec])
+assert lib.type(string, (n.RESULT_ERR, 3)) == (0, string)
+assert lib.row((n.OPTION_I64_NONE,), n.BOX_NULL, [[1], []]) == (0, [n.BOX_NULL])
+assert lib.yes((n.OPTION_LIST_TEXT_SOME, [])) == (0, True)
+assert lib.live() == 0
+";
+    fs::write(at("host.py"), script).expect("written");
+    let mut command = Command::new(&built.python);
+    command.args(["-B", "host.py"]).arg(built.library());
+    assert_eq!(built.ran("Python", command), "");
+    compiles_alone(&built.dir, "#include \"names.h\"\n");
+}
+
+/// The native guide's library, whose Python calls give what the comment
+/// beside each says.
+#[test]
+fn the_guide_s_library_answers_as_its_comments_say() {
+    let Some(python) = tools() else { return };
+    let guide = include_str!("../../../docs/native.md");
+    let after = |text: &'static str, fence: &str| {
+        let (_, after) = text.split_once(fence).expect("a fence");
+        after
+    };
+    let within = |text: &'static str| text.split_once("```").expect("its end").0;
+    let section = after(guide, "## Build a C library");
+    let calls = within(after(section, "```python\n"));
+    let dir = scratch("guide");
+    fs::write(
+        dir.join("parcel.accord"),
+        within(after(section, "```accord\n")),
+    )
+    .expect("written");
+    let ran = accord(
+        &dir,
+        &["build", "parcel.accord", "--target", "c", "--out", "build"],
+    );
+    succeeded("accord build", &ran);
+    let calls = calls.replace("parcel.dll", &cabi::file_name("parcel"));
+    fs::write(dir.join("calls.py"), &calls).expect("written");
+    let built = Built {
+        name: "parcel",
+        dir,
+        python,
+    };
+    let mut command = Command::new(&built.python);
+    command.args(["-B", "calls.py"]);
+    let printed = built.ran("Python", command);
+    let said: Vec<&str> = calls
+        .lines()
+        .filter_map(|line| line.strip_prefix("print("))
+        .map(|line| line.split_once("# ").expect("a comment").1)
+        .map(|said| said.split(": ").next().expect("the answer"))
+        .collect();
+    assert_eq!(said.len(), 2);
+    assert_eq!(printed.lines().collect::<Vec<_>>(), said);
 }
 
 #[test]
 fn what_a_c_library_cannot_give_is_refused() {
     let solvers = Solvers::from_env().expect("Z3 and cvc5");
-    let refusal = |source: &str, export: &str| match cabi::build(
-        &sources(source),
-        &solvers,
-        "refund",
-        &[export],
-    ) {
+    let refusal = |source: &str, name: &str| match cabi::build(&sources(source), &solvers, name) {
         Err(refused) => refused.message,
-        Ok(_) => panic!("`{export}` of {source} is built"),
+        Ok(_) => panic!("{source} is built"),
     };
-    for (source, export, why) in [
-        ("fn f(n: i64) -> i64 { n }", "g", "no `fn g`"),
-        ("spec fn f(n: i64) -> i64 { n }", "f", "no code of its own"),
-        ("fn f(xs: List<i64>) -> i64 { 0 }", "f", "parameter `xs`"),
-        ("fn f(n: i64) -> List<i64> { [n] }", "f", "result of `f`"),
+    for (source, why) in [
+        ("fn f(n: i64) -> i64 { n }", "no `pub fn`"),
+        ("pub spec fn f(n: i64) -> i64 { n }", "no `pub fn`"),
+        ("pub fn f(x: Rat) -> i64 { 0 }", "`Rat` can't cross"),
+        ("pub fn f(b: Bytes) -> i64 { 0 }", "in the parameter `b`"),
         (
-            "record R { m: Map<i64, i64> }\nfn f(n: i64) -> R { R { m: Map.empty } }",
-            "f",
-            "field `m`",
+            "pub fn f(n: i64) -> Map<i64, i64> { Map.empty }",
+            "in the result, a value of type `Map<i64, i64>`",
         ),
-        ("fn f(lambda: i64) -> i64 { lambda }", "f", "`lambda`"),
         (
-            "fn f(t: Text, t_length: i64) -> i64 { t_length }",
-            "f",
+            "pub record R { m: Map<i64, i64> }\npub fn f(n: i64) -> R { R { m: Map.empty } }",
+            "in the field `m` of `R`",
+        ),
+        (
+            "pub enum E { A(s: Set<i64>), B }\npub fn f(xs: List<E>) -> i64 { 0 }",
+            "in the field `s` of `A`",
+        ),
+        ("pub fn f(lambda: i64) -> i64 { lambda }", "`lambda`"),
+        (
+            "pub record R { class: i64 }\npub fn f(r: R) -> i64 { 0 }",
+            "`class` of `R`",
+        ),
+        (
+            "pub enum E { Tag(n: i64), B }\npub fn f(e: E) -> i64 { 0 }",
+            "the variant `Tag` of `E`",
+        ),
+        (
+            "pub fn f(t: Text, t_length: i64) -> i64 { t_length }",
             "both named `t_length`",
         ),
-        ("fn free(n: i64) -> i64 { n }", "free", "both `refund_free`"),
         (
-            "fn f(n: i64) -> i64 requires n < 99999999999999999999 { 0 }",
-            "f",
+            "pub fn f(xs: List<i64>, xs_length: i64) -> i64 { xs_length }",
+            "both named `xs_length`",
+        ),
+        (
+            "pub record ListI64 { n: i64 }\npub fn f(r: ListI64) -> List<i64> { [] }",
+            "both `list_i64`",
+        ),
+        ("pub fn free(n: i64) -> i64 { n }", "both `refund_free`"),
+        ("pub fn f<T>(x: T) -> i64 { 0 }", "no code of its own"),
+        (
+            "pub fn f(n: i64) -> i64 requires n < 99999999999999999999 { 0 }",
             "99999999999999999999",
         ),
         (
-            "runtime fn write_stdout(text: Text) -> Bool / { stdout }\nfn f(t: Text) -> Bool / { stdout } { write_stdout(text: t) }",
-            "f",
+            "runtime fn write_stdout(text: Text) -> Bool / { stdout }\npub fn f(t: Text) -> Bool / { stdout } { write_stdout(text: t) }",
             "has effects",
         ),
+        // One that can't cross refuses the others with it.
+        (
+            "pub fn g(n: i64) -> i64 { n }\npub fn f(x: Rat) -> i64 { 0 }",
+            "doesn't export `f`",
+        ),
+        (
+            "pub machine Counter { state { n: i64 } init start() { next { n: 0 } } event reset() { next { n: 0 } } }\npub fn f(n: i64) -> i64 { n }",
+            "the machine `Counter`",
+        ),
     ] {
-        let words = refusal(source, export);
+        let words = refusal(source, "refund");
         assert!(words.contains(why), "{source}: {words}");
     }
+    for name in ["Refund", "my-lib", "2nd", "class", "accord", "accord_x", ""] {
+        let words = refusal("pub fn f(n: i64) -> i64 { n }", name);
+        assert!(words.contains(&format!("`{name}`, from")), "{words}");
+    }
     // A module that isn't proved writes nothing.
-    let unproved = "fn f(n: i64) -> i64 { n + 1 }";
-    let library = cabi::build(&sources(unproved), &solvers, "refund", &["f"]).expect("it checks");
+    let unproved = "pub fn f(n: i64) -> i64 { n + 1 }";
+    let library = cabi::build(&sources(unproved), &solvers, "refund").expect("it checks");
     assert!(library.files.is_none());
 }
 
