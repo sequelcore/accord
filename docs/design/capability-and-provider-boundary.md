@@ -431,9 +431,20 @@ What a failure decides:
 - **4:** cache no example until the key is fixed and the test repeated.
 - **5 alone:** keep bindings and receipts, and redesign the syntax.
 
-The [scoped experiment](measurements/2026-12-30-track1-provider-experiment/README.md)
-exceeded the 32-byte budget. Reject that adapter and retest a replacement
-before migration. The full language and authoring study remain open.
+The [callback experiment](measurements/2026-12-30-track1-provider-experiment/README.md)
+exceeded the 32-byte budget. Reject that adapter. The
+[direct output buffer retry](measurements/2026-12-30-track1-direct-cabi-experiment/README.md)
+passed its five-run timing gate on one Windows host, with pooled median
+overhead of 10.9955 ns at 32 bytes (sensitive to background host load)
+and 0.291% at 1 MiB. The scratch checker confirmed that lowering leaves
+out provider identity (so all three bindings checked identical lowered
+source) while a contract edit changed hashes and queries; contract
+compatibility checking was limited to two fixed string labels rather than
+parsing declared provider bounds. Zero of nine planted faults escaped
+(with the five value faults injected directly into the validators rather
+than crossing the C shim). Continue studying direct buffers for
+fixed-size results. General output handling, full contract-compatibility
+checking, the full language and authoring study, and migration remain open.
 
 ## What it replaces
 
