@@ -361,7 +361,7 @@ pub(crate) fn value(function: &Function) -> (String, Option<String>) {
 
 /// The terms of the fields of the state an init or event ends in, in order:
 /// the field's value in the branch or row that runs.
-fn next_terms(function: &Function) -> Vec<String> {
+pub(super) fn next_terms(function: &Function) -> Vec<String> {
     let count = function.machine.map_or(0, |m| m.state);
     (0..count)
         .map(|field| match &function.body {
