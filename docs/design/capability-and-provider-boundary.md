@@ -431,7 +431,9 @@ What a failure decides:
 - **4:** cache no example until the key is fixed and the test repeated.
 - **5 alone:** keep bindings and receipts, and redesign the syntax.
 
-These thresholds are proposals fixed before measurement. No result exists.
+The [scoped experiment](measurements/2026-12-30-track1-provider-experiment/README.md)
+exceeded the 32-byte budget. Reject that adapter and retest a replacement
+before migration. The full language and authoring study remain open.
 
 ## What it replaces
 
