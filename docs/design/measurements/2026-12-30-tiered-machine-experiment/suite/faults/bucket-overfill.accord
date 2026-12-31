@@ -1,0 +1,31 @@
+machine TokenBucket {
+    intent "A caller spends at most the tokens the bucket holds, and refills never exceed its capacity."
+
+    state {
+        capacity: i32,
+        tokens: i32,
+    }
+
+    init start(size: i32)
+        requires size >= 1 and size <= 1000
+    {
+        next { capacity: size, tokens: size }
+    }
+
+    event take(amount: i32)
+        requires amount >= 1 and amount <= tokens
+    {
+        next { tokens: tokens - amount }
+    }
+
+    event refill(amount: i32)
+        requires amount >= 1 and amount <= 100
+    decide {
+        | tokens < capacity => next { tokens: tokens + amount }
+        | otherwise         => next { tokens: capacity }
+    }
+
+    invariant has_capacity: capacity >= 1
+
+    invariant within: 0 <= tokens and tokens <= capacity
+}

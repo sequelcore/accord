@@ -1,0 +1,33 @@
+machine Queue {
+    intent "A ring buffer of 16 slots whose indices always agree with its length."
+
+    state {
+        head: i32,
+        tail: i32,
+        size: i32,
+    }
+
+    init start() {
+        next { head: 0, tail: 0, size: 0 }
+    }
+
+    event push()
+        requires size < 16
+    decide {
+        | tail == 15 => next { tail: 0, size: size + 1 }
+        | otherwise  => next { tail: tail + 1, size: size + 1 }
+    }
+
+    event pop()
+        requires size > 0
+    decide {
+        | head == 15 => next { head: 0, size: size - 1 }
+        | otherwise  => next { head: head + 1, size: size - 1 }
+    }
+
+    invariant in_ring: 0 <= head and head < 16 and 0 <= tail and tail < 16
+
+    invariant bounded: 0 <= size and size <= 16
+
+    invariant indices_agree: tail == head + size or tail == head + size - 16
+}

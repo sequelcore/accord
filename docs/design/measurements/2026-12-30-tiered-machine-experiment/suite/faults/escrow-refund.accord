@@ -1,0 +1,42 @@
+machine Escrow {
+    intent "Every unit deposited is held, released to the seller or refunded to the buyer."
+
+    state {
+        deposited: i64,
+        held: i64,
+        released: i64,
+        refunded: i64,
+    }
+
+    init start() {
+        next { deposited: 0, held: 0, released: 0, refunded: 0 }
+    }
+
+    event deposit(amount: i64)
+        requires amount > 0 and amount <= 1000000 and deposited <= 1000000000
+    {
+        next { deposited: deposited + amount, held: held + amount }
+    }
+
+    event release(amount: i64)
+        requires amount > 0 and amount <= held
+    {
+        next { held: held - amount, released: released + amount }
+    }
+
+    event refund(amount: i64)
+        requires amount > 0 and amount <= held
+    {
+        next { held: held - amount, refunded: refunded + amount }
+    }
+
+    event refund_rest()
+        requires held > 0
+    {
+        next { held: 0, refunded: deposited }
+    }
+
+    invariant conserved: held + released + refunded == deposited
+
+    invariant never_negative: held >= 0 and released >= 0 and refunded >= 0
+}

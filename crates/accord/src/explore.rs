@@ -29,6 +29,9 @@ use crate::obligation::{Claim, Obligation, Polarity};
 use crate::solver::checkpoint;
 use crate::syntax::{ClauseKind, Expr, Function, Op, Role, Type, Width};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tiers;
+
 /// The most states the explorer keeps.
 const MAX_STATES: usize = 100_000;
 /// The most calls the runs of one exploration make between them.

@@ -44,6 +44,8 @@ mod scripts;
 mod smt;
 mod specs;
 mod stops;
+#[cfg(test)]
+pub(crate) mod unroll;
 
 use calls::{CallFacts, declarations};
 pub(crate) use claims::Claim;

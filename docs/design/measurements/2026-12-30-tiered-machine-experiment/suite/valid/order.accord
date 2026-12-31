@@ -1,0 +1,74 @@
+enum OrderPhase { Cart, Placed, Paid, Packed, Shipped, Delivered, Cancelled, Returned }
+
+machine Order {
+    intent "An order ships only once paid, and only a cancelled or returned order is refunded."
+
+    state {
+        phase: OrderPhase,
+        items: i32,
+        paid: Bool,
+        refunded: Bool,
+    }
+
+    init start() {
+        next { phase: Cart, items: 0, paid: false, refunded: false }
+    }
+
+    event add_item()
+        requires phase == Cart and items < 20
+    {
+        next { items: items + 1 }
+    }
+
+    event place()
+        requires phase == Cart and items > 0
+    {
+        next { phase: Placed }
+    }
+
+    event pay()
+        requires phase == Placed
+    {
+        next { phase: Paid, paid: true }
+    }
+
+    event pack()
+        requires phase == Paid
+    {
+        next { phase: Packed }
+    }
+
+    event ship()
+        requires phase == Packed
+    {
+        next { phase: Shipped }
+    }
+
+    event deliver()
+        requires phase == Shipped
+    {
+        next { phase: Delivered }
+    }
+
+    event cancel()
+        requires phase == Placed or phase == Paid or phase == Packed
+    {
+        next { phase: Cancelled, refunded: paid }
+    }
+
+    event give_back()
+        requires phase == Delivered
+    {
+        next { phase: Returned, refunded: true }
+    }
+
+    invariant fulfilled_is_paid: (phase == Paid
+        or phase == Packed
+        or phase == Shipped
+        or phase == Delivered)
+        implies paid
+
+    invariant refund_ends_it: refunded implies (paid and (phase == Cancelled or phase == Returned))
+
+    invariant ordered_something: 0 <= items and (phase != Cart implies items > 0)
+}

@@ -1,0 +1,22 @@
+machine Leases {
+    intent "A false claim that only a run longer than any bound here can break."
+
+    state {
+        nodes: i32,
+        renewed: i32,
+    }
+
+    init start(amount: i32)
+        requires amount >= 100000
+    {
+        next { nodes: amount, renewed: 0 }
+    }
+
+    event renew()
+        requires renewed < nodes
+    {
+        next { renewed: renewed + 1 }
+    }
+
+    invariant never_all_renewed: renewed != nodes
+}

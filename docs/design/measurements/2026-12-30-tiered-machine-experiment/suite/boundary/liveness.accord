@@ -1,0 +1,19 @@
+machine Job {
+    intent "A claim that something happens in the end, not that something never does."
+
+    state {
+        done: Bool,
+    }
+
+    init start() {
+        next { done: false }
+    }
+
+    event finish()
+        requires not done
+    {
+        next { done: true }
+    }
+
+    eventually finished: done
+}

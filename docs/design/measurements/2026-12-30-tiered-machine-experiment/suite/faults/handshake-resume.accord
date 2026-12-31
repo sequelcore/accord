@@ -1,0 +1,60 @@
+enum TlsPhase { Start, HelloSent, HelloReceived, CertVerified, KeysDerived, Connected, Closed }
+
+machine Handshake {
+    intent "A connection opens only after the peer's certificate was verified and keys were derived."
+
+    state {
+        phase: TlsPhase,
+        peer_verified: Bool,
+        keys: Bool,
+    }
+
+    init start() {
+        next { phase: Start, peer_verified: false, keys: false }
+    }
+
+    event send_hello()
+        requires phase == Start
+    {
+        next { phase: HelloSent }
+    }
+
+    event receive_hello()
+        requires phase == HelloSent
+    {
+        next { phase: HelloReceived }
+    }
+
+    event check_certificate(trusted: Bool)
+        requires phase == HelloReceived
+    decide {
+        | trusted   => next { phase: CertVerified, peer_verified: true }
+        | otherwise => next { phase: Closed }
+    }
+
+    event derive_keys()
+        requires phase == CertVerified
+    {
+        next { phase: KeysDerived, keys: true }
+    }
+
+    event finish()
+        requires phase == KeysDerived
+    {
+        next { phase: Connected }
+    }
+
+    event close()
+        requires phase == Connected
+    {
+        next { phase: Closed, peer_verified: false, keys: false }
+    }
+
+    event resume()
+        requires phase == Closed
+    {
+        next { phase: KeysDerived, keys: true }
+    }
+
+    invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+}

@@ -1,0 +1,44 @@
+machine Quorum {
+    intent "Of any number of nodes that vote once each, a majority elects at most one of two candidates."
+
+    state {
+        nodes: i32,
+        voted: i32,
+        for_a: i32,
+        for_b: i32,
+        leader_a: Bool,
+        leader_b: Bool,
+    }
+
+    init start(amount: i32)
+        requires amount >= 1
+    {
+        next { nodes: amount, voted: 0, for_a: 0, for_b: 0, leader_a: false, leader_b: false }
+    }
+
+    event vote_a()
+        requires voted < nodes
+    {
+        next { voted: voted + 1, for_a: for_a + 1 }
+    }
+
+    event vote_b()
+        requires voted < nodes
+    {
+        next { voted: voted + 1, for_b: for_b + 1 }
+    }
+
+    event elect_a()
+        requires for_a > nodes - for_a
+    {
+        next { leader_a: true }
+    }
+
+    event elect_b()
+        requires for_b > nodes - for_b
+    {
+        next { leader_b: true }
+    }
+
+    invariant one_leader: not (leader_a and leader_b)
+}
