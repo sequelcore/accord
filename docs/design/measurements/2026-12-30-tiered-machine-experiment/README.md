@@ -194,6 +194,9 @@ compare like with like, and the prototype's `Proved` says less.
   processor load throughout the repeat, from unrelated work. The registered
   run's load wasn't recorded: the counter meant for it failed. The machines
   run in a fixed order, so a slow stretch falls on neighbours.
+  Every Accord process of one user also shares a limit on running solvers, and
+  other checks were using it soon after these runs, so a query may have waited
+  for its turn.
 - The repeat was made after seeing the miss, to explain it. It doesn't change
   the verdict.
 - Each timed run starts new solver processes. The timings don't separate
