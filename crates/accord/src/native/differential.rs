@@ -391,7 +391,9 @@ fn none_callable(program: &Program) -> String {
         let built = Module::new(program).member(machine, member);
         built.err().map(|refused| match refused.reason {
             super::ir::Reason::Unsupported(what) => format!("a machine member: {what}"),
-            super::ir::Reason::Undecided(reason) => panic!("{reason}"),
+            super::ir::Reason::Undecided(reason) | super::ir::Reason::Ownership(reason) => {
+                panic!("{reason}")
+            }
         })
     };
     let reasons: BTreeSet<String> = (0..program.functions.len())

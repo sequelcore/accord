@@ -83,8 +83,13 @@ The native backend runs three passes before writing LLVM for each function.
 3. **Verify ownership** before writing LLVM for the function. Each owned
    reference must be consumed exactly once on paths that return. No path
    may use a value after consuming it. A stop or refusal ends execution
-   and can leave references live. A verifier failure is a compiler fault
-   under decision 5. The build stops, names the function and writes nothing.
+   and can leave references live. Only the verifier can construct a
+   `VerifiedFlow`, after checking both counts and the origins of borrowed
+   values. The LLVM and direct x64 writers require this type. Changing the
+   function consumes it, so x64 verifies the body again after renumbering
+   calls. A failure returns an error naming the function before the build
+   writes anything. This supersedes the crash recommendation in decision 5
+   for ownership faults. See [native build outcomes](../native.md#when-it-writes).
 
 ### What the verifier establishes
 
