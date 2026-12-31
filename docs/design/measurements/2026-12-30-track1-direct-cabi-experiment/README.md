@@ -86,16 +86,21 @@ keys disappeared and thirteen new ones appeared. The control verified.
 
 The scratch [checker hook](prepare.py) runs during directory checks.
 Its [catalogue](binding.rs) maps three names to fixed executable paths
-relative to the package. It hashes the actual bytes. Each entry declares
-an exact length of 64, so the checker accepts two compatible contracts,
-equality to 64 and a lower bound of 63. These local pins identify a
-build. They supply no independent evidence about its provenance.
+relative to the package and hashes the actual bytes. Contract-compatibility
+checking in `binding.rs` was limited to two fixed string labels
+(`exact64` and `atLeast63`) rather than parsing and comparing declared
+provider bounds against the capability, so general contract-compatibility
+checking remains untested. These local pins identify a build; they supply
+no independent evidence about its provenance.
 
 The hook replaces E2's SHA declaration in memory with an Accord witness
-returning 64 zeros and a caller requiring at least 63 characters. E2
-callers see the selected contract. The proof uses the same witness for
-all three bindings. This tests resolution and contract lowering, leaving
-provider execution, linking, runtime call freshness and receipt v19 open.
+returning 64 zeros and a caller requiring at least 63 characters. Because
+`resolve` emits only the contract clause and never provider identity into
+the lowered source, all three bindings check identical source by
+construction; the zero difference confirms lowering omits provider
+identity, while only the contract edit tests hash and query sensitivity.
+Provider execution, linking, runtime call freshness and receipt v19 remain
+open.
 
 **Gate 2 met.** Zero of nine faults escaped. The [cases](cases.py)
 observed exit 4 and empty stdout for length 63, invalid UTF-8, 32
