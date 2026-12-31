@@ -78,8 +78,9 @@ through every level of calls, and a `fold` over a machine hashes that
 machine's member bodies (a step `fold` links only to the step function's
 contract). Changing ordinary code alone preserves a caller's hash unless
 it changes how the caller must number evaluations that can reach the
-runtime. The [manifest](receipt.md) also covers those ordinary bodies
-because replay can run them.
+runtime. The [manifest](receipt.md#cache-and-freshness) also tracks the
+declarations those bodies add to the script and, for witnesses, the
+bodies replay can run.
 
 The switch to structural hashing replaces earlier definition hashes.
 Recheck both revisions with the same compiler before comparing hashes.

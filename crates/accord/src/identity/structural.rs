@@ -29,6 +29,7 @@ struct Node<'a> {
     measures: bool,
     decimal: bool,
     contract_measures: bool,
+    declarations: bool,
     full: Local,
     contract: Option<Local>,
     display: Hash,
@@ -97,6 +98,7 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
         uses,
         measures: crate::obligation::measures(&f, true)
             || stops.iter().any(|s| crate::obligation::measures(s, true)),
+        declarations: crate::obligation::contributes_declarations(source),
         contract_measures: crate::obligation::measures(&f, f.spec),
         decimal: !f.spec
             && std::iter::once(&f)
@@ -194,7 +196,7 @@ fn link(nodes: &[Node], linked: &[Option<Linked>], root: usize, view: View) -> H
                     View::Definition | View::Contract => child.exported,
                     View::Replay => child.replay,
                     // A traversal contributes source locations for its stop
-                    // condition. Ordinary callees contribute only contracts.
+                    // condition. Callee declarations join the key at lookup.
                     View::Manifest if nodes[target].contract.is_some() => child.exported,
                     View::Manifest => child.manifest,
                 });
@@ -231,12 +233,17 @@ pub(super) fn units<'a>(
         .collect();
     let mut linked = vec![None; nodes.len()];
     let mut measures = vec![false; nodes.len()];
+    let mut declarations = vec![false; nodes.len()];
     for group in components(&nodes) {
+        let any_declarations = group.iter().any(|&i| {
+            nodes[i].declarations || nodes[i].full.edges.iter().any(|&j| declarations[j])
+        });
         let any_measure = group.iter().any(|&i| {
             nodes[i].contract_measures || nodes[i].full.edges.iter().any(|&j| measures[j])
         });
         for &i in &group {
             measures[i] = any_measure;
+            declarations[i] = any_declarations;
         }
         let mut results = Vec::with_capacity(group.len());
         for &i in &group {
@@ -305,6 +312,7 @@ pub(super) fn units<'a>(
                 measures_text: nodes[i].measures || measures[i],
                 assumes_decimal_length: nodes[i].decimal,
                 repeated_effect: nodes[i].repeated,
+                callee_declarations: edges.iter().any(|&j| declarations[j]),
                 callee_bodies,
                 hash: super::hex_encode(&hash.definition),
                 manifest: super::hex_encode(&hash.manifest),

@@ -214,7 +214,8 @@ fn ordinary_body_edit_reuses_the_callers_manifest() {
 fn outer(x: Bool) -> Bool ensures result == x { inner(x: x) }";
     fixture.check(source);
     fixture.clear_evidence();
-    let warm = fixture.check(&source.replace("{ x }", "{ not not x }"));
+    let edited = source.replace("{ x }", "{ not not x }");
+    let warm = fixture.check(&edited);
     assert!(
         warm.verdicts
             .iter()
@@ -226,6 +227,10 @@ fn outer(x: Bool) -> Bool ensures result == x { inner(x: x) }";
             .any(|v| v.function == "outer" && v.reused)
     );
     assert_eq!(fixture.manifests().len(), 3);
+    assert_eq!(
+        receipts(warm),
+        receipts(Fixture::new("ordinary-cold").check(&edited))
+    );
 }
 
 #[test]
@@ -318,10 +323,15 @@ fn machine_fold_reuses_the_manifest_after_a_helper_body_edit() {
         .replace("next { sum: start }", "next { sum: keep(x: start) }");
     fixture.check(&source);
     fixture.clear_evidence();
-    let warm = fixture.check(&source.replace("{ x }", "{ if true { x } else { 0 } }"));
+    let edited = source.replace("{ x }", "{ if true { x } else { 0 } }");
+    let warm = fixture.check(&edited);
     let mut caller = warm.verdicts.iter().filter(|v| v.function == "total");
     assert!(caller.next().is_some_and(|v| v.reused));
     assert!(caller.all(|v| v.reused));
+    assert_eq!(
+        receipts(warm),
+        receipts(Fixture::new("machine-helper-cold").check(&edited))
+    );
 }
 
 #[test]
@@ -330,12 +340,17 @@ fn fold_step_body_edit_reuses_the_callers_manifest() {
     let source = include_str!("../../../conformance/cases/fold-until.accord");
     fixture.check(source);
     fixture.clear_evidence();
-    let warm = fixture.check(&source.replace("length(name) <= 100", "length(name) < 99"));
+    let edited = source.replace("length(name) <= 100", "length(name) < 99");
+    let warm = fixture.check(&edited);
     for caller in ["bounded", "guarded"] {
         let mut verdicts = warm.verdicts.iter().filter(|v| v.function == caller);
         assert!(verdicts.next().is_some_and(|v| v.reused), "{caller}");
         assert!(verdicts.all(|v| v.reused), "{caller}");
     }
+    assert_eq!(
+        receipts(warm),
+        receipts(Fixture::new("step-cold").check(&edited))
+    );
 }
 
 #[test]
@@ -496,4 +511,40 @@ fn runtime_types_separate_manifest_keys_and_script_hashes() {
         );
     }
     assert_eq!(shared.manifests().len(), 2);
+}
+
+fn declaration_edit(label: &str, ty: &str, expression: &str) {
+    let fixture = Fixture::new(label);
+    let source = format!(
+        "spec fn same(x: Bool) -> Bool {{ x }}
+fn helper(x: Bool) -> Bool ensures same(x: result) {{ x or not x }}
+fn inner(x: {ty}) -> Bool ensures result {{ true }}
+fn outer(x: {ty}) -> Bool ensures result {{ inner(x: x) }}"
+    );
+    fixture.check(&source);
+    fixture.clear_evidence();
+    let edited = source.replace("{ true }", &format!("{{ {expression} }}"));
+    let warm = fixture.check(&edited);
+    let cold = Fixture::new(&format!("{label}-cold")).check(&edited);
+    let missed = warm
+        .verdicts
+        .iter()
+        .any(|v| v.function == "outer" && !v.reused);
+    assert_eq!(receipts(warm), receipts(cold));
+    assert!(missed);
+}
+
+#[test]
+fn callee_map_comparison_changes_declarations() {
+    declaration_edit("map", "Map<i64, Bool>", "x == x");
+}
+
+#[test]
+fn callee_format_rat_changes_declarations() {
+    declaration_edit("format", "Rat", "let text = format_rat(x, 2) true");
+}
+
+#[test]
+fn callee_spec_call_changes_declarations() {
+    declaration_edit("spec-call", "Bool", "helper(x: true)");
 }

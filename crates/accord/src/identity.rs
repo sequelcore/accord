@@ -39,6 +39,7 @@ pub(crate) struct Unit<'a> {
     /// identity.
     pub hash: String,
     pub manifest: String,
+    pub callee_declarations: bool,
     pub measures_text: bool,
     pub assumes_decimal_length: bool,
     inventory: OnceLock<Inventory<'a>>,

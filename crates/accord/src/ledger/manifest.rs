@@ -22,7 +22,15 @@ pub(crate) struct ManifestProof {
 
 impl Ledger {
     pub(crate) fn manifest_key(&self, unit: &Unit) -> String {
-        digest(&[DOMAIN, &self.tools, &unit.manifest])
+        // Ordinary bodies can change the declarations in a caller's script
+        // without changing its proof identity. Use the emitter's normalized
+        // order and names, including specs reached through other callees.
+        let declarations = if unit.callee_declarations {
+            crate::obligation::definitions(&unit.program)
+        } else {
+            String::new()
+        };
+        digest(&[DOMAIN, &self.tools, &unit.manifest, &declarations])
     }
 
     pub(crate) fn get_manifest(&self, key: &str, bodies: &str) -> Option<Manifest> {
