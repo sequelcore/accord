@@ -160,6 +160,21 @@ impl Fixture {
             .unwrap()
     }
 
+    /// Runs `source` with `input` as its standard input.
+    fn run_with_input(&self, source: &str, input: &[u8]) -> Output {
+        let path = self.0.join("main.accord");
+        fs::write(&path, source).unwrap();
+        let given = self.0.join("input");
+        fs::write(&given, input).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_accord"))
+            .arg("run")
+            .arg(path)
+            .env("ACCORD_LEDGER_DIR", &self.0)
+            .stdin(fs::File::open(given).unwrap())
+            .output()
+            .unwrap()
+    }
+
     /// Checks `source`: how many examples ran, and the receipt without what
     /// it says of reuse.
     fn check(&self, source: &str) -> (usize, Value) {
@@ -308,6 +323,32 @@ fn every_provider_proves_its_capabilitys_promise() {
     assert!(proved(&checked(CLOCK), "Ticking.now_ms"));
 }
 
+/// What a receipt says of a clause doesn't depend on how it is spaced.
+#[test]
+fn a_clause_without_a_space_is_one_in_the_receipt() {
+    let source = "capability C {
+    fn c(n: i64) -> i64
+        requires(n > 0)
+        ensures(result == 1)
+}
+
+provider P for C {
+    fn c(n: i64) -> i64 {
+        1
+    }
+}
+";
+    for source in [source.to_string(), source.replace("s(", "s (")] {
+        let report = checked(&source);
+        assert!(proved(&report, "P.c"));
+        let json = receipt::json(&report, "case.accord").to_string();
+        assert!(json.contains("openness_not_searched"));
+        assert!(json.contains("admitted_domain"));
+        assert!(!json.contains("no_postcondition"));
+        assert!(!receipt::text(&report).contains("(no ensures)"));
+    }
+}
+
 #[test]
 fn a_provider_that_breaks_a_promise_is_refuted() {
     let report = checked(&CRYPTO.replacen("\"0000", "\"000", 1));
@@ -406,6 +447,61 @@ provider Hatched for Hen needs { Egg } {
     let mut definitions = report.definitions.iter();
     let laid = definitions.find(|d| d.name == "Laid.egg").unwrap();
     assert_eq!(laid.unverified_callees, ["Hen.hen"]);
+}
+
+/// A provider's declared needs count, not only those its bodies call: they
+/// are what a `bind` follows, so no program could bind either of these.
+#[test]
+fn a_declared_need_is_enough_for_a_circular_witness() {
+    let source = "capability A {
+    fn a() -> i64
+        ensures result == 1
+}
+
+capability B {
+    fn b() -> i64
+        ensures result == 1
+}
+
+provider P for A needs { B } {
+    fn a() -> i64 {
+        b()
+    }
+}
+
+provider Q for B needs { A } {
+    fn b() -> i64 {
+        1
+    }
+}
+
+fn caller() -> i64 / { B }
+    ensures result == 1
+{
+    b()
+}
+";
+    let report = checked(source);
+    for (name, callee) in [("P.a", "B.b"), ("caller", "B.b")] {
+        assert!(proved(&report, name));
+        assert_eq!(standing(&report, name), Standing::Incomplete, "{name}");
+        let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(definition.unverified_callees, [callee]);
+    }
+    // Without the need that closes the cycle, `Q` shows `B`, and then `P`
+    // shows `A`.
+    let report = checked(&source.replace(" needs { A }", ""));
+    for name in ["P.a", "Q.b", "caller"] {
+        assert_eq!(standing(&report, name), Standing::Verified, "{name}");
+    }
+    // A need no body calls must be shown too, and is once it can be.
+    let unused = source
+        .replace(" needs { A }", "")
+        .replace("        b()\n", "        1\n");
+    let unused = format!("{unused}\nfn first() -> i64 / {{ A }} {{\n    a()\n}}\n");
+    let report = checked(&unused);
+    let first = report.definitions.iter().find(|d| d.name == "first");
+    assert!(first.unwrap().unverified_callees.is_empty());
 }
 
 // ---- Examples ----
@@ -673,6 +769,53 @@ fn a_state_is_given_exactly_where_one_is_kept() {
 
 // ---- Callers and signatures ----
 
+/// A choice nothing reaches is allowed, and must still be a valid one, in
+/// place as in a bundle.
+#[test]
+fn a_choice_nothing_reaches_is_checked() {
+    let source = |with: &str| {
+        format!(
+            "capability C {{
+    fn c() -> i64
+}}
+
+capability D {{
+    fn d() -> i64
+}}
+
+provider P(s: i64) for C {{
+    fn c() -> Reply<i64, i64> {{
+        Reply {{ state: s, value: s }}
+    }}
+}}
+
+provider Q for C needs {{ D }} {{
+    fn c() -> i64 {{
+        d()
+    }}
+}}
+
+provider R for D needs {{ C }} {{
+    fn d() -> i64 {{
+        c()
+    }}
+}}
+
+fn f() -> i64 {{
+    2
+}}
+
+example f() with {{ {with} }} == 2
+"
+        )
+    };
+    let report = checked(&source("C = P(1)"));
+    assert_eq!(runs(&report), [&Run::Passed]);
+    assert_rejected(&source("C = P(\"bad\")"), &["`P` keeps a `i64`"]);
+    assert_rejected(&source("C = P"), &["`P` keeps a `i64`"]);
+    assert_rejected(&source("C = Q, D = R"), &["need each other"]);
+}
+
 #[test]
 fn a_caller_lists_each_capability_it_uses() {
     let effects = "receipt_id(body: Bytes) -> Text / { Crypto }";
@@ -694,6 +837,63 @@ fn a_caller_lists_each_capability_it_uses() {
     );
     let unknown = CRYPTO.replace(effects, "receipt_id(body: Bytes) -> Text / { Crypt }");
     assert_rejected(&unknown, &["`Crypt` isn't an effect or a capability"]);
+}
+
+/// A `fold` calls its step once per item, so the step's list is part of what
+/// its caller must list.
+#[test]
+fn a_folds_step_is_a_call_of_it() {
+    let source = |step: &str, lists: &str, gives: &str, bind: &str| {
+        format!(
+            "runtime type Chunks
+
+runtime fn stdin_chunks() -> Chunks / {{ stdin }}
+
+runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
+
+capability C {{
+    fn get() -> i64
+}}
+
+provider P for C {{
+    fn get() -> i64 {{
+        1
+    }}
+}}
+
+record R {{ n: i64 }}
+
+fn step(r: R, c: Bytes) -> R / {{ {step} }} {{
+    R {{ n: {gives} }}
+}}
+
+fn main(args: List<Text>) -> i32 / {{ {lists} }} {{
+    match fold c in stdin_chunks() from r = R {{ n: 0 }}: step(r: r, c: c) {{
+        | Ended(s) => if s.n == 1 {{ 0 }} else {{ 1 }}
+        | Interrupted(state: _, message: _) => 2
+    }}
+}}
+{bind}"
+        )
+    };
+    let bind = "\nbind main with P1\n\nbundle P1 { C = P }\n";
+    let unlisted = source("C", "stdin", "get()", "");
+    assert_rejected(&unlisted, &["`main` calls `step`, which uses `C`"]);
+    // Binding it doesn't stand in for listing it.
+    let bound = source("C", "stdin", "get()", bind);
+    assert_rejected(&bound, &["`main` calls `step`, which uses `C`"]);
+    // An effect is held to the same rule.
+    let writes = "if write_stdout(\"x\") { 1 } else { 0 }";
+    let effect = source("stdout", "stdin", writes, "");
+    assert_rejected(&effect, &["`main` calls `step`, which uses `stdout`"]);
+
+    let fixture = Fixture::new("fold-step");
+    let listed = source("C", "stdin, C", "get()", "");
+    let refused = fixture.run_with_input(&listed, b"x");
+    assert_eq!(refused.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("bind main"));
+    let runs = fixture.run_with_input(&source("C", "stdin, C", "get()", bind), b"x");
+    assert_eq!(runs.status.code(), Some(0), "{runs:?}");
 }
 
 #[test]
@@ -839,6 +1039,46 @@ provider Zero for clock.Clock {
     let rejected = program(root, clock).unwrap_err();
     assert_eq!(rejected.file.as_deref(), Some("clock/main.accord"));
     assert!(rejected.message.contains("its package has no provider"));
+}
+
+/// What the root declares isn't in an imported package's view.
+#[test]
+fn the_roots_names_change_nothing_in_an_imported_package() {
+    let clock = "pub capability Clock {
+    fn read() -> i64
+}
+
+record Ticks { now: i64 }
+
+provider Ticking(s: Ticks) for Clock {
+    fn read() -> Reply<Ticks, i64> {
+        Reply { state: s, value: s.now }
+    }
+}
+
+fn inner() -> i64 / { Clock } {
+    read()
+}
+
+example inner() with { Clock = Ticking(Ticks { now: 3 }) } == 3
+";
+    let root = "import clock
+
+fn outer() -> i64 / { clock.Clock } {
+    clock.Clock.read()
+}
+";
+    let own = "\nfn read() -> i64 {\n    9\n}\n\nrecord Reply { n: i64 }\n";
+    for root in [root.to_string(), format!("{root}{own}")] {
+        let report = program(&root, clock).unwrap();
+        assert_eq!(runs(&report), [&Run::Passed]);
+    }
+    // In the root, the short form still has two meanings.
+    let short = root.replace("clock.Clock.read()", "read()");
+    let message = program(&format!("{short}{own}"), clock)
+        .unwrap_err()
+        .message;
+    assert!(message.contains("ambiguous"), "{message}");
 }
 
 // ---- Running and building ----

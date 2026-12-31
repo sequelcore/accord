@@ -287,6 +287,8 @@ mod tests {
                     result_type: Some(crate::Type::Bool),
                     effects: Vec::new(),
                     specification: Vec::new(),
+                    requires: false,
+                    ensures: false,
                     enums: Vec::new(),
                     written_values: Vec::new(),
                     name: "f".to_string(),

@@ -250,6 +250,7 @@ impl Parser<'_> {
         self.finish(NodeKind::With, start);
         Ok(With {
             bundles,
+            unreached: Vec::new(),
             bindings,
             line,
         })

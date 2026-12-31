@@ -516,7 +516,8 @@ impl<'a> Resolver<'a> {
                 .is_some_and(|operations| operations.iter().any(|o| o == short))
         };
         let owners: Vec<&String> = caller.capabilities.iter().filter(|c| has(c)).collect();
-        let function = self.functions.iter().any(|f| f == name);
+        // Another package's function isn't in view by its bare name.
+        let function = package(name) == caller.package && self.functions.iter().any(|f| f == name);
         match owners[..] {
             [] if function => Ok(None),
             [] => match self
@@ -581,7 +582,7 @@ fn missing<T>(
 /// An enum without parameters, as the `Reply` a server's `handle` gives, is
 /// told apart by how it is written.
 fn declares_reply(program: &Program, package: &str) -> Option<usize> {
-    let own = |name: &str| within(name, package) == REPLY;
+    let own = |name: &str| self::package(name) == package && within(name, package) == REPLY;
     let records = program.records.iter().filter(|r| own(&r.name));
     let enums = program
         .enums
@@ -622,18 +623,8 @@ fn check_witness(program: &Program, capability: &Capability) -> Result<(), Rejec
 fn bind(program: &mut Program) -> Result<(), Rejected> {
     for bundle in &program.bundles {
         let given = given(program, &[], &bundle.bindings, bundle.line, bundle.file)?;
-        for binding in &bundle.bindings {
-            // A bundle can leave a need to another, but not close a cycle.
-            Closure::new(
-                program,
-                &given,
-                bundle.line,
-                bundle.file,
-                &bundle.name,
-                true,
-            )
-            .reach(&binding.capability)?;
-        }
+        let (line, file) = (bundle.line, bundle.file);
+        check_cycles(program, &given, &bundle.bindings, line, file, &bundle.name)?;
     }
     if let Some(second) = program.binds.get(1) {
         return reject(
@@ -689,6 +680,14 @@ fn bind(program: &mut Program) -> Result<(), Rejected> {
             continue;
         };
         let given = given(program, &with.bundles, &with.bindings, line, file)?;
+        check_cycles(
+            program,
+            &given,
+            &with.bindings,
+            line,
+            file,
+            &example.function,
+        )?;
         let Some(function) = function else {
             // Checking the example's call reports it.
             continue;
@@ -698,6 +697,22 @@ fn bind(program: &mut Program) -> Result<(), Rejected> {
         example.with = Some(with);
     }
     program.examples = examples;
+    Ok(())
+}
+
+/// Rejects a cycle among the needs of `bindings`, reached or not. They can
+/// leave a need to another bundle.
+fn check_cycles(
+    program: &Program,
+    given: &[ProviderBinding],
+    bindings: &[ProviderBinding],
+    line: usize,
+    file: usize,
+    from: &str,
+) -> Result<(), Rejected> {
+    for binding in bindings {
+        Closure::new(program, given, line, file, from, true).reach(&binding.capability)?;
+    }
     Ok(())
 }
 
@@ -808,9 +823,16 @@ fn reached(
         .filter_map(|name| given.iter().find(|b| b.capability == **name))
         .cloned()
         .collect();
+    let unreached = with
+        .bindings
+        .iter()
+        .filter(|b| !names.contains(&b.capability))
+        .cloned()
+        .collect();
     Ok(With {
         bundles: with.bundles.clone(),
         bindings,
+        unreached,
         line: with.line,
     })
 }

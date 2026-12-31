@@ -203,8 +203,11 @@ fn runtime_dependencies(
 }
 
 /// The providers of `program` that can show the promises of the capability
-/// `name` can be kept: those of its own package, by name.
-fn witnesses<'p>(program: &'p syntax::Program, name: &str) -> impl Iterator<Item = &'p str> {
+/// `name` can be kept: those of its own package.
+fn witnesses<'p>(
+    program: &'p syntax::Program,
+    name: &str,
+) -> impl Iterator<Item = &'p syntax::Provider> {
     let package = |name: &str| {
         name.rsplit_once('.')
             .map(|(package, _)| package.to_string())
@@ -213,11 +216,11 @@ fn witnesses<'p>(program: &'p syntax::Program, name: &str) -> impl Iterator<Item
         .providers
         .iter()
         .filter(move |p| p.capability == name && package(&p.name) == package(&p.capability))
-        .map(|p| p.name.as_str())
 }
 
 /// `needed`, with the operations of every provider that can show that the
-/// capabilities it reaches keep their promises, and what those reach.
+/// capabilities it reaches keep their promises, and what those reach. A
+/// provider reaches each capability it needs, called or not.
 fn with_witnesses<'u>(
     program: &'u syntax::Program,
     units: &'u [identity::Unit<'_>],
@@ -231,7 +234,7 @@ fn with_witnesses<'u>(
         let capabilities: Vec<&str> = program
             .functions
             .iter()
-            .filter(|f| f.is_abstract_operation() && needed.contains(f.name.as_str()))
+            .filter(|f| f.operation.is_some() && needed.contains(f.name.as_str()))
             .flat_map(|f| f.capabilities.iter().map(String::as_str))
             .filter(|capability| reached.insert(capability))
             .collect();
@@ -241,6 +244,7 @@ fn with_witnesses<'u>(
         let providers: HashSet<&str> = capabilities
             .into_iter()
             .flat_map(|capability| witnesses(program, capability))
+            .map(|provider| provider.name.as_str())
             .collect();
         for unit in units {
             let operation = unit.source.operation.as_ref();
@@ -257,8 +261,9 @@ fn with_witnesses<'u>(
 
 /// The capabilities' operations whose promises some provider keeps, by name.
 ///
-/// A provider's proof assumes the promises of what it needs, so it shows
-/// nothing until those are kept. Starting from none and adding what follows
+/// A provider's proof may assume the promises of what it needs, so it shows
+/// nothing until those are kept, whether or not its body calls them: what it
+/// declares is what `bind` follows. Starting from none and adding what follows
 /// keeps two providers that need each other's capability from each resting on
 /// the other's impossible promise.
 fn witnessed<'p>(
@@ -267,6 +272,8 @@ fn witnessed<'p>(
     standing: impl Fn(&str) -> Standing,
 ) -> HashSet<&'p str> {
     let mut kept: HashSet<&str> = HashSet::new();
+    // The capabilities whose operations are in `kept`.
+    let mut shown: HashSet<&str> = HashSet::new();
     let abstracts: HashSet<&str> = program
         .functions
         .iter()
@@ -280,32 +287,35 @@ fn witnessed<'p>(
         .map(|f| f.name.as_str())
         .collect();
     loop {
-        let before = kept.len();
+        let before = shown.len();
         for capability in &program.capabilities {
-            let keeps = |provider: &str| {
-                units
-                    .iter()
-                    .filter(|unit| {
-                        let operation = unit.source.operation.as_ref();
-                        operation.and_then(|o| o.provider.as_deref()) == Some(provider)
-                    })
-                    .all(|unit| {
-                        // One with nothing to prove has no evidence, and
-                        // promises nothing.
-                        matches!(
-                            standing(&unit.source.name),
-                            Standing::Verified | Standing::Unverified
-                        ) && unit.inventory().callees.iter().all(|callee| {
-                            let callee = callee.as_str();
-                            if abstracts.contains(callee) {
-                                kept.contains(callee)
-                            } else {
-                                *callee == unit.source.name
-                                    || runtime.contains(callee)
-                                    || standing(callee) == Standing::Verified
-                            }
+            let keeps = |provider: &syntax::Provider| {
+                let needs_shown = provider.needs.iter().all(|n| shown.contains(n.as_str()));
+                needs_shown
+                    && units
+                        .iter()
+                        .filter(|unit| {
+                            let operation = unit.source.operation.as_ref();
+                            operation.and_then(|o| o.provider.as_deref())
+                                == Some(provider.name.as_str())
                         })
-                    })
+                        .all(|unit| {
+                            // One with nothing to prove has no evidence, and
+                            // promises nothing.
+                            matches!(
+                                standing(&unit.source.name),
+                                Standing::Verified | Standing::Unverified
+                            ) && unit.inventory().callees.iter().all(|callee| {
+                                let callee = callee.as_str();
+                                if abstracts.contains(callee) {
+                                    kept.contains(callee)
+                                } else {
+                                    *callee == unit.source.name
+                                        || runtime.contains(callee)
+                                        || standing(callee) == Standing::Verified
+                                }
+                            })
+                        })
             };
             let promises = |f: &&syntax::Function| {
                 f.is_abstract_operation() && f.capabilities.contains(&capability.name)
@@ -317,9 +327,10 @@ fn witnessed<'p>(
                 .all(|f| f.clauses.iter().all(|c| c.kind != ClauseKind::Ensures));
             if free || witnesses(program, &capability.name).any(keeps) {
                 kept.extend(operations.iter().map(|f| f.name.as_str()));
+                shown.insert(&capability.name);
             }
         }
-        if kept.len() == before {
+        if shown.len() == before {
             return kept;
         }
     }
@@ -800,6 +811,7 @@ fn check_with_units(
                 &unverified_callees,
                 &unverified_specs,
             );
+            let has = |kind| unit.source.clauses.iter().any(|c| c.kind == kind);
             let mut specification: Vec<(usize, String)> = unit
                 .source
                 .clauses
@@ -819,6 +831,8 @@ fn check_with_units(
                 result_type: Some(unit.source.ret.clone()),
                 effects: unit.source.listed(),
                 specification,
+                requires: has(ClauseKind::Requires),
+                ensures: has(ClauseKind::Ensures),
                 enums: unit.source_enums(),
                 written_values: unit.written_values(),
                 file: file_of(unit.source.file),

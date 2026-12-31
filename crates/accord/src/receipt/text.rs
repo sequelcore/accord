@@ -289,7 +289,7 @@ fn contract_text(report: &Report, definition: &Definition) -> Vec<String> {
                 lines.push("freedoms     none declared".to_string());
             }
         }
-        None if review::has_ensures(definition) => {
+        None if definition.ensures => {
             lines.push("open_cases   not searched (the contract is its capability's)".to_string())
         }
         None => lines.push("open_cases   not searched (no ensures)".to_string()),

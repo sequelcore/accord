@@ -73,14 +73,6 @@ pub(super) fn signature(d: &Definition) -> String {
     )
 }
 
-/// Whether `d` has an `ensures`. One with no openness is a provider's
-/// operation, whose open cases aren't searched.
-pub(super) fn has_ensures(d: &Definition) -> bool {
-    d.specification
-        .iter()
-        .any(|(_, c)| c.starts_with("ensures "))
-}
-
 pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'static str)> {
     let mut out = vec![
         (
@@ -276,17 +268,15 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     } else if examples.iter().any(|e| matches!(e.run, Run::Failed { .. })) {
         out.push(("failed_example", "At least one declared example failed."));
     }
-    if d.specification
-        .iter()
-        .any(|(_, c)| c.starts_with("requires "))
-    {
+    if d.requires {
         out.push(("admitted_domain", "Guarantees apply only to inputs meeting requires; no behavior is promised for excluded inputs."));
     }
     if d.result_type.is_none() {
         return out;
     }
     match report.openness.iter().find(|o| o.function == d.name) {
-        None if has_ensures(d) => out.push(("openness_not_searched", "The contract is its capability's, which may leave a choice to each provider, so open cases were not searched.")),
+        // A provider's operation, whose open cases aren't searched.
+        None if d.ensures => out.push(("openness_not_searched", "The contract is its capability's, which may leave a choice to each provider, so open cases were not searched.")),
         None => out.push(("no_postcondition", "No ensures was declared; no postcondition or open-case search establishes the intended result.")),
         Some(o) => {
             match o.openness {

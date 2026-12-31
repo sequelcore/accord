@@ -1380,6 +1380,9 @@ pub(crate) struct With {
     /// The bindings written in place. Resolving capabilities adds those of
     /// the bundles, and keeps only the capabilities reached, in name order.
     pub bindings: Vec<ProviderBinding>,
+    /// The bindings written in place that nothing reaches, kept only to be
+    /// checked: no evidence depends on them.
+    pub unreached: Vec<ProviderBinding>,
     pub line: usize,
 }
 

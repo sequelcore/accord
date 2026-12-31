@@ -82,6 +82,26 @@ fn body_exprs(function: &Function) -> Vec<&Expr> {
     }
 }
 
+/// The functions `function`'s `fold`s pass each item to, before they are
+/// lowered.
+pub(super) fn steps(function: &Function) -> Vec<String> {
+    fn find(expr: &Expr, out: &mut Vec<String>) {
+        if let Expr::Fold(fold) = expr
+            && let Start::State { step, .. } = &fold.start
+        {
+            out.push(step.clone());
+        }
+        for child in expr.children() {
+            find(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    for expr in body_exprs(function) {
+        find(expr, &mut out);
+    }
+    out
+}
+
 /// Declares, for each machine a `Fed<M>` names or a `fold` feeds, the record
 /// `M` of its state and the enum `Fed<M>`; for each record, the enum
 /// `Fed<R>`. A name that is neither is left for the checker to reject.

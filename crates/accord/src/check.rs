@@ -547,7 +547,11 @@ fn check_program(
                 .map_err(|d| d.in_file(&file))?;
         }
         example::check(types, functions, example).map_err(|d| d.in_file(&file))?;
-        for binding in example.with.iter_mut().flat_map(|w| &mut w.bindings) {
+        for binding in example
+            .with
+            .iter_mut()
+            .flat_map(|w| w.bindings.iter_mut().chain(&mut w.unreached))
+        {
             example::state(types, functions, binding).map_err(|d| d.in_file(&file))?;
         }
     }
@@ -583,8 +587,8 @@ fn check_runtime_types(program: &Program) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// The effect rule: a function calls only functions whose effects are
-/// within its own; a spec function, a machine's member and an example touch
+/// The effect rule: a function calls, itself or as a `fold`'s step, only
+/// functions whose effects and capabilities are within its own; a spec function, a machine's member and an example touch
 /// nothing. Or the diagnostic, with the file it is in.
 fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
     let members = program.machines.iter().flat_map(Machine::members);
@@ -643,6 +647,7 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
         }
         let mut called = body;
         called.extend(in_clauses);
+        called.extend(fold::steps(function));
         for callee in called {
             let Some(callee) = program.functions.iter().find(|f| f.name == callee) else {
                 continue;

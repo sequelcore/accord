@@ -33,7 +33,8 @@ fn status(ok: Bool) -> i32 / { stderr }
   and arguments. See [runtime operations](run.md#what-the-runtime-provides).
 - A function calls only functions whose effects are within its own list. A
   pure function is within every list. A call outside that is an error that
-  names the missing effect, in a body, a decision table or a clause.
+  names the missing effect, in a body, a decision table or a clause. The
+  step of a [`fold`](#passing-items-to-a-step-function) is such a call.
 - A spec function, a machine's `init`, event or observer, and an `example`
   touch nothing. A spec function or a machine member can't have a list, and
   an example can't call a function that has an effect. It can call one that
@@ -165,7 +166,8 @@ example elapsed() with Fixed == 1000
   make every caller's proof empty. Until such a provider proves the clause,
   callers name the operation in
   [`unverified_callees`](receipt-json.md) and stay incomplete. Two
-  providers that need each other's capability show nothing for each other.
+  providers that list each other's capability in `needs` show nothing for
+  each other, even when a body doesn't call it.
 - A capability's operation has no `ensures` to prove when it states none,
   and needs no provider to be declared.
 
@@ -185,7 +187,8 @@ example elapsed() with Fixed == 1000
 
 - Every capability a program or an example reaches, through `needs` too, has
   exactly one provider. A missing one, or one chosen twice, even by two
-  bundles, is an error. A choice nothing reaches is allowed.
+  bundles, is an error. A choice nothing reaches is allowed, and is checked
+  as any other.
 - A cycle of `needs` is an error that shows its path.
 - Every provider that needs a capability shares the one chosen for it, its
   state included.
