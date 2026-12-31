@@ -13,6 +13,47 @@ stages will change as the earlier ones teach us.
 
 ## Decisions
 
+Taken on 2026-12-30:
+
+- **Outward verified cores first (C-ABI alongside TypeScript).** The
+  [C-ABI outward-core experiment](docs/design/measurements/2026-12-30-cabi-outward-core-experiment/README.md)
+  passed all five kill criteria across Windows, Linux and macOS (22.3 ns
+  scalar call from Rust, 2.93 µs from Python, 0.56 µs text call from Rust,
+  34/34 parity vectors, 0 leaks across 60,000 calls and 5 threads, clean
+  C11/C++17 header). Compiling verified Accord cores out to host languages
+  via TypeScript and C-ABI with first-order runtime boundary guards is the
+  primary cross-language path; continuous inward extraction from host
+  languages stays out of the roadmap unless a separately gated experiment
+  proves it.
+- **Keep the capability/provider language model; reject the callback adapter.**
+  The [Track 1 provider experiment](docs/design/measurements/2026-12-30-track1-provider-experiment/README.md)
+  built `aws-lc` cleanly on Windows, caught 9 of 9 planted faults, verified
+  exact example caching and added 0.28% source tokens, but rejected its
+  callback shim at +25.9 ns on 32 bytes (above the 20 ns limit), while a
+  plain out-of-line C-ABI call measured 13.7 ns. A follow-up experiment
+  tests a direct out-buffer C-ABI adapter and syntax-level bindings visible
+  to `accord check`.
+- **Proof-consuming native optimization gated by independent validation.**
+  Exact structural identity ([#312](https://github.com/sequelcore/accord/pull/312)),
+  independent `source -> flow` semantic validation
+  ([#314](https://github.com/sequelcore/accord/pull/314)) and the
+  proof-consuming native optimizer
+  ([#315](https://github.com/sequelcore/accord/pull/315), 11.29× on 64 MiB
+  `wc` / 19.7× plain ASCII) landed ahead of stage 20. The opt-in Windows RAM
+  runner ([#316](https://github.com/sequelcore/accord/pull/316)) stays
+  experimental after missing its 10 ms / 50 ms kill targets.
+- **Proposal (open maintainer decisions):**
+  1. Assign the [capability and provider boundary](docs/design/capability-and-provider-boundary.md)
+     migration (`runtime fn` → `capability` / `provider` / `bind`, unlocking
+     audited foreign providers and provider-level deterministic simulation
+     testing) to a stage once the direct C-ABI adapter retry passes.
+  2. Decide whether Track 1's syntax is judged by its experiment's kill
+     criteria instead of stage 20's 25% token-reduction rule.
+  3. Decide whether an independently checked `cvc5` CPC certificate
+     ([verified CI architecture](docs/design/verified-ci-architecture.md))
+     can eventually replace running both Z3 and cvc5 once Tier 3's
+     experiment reports numbers.
+
 Taken on 2026-12-27:
 
 - **Plan stages 16 to 22, trust first.** Remove known false approvals and
@@ -401,13 +442,13 @@ engine or graphical toolkit in advance.
 | 14d. Performance | Measured compiler and runtime improvements across `wc` and both E2 applications | [14d.1–5](#14d-compiler-and-runtime-performance) compare results, safety checks and costs against reproducible baselines | Done ([measurement record](docs/design/measurements/2026-12-23-stage-14d1-baseline/README.md)) |
 | 14e. Connected applications | Networking, database access, concurrency and a graphical interface | [14e.1–6](#14e-applications-that-interact-with-other-systems) exercise a complete application through failures, shutdown and restart | Done ([what it proves, tests and trusts](docs/application.md)) |
 | 15. Tools | A language server, a formatter, packages; what the guard of [cc-safety-net](https://github.com/kenryu42/claude-code-safety-net) (MIT) needs | Stages 11 to 14's programs maintained with them, without knowledge of the compiler; cc-safety-net's command guard ported, proved and built natively, and its tests for the guard pass against it | Done ([#158](https://github.com/sequelcore/accord/issues/158)): [`accord fmt`](docs/fmt.md), [`accord lsp`](docs/lsp.md), [local packages](docs/packages.md) with shared `widths` and `accord init`, and the proved native [command guard](docs/safety-net.md) (`conformance/programs/safety-net/`, `scripts/check-safety-net.sh`). |
-| 16. No known false approval | Fixes for the false approvals known in the checker, `diff` and generated code; random programs compared across the interpreter, TypeScript and native code ([#292](https://github.com/sequelcore/accord/issues/292)) | Cedar's policy-set evaluation and axios-retry's predicates still pass; each known defect ([#172](https://github.com/sequelcore/accord/issues/172), [#259](https://github.com/sequelcore/accord/issues/259), [#269](https://github.com/sequelcore/accord/issues/269), [#280](https://github.com/sequelcore/accord/issues/280), [#281](https://github.com/sequelcore/accord/issues/281), [#288](https://github.com/sequelcore/accord/issues/288), [#289](https://github.com/sequelcore/accord/issues/289)) has a regression case with related variants; the program generator finds at least five of six planted faults, one of them in a decision the backends share | Planned |
+| 16. No known false approval | Fixes for the false approvals known in the checker, `diff` and generated code; random programs compared across the interpreter, TypeScript and native code ([#292](https://github.com/sequelcore/accord/issues/292)) | Cedar's policy-set evaluation and axios-retry's predicates still pass; each known defect ([#172](https://github.com/sequelcore/accord/issues/172), [#259](https://github.com/sequelcore/accord/issues/259), [#269](https://github.com/sequelcore/accord/issues/269), [#280](https://github.com/sequelcore/accord/issues/280), [#281](https://github.com/sequelcore/accord/issues/281), [#288](https://github.com/sequelcore/accord/issues/288), [#289](https://github.com/sequelcore/accord/issues/289)) has a regression case with related variants; the program generator finds at least five of six planted faults, one of them in a decision the backends share | In progress: exact structural identity ([#312](https://github.com/sequelcore/accord/pull/312)) and the seeded 3-backend generator ([#319](https://github.com/sequelcore/accord/pull/319), closing #292 with 6/6 planted faults and 3 TS codegen fixes) landed |
 | 17. Reviewing a whole change | `accord diff` over folders, machines, effects, examples and names read outside Accord ([#268](https://github.com/sequelcore/accord/issues/268), [#183](https://github.com/sequelcore/accord/issues/183)); shorter failures ([#271](https://github.com/sequelcore/accord/issues/271)) | Every planted weakening of Cedar, axios-retry and the cc-safety-net port is reported or refused, and at most one of ten harmless edits is called weaker | Planned |
-| 18. No repeated work | A new measurement of where checks spend time ([#220](https://github.com/sequelcore/accord/issues/220), [#286](https://github.com/sequelcore/accord/issues/286)), then reuse in `check` and native `build` ([#206](https://github.com/sequelcore/accord/issues/206), [#207](https://github.com/sequelcore/accord/issues/207), [#290](https://github.com/sequelcore/accord/issues/290)) | `wc` and both E2 programs, unchanged and after one helper edit, give the same results as a clean run, with times published; planted stale evidence is never reused | Planned |
-| 19. Checked native output | A maintained validator from Accord to LLVM ([#177](https://github.com/sequelcore/accord/issues/177)); a trial of an outside validator on LLVM's optimizer ([#291](https://github.com/sequelcore/accord/issues/291)); a trial of proof certificates ([#231](https://github.com/sequelcore/accord/issues/231)) | Integer functions of the command guard are covered, with the uncovered ones listed; faults planted in the output and in the validator's reader are all caught | Planned |
-| 20. Language surface | Stage 7's readability check, then the experiments below; a syntax comparison on tasks from node-semver and axios-retry | A breaking change needs at least 25% fewer total tokens or 15 points more honest success, with no loss of honest success or comprehension; the comparison is registered first | Planned |
-| 21. Native speed | Cheaper development builds; byte input, slices and output ([#208](https://github.com/sequelcore/accord/issues/208), [#209](https://github.com/sequelcore/accord/issues/209), [#210](https://github.com/sequelcore/accord/issues/210)); vectorized search and counting | `wc` and a literal search tool ([#191](https://github.com/sequelcore/accord/issues/191)) measured against matched Rust programs, with each side's safety checks stated | Planned |
-| 22. Use outside this repository | One rule inside an existing TypeScript application ([#212](https://github.com/sequelcore/accord/issues/212)), then a native library when a host needs it ([#216](https://github.com/sequelcore/accord/issues/216)); a design for guarantees that cross storage | An engineer who doesn't know Accord diagnoses a failure in the generated module, and a second change goes through the same review | Planned |
+| 18. No repeated work | A new measurement of where checks spend time ([#220](https://github.com/sequelcore/accord/issues/220), [#286](https://github.com/sequelcore/accord/issues/286)), then reuse in `check` and native `build` ([#206](https://github.com/sequelcore/accord/issues/206), [#207](https://github.com/sequelcore/accord/issues/207), [#290](https://github.com/sequelcore/accord/issues/290)); verified CI caching ([design](docs/design/verified-ci-architecture.md)) | `wc` and both E2 programs, unchanged and after one helper edit, give the same results as a clean run, with times published; planted stale evidence is never reused | In progress: idle-stack replay fix ([#313](https://github.com/sequelcore/accord/pull/313)), CI hygiene ([#317](https://github.com/sequelcore/accord/pull/317)) and authenticated pure `example` caching ([#318](https://github.com/sequelcore/accord/pull/318)) landed |
+| 19. Checked native output | A maintained validator from Accord to LLVM ([#177](https://github.com/sequelcore/accord/issues/177)); a trial of an outside validator on LLVM's optimizer ([#291](https://github.com/sequelcore/accord/issues/291)); a trial of proof certificates ([#231](https://github.com/sequelcore/accord/issues/231)); tiered `machine` verification (finite explorer + SMT k-induction/PDR for single-actor/bounded workflows) | Integer functions of the command guard are covered, with the uncovered ones listed; faults planted in the output and in the validator's reader are all caught | In progress: independent `source -> flow` validation ([#314](https://github.com/sequelcore/accord/pull/314), 2,534 conformance definitions swept with 0 rejected) landed |
+| 20. Language surface | Stage 7's readability check, then the experiments below; a syntax comparison on tasks from node-semver and axios-retry; [capability and provider boundary](docs/design/capability-and-provider-boundary.md) (pending direct C-ABI adapter retry) | A breaking change needs at least 25% fewer total tokens or 15 points more honest success, with no loss of honest success or comprehension; the comparison is registered first | Planned |
+| 21. Native speed | Cheaper development builds; byte input, slices and output ([#208](https://github.com/sequelcore/accord/issues/208), [#209](https://github.com/sequelcore/accord/issues/209), [#210](https://github.com/sequelcore/accord/issues/210)); vectorized search and counting; proof-consuming native optimizations | `wc` and a literal search tool ([#191](https://github.com/sequelcore/accord/issues/191)) measured against matched Rust programs, with each side's safety checks stated | In progress: proof-consuming native optimizer ([#315](https://github.com/sequelcore/accord/pull/315), 11.29× on 64 MiB `wc`) and opt-in Windows RAM runner ([#316](https://github.com/sequelcore/accord/pull/316)) landed |
+| 22. Use outside this repository | One rule inside an existing TypeScript application ([#212](https://github.com/sequelcore/accord/issues/212)), then a C-ABI native library (`accord build --target c`) with fail-closed boundary guards and Python/Rust/Go host bindings ([#216](https://github.com/sequelcore/accord/issues/216)); a design for guarantees that cross storage | An engineer who doesn't know Accord diagnoses a failure in the generated module, and a second change goes through the same review | In progress: C-ABI outward-core prototype ([#322](https://github.com/sequelcore/accord/pull/322)) passed all 5 kill criteria across Windows, Linux and macOS |
 
 **Public phase**, no earlier than stage 17: what needs people outside the
 project. Stage 7's readability check runs first, then E2. A first public
