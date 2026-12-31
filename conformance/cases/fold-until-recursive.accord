@@ -1,0 +1,15 @@
+// expect: error
+// The stop condition calls back into the function running the fold.
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+record Tally { n: i64 }
+
+fn counted(t: Tally, chunk: Bytes) -> Tally { t }
+
+fn read(t: Tally) -> Bool / { stdin } {
+    let fed = fold chunk in stdin_chunks() from r = t: counted(t: r, chunk: chunk) until stop(r)
+    true
+}
+
+fn stop(t: Tally) -> Bool { read(t) }

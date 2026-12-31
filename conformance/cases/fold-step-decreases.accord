@@ -1,0 +1,24 @@
+// expect: proved, proved, proved, proved
+// A separate step can make an ordinary, measured call to itself.
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+record Tally { n: i64 }
+
+fn counted(t: Tally, chunk: Bytes) -> Tally
+    decreases t.n
+    ensures result.n == 0
+{
+    if t.n > 0 {
+        counted(t: Tally { n: t.n - 1 }, chunk: chunk)
+    } else {
+        Tally { n: 0 }
+    }
+}
+
+fn read(t: Tally) -> Tally / { stdin }
+    ensures result == t
+{
+    let fed = fold chunk in stdin_chunks() from r = t: counted(t: r, chunk: chunk)
+    t
+}

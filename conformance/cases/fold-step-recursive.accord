@@ -1,0 +1,11 @@
+// expect: error
+// Each chunk would start another traversal with the same step.
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+record Tally { n: i64 }
+
+fn counted(t: Tally, chunk: Bytes) -> Tally / { stdin } {
+    let fed = fold part in stdin_chunks() from r = t: counted(t: r, chunk: part)
+    t
+}

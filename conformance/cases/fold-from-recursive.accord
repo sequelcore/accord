@@ -1,0 +1,13 @@
+// expect: error
+// Computing the first state is an ordinary unmeasured self-call.
+runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+
+record Tally { n: i64 }
+
+fn counted(t: Tally, chunk: Bytes) -> Tally { t }
+
+fn read(t: Tally) -> Tally / { stdin } {
+    let fed = fold chunk in stdin_chunks() from r = read(t): counted(t: r, chunk: chunk)
+    t
+}
