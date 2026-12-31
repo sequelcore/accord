@@ -112,6 +112,33 @@ fn roots(function: &Function) -> Vec<&Expr> {
     out
 }
 
+/// Can this function affect declarations when it appears in a caller's
+/// normalized program? A negative answer lets manifest lookup skip lowering.
+pub(crate) fn contributes_declarations(f: &Function) -> bool {
+    if f.spec || !f.generic.params.is_empty() {
+        return true;
+    }
+    let mut types = Vec::new();
+    collected(&f.ret, &mut types);
+    for (_, ty) in &f.params {
+        collected(ty, &mut types);
+    }
+    let mut pending = roots(f);
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Keyed(..) | Expr::Build(..) => return true,
+            Expr::Order(Op::Eq | Op::Ne, _, _, ordered)
+                if matches!(ordered.ty, Type::Map(..) | Type::Set(_)) =>
+            {
+                return true;
+            }
+            Expr::Rational(n, ..) if n == "parse_rat" || n == "format_rat" => return true,
+            _ => pending.extend(expr.children()),
+        }
+    }
+    !types.is_empty()
+}
+
 /// Whether every record and enum `ty` names is one `program` declares. A
 /// normalized unit declares those its function and its direct callees'
 /// contracts name, while it keeps deeper callees' bodies; a map type only

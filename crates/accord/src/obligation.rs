@@ -48,6 +48,7 @@ mod stops;
 use calls::{CallFacts, declarations};
 pub(crate) use claims::Claim;
 use claims::{claim_of, termination_of};
+pub(crate) use keyed::contributes_declarations;
 pub(crate) use lengths::{MAX_TEXT_LENGTH, decimal_in_body, limit_lengths, measures};
 pub(crate) use lists::MAX_LENGTH;
 use lists::{list_facts, result_facts};

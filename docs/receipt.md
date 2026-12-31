@@ -216,8 +216,12 @@ the solver budget.
 For units whose obligations are all `proved`, Accord also stores an
 authenticated manifest under `manifests/`. Its key binds the compiler and
 solver builds, the [structural identity](receipt-json.md#definition-identity) of the
-unit, all bodies a replay can run, and the source names, lines and clause
-text used to restore the receipt. Moving a clause can miss the manifest
+unit and the source names, lines and clause text used to restore the
+receipt. Editing an ordinary callee's body preserves the caller's manifest
+when the contract and the caller's SMT declarations stay the same. For
+example, a new call to a spec function can add its definition to the
+caller's script. A manifest containing a replayed witness also binds all
+bodies the replay can run. Moving a clause can miss the manifest
 even when the per-query ledger still has the proof. A hit skips building
 SMT scripts for those obligations. Accord still recomputes standing,
 withholding and execution permission. Set `ACCORD_MANIFEST=0` to
