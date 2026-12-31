@@ -1,6 +1,7 @@
 # Can two tiers settle a single-actor or bounded machine in milliseconds, without helper invariants?
 
-**Status:** registered 2026-12-30, before any run, against `main` at
+**Status:** measured. [No-Go as registered](#result-2026-12-30), on Tier 2's
+time alone. Registered 2026-12-30, before any run, against `main` at
 `8e8d13d`. Exploratory. The rules below don't change after the first run; a
 forced change is added as a dated line that says what had been seen.
 
@@ -110,3 +111,115 @@ faulty; ten valid ones plus five faults lets "9 of 10" mean what it says.
   records show 1-induction at work on machines and its need for helper
   invariants ([stage 10 probes](../2026-11-12-stage-10-machines/README.md)).
 - The expected values of k and depths come from reading the machines.
+
+## Result, 2026-12-30
+
+**No-Go as registered.** Every outcome is right, but gate 2's time limit was
+missed: three of the ten medians passed 500 ms in the registered run. A
+repeat of the same binary kept all ten under it, so the miss is about timing
+on a busy machine and isn't settled. The rule has no exception for that.
+
+| Gate | Verdict | Numbers from the registered run |
+| --- | --- | --- |
+| 1. Tier 1 refutes | Met | 5 of 5 faults, each with a replayed trace. Medians 0.07 to 0.82 ms, slowest single run 1.51 ms |
+| 2. Tier 2 proves | **Not met** | 10 of 10 valid machines `Proved` by both solvers and 0 false proofs, but only 7 of 10 with a median under 500 ms. 9 were needed |
+| 3. The boundary fails closed | Met | 2 `Undecided` and 2 rejected, 0 `Proved` |
+
+Outcomes were the same on every run of both measurements. Each `k` and each
+number of events matched its expectation.
+
+### Valid machines
+
+Medians in milliseconds, with the range in brackets. *Repeat* is the second
+measurement. *Check* is `accord check`'s library entry point.
+
+| Machine | Proved at k | Tier 1 | Tier 2 | Tier 2, repeat | Check | Check on the invariants |
+| --- | --- | --- | --- | --- | --- | --- |
+| `escrow` | 1 | 76.2 | **618.2** [441.9, 1055.6] | 151.8 [92.5, 297.5] | 1043.3 | Proved |
+| `token-bucket` | 1 | 71.1 | **557.7** [318.8, 707.4] | 125.2 [101.0, 152.1] | 1380.4 | Proved |
+| `session` | 1 | 0.5 | 493.7 [287.6, 808.8] | 217.2 [62.5, 501.7] | 260.3 | Proved |
+| `order` | 1 | 4.1 | 154.4 [129.8, 218.3] | 286.8 [211.2, 389.9] | 290.0 | Proved |
+| `breaker` | 1 | 0.4 | 138.7 [129.3, 169.4] | 309.2 [169.4, 376.0] | 1070.9 | Proved |
+| `queue` | 1 | 4.2 | **533.6** [152.7, 1399.8] | 329.0 [227.9, 528.9] | 1305.9 | Proved |
+| `lock` | 1 | 0.3 | 358.8 [201.7, 1104.6] | 254.1 [160.3, 488.0] | 258.3 | Proved |
+| `shutdown` | 2 | 2.7 | 216.1 [147.2, 2620.0] | 276.8 [181.4, 344.2] | 157.7 | Not inductive |
+| `handshake` | 3 | 0.1 | 151.9 [122.5, 311.0] | 311.5 [249.6, 480.7] | 162.8 | Not inductive |
+| `payout` | 4 | 0.1 | 183.1 [145.8, 434.4] | 346.0 [317.6, 453.9] | 173.6 | Not inductive |
+
+Check decides more than the prototype: whether each event is allowed in some
+reachable state, and whether each row can be reached. So its times don't
+compare like with like, and the prototype's `Proved` says less.
+
+### Planted faults
+
+| Fault | Events | Tier 1, median | Tier 2 alone, median | Check |
+| --- | --- | --- | --- | --- |
+| `bucket-overfill` | 2 | 0.59 | Refuted, 144.2 | Not inductive, no run found |
+| `escrow-refund` | 3 | 0.82 | Refuted, 319.2 | Not inductive, no run found |
+| `lock-upgrade` | 3 | 0.10 | Refuted, 175.7 | Refuted |
+| `handshake-resume` | 5 | 0.07 | Refuted, 233.6 | Refuted |
+| `breaker-probes` | 8 | 0.23 | `Undecided`, 434.5: the run is longer than Tier 2 looks | Refuted |
+
+### Boundary
+
+| Case | Both tiers, and Tier 2 alone | Both tiers, median |
+| --- | --- | --- |
+| `quorum` | `Undecided`, not 6-inductive | 478.5 |
+| `deep-fault` | `Undecided`, not 6-inductive | 404.1 |
+| `node-list` | Rejected: a state holds fixed-width integers, enums and `Bool`s | Not run |
+| `liveness` | Rejected: a machine has no such form | Not run |
+
+## What it shows
+
+- **k-induction removes a real need for helper invariants.** `accord check`
+  leaves three of the ten valid machines not inductive. A k of 2 to 4 proves
+  them as written.
+- **Most of Tier 1 already exists.** `accord check` refuted three of the five
+  faults with the same kind of search. The other two take an amount whose
+  literal bounds leave more than 1,024 values, so its search never calls
+  those events. Sampling the amount is what found them.
+- **Tier 1 costs up to about 0.1 s when it finds nothing.** A search that
+  reached 20,000 calls had a median of 62 to 104 ms (`quorum`,
+  `token-bucket`, `escrow`, `deep-fault`). Gate 1 is read here as the request
+  words it, for finding faults. Read as a limit on every machine, it isn't
+  met.
+- **The boundary holds partly because the language can't state the rest.** A
+  state can't hold one entry per node, and there is no liveness form. A
+  protocol that only counts its nodes can be stated, and stays undecided
+  without helper invariants. Consensus and liveness stay out of scope.
+
+## Limits
+
+- **The timings are not from a quiet machine.** Windows reported 88 to 100%
+  processor load throughout the repeat, from unrelated work. The registered
+  run's load wasn't recorded: the counter meant for it failed. The machines
+  run in a fixed order, so a slow stretch falls on neighbours.
+- The repeat was made after seeing the miss, to explain it. It doesn't change
+  the verdict.
+- Each timed run starts new solver processes. The timings don't separate
+  start-up from solving.
+- One author wrote the prototype, the machines and the faults, with few
+  variables and short chains. A counter that can change on the way to the bad
+  state can defeat every k, and no valid machine here has one.
+- The prototype refuses calls, so it doesn't cover a machine whose events use
+  its observers.
+- Nobody has rerun this independently.
+
+## Next
+
+Rerun gate 2 on a quiet machine, as a new registered experiment, before
+proposing the pipeline. Two parts can be judged separately: sampling
+parameters in the existing search, and k-induction after a step that isn't
+inductive. `accord check` is unchanged.
+
+## Data
+
+[`run-1.tsv`](run-1.tsv) is the registered run and [`run-2.tsv`](run-2.tsv)
+the repeat, both at `b009b5d`, with a test binary whose SHA-256 is
+`2f98ba458be4e6398ccd254b23e609b1b4c82209c1af42a02d55642bd967d19b`.
+[`summarize.py`](summarize.py) prints the medians and ranges. To measure
+again, with the solvers configured:
+
+```sh
+cargo test --release --locked -p accord --lib tiers::tests::measure -- --ignored --nocapture
+```

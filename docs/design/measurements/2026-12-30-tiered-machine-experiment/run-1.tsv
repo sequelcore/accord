@@ -1,0 +1,1125 @@
+folder	machine	what	run	ms	outcome
+valid	escrow	tier1	0	69.335	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	1	74.022	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	2	66.781	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	3	70.052	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	4	72.668	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	5	65.658	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	6	67.346	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	7	75.870	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	8	77.639	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	9	76.228	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	10	69.197	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	11	64.682	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	12	69.079	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	13	63.368	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	14	69.224	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	15	72.496	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	16	76.639	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	17	80.408	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	18	69.928	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	19	83.815	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	20	85.969	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	21	91.578	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	22	88.780	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	23	83.526	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	24	84.048	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	25	84.557	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	26	82.803	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	27	85.954	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	28	82.273	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	29	89.537	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier1	30	83.668	no run breaks it; 1422 states, 20000 calls, complete false
+valid	escrow	tier2	0	521.754	Proved k=1
+valid	escrow	both	0	764.251	Proved k=1
+valid	escrow	tier2	1	441.940	Proved k=1
+valid	escrow	both	1	687.182	Proved k=1
+valid	escrow	tier2	2	472.987	Proved k=1
+valid	escrow	both	2	590.450	Proved k=1
+valid	escrow	tier2	3	619.420	Proved k=1
+valid	escrow	both	3	641.824	Proved k=1
+valid	escrow	tier2	4	517.940	Proved k=1
+valid	escrow	both	4	617.410	Proved k=1
+valid	escrow	tier2	5	525.881	Proved k=1
+valid	escrow	both	5	459.673	Proved k=1
+valid	escrow	tier2	6	618.201	Proved k=1
+valid	escrow	both	6	479.068	Proved k=1
+valid	escrow	tier2	7	460.678	Proved k=1
+valid	escrow	both	7	640.840	Proved k=1
+valid	escrow	tier2	8	624.586	Proved k=1
+valid	escrow	both	8	856.941	Proved k=1
+valid	escrow	tier2	9	1055.581	Proved k=1
+valid	escrow	both	9	1011.775	Proved k=1
+valid	escrow	tier2	10	828.434	Proved k=1
+valid	escrow	both	10	887.941	Proved k=1
+valid	escrow	tier2	11	477.006	Proved k=1
+valid	escrow	both	11	850.924	Proved k=1
+valid	escrow	tier2	12	795.153	Proved k=1
+valid	escrow	both	12	693.919	Proved k=1
+valid	escrow	tier2	13	668.779	Proved k=1
+valid	escrow	both	13	712.313	Proved k=1
+valid	escrow	tier2	14	1007.942	Proved k=1
+valid	escrow	both	14	738.192	Proved k=1
+valid	escrow	check	0	1043.302	10 proved; 0 not inductive; 0 refuted; 3 other
+valid	escrow	check	1	965.323	10 proved; 0 not inductive; 0 refuted; 3 other
+valid	escrow	check	2	1278.444	10 proved; 0 not inductive; 0 refuted; 3 other
+valid	escrow	check	3	1106.356	10 proved; 0 not inductive; 0 refuted; 3 other
+valid	escrow	check	4	956.756	10 proved; 0 not inductive; 0 refuted; 3 other
+valid	token-bucket	tier1	0	77.900	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	1	79.249	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	2	80.104	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	3	78.200	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	4	72.004	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	5	71.077	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	6	78.977	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	7	74.498	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	8	71.879	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	9	68.683	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	10	68.679	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	11	80.793	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	12	77.896	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	13	88.317	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	14	77.659	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	15	68.020	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	16	70.334	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	17	68.637	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	18	62.558	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	19	67.029	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	20	72.257	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	21	64.938	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	22	67.901	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	23	71.144	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	24	62.905	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	25	69.086	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	26	64.998	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	27	75.587	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	28	68.407	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	29	67.225	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier1	30	81.282	no run breaks it; 1341 states, 20000 calls, complete false
+valid	token-bucket	tier2	0	700.824	Proved k=1
+valid	token-bucket	both	0	544.877	Proved k=1
+valid	token-bucket	tier2	1	318.829	Proved k=1
+valid	token-bucket	both	1	603.547	Proved k=1
+valid	token-bucket	tier2	2	650.376	Proved k=1
+valid	token-bucket	both	2	558.057	Proved k=1
+valid	token-bucket	tier2	3	450.441	Proved k=1
+valid	token-bucket	both	3	719.957	Proved k=1
+valid	token-bucket	tier2	4	492.701	Proved k=1
+valid	token-bucket	both	4	558.919	Proved k=1
+valid	token-bucket	tier2	5	608.032	Proved k=1
+valid	token-bucket	both	5	551.320	Proved k=1
+valid	token-bucket	tier2	6	557.685	Proved k=1
+valid	token-bucket	both	6	847.530	Proved k=1
+valid	token-bucket	tier2	7	707.376	Proved k=1
+valid	token-bucket	both	7	643.800	Proved k=1
+valid	token-bucket	tier2	8	624.572	Proved k=1
+valid	token-bucket	both	8	493.211	Proved k=1
+valid	token-bucket	tier2	9	632.344	Proved k=1
+valid	token-bucket	both	9	604.464	Proved k=1
+valid	token-bucket	tier2	10	564.217	Proved k=1
+valid	token-bucket	both	10	501.859	Proved k=1
+valid	token-bucket	tier2	11	475.144	Proved k=1
+valid	token-bucket	both	11	579.395	Proved k=1
+valid	token-bucket	tier2	12	538.992	Proved k=1
+valid	token-bucket	both	12	553.339	Proved k=1
+valid	token-bucket	tier2	13	548.420	Proved k=1
+valid	token-bucket	both	13	738.325	Proved k=1
+valid	token-bucket	tier2	14	324.062	Proved k=1
+valid	token-bucket	both	14	530.245	Proved k=1
+valid	token-bucket	check	0	1272.329	11 proved; 0 not inductive; 0 refuted; 1 other
+valid	token-bucket	check	1	1396.267	11 proved; 0 not inductive; 0 refuted; 1 other
+valid	token-bucket	check	2	1192.589	11 proved; 0 not inductive; 0 refuted; 1 other
+valid	token-bucket	check	3	1380.395	11 proved; 0 not inductive; 0 refuted; 1 other
+valid	token-bucket	check	4	1447.462	11 proved; 0 not inductive; 0 refuted; 1 other
+valid	session	tier1	0	0.684	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	1	0.522	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	2	0.525	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	3	0.505	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	4	0.493	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	5	0.506	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	6	0.515	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	7	0.524	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	8	0.504	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	9	0.510	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	10	0.480	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	11	0.474	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	12	0.459	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	13	0.421	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	14	0.461	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	15	0.409	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	16	0.409	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	17	0.482	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	18	0.490	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	19	0.484	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	20	0.491	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	21	0.504	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	22	0.491	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	23	0.497	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	24	0.509	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	25	0.513	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	26	0.518	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	27	0.532	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	28	0.507	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	29	0.479	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier1	30	0.414	no run breaks it; 20 states, 121 calls, complete true
+valid	session	tier2	0	370.499	Proved k=1
+valid	session	both	0	613.396	Proved k=1
+valid	session	tier2	1	560.654	Proved k=1
+valid	session	both	1	748.496	Proved k=1
+valid	session	tier2	2	775.490	Proved k=1
+valid	session	both	2	776.620	Proved k=1
+valid	session	tier2	3	425.855	Proved k=1
+valid	session	both	3	832.961	Proved k=1
+valid	session	tier2	4	808.761	Proved k=1
+valid	session	both	4	659.283	Proved k=1
+valid	session	tier2	5	769.921	Proved k=1
+valid	session	both	5	455.574	Proved k=1
+valid	session	tier2	6	493.667	Proved k=1
+valid	session	both	6	681.518	Proved k=1
+valid	session	tier2	7	473.470	Proved k=1
+valid	session	both	7	492.446	Proved k=1
+valid	session	tier2	8	565.445	Proved k=1
+valid	session	both	8	470.639	Proved k=1
+valid	session	tier2	9	432.276	Proved k=1
+valid	session	both	9	537.501	Proved k=1
+valid	session	tier2	10	459.016	Proved k=1
+valid	session	both	10	537.504	Proved k=1
+valid	session	tier2	11	654.395	Proved k=1
+valid	session	both	11	491.649	Proved k=1
+valid	session	tier2	12	616.209	Proved k=1
+valid	session	both	12	227.995	Proved k=1
+valid	session	tier2	13	354.871	Proved k=1
+valid	session	both	13	152.541	Proved k=1
+valid	session	tier2	14	287.554	Proved k=1
+valid	session	both	14	170.497	Proved k=1
+valid	session	check	0	291.513	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	session	check	1	229.964	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	session	check	2	234.986	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	session	check	3	260.306	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	session	check	4	353.517	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	order	tier1	0	3.814	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	1	3.331	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	2	3.336	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	3	3.479	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	4	3.494	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	5	3.684	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	6	4.083	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	7	4.606	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	8	4.263	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	9	4.759	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	10	4.093	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	11	4.260	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	12	4.203	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	13	4.106	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	14	3.558	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	15	4.270	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	16	3.926	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	17	3.818	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	18	4.093	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	19	3.118	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	20	2.766	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	21	5.156	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	22	4.396	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	23	4.315	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	24	4.686	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	25	4.478	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	26	4.242	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	27	4.238	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	28	4.464	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	29	3.742	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier1	30	3.580	no run breaks it; 181 states, 1449 calls, complete true
+valid	order	tier2	0	169.886	Proved k=1
+valid	order	both	0	198.881	Proved k=1
+valid	order	tier2	1	218.261	Proved k=1
+valid	order	both	1	258.116	Proved k=1
+valid	order	tier2	2	172.865	Proved k=1
+valid	order	both	2	149.761	Proved k=1
+valid	order	tier2	3	198.911	Proved k=1
+valid	order	both	3	322.014	Proved k=1
+valid	order	tier2	4	139.343	Proved k=1
+valid	order	both	4	180.623	Proved k=1
+valid	order	tier2	5	202.087	Proved k=1
+valid	order	both	5	120.392	Proved k=1
+valid	order	tier2	6	179.685	Proved k=1
+valid	order	both	6	93.239	Proved k=1
+valid	order	tier2	7	138.618	Proved k=1
+valid	order	both	7	109.033	Proved k=1
+valid	order	tier2	8	158.649	Proved k=1
+valid	order	both	8	132.791	Proved k=1
+valid	order	tier2	9	154.379	Proved k=1
+valid	order	both	9	107.256	Proved k=1
+valid	order	tier2	10	146.285	Proved k=1
+valid	order	both	10	120.907	Proved k=1
+valid	order	tier2	11	144.089	Proved k=1
+valid	order	both	11	114.272	Proved k=1
+valid	order	tier2	12	148.138	Proved k=1
+valid	order	both	12	123.691	Proved k=1
+valid	order	tier2	13	134.167	Proved k=1
+valid	order	both	13	101.699	Proved k=1
+valid	order	tier2	14	129.778	Proved k=1
+valid	order	both	14	154.938	Proved k=1
+valid	order	check	0	304.925	18 proved; 0 not inductive; 0 refuted; 0 other
+valid	order	check	1	250.672	18 proved; 0 not inductive; 0 refuted; 0 other
+valid	order	check	2	290.027	18 proved; 0 not inductive; 0 refuted; 0 other
+valid	order	check	3	265.569	18 proved; 0 not inductive; 0 refuted; 0 other
+valid	order	check	4	362.017	18 proved; 0 not inductive; 0 refuted; 0 other
+valid	breaker	tier1	0	0.446	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	1	0.448	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	2	0.300	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	3	0.287	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	4	0.396	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	5	0.495	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	6	0.497	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	7	0.432	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	8	0.429	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	9	0.419	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	10	0.428	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	11	0.441	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	12	0.430	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	13	0.428	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	14	0.430	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	15	0.436	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	16	0.429	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	17	0.429	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	18	0.425	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	19	0.432	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	20	0.437	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	21	0.426	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	22	0.426	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	23	0.426	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	24	0.444	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	25	0.446	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	26	0.439	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	27	0.452	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	28	0.465	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	29	0.443	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier1	30	0.487	no run breaks it; 26 states, 157 calls, complete true
+valid	breaker	tier2	0	153.958	Proved k=1
+valid	breaker	both	0	125.868	Proved k=1
+valid	breaker	tier2	1	136.018	Proved k=1
+valid	breaker	both	1	85.079	Proved k=1
+valid	breaker	tier2	2	137.838	Proved k=1
+valid	breaker	both	2	131.638	Proved k=1
+valid	breaker	tier2	3	129.318	Proved k=1
+valid	breaker	both	3	99.254	Proved k=1
+valid	breaker	tier2	4	149.993	Proved k=1
+valid	breaker	both	4	95.302	Proved k=1
+valid	breaker	tier2	5	135.477	Proved k=1
+valid	breaker	both	5	127.070	Proved k=1
+valid	breaker	tier2	6	137.563	Proved k=1
+valid	breaker	both	6	128.195	Proved k=1
+valid	breaker	tier2	7	144.442	Proved k=1
+valid	breaker	both	7	95.179	Proved k=1
+valid	breaker	tier2	8	146.645	Proved k=1
+valid	breaker	both	8	97.117	Proved k=1
+valid	breaker	tier2	9	169.426	Proved k=1
+valid	breaker	both	9	118.971	Proved k=1
+valid	breaker	tier2	10	133.050	Proved k=1
+valid	breaker	both	10	92.880	Proved k=1
+valid	breaker	tier2	11	146.913	Proved k=1
+valid	breaker	both	11	114.009	Proved k=1
+valid	breaker	tier2	12	130.860	Proved k=1
+valid	breaker	both	12	124.990	Proved k=1
+valid	breaker	tier2	13	138.744	Proved k=1
+valid	breaker	both	13	119.537	Proved k=1
+valid	breaker	tier2	14	157.042	Proved k=1
+valid	breaker	both	14	98.835	Proved k=1
+valid	breaker	check	0	295.435	20 proved; 0 not inductive; 0 refuted; 0 other
+valid	breaker	check	1	362.263	20 proved; 0 not inductive; 0 refuted; 0 other
+valid	breaker	check	2	2621.590	20 proved; 0 not inductive; 0 refuted; 0 other
+valid	breaker	check	3	1374.381	20 proved; 0 not inductive; 0 refuted; 0 other
+valid	breaker	check	4	1070.911	20 proved; 0 not inductive; 0 refuted; 0 other
+valid	queue	tier1	0	4.270	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	1	4.072	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	2	3.943	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	3	3.967	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	4	4.077	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	5	4.052	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	6	4.041	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	7	60.453	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	8	3.984	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	9	3.981	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	10	4.005	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	11	3.982	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	12	4.061	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	13	3.986	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	14	5.130	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	15	53.835	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	16	4.206	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	17	4.439	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	18	4.225	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	19	4.248	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	20	4.491	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	21	4.276	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	22	4.299	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	23	71.099	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	24	4.272	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	25	4.182	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	26	4.211	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	27	6.752	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	28	4.185	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	29	4.206	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier1	30	59.168	no run breaks it; 272 states, 545 calls, complete true
+valid	queue	tier2	0	1034.983	Proved k=1
+valid	queue	both	0	1079.529	Proved k=1
+valid	queue	tier2	1	1399.763	Proved k=1
+valid	queue	both	1	1362.345	Proved k=1
+valid	queue	tier2	2	1030.941	Proved k=1
+valid	queue	both	2	804.830	Proved k=1
+valid	queue	tier2	3	529.154	Proved k=1
+valid	queue	both	3	409.300	Proved k=1
+valid	queue	tier2	4	638.448	Proved k=1
+valid	queue	both	4	620.297	Proved k=1
+valid	queue	tier2	5	441.750	Proved k=1
+valid	queue	both	5	793.614	Proved k=1
+valid	queue	tier2	6	683.040	Proved k=1
+valid	queue	both	6	742.557	Proved k=1
+valid	queue	tier2	7	697.766	Proved k=1
+valid	queue	both	7	560.776	Proved k=1
+valid	queue	tier2	8	533.576	Proved k=1
+valid	queue	both	8	404.425	Proved k=1
+valid	queue	tier2	9	220.378	Proved k=1
+valid	queue	both	9	193.697	Proved k=1
+valid	queue	tier2	10	862.763	Proved k=1
+valid	queue	both	10	334.728	Proved k=1
+valid	queue	tier2	11	529.244	Proved k=1
+valid	queue	both	11	190.460	Proved k=1
+valid	queue	tier2	12	246.726	Proved k=1
+valid	queue	both	12	253.012	Proved k=1
+valid	queue	tier2	13	152.716	Proved k=1
+valid	queue	both	13	137.642	Proved k=1
+valid	queue	tier2	14	456.702	Proved k=1
+valid	queue	both	14	381.643	Proved k=1
+valid	queue	check	0	548.231	17 proved; 0 not inductive; 0 refuted; 0 other
+valid	queue	check	1	1183.571	17 proved; 0 not inductive; 0 refuted; 0 other
+valid	queue	check	2	2702.792	17 proved; 0 not inductive; 0 refuted; 0 other
+valid	queue	check	3	2831.009	17 proved; 0 not inductive; 0 refuted; 0 other
+valid	queue	check	4	1305.941	17 proved; 0 not inductive; 0 refuted; 0 other
+valid	lock	tier1	0	0.380	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	1	0.345	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	2	0.286	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	3	0.288	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	4	0.261	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	5	0.279	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	6	0.275	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	7	0.287	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	8	0.277	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	9	0.275	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	10	0.280	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	11	0.284	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	12	0.276	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	13	0.277	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	14	0.308	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	15	0.288	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	16	0.281	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	17	0.279	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	18	0.279	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	19	0.279	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	20	0.281	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	21	0.292	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	22	0.282	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	23	0.276	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	24	0.290	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	25	0.291	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	26	0.286	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	27	0.310	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	28	0.287	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	29	0.285	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier1	30	0.285	no run breaks it; 19 states, 115 calls, complete true
+valid	lock	tier2	0	662.808	Proved k=1
+valid	lock	both	0	1048.057	Proved k=1
+valid	lock	tier2	1	1104.555	Proved k=1
+valid	lock	both	1	701.618	Proved k=1
+valid	lock	tier2	2	505.009	Proved k=1
+valid	lock	both	2	424.233	Proved k=1
+valid	lock	tier2	3	361.005	Proved k=1
+valid	lock	both	3	338.739	Proved k=1
+valid	lock	tier2	4	201.744	Proved k=1
+valid	lock	both	4	293.147	Proved k=1
+valid	lock	tier2	5	241.733	Proved k=1
+valid	lock	both	5	402.189	Proved k=1
+valid	lock	tier2	6	460.615	Proved k=1
+valid	lock	both	6	199.160	Proved k=1
+valid	lock	tier2	7	279.438	Proved k=1
+valid	lock	both	7	496.394	Proved k=1
+valid	lock	tier2	8	400.553	Proved k=1
+valid	lock	both	8	423.337	Proved k=1
+valid	lock	tier2	9	263.601	Proved k=1
+valid	lock	both	9	140.034	Proved k=1
+valid	lock	tier2	10	495.492	Proved k=1
+valid	lock	both	10	586.666	Proved k=1
+valid	lock	tier2	11	243.810	Proved k=1
+valid	lock	both	11	478.497	Proved k=1
+valid	lock	tier2	12	358.775	Proved k=1
+valid	lock	both	12	159.246	Proved k=1
+valid	lock	tier2	13	299.582	Proved k=1
+valid	lock	both	13	257.245	Proved k=1
+valid	lock	tier2	14	214.023	Proved k=1
+valid	lock	both	14	310.254	Proved k=1
+valid	lock	check	0	260.262	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	lock	check	1	258.342	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	lock	check	2	214.720	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	lock	check	3	214.095	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	lock	check	4	365.561	15 proved; 0 not inductive; 0 refuted; 0 other
+valid	shutdown	tier1	0	2.729	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	1	2.610	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	2	2.652	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	3	2.610	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	4	2.392	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	5	2.284	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	6	2.632	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	7	2.713	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	8	2.427	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	9	2.871	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	10	2.823	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	11	2.585	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	12	2.627	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	13	2.690	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	14	2.691	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	15	3.923	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	16	3.211	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	17	3.416	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	18	2.582	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	19	2.890	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	20	2.916	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	21	2.682	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	22	2.549	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	23	2.654	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	24	2.403	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	25	2.393	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	26	2.968	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	27	2.666	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	28	3.208	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	29	2.606	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier1	30	2.465	no run breaks it; 132 states, 661 calls, complete true
+valid	shutdown	tier2	0	216.107	Proved k=2
+valid	shutdown	both	0	113.116	Proved k=2
+valid	shutdown	tier2	1	162.197	Proved k=2
+valid	shutdown	both	1	156.649	Proved k=2
+valid	shutdown	tier2	2	208.354	Proved k=2
+valid	shutdown	both	2	107.841	Proved k=2
+valid	shutdown	tier2	3	313.830	Proved k=2
+valid	shutdown	both	3	229.571	Proved k=2
+valid	shutdown	tier2	4	2619.950	Proved k=2
+valid	shutdown	both	4	605.725	Proved k=2
+valid	shutdown	tier2	5	229.748	Proved k=2
+valid	shutdown	both	5	624.669	Proved k=2
+valid	shutdown	tier2	6	528.141	Proved k=2
+valid	shutdown	both	6	567.078	Proved k=2
+valid	shutdown	tier2	7	417.585	Proved k=2
+valid	shutdown	both	7	219.545	Proved k=2
+valid	shutdown	tier2	8	233.271	Proved k=2
+valid	shutdown	both	8	154.917	Proved k=2
+valid	shutdown	tier2	9	168.179	Proved k=2
+valid	shutdown	both	9	151.028	Proved k=2
+valid	shutdown	tier2	10	279.416	Proved k=2
+valid	shutdown	both	10	147.990	Proved k=2
+valid	shutdown	tier2	11	178.166	Proved k=2
+valid	shutdown	both	11	154.099	Proved k=2
+valid	shutdown	tier2	12	190.759	Proved k=2
+valid	shutdown	both	12	143.216	Proved k=2
+valid	shutdown	tier2	13	175.075	Proved k=2
+valid	shutdown	both	13	136.664	Proved k=2
+valid	shutdown	tier2	14	147.150	Proved k=2
+valid	shutdown	both	14	121.767	Proved k=2
+valid	shutdown	check	0	157.665	12 proved; 1 not inductive; 0 refuted; 0 other
+valid	shutdown	check	1	163.607	12 proved; 1 not inductive; 0 refuted; 0 other
+valid	shutdown	check	2	170.478	12 proved; 1 not inductive; 0 refuted; 0 other
+valid	shutdown	check	3	152.356	12 proved; 1 not inductive; 0 refuted; 0 other
+valid	shutdown	check	4	156.545	12 proved; 1 not inductive; 0 refuted; 0 other
+valid	handshake	tier1	0	0.224	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	1	0.141	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	2	0.128	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	3	0.128	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	4	0.127	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	5	0.126	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	6	0.144	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	7	0.129	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	8	0.127	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	9	0.129	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	10	0.129	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	11	0.129	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	12	0.128	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	13	0.128	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	14	0.135	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	15	0.130	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	16	0.130	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	17	0.129	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	18	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	19	0.130	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	20	0.137	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	21	0.134	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	22	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	23	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	24	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	25	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	26	0.132	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	27	0.131	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	28	0.133	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	29	0.134	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier1	30	0.133	no run breaks it; 7 states, 50 calls, complete true
+valid	handshake	tier2	0	151.879	Proved k=3
+valid	handshake	both	0	131.444	Proved k=3
+valid	handshake	tier2	1	171.072	Proved k=3
+valid	handshake	both	1	209.673	Proved k=3
+valid	handshake	tier2	2	137.647	Proved k=3
+valid	handshake	both	2	126.271	Proved k=3
+valid	handshake	tier2	3	190.867	Proved k=3
+valid	handshake	both	3	162.380	Proved k=3
+valid	handshake	tier2	4	311.043	Proved k=3
+valid	handshake	both	4	169.924	Proved k=3
+valid	handshake	tier2	5	213.002	Proved k=3
+valid	handshake	both	5	200.554	Proved k=3
+valid	handshake	tier2	6	185.710	Proved k=3
+valid	handshake	both	6	118.070	Proved k=3
+valid	handshake	tier2	7	133.061	Proved k=3
+valid	handshake	both	7	118.742	Proved k=3
+valid	handshake	tier2	8	151.637	Proved k=3
+valid	handshake	both	8	108.785	Proved k=3
+valid	handshake	tier2	9	123.480	Proved k=3
+valid	handshake	both	9	123.066	Proved k=3
+valid	handshake	tier2	10	122.517	Proved k=3
+valid	handshake	both	10	127.410	Proved k=3
+valid	handshake	tier2	11	148.724	Proved k=3
+valid	handshake	both	11	153.982	Proved k=3
+valid	handshake	tier2	12	152.389	Proved k=3
+valid	handshake	both	12	155.768	Proved k=3
+valid	handshake	tier2	13	197.290	Proved k=3
+valid	handshake	both	13	163.427	Proved k=3
+valid	handshake	tier2	14	135.832	Proved k=3
+valid	handshake	both	14	121.117	Proved k=3
+valid	handshake	check	0	178.627	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	handshake	check	1	170.469	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	handshake	check	2	162.789	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	handshake	check	3	139.038	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	handshake	check	4	138.105	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	payout	tier1	0	0.149	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	1	0.066	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	2	0.062	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	3	0.057	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	4	0.056	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	5	0.063	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	6	0.061	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	7	0.083	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	8	0.101	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	9	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	10	0.108	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	11	0.102	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	12	0.100	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	13	0.135	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	14	0.106	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	15	0.101	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	16	0.102	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	17	0.100	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	18	0.100	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	19	0.116	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	20	0.100	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	21	0.100	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	22	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	23	0.098	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	24	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	25	0.098	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	26	0.098	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	27	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	28	0.111	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	29	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier1	30	0.099	no run breaks it; 6 states, 43 calls, complete true
+valid	payout	tier2	0	164.384	Proved k=4
+valid	payout	both	0	155.002	Proved k=4
+valid	payout	tier2	1	163.533	Proved k=4
+valid	payout	both	1	154.455	Proved k=4
+valid	payout	tier2	2	205.805	Proved k=4
+valid	payout	both	2	262.938	Proved k=4
+valid	payout	tier2	3	319.224	Proved k=4
+valid	payout	both	3	267.981	Proved k=4
+valid	payout	tier2	4	328.769	Proved k=4
+valid	payout	both	4	371.492	Proved k=4
+valid	payout	tier2	5	434.403	Proved k=4
+valid	payout	both	5	255.194	Proved k=4
+valid	payout	tier2	6	240.267	Proved k=4
+valid	payout	both	6	167.110	Proved k=4
+valid	payout	tier2	7	151.156	Proved k=4
+valid	payout	both	7	152.924	Proved k=4
+valid	payout	tier2	8	183.114	Proved k=4
+valid	payout	both	8	353.122	Proved k=4
+valid	payout	tier2	9	244.515	Proved k=4
+valid	payout	both	9	194.226	Proved k=4
+valid	payout	tier2	10	187.430	Proved k=4
+valid	payout	both	10	158.736	Proved k=4
+valid	payout	tier2	11	156.140	Proved k=4
+valid	payout	both	11	156.342	Proved k=4
+valid	payout	tier2	12	145.800	Proved k=4
+valid	payout	both	12	141.199	Proved k=4
+valid	payout	tier2	13	161.436	Proved k=4
+valid	payout	both	13	140.640	Proved k=4
+valid	payout	tier2	14	153.491	Proved k=4
+valid	payout	both	14	150.550	Proved k=4
+valid	payout	check	0	232.606	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	payout	check	1	173.578	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	payout	check	2	169.817	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	payout	check	3	156.405	15 proved; 1 not inductive; 0 refuted; 0 other
+valid	payout	check	4	176.849	15 proved; 1 not inductive; 0 refuted; 0 other
+faults	bucket-overfill	tier1	0	0.651	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	1	0.615	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	2	0.592	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	3	0.585	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	4	0.586	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	5	0.588	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	6	0.593	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	7	0.590	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	8	0.596	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	9	0.589	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	10	0.595	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	11	0.699	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	12	0.686	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	13	0.669	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	14	0.619	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	15	0.581	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	16	0.588	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	17	0.564	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	18	0.636	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	19	0.561	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	20	0.566	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	21	0.570	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	22	0.578	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	23	0.587	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	24	0.584	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	25	0.591	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	26	0.612	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	27	0.605	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	28	0.614	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	29	0.596	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier1	30	0.641	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity; 35 states, 133 calls, complete false
+faults	bucket-overfill	tier2	0	196.597	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	0	0.605	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	1	159.363	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	1	0.379	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	2	149.358	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	2	0.321	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	3	147.889	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	3	0.701	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	4	149.184	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	4	0.397	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	5	145.406	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	5	0.681	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	6	143.253	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	6	0.587	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	7	151.647	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	7	0.384	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	8	142.862	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	8	0.357	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	9	131.716	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	9	0.654	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	10	141.077	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	10	0.320	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	11	127.288	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	11	0.340	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	12	126.137	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	12	0.540	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	13	129.212	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	13	0.440	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	tier2	14	144.205	Refuted by start(1000) take(1) refill(100): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	both	14	0.345	Refuted by start(1) take(1) refill(2): invariant within: 0 <= tokens and tokens <= capacity
+faults	bucket-overfill	check	0	579.628	8 proved; 2 not inductive; 0 refuted; 1 other
+faults	bucket-overfill	check	1	653.992	8 proved; 2 not inductive; 0 refuted; 1 other
+faults	bucket-overfill	check	2	525.708	8 proved; 2 not inductive; 0 refuted; 1 other
+faults	bucket-overfill	check	3	579.149	8 proved; 2 not inductive; 0 refuted; 1 other
+faults	bucket-overfill	check	4	601.365	8 proved; 2 not inductive; 0 refuted; 1 other
+faults	escrow-refund	tier1	0	0.910	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	1	0.834	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	2	0.801	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	3	0.807	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	4	0.799	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	5	0.789	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	6	0.797	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	7	0.794	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	8	0.803	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	9	0.793	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	10	0.824	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	11	0.989	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	12	0.802	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	13	0.803	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	14	0.848	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	15	0.916	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	16	0.799	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	17	0.804	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	18	0.820	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	19	0.803	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	20	0.852	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	21	0.839	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	22	0.817	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	23	0.822	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	24	0.841	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	25	0.831	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	26	0.861	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	27	0.876	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	28	0.882	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	29	1.511	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier1	30	1.005	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited; 70 states, 445 calls, complete false
+faults	escrow-refund	tier2	0	284.968	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	0	0.800	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	1	340.319	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	1	1.673	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	2	283.498	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	2	0.924	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	3	362.833	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	3	1.575	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	4	432.535	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	4	1.956	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	5	319.177	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	5	1.325	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	6	325.305	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	6	0.902	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	7	324.235	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	7	0.811	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	8	340.362	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	8	1.088	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	9	299.228	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	9	1.645	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	10	311.424	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	10	0.966	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	11	333.202	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	11	0.941	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	12	304.898	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	12	0.905	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	13	284.083	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	13	0.865	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	tier2	14	306.703	Refuted by start() deposit(1000000) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	both	14	0.911	Refuted by start() deposit(2) release(1) refund_rest(): invariant conserved: held + released + refunded == deposited
+faults	escrow-refund	check	0	199.717	10 proved; 1 not inductive; 0 refuted; 4 other
+faults	escrow-refund	check	1	176.180	10 proved; 1 not inductive; 0 refuted; 4 other
+faults	escrow-refund	check	2	212.386	10 proved; 1 not inductive; 0 refuted; 4 other
+faults	escrow-refund	check	3	258.074	10 proved; 1 not inductive; 0 refuted; 4 other
+faults	escrow-refund	check	4	190.563	10 proved; 1 not inductive; 0 refuted; 4 other
+faults	lock-upgrade	tier1	0	0.104	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	1	0.060	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	2	0.055	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	3	0.097	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	4	0.095	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	5	0.101	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	6	0.071	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	7	0.092	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	8	0.098	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	9	0.096	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	10	0.095	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	11	0.094	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	12	0.132	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	13	0.096	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	14	0.093	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	15	0.093	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	16	0.095	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	17	0.099	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	18	0.093	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	19	0.082	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	20	0.080	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	21	0.080	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	22	0.082	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	23	0.100	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	24	0.095	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	25	0.092	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	26	0.103	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	27	0.096	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	28	0.096	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	29	0.095	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier1	30	0.091	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0); 8 states, 24 calls, complete false
+faults	lock-upgrade	tier2	0	175.672	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	0	0.090	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	1	187.683	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	1	0.141	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	2	186.275	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	2	0.134	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	3	180.914	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	3	0.116	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	4	182.944	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	4	0.128	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	5	174.273	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	5	0.082	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	6	165.695	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	6	0.141	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	7	174.998	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	7	0.099	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	8	185.728	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	8	0.126	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	9	156.754	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	9	0.076	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	10	182.402	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	10	0.087	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	11	187.828	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	11	0.088	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	12	173.526	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	12	0.153	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	13	163.446	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	13	0.086	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	tier2	14	168.776	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	both	14	0.140	Refuted by start() read() read() upgrade(): invariant exclusive: not (writer and readers > 0)
+faults	lock-upgrade	check	0	131.497	15 proved; 0 not inductive; 1 refuted; 0 other
+faults	lock-upgrade	check	1	160.510	15 proved; 0 not inductive; 1 refuted; 0 other
+faults	lock-upgrade	check	2	177.603	15 proved; 0 not inductive; 1 refuted; 0 other
+faults	lock-upgrade	check	3	184.958	15 proved; 0 not inductive; 1 refuted; 0 other
+faults	lock-upgrade	check	4	198.612	15 proved; 0 not inductive; 1 refuted; 0 other
+faults	handshake-resume	tier1	0	0.138	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	1	0.079	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	2	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	3	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	4	0.082	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	5	0.076	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	6	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	7	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	8	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	9	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	10	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	11	0.079	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	12	0.094	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	13	0.107	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	14	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	15	0.096	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	16	0.128	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	17	0.078	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	18	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	19	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	20	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	21	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	22	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	23	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	24	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	25	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	26	0.084	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	27	0.076	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	28	0.074	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	29	0.073	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier1	30	0.075	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys); 7 states, 47 calls, complete false
+faults	handshake-resume	tier2	0	240.441	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	0	0.168	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	1	229.966	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	1	0.109	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	2	242.502	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	2	0.111	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	3	220.732	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	3	0.152	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	4	224.539	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	4	0.096	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	5	224.375	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	5	0.105	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	6	214.094	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	6	0.160	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	7	236.342	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	7	0.099	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	8	232.731	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	8	0.107	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	9	235.137	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	9	0.105	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	10	240.364	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	10	0.147	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	11	233.629	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	11	0.101	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	12	229.700	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	12	0.107	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	13	234.927	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	13	0.098	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	tier2	14	242.039	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	both	14	0.109	Refuted by start() send_hello() receive_hello() check_certificate(false) resume() finish(): invariant connected_is_authenticated: phase == Connected implies (peer_verified and keys)
+faults	handshake-resume	check	0	196.647	17 proved; 0 not inductive; 1 refuted; 0 other
+faults	handshake-resume	check	1	200.028	17 proved; 0 not inductive; 1 refuted; 0 other
+faults	handshake-resume	check	2	155.002	17 proved; 0 not inductive; 1 refuted; 0 other
+faults	handshake-resume	check	3	170.641	17 proved; 0 not inductive; 1 refuted; 0 other
+faults	handshake-resume	check	4	183.694	17 proved; 0 not inductive; 1 refuted; 0 other
+faults	breaker-probes	tier1	0	0.258	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	1	0.166	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	2	0.221	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	3	0.222	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	4	0.216	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	5	0.233	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	6	0.208	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	7	0.218	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	8	0.224	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	9	0.241	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	10	0.229	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	11	0.233	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	12	0.230	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	13	0.247	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	14	0.227	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	15	0.218	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	16	0.263	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	17	0.230	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	18	0.228	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	19	0.227	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	20	0.223	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	21	0.236	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	22	0.213	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	23	0.218	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	24	0.218	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	25	0.233	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	26	0.224	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	27	0.227	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	28	0.221	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	29	0.234	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier1	30	0.198	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1; 8 states, 47 calls, complete false
+faults	breaker-probes	tier2	0	452.851	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	0	0.188	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	1	431.978	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	1	0.178	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	2	443.281	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	2	0.196	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	3	416.236	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	3	0.285	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	4	459.989	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	4	0.173	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	5	408.284	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	5	0.188	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	6	421.528	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	6	0.178	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	7	447.167	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	7	0.196	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	8	443.659	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	8	0.311	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	9	433.839	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	9	0.197	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	10	474.128	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	10	0.181	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	11	434.456	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	11	0.190	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	12	446.381	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	12	0.186	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	13	416.676	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	13	0.304	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	tier2	14	394.947	Undecided: not 6-inductive: both solvers leave good states for a bad one
+faults	breaker-probes	both	14	0.181	Refuted by start() fail() fail() fail() fail() fail() cool_down() probe() probe(): invariant one_probe: 0 <= probes and probes <= 1
+faults	breaker-probes	check	0	191.435	20 proved; 0 not inductive; 1 refuted; 0 other
+faults	breaker-probes	check	1	199.219	20 proved; 0 not inductive; 1 refuted; 0 other
+faults	breaker-probes	check	2	256.524	20 proved; 0 not inductive; 1 refuted; 0 other
+faults	breaker-probes	check	3	214.219	20 proved; 0 not inductive; 1 refuted; 0 other
+faults	breaker-probes	check	4	222.551	20 proved; 0 not inductive; 1 refuted; 0 other
+boundary	quorum	tier1	0	54.945	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	1	66.859	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	2	73.664	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	3	64.427	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	4	75.610	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	5	70.109	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	6	51.717	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	7	54.290	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	8	63.081	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	9	60.368	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	10	53.902	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	11	64.782	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	12	55.304	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	13	62.189	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	14	78.096	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	15	68.747	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	16	59.461	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	17	59.455	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	18	64.168	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	19	69.455	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	20	59.013	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	21	58.227	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	22	76.475	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	23	73.676	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	24	63.630	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	25	62.361	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	26	55.236	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	27	51.248	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	28	67.584	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	29	50.482	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier1	30	55.036	no run breaks it; 5100 states, 20000 calls, complete false
+boundary	quorum	tier2	0	372.685	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	0	409.853	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	1	395.165	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	1	484.200	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	2	375.794	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	2	423.507	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	3	389.187	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	3	457.713	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	4	417.679	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	4	531.677	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	5	380.762	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	5	400.586	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	6	444.821	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	6	411.209	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	7	355.666	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	7	437.013	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	8	365.009	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	8	421.522	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	9	363.802	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	9	478.539	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	10	362.057	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	10	530.157	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	11	554.876	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	11	1198.154	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	12	1388.724	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	12	682.107	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	13	463.745	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	13	823.353	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	tier2	14	665.864	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	both	14	754.207	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	quorum	check	0	370.280	6 proved; 4 not inductive; 0 refuted; 4 other
+boundary	quorum	check	1	354.873	6 proved; 4 not inductive; 0 refuted; 4 other
+boundary	quorum	check	2	352.388	6 proved; 4 not inductive; 0 refuted; 4 other
+boundary	quorum	check	3	459.245	6 proved; 4 not inductive; 0 refuted; 4 other
+boundary	quorum	check	4	245.805	6 proved; 4 not inductive; 0 refuted; 4 other
+boundary	deep-fault	tier1	0	108.319	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	1	103.984	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	2	104.461	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	3	116.491	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	4	113.879	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	5	104.561	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	6	107.387	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	7	108.303	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	8	109.358	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	9	125.018	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	10	121.456	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	11	104.300	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	12	114.639	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	13	99.340	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	14	123.025	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	15	105.682	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	16	93.727	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	17	98.188	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	18	94.701	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	19	110.470	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	20	89.194	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	21	114.555	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	22	100.711	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	23	97.281	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	24	95.798	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	25	98.986	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	26	93.829	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	27	95.259	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	28	91.561	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	29	95.851	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier1	30	84.508	no run breaks it; 19994 states, 20000 calls, complete false
+boundary	deep-fault	tier2	0	603.469	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	0	429.907	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	1	453.083	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	1	470.824	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	2	470.699	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	2	524.621	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	3	424.741	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	3	470.118	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	4	359.057	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	4	394.619	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	5	338.997	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	5	404.129	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	6	306.498	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	6	369.397	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	7	306.752	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	7	380.488	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	8	362.275	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	8	374.906	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	9	277.745	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	9	444.001	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	10	281.172	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	10	384.794	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	11	284.788	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	11	385.415	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	12	296.648	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	12	388.292	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	13	319.768	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	13	584.819	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	tier2	14	670.690	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	both	14	503.205	Undecided: not 6-inductive: both solvers leave good states for a bad one
+boundary	deep-fault	check	0	424.318	3 proved; 1 not inductive; 0 refuted; 1 other
+boundary	deep-fault	check	1	393.681	3 proved; 1 not inductive; 0 refuted; 1 other
+boundary	deep-fault	check	2	348.625	3 proved; 1 not inductive; 0 refuted; 1 other
+boundary	deep-fault	check	3	361.316	3 proved; 1 not inductive; 0 refuted; 1 other
+boundary	deep-fault	check	4	334.370	3 proved; 1 not inductive; 0 refuted; 1 other
+boundary	node-list	rejected	0	0.000	`terms` is a `List<i32>`: a state holds fixed-width integers, enums and `Bool`s
+boundary	liveness	rejected	0	0.000	expected `state`, `init`, `event`, `fn`, `invariant` or `helper invariant`
