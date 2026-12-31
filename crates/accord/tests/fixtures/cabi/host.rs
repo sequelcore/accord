@@ -4,7 +4,9 @@
 //! host vectors <file> | guards | memory | latency
 
 use std::io::Write;
+use std::panic::{catch_unwind, resume_unwind};
 use std::ptr::{null, null_mut};
+use std::sync::Barrier;
 use std::time::Instant;
 
 #[repr(C)]
@@ -292,9 +294,21 @@ fn memory() {
     };
     run();
     // Each thread runs its own calls, and one may free another's text.
+    // The count holds every thread's texts but only its own thread's values,
+    // so each reads it before it ends, once no thread is still making calls.
+    // One that fails still arrives, or the others would wait for ever.
+    const WORKERS: usize = 4;
+    let done = Barrier::new(WORKERS);
     std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(run);
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                let ran = catch_unwind(run);
+                done.wait();
+                // SAFETY: it takes nothing.
+                let live = unsafe { refund_live() };
+                ran.unwrap_or_else(|failed| resume_unwind(failed));
+                assert_eq!(live, 0, "a worker leaves something held");
+            });
         }
     });
     // SAFETY: it takes nothing.

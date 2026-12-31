@@ -102,6 +102,14 @@ The scratch folder is `%TEMP%\exp-cabi-13687e7`.
   must match on at least 20 and throw on the rest. The core's exports became
   `pub` for this.
 
+- **2026-12-30, after the result.** A review found three defects, now fixed.
+  The Python binding accepted subclasses of `int`, `str` and `bytes`, which
+  can lie about their number or length. A fault found after a call's code
+  returned left its result written and its text held. The Rust host counted
+  what was left on its main thread only, although each thread counts its own
+  values. The guard and memory rows below are from the fixed source.
+  [Latency](#latency) gives both.
+
 ## Result, 2026-12-30
 
 **Verdict: `Go`, with caveats.** All five criteria are met as registered. The
@@ -113,8 +121,8 @@ supported interface.
 | Criterion | Verdict | Measured |
 | --- | --- | --- |
 | 1. Parity | met | 34 of 34 vectors give the same bytes from Python, Rust, `accord run`, the native executable and the generated TypeScript program. TypeScript's exported functions match on 25 and throw on the 9 whose integers aren't safe |
-| 2. Guards | met, with the binding | 44 of 44 invalid inputs refused from Python and 35 of 35 from Rust. A correct call followed the refusals, with nothing held. Eight of Python's 44 were refused by the binding before the call |
-| 3. Memory | met | 0 live after 10,000 calls from Python and after 50,000 from Rust on five threads. The control read 1 in both |
+| 2. Guards | met, with the binding | 50 of 50 invalid inputs refused from Python and 35 of 35 from Rust. A correct call followed the refusals, with nothing held. Fourteen of Python's 50 were refused by the binding before the call |
+| 3. Memory | met | 0 live after 10,000 calls from Python and after 50,000 from Rust on five threads, each of which read its own count. The control read 1 in both |
 | 4. Latency | met | `quote` from Rust 17.1 ns and from Python 2.9 µs, `classify` from Rust 0.56 µs, all medians |
 | 5. Layout privacy | met | The DLL exports six names, all in the header, which compiles as C11 and C++17 with no warning and names nothing of Accord's layout |
 
@@ -136,6 +144,19 @@ The machine wasn't idle: Windows reported 76% processor load just before the
 first run. No profile was taken. The Rust figure puts the library's share of
 a Python `quote` near 1%, so `ctypes` and the binding take the rest.
 
+The [fixes made after the result](#changes-after-registration) add a copy of
+the result to each call. One run of the fixed source, at 57% processor load,
+stays within every limit:
+
+| Workload | Median | p95 | Range |
+| --- | --- | --- | --- |
+| Rust, `quote` | 22.3 | 29.8 | 21.4 to 30.3 |
+| Rust, `classify`, text freed | 501 | 983 | 475 to 985 |
+| Rust, freeing null | 4.0 | 6.9 | 3.7 to 7.2 |
+| Python, `quote` | 1,933 | 1,994 | 1,899 to 2,083 |
+| Python, `quote`, raw `ctypes` | 1,031 | 1,051 | 1,009 to 1,052 |
+| Python, `classify` | 4,643 | 4,737 | 4,508 to 4,768 |
+
 ### Do the checks notice a fault?
 
 Each fault below was planted by itself in the library's IR and relinked. The
@@ -148,6 +169,11 @@ unchanged IR, relinked the same way, passed every mode.
 | A range not checked | guards |
 | The result pointer not checked | guards |
 | The result's text never released | vectors, guards, memory: the runtime counts the value left and answers `FAULT` |
+
+The last fault is now a test of its own. It requires status 8, a zeroed
+result and no text held. Before the fix the result was written and its text
+stayed held. A value leaked by the worker threads alone was also planted: the
+Rust host passed it before each worker read its own count, and fails it now.
 
 ### Limits
 
@@ -164,8 +190,9 @@ unchanged IR, relinked the same way, passed every mode.
   could overflow before that. The core doesn't recurse, so neither was tried.
 - **Refused though valid.** A `requires` runs in the width of its operands,
   so one that holds mathematically but overflows on the way gives `STOPPED`.
-- **A small leak.** If memory runs out while a second text of one result is
-  copied, the first stays held and `refund_live` shows it.
+- **Python's own types only.** The binding refuses every subclass, an
+  `IntEnum` member included, and answers `ENCODING` for a note that is
+  neither `str`, `bytes` nor `None`.
 - **Subset.** Parameters and results are integers, `Bool`, enums without
   fields and `Text`, and a result can be one flat record of those. Lists,
   maps, variants with fields, nested records and effects are refused.
@@ -203,5 +230,6 @@ cargo test --locked --test cabi latency -- --ignored --nocapture
 The first checks criteria 1, 2, 3 and the header. `ACCORD_CABI_DIR` names a
 folder to keep the library in, where
 `llvm-readobj --coff-exports refund.dll` lists its exports. The measured
-source is `7c0fb11`. The planted faults were made by a scratch script that
-isn't kept.
+source is `7c0fb11`, except where a figure is said to be of the fixed source,
+which is the commit that added this sentence. The other planted faults were
+made by scratch scripts that aren't kept.

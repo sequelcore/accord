@@ -424,11 +424,24 @@ fn slots(export: &Exported) -> Vec<&'static str> {
     slots
 }
 
+/// The LLVM type an export's result goes out as.
+fn given(export: &Exported) -> String {
+    let given: Vec<&str> = export.results.iter().map(|(_, c)| c.out().0).collect();
+    format!("{{ {} }}", given.join(", "))
+}
+
+/// The LLVM type of what an export and its [`body`] share: the arguments,
+/// and the result until the runtime has found the call without fault.
+fn frame(export: &Exported) -> String {
+    format!("{{ {}, {} }}", slots(export).join(", "), given(export))
+}
+
 /// The exported C function: it hands its arguments to the runtime, which
-/// runs [`body`] on them.
+/// runs [`body`] on them, and writes the result where the host asked once
+/// the status is good.
 fn entry(define: &str, name: &str, export: &Exported) -> String {
     let slots = slots(export);
-    let frame = format!("{{ {} }}", slots.join(", "));
+    let (frame, given) = (frame(export), given(export));
     let params: Vec<String> = slots
         .iter()
         .enumerate()
@@ -450,16 +463,26 @@ fn entry(define: &str, name: &str, export: &Exported) -> String {
     let _ = write!(
         out,
         "  %status = call i32 @accord_cabi_call(ptr @accord.cabi.{}, ptr %frame)
+  %good = icmp eq i32 %status, 0
+  br i1 %good, label %write, label %end
+write:
+  %result.at = getelementptr {frame}, ptr %frame, i32 0, i32 {}
+  %result = load {given}, ptr %result.at
+  store {given} %result, ptr %in.{}
+  br label %end
+end:
   ret i32 %status
 }}
 ",
-        export.index
+        export.index,
+        slots.len(),
+        slots.len() - 1
     );
     out
 }
 
 /// What the runtime runs for an export: the checks of its arguments, in
-/// order, the call and the result written.
+/// order, the call and the result written to the [`frame`].
 fn body(
     module: &mut Module,
     program: &Program,
@@ -468,9 +491,7 @@ fn body(
     function: &str,
 ) -> String {
     let slots = slots(export);
-    let frame = format!("{{ {} }}", slots.join(", "));
-    let given: Vec<&str> = export.results.iter().map(|(_, c)| c.out().0).collect();
-    let given = format!("{{ {} }}", given.join(", "));
+    let (frame, given) = (frame(export), given(export));
     let mut out = format!(
         "\ndefine internal i32 @accord.cabi.{}(ptr %frame) {{\nstart:\n  store i64 0, ptr @accord.depth\n",
         export.index
@@ -506,7 +527,8 @@ go.{checks}:
         );
         checks += 1;
     };
-    // Where the result goes comes first, so a refusal leaves it zeroed.
+    // Where the result goes comes first, so a refusal or a fault leaves it
+    // zeroed.
     let to = format!("%in.{}", slots.len() - 1);
     let _ = write!(
         out,
@@ -589,7 +611,6 @@ go.{checks}:
         Some(_) => format!("%field.{at}"),
         None => "%result".to_string(),
     };
-    // Every text first: one there's no memory for leaves the result zeroed.
     for (at, (_, crossing)) in export.results.iter().enumerate() {
         if matches!(crossing, Crossing::Text) {
             let _ = write!(
@@ -606,6 +627,11 @@ go.{checks}:
         let release = module.helper(Helper::Release, &ret);
         let _ = writeln!(out, "  call void {release}({} %result)", ret.llvm());
     }
+    let _ = writeln!(
+        out,
+        "  %result.at = getelementptr {frame}, ptr %frame, i32 0, i32 {}",
+        slots.len()
+    );
     for (at, (_, crossing)) in export.results.iter().enumerate() {
         let ty = crossing.out().0;
         let value = match crossing {
@@ -618,7 +644,7 @@ go.{checks}:
         };
         let _ = write!(
             out,
-            "  %to.{at} = getelementptr {given}, ptr {to}, i32 0, i32 {at}
+            "  %to.{at} = getelementptr {given}, ptr %result.at, i32 0, i32 {at}
   store {ty} {value}, ptr %to.{at}
 "
         );
@@ -776,7 +802,8 @@ int64_t {live}(void);
 
 /// The Python binding: a module of `ctypes` alone. `ctypes` wraps an integer
 /// that doesn't fit an `int64_t`, which the library can't see, so it is
-/// refused here, with the library's status for it.
+/// refused here, with the library's status for it. So is a value of a type
+/// that isn't Python's own: a subclass can lie about its number or length.
 fn python(name: &str, exports: &[Exported]) -> String {
     let mut out = "\"\"\"Written by Accord. Experimental: this interface can change.
 
@@ -829,12 +856,18 @@ class text_t(ctypes.Structure):
         "
 
 def _fits(value):
-    return isinstance(value, int) and -(2**63) <= value < 2**63
+    # The type first: a subclass can answer the comparison as it likes.
+    return (type(value) is int or type(value) is bool) and -(2**63) <= value < 2**63
+
+
+def _reads(value):
+    # `None` goes on, for the library to refuse as a null pointer.
+    return value is None or type(value) is str or type(value) is bytes
 
 
 def _utf8(value):
     # A lone surrogate is encoded as it is, for the library to refuse.
-    return value.encode(\"utf-8\", \"surrogatepass\") if isinstance(value, str) else value
+    return value.encode(\"utf-8\", \"surrogatepass\") if type(value) is str else value
 
 
 class Library:
@@ -890,9 +923,10 @@ class Library:
         );
         let mut args = Vec::new();
         let mut fits = Vec::new();
+        let mut reads = Vec::new();
         for (param, crossing) in &export.params {
             if matches!(crossing, Crossing::Text) {
-                let _ = writeln!(out, "        {param} = _utf8({param})");
+                reads.push(*param);
                 args.push(format!("{param}, len({param} or b\"\")"));
             } else {
                 fits.push(format!("_fits({param})"));
@@ -904,6 +938,15 @@ class Library:
                 out,
                 "        if not ({}):\n            return STATUS_RANGE, None\n",
                 fits.join(" and ")
+            );
+        }
+        for param in reads {
+            let _ = write!(
+                out,
+                "        if not _reads({param}):
+            return STATUS_ENCODING, None
+        {param} = _utf8({param})
+"
             );
         }
         args.push("ctypes.byref(out)".to_string());

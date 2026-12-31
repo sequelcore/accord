@@ -1,6 +1,6 @@
 """A Python process that loads the library through its generated binding.
 
-host.py <library> vectors <file> | guards | memory | latency
+host.py <library> vectors <file> | guards | memory | fault | latency
 """
 
 import ctypes
@@ -59,6 +59,39 @@ def refused(call, struct, args, status):
     assert got == status, (args, got, status)
     assert bytes(out) == bytes(ctypes.sizeof(out)), args
     works()
+
+
+class Wide(int):
+    """An integer that says it fits any range."""
+
+    def __ge__(self, other):
+        return True
+
+    __gt__ = __le__ = __lt__ = __ge__
+
+    def __index__(self):
+        return 1
+
+
+class Longer(bytes):
+    """Bytes that claim more than they hold, which C would read past."""
+
+    def __len__(self):
+        return 200
+
+
+class Shorter(bytes):
+    """Bytes that hide what they end with."""
+
+    def __len__(self):
+        return 2
+
+
+class Other(str):
+    """A text that encodes as another."""
+
+    def encode(self, *_):
+        return Longer(b"note")
 
 
 def guards():
@@ -130,6 +163,15 @@ def guards():
     assert lib.classify(0, "\ud800", 0, 0, 0) == (R.STATUS_ENCODING, None)
     assert lib.classify(0, None, 0, 0, 0) == (R.STATUS_POINTER, None)
     count += 3
+    # Subclasses of Python's own types, which can lie about what they hold.
+    for wide in [Wide(2**64 + 1), Wide(1)]:
+        assert lib.quote(wide, 0, 0) == (R.STATUS_RANGE, None)
+        works()
+        count += 1
+    for note in [Longer(b"note"), Shorter(b"ok\xff"), Other("note"), 7]:
+        assert lib.classify(0, note, 0, 0, 0) == (R.STATUS_ENCODING, None)
+        works()
+        count += 1
     # Where the result goes.
     buffer = ctypes.create_string_buffer(64)
     unaligned = ctypes.cast(
@@ -179,6 +221,18 @@ def memory():
     print(f"calls {calls} live {live} control {control} after {lib.live()}")
 
 
+def fault():
+    """A library whose `classify` never releases its result."""
+    for _ in range(3):
+        out = refund.ruling_t()
+        ctypes.memset(ctypes.byref(out), 0xFF, ctypes.sizeof(out))
+        got = lib._classify(0, b"note", 4, 0, 200, 0, ctypes.byref(out))
+        zeroed = bytes(out) == bytes(ctypes.sizeof(out))
+        print(f"status {got} zeroed {zeroed} live {lib.live()}")
+        assert lib.classify(0, "note", 0, 200, 0) == (refund.STATUS_FAULT, None)
+    assert lib.quote(100, 7, 0) == (OK, (900000, 100000, 7, 0, False))
+
+
 def latency():
     def quote():
         status, result = lib.quote(125000, 9, 1)
@@ -225,6 +279,5 @@ def latency():
 
 
 assert len(NOTE) == 28
-{"vectors": vectors, "guards": guards, "memory": memory, "latency": latency}[
-    sys.argv[2]
-](*sys.argv[3:])
+modes = [vectors, guards, memory, fault, latency]
+{mode.__name__: mode for mode in modes}[sys.argv[2]](*sys.argv[3:])

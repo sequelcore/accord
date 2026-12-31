@@ -228,11 +228,16 @@ impl Built {
     }
 
     fn python(&self, args: &[&str]) -> String {
+        self.python_with(&self.library(), args)
+    }
+
+    /// The Python host with `library`, whose binding is beside it.
+    fn python_with(&self, library: &Path, args: &[&str]) -> String {
         let mut command = Command::new(&self.python);
         command
             .arg("-B")
             .arg(fixture("host.py"))
-            .arg(self.library())
+            .arg(library)
             .args(args);
         self.ran("Python", command)
     }
@@ -441,6 +446,28 @@ fn a_host_that_frees_its_texts_leaves_nothing_held() {
             format!("calls {calls} live 0 control 1 after 0")
         );
     }
+}
+
+/// A compiler fault planted in the library: `classify` never releases its
+/// result. The call has already copied the text for the host by the time the
+/// runtime sees the value left, and the host must get neither.
+#[test]
+fn a_result_not_released_gives_a_fault_and_nothing_else() {
+    let Some(built) = built() else { return };
+    let ir = fs::read_to_string(built.dir.join("refund.ll")).expect("the IR");
+    let released = |line: &&str| line.contains("call void") && line.ends_with(" %result)");
+    assert_eq!(ir.lines().filter(released).count(), 1, "{ir}");
+    let kept: Vec<&str> = ir.lines().filter(|line| !released(line)).collect();
+    let dir = built.dir.join("fault");
+    fs::create_dir_all(&dir).expect("a folder");
+    fs::write(dir.join("refund.ll"), kept.join("\n") + "\n").expect("written");
+    fs::copy(built.dir.join("refund.py"), dir.join("refund.py")).expect("copied");
+    let library = dir.join(cabi::file_name("refund"));
+    let clang = Clang::from_env().expect("it built the library");
+    cabi::link(&clang, &dir.join("refund.ll"), &library).unwrap_or_else(|words| panic!("{words}"));
+    let wrote = built.python_with(&library, &["fault"]);
+    let lines: Vec<&str> = wrote.lines().collect();
+    assert_eq!(lines, ["status 8 zeroed True live 0"; 3]);
 }
 
 /// The header stands alone in C and C++, and says nothing of how a value is

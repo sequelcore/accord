@@ -8,6 +8,7 @@
 //! keeps, and goes out as a UTF-8 buffer of its own, which the host frees
 //! through [`accord_cabi_free`].
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
@@ -38,11 +39,19 @@ pub const FOREIGN: i32 = 9;
 /// An export's compiled body: it reads its arguments from `frame`.
 pub type Body = unsafe extern "C-unwind" fn(frame: *mut c_void) -> i32;
 
-/// The buffers hosts hold, of every thread.
+/// The buffers not yet freed, of every thread: those hosts hold, and those
+/// of calls still running.
 static HELD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
+thread_local! {
+    /// The buffers of the call this thread runs, which no host has yet.
+    static PENDING: RefCell<Vec<*mut u8>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Runs `body` on `frame` and gives its status. Whatever happens, no value
-/// this thread allocated for the call outlives it.
+/// this thread allocated for the call outlives it, and unless the status is
+/// [`OK`] neither does a buffer. Only then may the caller hand on what `body`
+/// wrote: a fault can show after `body` has returned.
 ///
 /// # Safety
 ///
@@ -50,7 +59,14 @@ static HELD: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn accord_cabi_call(body: Body, frame: *mut c_void) -> i32 {
     // SAFETY: the caller passes the frame the body reads.
-    request::hosted(|| unsafe { body(frame) })
+    let status = request::hosted(|| unsafe { body(frame) });
+    let pending = PENDING.take();
+    if status != OK {
+        for buffer in pending {
+            accord_cabi_free(buffer);
+        }
+    }
+    status
 }
 
 /// Reads `length` bytes of UTF-8 at `bytes` as a new `Text` written to `to`:
@@ -100,7 +116,8 @@ pub unsafe extern "C-unwind" fn accord_cabi_text(
 
 /// Writes `text` as a new UTF-8 buffer for the host to `data`, and its
 /// length in bytes to `length`. `text` stays the caller's. An empty text has
-/// a buffer too, so a null pointer never means one.
+/// a buffer too, so a null pointer never means one. The buffer is the host's
+/// once the call that made it gives [`OK`].
 ///
 /// # Safety
 ///
@@ -133,6 +150,7 @@ pub unsafe extern "C-unwind" fn accord_cabi_give(
         at += encoded.len();
     }
     held().insert(buffer.addr());
+    PENDING.with_borrow_mut(|pending| pending.push(buffer));
     // SAFETY: the caller passes somewhere to write.
     unsafe {
         data.write(buffer);
@@ -156,7 +174,7 @@ pub extern "C" fn accord_cabi_free(data: *mut u8) -> i32 {
     OK
 }
 
-/// How many buffers hosts hold, and values this thread's calls left behind.
+/// How many buffers aren't freed, and values this thread's calls left behind.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_cabi_live() -> i64 {
     held().len() as i64 + ALIVE.load()
@@ -229,22 +247,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_buffer_is_freed_once_and_a_foreign_one_never() {
+    const GIVEN: &str = "é\u{0}界😀";
+
+    /// What [`gives`] reads and writes.
+    struct Frame {
+        end: fn(*mut Header) -> i32,
+        data: *mut u8,
+        length: usize,
+    }
+
+    unsafe extern "C-unwind" fn gives(frame: *mut c_void) -> i32 {
         let mut value = std::ptr::null_mut();
-        let (mut data, mut length) = (std::ptr::null_mut(), 0);
-        let given = "é\u{0}界😀";
-        // SAFETY: each pointer is what its function asks for.
+        // SAFETY: the test passes a `Frame`, and each pointer is what its
+        // function asks for.
         unsafe {
+            let frame = &mut *frame.cast::<Frame>();
             assert_eq!(
-                accord_cabi_text(given.as_ptr(), given.len(), &mut value),
+                accord_cabi_text(GIVEN.as_ptr(), GIVEN.len(), &mut value),
                 OK
             );
-            accord_cabi_give(value, &mut data, &mut length);
-            accord_free(value);
-            let read = std::slice::from_raw_parts(data, length);
-            assert_eq!(read, given.as_bytes());
+            accord_cabi_give(value, &mut frame.data, &mut frame.length);
+            (frame.end)(value)
         }
+    }
+
+    /// Calls [`gives`], which ends as `end` does: the status and the buffer.
+    fn call(end: fn(*mut Header) -> i32) -> (i32, *mut u8, usize) {
+        let mut frame = Frame {
+            end,
+            data: std::ptr::null_mut(),
+            length: 0,
+        };
+        // SAFETY: `gives` reads a `Frame`.
+        let status = unsafe { accord_cabi_call(gives, (&raw mut frame).cast()) };
+        (status, frame.data, frame.length)
+    }
+
+    fn frees(value: *mut Header) -> i32 {
+        // SAFETY: `gives` made it and is done with it.
+        unsafe { accord_free(value) };
+        OK
+    }
+
+    // One test, as the buffers held are every thread's.
+    #[test]
+    fn a_buffer_is_the_hosts_only_after_a_good_call_and_is_freed_once() {
+        let faults: [fn(*mut Header) -> i32; 3] = [
+            // The value is never freed, which shows once the body is done.
+            |_| OK,
+            |value| frees(value) + frees(value),
+            |_| halt("out of memory"),
+        ];
+        for end in faults {
+            let (status, data, _) = call(end);
+            assert_eq!(status, FAULT);
+            assert!(!data.is_null());
+            assert_eq!(accord_cabi_live(), 0);
+            assert_eq!(accord_cabi_free(data), FOREIGN);
+        }
+        let (status, data, length) = call(frees);
+        assert_eq!((status, accord_cabi_live()), (OK, 1));
+        // SAFETY: the call gave the buffer, not yet freed.
+        let read = unsafe { std::slice::from_raw_parts(data, length) };
+        assert_eq!(read, GIVEN.as_bytes());
         let mut own = 7_u8;
         assert_eq!(accord_cabi_free(&mut own), FOREIGN);
         assert_eq!(accord_cabi_free(data), OK);
