@@ -14,9 +14,9 @@ each one, and names the conformance case that keeps its meaning fixed, in
 
 - An **open case** is an input for which the contract allows two results. It
   keeps a function from being verified.
-- A **warning** stands above the results in the text view. It doesn't change
-  standing or the exit code, and the [JSON receipt](receipt-json.md) doesn't
-  hold it, so read the text view when you review.
+- A **warning** appears above the text results and in the
+  [JSON diagnostics](receipt-json.md#stable-diagnostics). It leaves standing
+  and the exit code unchanged.
 - **Nothing** means the check passes with no sign of the gap. Look for these
   yourself.
 

@@ -44,11 +44,15 @@ pub enum DiagnosticCode {
     ToolchainUnavailable,
     /// The target doesn't build a construct the program uses yet.
     TargetUnsupported,
+    /// No input satisfies all requirements.
+    EmptyDomain,
+    /// No admitted input satisfies an implication premise.
+    IdleEnsures,
 }
 
 impl DiagnosticCode {
     /// The entire allocated catalog, including conditions with no current source producer.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::SourceRejected,
         Self::ObligationRefuted,
         Self::ObligationUndecided,
@@ -67,6 +71,8 @@ impl DiagnosticCode {
         Self::UnenumeratedParameter,
         Self::ToolchainUnavailable,
         Self::TargetUnsupported,
+        Self::EmptyDomain,
+        Self::IdleEnsures,
     ];
 
     /// The permanent machine identifier, independent of severity and wording.
@@ -90,6 +96,8 @@ impl DiagnosticCode {
             Self::UnenumeratedParameter => "ACC0016",
             Self::ToolchainUnavailable => "ACC0017",
             Self::TargetUnsupported => "ACC0018",
+            Self::EmptyDomain => "ACC0019",
+            Self::IdleEnsures => "ACC0020",
         }
     }
 
@@ -101,7 +109,9 @@ impl DiagnosticCode {
             Self::ObligationUndecided | Self::OpennessUndecided => "inspect_solver",
             Self::ObligationUnsupported | Self::TargetUnsupported => "report_unsupported",
             Self::ExampleFailed => "inspect_example",
-            Self::OpenCase | Self::SurvivingMutant => "review_specification",
+            Self::OpenCase | Self::SurvivingMutant | Self::EmptyDomain | Self::IdleEnsures => {
+                "review_specification"
+            }
             Self::MutationIncomplete => "inspect_strength_limits",
             Self::SolverUnavailable | Self::InputUnavailable | Self::ToolchainUnavailable => {
                 "repair_environment"

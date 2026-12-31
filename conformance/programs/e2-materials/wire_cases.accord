@@ -5,7 +5,7 @@ fn check_diagnostic(code: Text, evidence: Text) -> Text {
     let opened = walk(xs: ["{", "  \"definitions\": [],", "  \"diagnostics\": [", "    {"], i: 0, w: first)
     let coded = if code == "" { opened } else { step(w: opened, line: cat(["      \"code\": ", code])) }
     let diagnosed = if evidence == "" { coded } else { step(w: coded, line: cat(["      \"evidence\": ", evidence])) }
-    let closed = walk(xs: ["    }", "  ],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"], i: 0, w: diagnosed)
+    let closed = walk(xs: ["    }", "  ],", "  \"receipt\": 19,", "  \"status\": \"checked\"", "}"], i: 0, w: diagnosed)
     wire_problem(r: closed.report, known: ["ACC0012"], found: closed.found)
 }
 
@@ -25,7 +25,7 @@ fn check_trust(reach: Text, effect: Text, assumption: Text, assurance: Text, par
         "          ]", "        }", "      ],", "      \"trusted_axioms\": [", "        {",
         "          \"kind\": \"order_law\",", cat(["          \"parameter\": \"", parameter, "\","]),
         cat(["          \"assurance\": \"", assurance, "\""]), "        }", "      ]", "    }", "  ],",
-        "  \"diagnostics\": [],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"])
+        "  \"diagnostics\": [],", "  \"receipt\": 19,", "  \"status\": \"checked\"", "}"])
     wire_problem(r: report, known: [], found: Set.empty)
 }
 

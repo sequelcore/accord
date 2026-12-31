@@ -1,5 +1,5 @@
 const encoder = new TextEncoder()
-const standings = new Set(['verified', 'failed', 'incomplete', 'unverified'])
+const standings = new Set(['verified', 'no_postcondition', 'failed', 'incomplete', 'unverified'])
 let assets
 let compiled
 

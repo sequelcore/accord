@@ -310,6 +310,9 @@ pub enum Standing {
     /// function, which claims only that it is defined for every input, every
     /// obligation it has proved, if it has any.
     Verified,
+    /// All checks passed, but this ordinary function (or at least one in
+    /// the file) has no stated postcondition. There is checked evidence.
+    NoPostcondition,
     /// Nothing failed, but something keeps it from verified: an undecided or
     /// unsupported obligation, an open case, a callee or spec function that
     /// isn't verified, or, for a file, a definition with no evidence.
@@ -318,6 +321,14 @@ pub enum Standing {
     Failed,
     /// There is no evidence: nothing was checked. Never a spec function's.
     Unverified,
+}
+
+impl Standing {
+    /// A caller can rely on all stated guarantees. A function without
+    /// ensures contributes no guarantee beyond its result type.
+    pub(crate) fn passed(self) -> bool {
+        matches!(self, Self::Verified | Self::NoPostcondition)
+    }
 }
 
 /// What a definition is.
@@ -398,9 +409,9 @@ pub struct Definition {
     /// The hash of the normalized function.
     pub hash: String,
     /// What its obligations and examples add up to, and those of every
-    /// function it calls: it is verified only when they all are.
+    /// function it calls. All must pass for a verified result.
     pub standing: Standing,
-    /// The functions it calls, directly or not, that aren't verified; its
+    /// The functions it calls, directly or not, that didn't pass; its
     /// own proofs assume their contracts.
     pub unverified_callees: Vec<String>,
     /// The spec functions it calls, directly or not, that aren't proved
@@ -436,6 +447,10 @@ pub struct Report {
     pub strength: Vec<Strength>,
     /// Whether each contract with an `ensures` determines its result.
     pub openness: Vec<Determinacy>,
+    /// Functions whose requirements both solvers proved impossible.
+    pub empty_domains: Vec<String>,
+    /// Postconditions containing an unreachable implication premise.
+    pub idle_ensures: Vec<IdleEnsures>,
 }
 
 impl Report {
@@ -461,17 +476,15 @@ fn permits_execution<'a>(
 /// table's coverage and each row's reachability, and each arithmetic
 /// operation's range. Or the diagnostic that rejected the file.
 pub fn verify(source: &str, solvers: &Solvers) -> Result<Report, Diagnostic> {
-    let (report, ()) = checked(
+    checked(
         || {
             let mut program = syntax::parse(source)?;
             check::check(&mut program, &[])?;
-            Ok((program, Vec::new(), ()))
+            Ok((program, Vec::new()))
         },
         None,
         solvers,
-        |_, _, _| (),
-    )?;
-    Ok(report)
+    )
 }
 
 /// Parses and checks a program, its root package and every package it
@@ -485,74 +498,39 @@ pub fn verify_program(
     only: Option<&str>,
     solvers: &Solvers,
 ) -> Result<Report, Diagnostic> {
-    let (report, ()) = checked(
-        || package::program_of(sources).map(|(program, names)| (program, names, ())),
-        only,
-        solvers,
-        |_, _, _| (),
-    )?;
-    Ok(report)
+    checked(|| package::program_of(sources), only, solvers)
 }
 
-/// The text command's receipt and its warnings, computed from the same check.
-/// With `standalone`, the file is checked under standalone rules.
-#[doc(hidden)]
-pub fn check_text(
-    sources: &Sources,
-    standalone: Option<&str>,
-    solvers: &Solvers,
-) -> Result<(Report, TextWarnings), Diagnostic> {
-    checked(
-        || match standalone {
-            Some(source) => {
-                let mut program = syntax::parse(source)?;
-                // Standalone verification permits private types in public
-                // signatures. Warnings historically used the package rules.
-                let warning_error = package::public_types(&program).err().map(|(d, _)| d);
-                check::check(&mut program, &[])?;
-                Ok((program, Vec::new(), warning_error))
-            }
-            None => package::program_of(sources).map(|(program, names)| (program, names, None)),
-        },
-        None,
-        solvers,
-        |units, report, warning_error| {
-            profile::timed("warnings", || match warning_error {
-                Some(diagnostic) => Err(diagnostic),
-                None => {
-                    let empty = profile::timed("empty_domains", || {
-                        evidence::empty_domains(units, None, &report.definitions, solvers)
-                    });
-                    let idle = profile::timed("idle_ensures", || {
-                        evidence::idle_ensures(units, None, &report.definitions, solvers, &empty)
-                    });
-                    Ok((empty, idle))
-                }
-            })
-        },
-    )
-}
-
-type TextWarnings = Result<(Vec<String>, Vec<IdleEnsures>), Diagnostic>;
-
-fn checked<T, W>(
-    frontend: impl FnOnce() -> Result<(syntax::Program, Vec<String>, T), Diagnostic>,
+fn checked(
+    frontend: impl FnOnce() -> Result<(syntax::Program, Vec<String>), Diagnostic>,
     only: Option<&str>,
     solvers: &Solvers,
-    warnings: impl FnOnce(&[identity::Unit<'_>], &Report, T) -> W,
-) -> Result<(Report, W), Diagnostic> {
-    let (program, names, context) = profile::timed("frontend", frontend)?;
+) -> Result<Report, Diagnostic> {
+    let (program, names) = profile::timed("frontend", frontend)?;
     let target = only.and_then(|name| names.iter().position(|n| n == name));
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
-    let (report, units) = profile::timed("verify", || {
+    let (mut report, units) = profile::timed("verify", || {
         let units = profile::timed("normalize", || identity::units(&program));
         let report = evidence::report_with_units(&program, &units, target, &names, solvers);
         (report, units)
     });
-    let warnings = warnings(&units, &report, context);
-    Ok((report, warnings))
+    profile::timed("warnings", || {
+        report.empty_domains = profile::timed("empty_domains", || {
+            evidence::empty_domains(&units, target, &report.definitions, solvers)
+        });
+        report.idle_ensures = profile::timed("idle_ensures", || {
+            evidence::idle_ensures(
+                &units,
+                target,
+                &report.definitions,
+                solvers,
+                &report.empty_domains,
+            )
+        });
+    });
+    Ok(report)
 }
 
 /// As [`verify_program`], until `cancel` is cancelled from another thread:

@@ -319,11 +319,11 @@ fn definedness_text(definition: &Definition, verdicts: &[&Verdict]) -> String {
         }
         // A spec function calls only spec functions, so with no obligation
         // of its own, one of those is what isn't proved defined.
-        (Standing::Incomplete | Standing::Failed | Standing::Unverified, 0) => {
+        (_, 0) => {
             "not proved (0 obligations of its own; it calls a spec function not proved defined)"
                 .to_string()
         }
-        (Standing::Incomplete | Standing::Failed | Standing::Unverified, _) => {
+        (_, _) => {
             format!("not proved ({proved} of {total} obligations proved)")
         }
     };
@@ -368,6 +368,20 @@ fn trusted_text(definition: &Definition) -> Vec<String> {
 /// the file's.
 pub fn text(report: &Report) -> String {
     let mut lines = Vec::new();
+    for name in &report.empty_domains {
+        lines.push(format!(
+            "warning      {name}: no input satisfies all its `requires` clauses\n             \
+             The proof covers no calls. Check the requirements."
+        ));
+    }
+    for idle in &report.idle_ensures {
+        lines.push(format!(
+            "warning      {}: no input satisfies the left side of an `implies`\n             \
+             line {}: {}\n             \
+             That part of the clause claims nothing. Check its condition.",
+            idle.function, idle.line, idle.clause
+        ));
+    }
     for definition in &report.definitions {
         let file = definition
             .file

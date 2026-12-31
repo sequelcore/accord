@@ -595,7 +595,7 @@ fn check_with_units(
         callees
             .iter()
             .filter(|name| *name != own && !runtime(name))
-            .filter(|name| standing_of_name(name) != Standing::Verified)
+            .filter(|name| !standing_of_name(name).passed())
             .cloned()
             .partition(|name| !spec(name))
     };
@@ -768,6 +768,8 @@ fn check_with_units(
         standing,
         strength,
         openness,
+        empty_domains: Vec::new(),
+        idle_ensures: Vec::new(),
     })
 }
 
@@ -1038,9 +1040,29 @@ fn negative(n: i32) -> Bool ensures result == (n < 0) { n < 0 }";
     }
 
     #[test]
+    fn unknown_admission_never_produces_a_vacuity_warning() {
+        let limited = solvers().with_resource_limits(1, 1);
+        let source = "fn f(x: i32) -> i32 requires x * x == 1234567890 ensures result == x { x }";
+        assert!(matches!(
+            admits(source, &limited),
+            Some(Outcome::Undecided { .. })
+        ));
+        let report = crate::verify(source, &limited).unwrap();
+        let json = crate::receipt::json(&report, "limited");
+        assert!(!json.contains("ACC0019"), "{json}");
+    }
+
+    #[test]
     fn without_answers_no_input_is_never_claimed_missing() {
         let mut missing = solvers();
         missing.z3 = "no-such-solver-z3".into();
+        let source = include_str!("../../../conformance/cases/receipt-vacuity.accord");
+        let report = crate::verify(source, &missing).unwrap();
+        let json = crate::receipt::json(&report, "missing");
+        assert!(
+            !json.contains("ACC0019") && !json.contains("ACC0020"),
+            "{json}"
+        );
         assert!(matches!(
             admits(CONTRADICTORY, &missing),
             Some(Outcome::Undecided { .. })

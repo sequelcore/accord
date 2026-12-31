@@ -750,16 +750,11 @@ fn check(
         Err(code) => return code,
     };
     let standalone = (!target.is_dir()).then(|| sources.packages[0].files[0].1.as_str());
-    let checked = if !as_json {
-        accord::check_text(&sources, standalone, &solvers)
-    } else {
-        match standalone {
-            Some(source) => verify(source, &solvers),
-            None => verify_program(&sources, None, &solvers),
-        }
-        .map(|report| (report, Ok((Vec::new(), Vec::new()))))
+    let checked = match standalone {
+        Some(source) => verify(source, &solvers),
+        None => verify_program(&sources, None, &solvers),
     };
-    let (report, warnings) = match checked {
+    let report = match checked {
         Ok(result) => result,
         Err(diagnostic) => {
             return check_error(path, as_json, diagnostic);
@@ -768,39 +763,10 @@ fn check(
     if as_json {
         println!("{}", receipt::json(&report, path));
     } else {
-        // A function is named only when both solvers found no input.
-        match warnings {
-            Ok((names, idle)) => {
-                for name in names {
-                    println!(
-                        "warning      {name}: no input satisfies all its `requires` clauses\n             \
-                         The proof covers no calls. Check the requirements."
-                    );
-                }
-                for idle in idle {
-                    println!(
-                        "warning      {}: no input satisfies the left side of an `implies`\n             \
-                         line {}: {}\n             \
-                         That part of the clause claims nothing. Check its condition.",
-                        idle.function, idle.line, idle.clause
-                    );
-                }
-            }
-            Err(diagnostic) => {
-                eprintln!(
-                    "{path}: couldn't check whether any input satisfies the `requires` clauses: {}",
-                    diagnostic.message
-                );
-                eprintln!(
-                    "{path}: couldn't check whether any input satisfies the left side of each `implies`: {}",
-                    diagnostic.message
-                );
-            }
-        }
         println!("{}", receipt::text(&report));
     }
     match report.standing {
-        Standing::Verified => ExitCode::SUCCESS,
+        Standing::Verified | Standing::NoPostcondition => ExitCode::SUCCESS,
         Standing::Failed => ExitCode::from(1),
         Standing::Incomplete | Standing::Unverified => ExitCode::from(3),
     }

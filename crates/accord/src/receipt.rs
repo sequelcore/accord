@@ -22,13 +22,14 @@ pub(crate) fn states(count: usize) -> String {
 }
 
 /// The receipt schema's version.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 impl Standing {
     /// The standing's name, as the receipt writes it.
     pub fn name(self) -> &'static str {
         match self {
             Standing::Verified => "verified",
+            Standing::NoPostcondition => "no_postcondition",
             Standing::Incomplete => "incomplete",
             Standing::Failed => "failed",
             Standing::Unverified => "unverified",
