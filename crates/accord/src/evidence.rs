@@ -284,7 +284,7 @@ fn check_with_units(
                 return (None, None);
             }
             let key = ledger.manifest_key(unit);
-            let hit = ledger.get_manifest(&key);
+            let hit = ledger.get_manifest(&key, &unit.callee_bodies);
             (Some(key), hit)
         })
     } else {
@@ -501,6 +501,7 @@ fn check_with_units(
             {
                 ledger.put_manifest(
                     &key,
+                    &unit.callee_bodies,
                     &Manifest {
                         proofs,
                         determined: openness

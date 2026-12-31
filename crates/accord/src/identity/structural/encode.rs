@@ -161,8 +161,9 @@ impl Encoding {
     fn site(&mut self, site: &Site) {
         self.opt(site.width.as_ref(), |e, w| e.tag(*w as u8));
         self.opt(site.call.as_ref(), |e, n| e.len(*n));
+        // Native lowering uses the absolute token offset. Receipts only
+        // show the line and text, which survive edits earlier in the file.
         self.location(site.line, &site.text);
-        number(&mut self.display, site.origin);
     }
     fn order(&mut self, order: &Ordered) {
         self.ty(&order.ty);

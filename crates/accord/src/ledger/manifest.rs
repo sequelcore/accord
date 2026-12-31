@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::{Ledger, ct_eq, digest, hex_decode_32, hex_encode, hmac_sha256, inputs_from_json};
 use crate::{Inputs, ObligationKind, identity::Unit};
 
-const DOMAIN: &str = "unit-manifest-v2";
+const DOMAIN: &str = "unit-manifest-v3";
 
 pub(crate) struct Manifest {
     pub proofs: Vec<ManifestProof>,
@@ -25,12 +25,27 @@ impl Ledger {
         digest(&[DOMAIN, &self.tools, &unit.manifest])
     }
 
-    pub(crate) fn get_manifest(&self, key: &str) -> Option<Manifest> {
+    pub(crate) fn get_manifest(&self, key: &str, bodies: &str) -> Option<Manifest> {
         let root = self.dir.with_file_name("manifests");
-        decode(&self.secret, key, &Self::read(&root, key)?)
+        let read = |key: &str| decode(&self.secret, key, &Self::read(&root, key)?);
+        read(key).or_else(|| {
+            if bodies.is_empty() {
+                return None;
+            }
+            read(&digest(&[key, bodies]))
+        })
     }
 
-    pub(crate) fn put_manifest(&self, key: &str, manifest: &Manifest) {
+    pub(crate) fn put_manifest(&self, key: &str, bodies: &str, manifest: &Manifest) {
+        // A witness establishes reachability by executing the program.
+        // Only model-free proofs can use the contract key alone.
+        let replay_key;
+        let key = if !bodies.is_empty() && manifest.proofs.iter().any(|p| p.witness.is_some()) {
+            replay_key = digest(&[key, bodies]);
+            &replay_key
+        } else {
+            key
+        };
         let payload = json!({
             "obligations": manifest.proofs.iter().map(|proof| json!({
                 "kind": proof.kind.name(),

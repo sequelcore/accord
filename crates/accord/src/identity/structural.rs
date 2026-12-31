@@ -193,6 +193,9 @@ fn link(nodes: &[Node], linked: &[Option<Linked>], root: usize, view: View) -> H
                 h.update(match view {
                     View::Definition | View::Contract => child.exported,
                     View::Replay => child.replay,
+                    // A traversal contributes source locations for its stop
+                    // condition. Ordinary callees contribute only contracts.
+                    View::Manifest if nodes[target].contract.is_some() => child.exported,
                     View::Manifest => child.manifest,
                 });
             } else {
