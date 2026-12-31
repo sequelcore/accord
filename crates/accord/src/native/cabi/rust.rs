@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-use super::header::{crossing, number, read, structs};
+use super::header::{crossing, given, number, read};
 use super::{Exported, Kind, Names, STATUSES, Shape, distinct};
 use crate::Diagnostic;
 use crate::syntax::ClauseKind;
@@ -456,8 +456,7 @@ pub mod ffi {{"
     );
     // An argument's text or list is made by the function a field's is, so its
     // struct is declared even where no field needs it.
-    let given = distinct(exports.iter().flat_map(|e| e.params.iter().map(|(_, s)| s)));
-    for (comes_in, shapes) in [(true, structs(given.clone())), (false, read(exports))] {
+    for (comes_in, shapes) in [(true, given(exports)), (false, read(exports))] {
         for shape in shapes {
             out.push_str(&structure(name, shape, comes_in));
         }
@@ -507,7 +506,7 @@ mod convert {{
     pub type Keep = ::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>;
 "
     );
-    for shape in given {
+    for shape in distinct(exports.iter().flat_map(|e| e.params.iter().map(|(_, s)| s))) {
         out.push_str(&into(name, shape));
     }
     for shape in distinct(exports.iter().map(|e| &e.result)) {

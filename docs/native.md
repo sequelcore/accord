@@ -288,7 +288,8 @@ the others as zero.
 The build exports every `pub fn` or nothing. It refuses (ACC0018), naming the
 function and the type, a `pub fn` that has effects, is generic, or takes or
 gives `Rat`, `Bytes`, a map, a set or a runtime type. It also refuses a
-`pub machine`, and a name that C, Python or Rust keeps, such as `class`. A
+`pub machine`, a name that C, Python or Rust keeps, such as `class`, and one
+that is also the name of a type the library declares, such as `parcel_text_t`. A
 `pub spec fn` isn't code, so none is exported. An imported package's functions
 aren't either.
 
@@ -296,7 +297,8 @@ aren't either.
 
 Every function returns a status and writes its result through its last
 parameter, `out`. When the status isn't 0, the result is all zeros, unless
-`out` itself is the bad pointer. No call ends the host's process
+`out` itself is the bad pointer. `out` is written only once every argument
+has been read, so it can point into one. No call ends the host's process
 ([with two exceptions](#limits-of-a-c-library)).
 
 | Status | Name | Meaning |

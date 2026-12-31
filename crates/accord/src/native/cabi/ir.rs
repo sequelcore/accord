@@ -190,9 +190,9 @@ fn pointed(shape: &Shape) -> bool {
     matches!(shape.kind, Kind::Record(_) | Kind::Variant(..))
 }
 
-/// Goes on when the pointer `pointer` can be read or written as a `ty`, and
-/// otherwise ends the function with the status for one that can't.
-fn usable(out: &mut String, id: &str, pointer: &str, ty: &str) {
+/// Sets `%good.{id}` to whether the pointer `pointer` can be read or written
+/// as a `ty`.
+fn sound(out: &mut String, id: &str, pointer: &str, ty: &str) {
     let _ = write!(
         out,
         "  %set.{id} = icmp ne ptr {pointer}, null
@@ -204,6 +204,12 @@ fn usable(out: &mut String, id: &str, pointer: &str, ty: &str) {
 ",
         align(ty)
     );
+}
+
+/// Goes on when the pointer `pointer` can be read or written as a `ty`, and
+/// otherwise ends the function with the status for one that can't.
+fn usable(out: &mut String, id: &str, pointer: &str, ty: &str) {
+    sound(out, id, pointer, ty);
     check(out, id, &format!("%good.{id}"), status::POINTER);
 }
 
@@ -483,8 +489,9 @@ fn frame(export: &Exported) -> String {
 }
 
 /// The exported C function: it hands its arguments to the runtime, which
-/// runs [`body`] on them, and writes the result where the host asked once
-/// the status is good.
+/// runs [`body`] on them, and only then writes where the host asked: the
+/// result once the status is good, and otherwise zeros. That place can be
+/// within an argument, so nothing is written to it while they are read.
 fn entry(define: &str, name: &str, export: &Exported) -> String {
     let frame = frame(export);
     let mut params = Vec::new();
@@ -510,16 +517,24 @@ fn entry(define: &str, name: &str, export: &Exported) -> String {
     }
     let to = export.params.len();
     let last = put("ptr", format!("i32 {to}"));
+    let given = given(&export.result);
+    let mut sound_out = String::new();
+    sound(&mut sound_out, "to", &format!("%in.{last}"), &given);
     format!(
         "
 {define} i32 @{name}_{}({}) {{
   %frame = alloca {frame}
 {stores}  %status = call i32 @accord_cabi_call(ptr @accord.cabi.{}, ptr %frame)
   %good = icmp eq i32 %status, 0
-  br i1 %good, label %write, label %end
+  br i1 %good, label %write, label %refused
 write:
   %result.at = getelementptr {frame}, ptr %frame, i32 0, i32 {}
-  call void @llvm.memcpy.p0.p0.i64(ptr %in.{last}, ptr %result.at, i64 {}, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %in.{last}, ptr %result.at, i64 {size}, i1 false)
+  br label %end
+refused:
+{sound_out}  br i1 %good.to, label %clear, label %end
+clear:
+  call void @llvm.memset.p0.i64(ptr %in.{last}, i8 0, i64 {size}, i1 false)
   br label %end
 end:
   ret i32 %status
@@ -529,7 +544,7 @@ end:
         params.join(", "),
         export.index,
         to + 1,
-        size(&given(&export.result))
+        size = size(&given)
     )
 }
 
@@ -557,8 +572,7 @@ fn body(
         );
     }
     let count = export.params.len();
-    // Where the result goes comes first, so a refusal or a fault leaves it
-    // zeroed.
+    // Where the result goes is checked first, and written by [`entry`].
     let _ = write!(
         out,
         "  %to.at = getelementptr {frame}, ptr %frame, i32 0, i32 {count}
@@ -568,13 +582,11 @@ fn body(
         count + 1
     );
     usable(&mut out, "to", "%to", &given);
-    for to in ["%to", "%result.at"] {
-        let _ = writeln!(
-            out,
-            "  call void @llvm.memset.p0.i64(ptr {to}, i8 0, i64 {}, i1 false)",
-            size(&given)
-        );
-    }
+    let _ = writeln!(
+        out,
+        "  call void @llvm.memset.p0.i64(ptr %result.at, i8 0, i64 {}, i1 false)",
+        size(&given)
+    );
     let mut args = Vec::new();
     for (at, (_, shape)) in export.params.iter().enumerate() {
         let _ = writeln!(

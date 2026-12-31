@@ -8,7 +8,7 @@
 //!
 //! A name of the module's own starts with `_` or ends in `_t`, or is a
 //! constant, so no parameter hides one: a parameter starts with a lower-case
-//! letter, and none is called as a type.
+//! letter, and the header refuses one called as a type.
 
 use std::fmt::Write;
 

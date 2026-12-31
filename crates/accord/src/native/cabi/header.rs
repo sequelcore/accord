@@ -1,8 +1,9 @@
 //! A library's C header, for C11 and C++17.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
-use super::{Exported, Kind, Names, STATUSES, Shape, distinct};
+use super::{Exported, Kind, Names, STATUSES, Shape, distinct, refused};
 use crate::Diagnostic;
 use crate::syntax::{ClauseKind, Enum, Width, default_text};
 
@@ -132,12 +133,68 @@ pub(super) fn read<'s, 'a>(exports: &'s [Exported<'a>]) -> Vec<&'s Shape<'a>> {
     structs(distinct(exports.iter().map(|e| &e.result)))
 }
 
+/// The structs of what comes in, those [`filled`] leaves out included: the
+/// Rust binding declares them all.
+pub(super) fn given<'s, 'a>(exports: &'s [Exported<'a>]) -> Vec<&'s Shape<'a>> {
+    let params = exports.iter().flat_map(|e| e.params.iter().map(|(_, s)| s));
+    structs(distinct(params))
+}
+
+/// Takes the name of every struct the header or a binding declares, and
+/// refuses a parameter or a field that would hide one.
+fn types(name: &str, exports: &[Exported], names: &mut Names) -> Result<(), Diagnostic> {
+    let mut types = HashSet::new();
+    for (comes_in, shapes) in [(true, given(exports)), (false, read(exports))] {
+        for shape in shapes {
+            types.insert(names.take(c_type(name, shape, comes_in))?);
+        }
+    }
+    let hides = |what: String| {
+        Err(refused(format!(
+            "{what} has the name of a type of the C library `{name}`"
+        )))
+    };
+    for export in exports {
+        for (param, _) in &export.params {
+            // Python's types don't start with the library's name.
+            if types.contains(*param) || types.contains(&format!("{name}_{param}")) {
+                let function = &export.function.name;
+                return hides(format!("the parameter `{param}` of `{function}`"));
+            }
+        }
+    }
+    // In C++ a member hides a type from the members beside it.
+    for shape in crossing(exports) {
+        let owner = shape.ty.name();
+        let field = |fields: &[(&str, Shape)]| {
+            let hidden = fields.iter().find(|(field, _)| types.contains(*field));
+            hidden.map_or(Ok(()), |(field, _)| {
+                hides(format!("the field `{field}` of `{owner}`"))
+            })
+        };
+        match &shape.kind {
+            Kind::Record(fields) => field(fields)?,
+            Kind::Variant(_, variants) => {
+                for variant in variants.iter().filter(|v| !v.fields.is_empty()) {
+                    if types.contains(&variant.member) {
+                        return hides(format!("the variant `{}` of `{owner}`", variant.name));
+                    }
+                    field(&variant.fields)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Those of `shapes` that cross as structs.
-pub(super) fn structs<'s, 'a>(shapes: Vec<&'s Shape<'a>>) -> Vec<&'s Shape<'a>> {
+fn structs<'s, 'a>(shapes: Vec<&'s Shape<'a>>) -> Vec<&'s Shape<'a>> {
     shapes.into_iter().filter(|s| !s.number()).collect()
 }
 
-/// The header, or a refusal when two of its names would be the same.
+/// The header, or a refusal when two of its names, or of the structs a binding
+/// declares, would be the same.
 pub(super) fn header(name: &str, exports: &[Exported]) -> Result<String, Diagnostic> {
     let upper = name.to_uppercase();
     let mut names = Names::new(name);
@@ -173,9 +230,10 @@ enum {{
         }
         out.push_str("};\n");
     }
+    types(name, exports, &mut names)?;
     for (comes_in, shapes) in [(true, filled(exports)), (false, read(exports))] {
         for shape in shapes {
-            let given = names.take(c_type(name, shape, comes_in))?;
+            let given = c_type(name, shape, comes_in);
             out.push_str(&structure(name, shape, comes_in, &given));
         }
     }

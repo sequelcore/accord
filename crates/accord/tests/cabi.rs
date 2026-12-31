@@ -698,6 +698,7 @@ pub fn text(len: Text, list: List<Bool>, tuple: Vec, keep: i64) -> Option<i64> {
 pub fn type(value: String, ctypes: Result) -> String { value }
 pub fn row(data: Option<i64>, range: Box, status: List<List<i64>>) -> List<Box> { [range] }
 pub fn yes(tag: Option<List<Text>>) -> Bool { tag != None }
+pub fn near(names_near: i64, names_box: i64, bool_t: i64, names_bool_t: Text) -> Text { names_bool_t }
 "#;
     let solvers = Solvers::from_env().expect("Z3 and cvc5");
     let library = cabi::build(&sources(source), &solvers, "names")
@@ -726,6 +727,7 @@ fn main() {
     assert_eq!(names::r#type(&string, &result), Ok(string.clone()));
     assert_eq!(names::row(&OptionI64::None, Box::Null, &[vec![1], vec![]]), Ok(vec![Box::Null]));
     assert_eq!(names::yes(&OptionListText::Some { value: vec![] }), Ok(true));
+    assert_eq!(names::near(1, 2, 3, "é"), Ok("é".into()));
     assert_eq!(names::live(), 0);
 }
 "#;
@@ -743,6 +745,7 @@ string = ('é', [vec])
 assert lib.type(string, (n.RESULT_ERR, 3)) == (0, string)
 assert lib.row((n.OPTION_I64_NONE,), n.BOX_NULL, [[1], []]) == (0, [n.BOX_NULL])
 assert lib.yes((n.OPTION_LIST_TEXT_SOME, [])) == (0, True)
+assert lib.near(1, 2, 3, 'é') == (0, 'é')
 assert lib.live() == 0
 ";
     fs::write(at("host.py"), script).expect("written");
@@ -750,6 +753,76 @@ assert lib.live() == 0
     command.args(["-B", "host.py"]).arg(built.library());
     assert_eq!(built.ran("Python", command), "");
     compiles_alone(&built.dir, "#include \"names.h\"\n");
+}
+
+/// A host can ask for the result where an argument is: each is read before
+/// anything is written, and a refusal still zeroes that place.
+#[test]
+fn a_result_can_be_written_over_an_argument() {
+    let Some(python) = tools() else { return };
+    let source = "
+pub record Pair { a: i64, b: i64 }
+pub fn head(xs: List<i64>) -> i64 requires length(xs) > 0 { xs[0] }
+pub fn above(xs: List<i64>, least: i64) -> i64
+    requires length(xs) > 0
+    requires least > length(xs)
+{ xs[0] }
+pub fn swap(pair: Pair) -> Pair { Pair { a: pair.b, b: pair.a } }
+pub fn known(text: Text, n: i64) -> i64 { if text == \"12345678\" { n } else { 0 } }
+";
+    let solvers = Solvers::from_env().expect("Z3 and cvc5");
+    let library = cabi::build(&sources(source), &solvers, "alias")
+        .unwrap_or_else(|refused| panic!("{refused:?}"));
+    let files = library.files.expect("every obligation is proved");
+    let built = Built {
+        name: "alias",
+        dir: scratch("alias"),
+        python,
+    };
+    let at = |file: &str| built.dir.join(file);
+    fs::write(at("alias.ll"), files.ir).expect("written");
+    fs::write(at("alias.py"), files.python).expect("written");
+    let clang = Clang::from_env().expect("it is here");
+    cabi::link(&clang, &at("alias.ll"), &built.library()).unwrap_or_else(|words| panic!("{words}"));
+    let script = "
+import ctypes, os, sys
+sys.path.insert(0, '.')
+import alias as a
+lib = a.Library(os.path.abspath(sys.argv[1]))
+i64 = ctypes.c_int64
+def at(kind, value, offset=0):
+    return ctypes.cast(ctypes.addressof(value) + offset, ctypes.POINTER(kind))
+xs = (i64 * 2)(42, 7)
+print(lib._head(xs, 2, at(i64, xs)), list(xs))
+xs = (i64 * 2)(42, 7)
+print(lib._head(xs, 2, at(i64, xs, 8)), list(xs))
+xs = (i64 * 2)(42, 7)
+print(lib._above(xs, 2, 2, at(i64, xs)), list(xs))
+pair = a.pair_in_t(1, 2)
+print(lib._swap(ctypes.byref(pair), at(a.pair_t, pair)), pair.a, pair.b)
+text = (i64 * 1)(int.from_bytes(b'12345678', sys.byteorder))
+print(lib._known(ctypes.cast(text, ctypes.c_char_p), 8, 9, at(i64, text)), text[0])
+print(lib._head(xs, 2, None), lib._head(xs, 2, at(i64, xs, 1)), list(xs))
+print(lib.live())
+";
+    fs::write(at("host.py"), script).expect("written");
+    let mut command = Command::new(&built.python);
+    command.args(["-B", "host.py"]).arg(built.library());
+    let wrote = built.ran("Python", command);
+    let lines: Vec<&str> = wrote.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "0 [42, 7]",
+            "0 [42, 42]",
+            "6 [0, 7]",
+            "0 2 1",
+            "0 9",
+            // A bad pointer for the result is left alone.
+            "1 1 [0, 7]",
+            "0",
+        ]
+    );
 }
 
 /// The native guide's library, whose Python calls give what the comment
@@ -840,6 +913,40 @@ fn what_a_c_library_cannot_give_is_refused() {
         (
             "pub record ListI64 { n: i64 }\npub fn f(r: ListI64) -> List<i64> { [] }",
             "both `list_i64`",
+        ),
+        // The Rust binding alone declares the struct of a text given by itself.
+        (
+            "pub record TextIn { n: i64 }\npub fn f(t: Text) -> TextIn { TextIn { n: 0 } }",
+            "both `refund_text_in_t`",
+        ),
+        (
+            "pub record TextIn { n: i64 }\npub fn f(ts: List<Text>) -> List<TextIn> { [] }",
+            "both `refund_text_in_t`",
+        ),
+        (
+            "pub record R { n: i64 }\npub record RIn { n: i64 }\npub fn f(r: R) -> RIn { RIn { n: r.n } }",
+            "both `refund_r_in_t`",
+        ),
+        (
+            "pub fn f(refund_text_t: i64) -> Text { \"\" }",
+            "the parameter `refund_text_t` of `f` has the name of a type",
+        ),
+        (
+            "pub record R { n: i64 }\npub fn f(refund_r_in_t: R, r: R) -> i64 { r.n }",
+            "the parameter `refund_r_in_t` of `f` has the name of a type",
+        ),
+        // Python's types have no prefix.
+        (
+            "pub fn f(text_t: i64) -> Text { \"\" }",
+            "the parameter `text_t` of `f` has the name of a type",
+        ),
+        (
+            "pub record R { refund_text_t: Text, b: Text }\npub fn f(n: i64) -> R { R { refund_text_t: \"\", b: \"\" } }",
+            "the field `refund_text_t` of `R` has the name of a type",
+        ),
+        (
+            "pub enum E { Refund_text_t(b: Text), B(t: Text) }\npub fn f(n: i64) -> E { B(t: \"\") }",
+            "the variant `Refund_text_t` of `E` has the name of a type",
         ),
         ("pub fn free(n: i64) -> i64 { n }", "both `refund_free`"),
         ("pub fn f<T>(x: T) -> i64 { 0 }", "no code of its own"),
