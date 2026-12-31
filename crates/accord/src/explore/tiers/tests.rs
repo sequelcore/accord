@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::{Verdict, both, calls, induct, search, with_members};
+use super::{Verdict, both, calls, induct, induct_with, search, with_members};
 use crate::{Outcome, Solvers, verify};
 
 /// The registered suite, with each valid machine's expected `k`.
@@ -312,6 +312,26 @@ fn counted(source: &str, solvers: &Solvers) -> String {
             Outcome::Proved { .. } | Outcome::NotInductive { .. } | Outcome::Refuted { .. }
         )),
     )
+}
+
+#[test]
+fn solver_disagreement_at_k1_fails_closed_even_when_k2_proves() {
+    let source = read("valid", "shutdown");
+    let solvers = solvers();
+    let verdict = with_members(&source, |members| {
+        induct_with(members, true, &solvers, |k, script| {
+            if k == 1 {
+                Err("solvers disagreed: z3 sat, cvc5 unsat".to_string())
+            } else {
+                solvers.validates_translation(script)
+            }
+        })
+    })
+    .expect("shutdown parses and checks");
+    assert!(
+        matches!(verdict, Verdict::Undecided(ref msg) if msg.contains("solvers disagreed")),
+        "solver disagreement at k=1 must fail closed as Undecided"
+    );
 }
 
 /// The registered measurement. It prints one line for each run: the

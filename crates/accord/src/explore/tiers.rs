@@ -308,6 +308,17 @@ fn decode(members: &[Member], model: &Inputs) -> Result<Broken, String> {
 /// already known, without which a machine that never starts would prove
 /// anything.
 fn induct(members: &[Member], started: bool, solvers: &Solvers) -> Verdict {
+    induct_with(members, started, solvers, |_k, script| {
+        solvers.validates_translation(script)
+    })
+}
+
+fn induct_with(
+    members: &[Member],
+    started: bool,
+    solvers: &Solvers,
+    check_step: impl Fn(usize, &str) -> Result<bool, String> + Sync,
+) -> Verdict {
     let functions: Vec<_> = members
         .iter()
         .map(|m| (m.function(), &m.unit.program))
@@ -337,7 +348,7 @@ fn induct(members: &[Member], started: bool, solvers: &Solvers) -> Verdict {
     for k in 1..=MAX_K {
         let (began, based, stepped) = thread::scope(|scope| {
             let began = (k == 1 && !started).then(|| scope.spawn(starts));
-            let stepped = scope.spawn(|| solvers.validates_translation(&unrolled.step(k)));
+            let stepped = scope.spawn(|| check_step(k, &unrolled.step(k)));
             let based = base(k - 1);
             (
                 began.map(|t| t.join().expect("the init query ran")),
@@ -367,7 +378,7 @@ fn induct(members: &[Member], started: bool, solvers: &Solvers) -> Verdict {
         match stepped {
             Ok(true) => return Verdict::Proved { k },
             Ok(false) => last = "both solvers leave good states for a bad one".to_string(),
-            Err(why) => last = why,
+            Err(why) => return Verdict::Undecided(format!("{k}-step solver error: {why}")),
         }
     }
     Verdict::Undecided(format!("not {MAX_K}-inductive: {last}"))
