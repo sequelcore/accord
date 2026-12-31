@@ -1,0 +1,53 @@
+enum SessionPhase { Anonymous, Authorizing, Active, Expired, Revoked }
+
+machine Session {
+    intent "Only a session with an access token is active, and revoking drops every token."
+
+    state {
+        phase: SessionPhase,
+        access: Bool,
+        refresh: Bool,
+        renewals: i32,
+    }
+
+    init start() {
+        next { phase: Anonymous, access: false, refresh: false, renewals: 0 }
+    }
+
+    event authorize()
+        requires phase == Anonymous or phase == Revoked
+    {
+        next { phase: Authorizing, access: false, refresh: false, renewals: 0 }
+    }
+
+    event callback(state_matches: Bool)
+        requires phase == Authorizing
+    decide {
+        | state_matches => next { phase: Active, access: true, refresh: true }
+        | otherwise     => next { phase: Anonymous }
+    }
+
+    event expire()
+        requires phase == Active
+    {
+        next { phase: Expired, access: false }
+    }
+
+    event renew()
+        requires phase == Expired and refresh and renewals < 5
+    {
+        next { phase: Active, access: true, renewals: renewals + 1 }
+    }
+
+    event revoke()
+        requires phase == Active or phase == Expired
+    {
+        next { phase: Revoked, access: false, refresh: false }
+    }
+
+    invariant active_has_access: access == (phase == Active)
+
+    invariant revoked_is_clean: phase == Revoked implies not refresh
+
+    invariant renewals_bounded: 0 <= renewals and renewals <= 5
+}

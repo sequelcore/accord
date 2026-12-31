@@ -1,0 +1,53 @@
+enum PayoutPhase { Draft, Submitted, Reviewed, Approved, Scheduled, Sent }
+
+machine Payout {
+    intent "Money leaves only after a reviewer signed the payout."
+
+    state {
+        phase: PayoutPhase,
+        signed: Bool,
+    }
+
+    init start() {
+        next { phase: Draft, signed: false }
+    }
+
+    event submit()
+        requires phase == Draft
+    {
+        next { phase: Submitted }
+    }
+
+    event review(accepts: Bool)
+        requires phase == Submitted
+    decide {
+        | accepts   => next { phase: Reviewed, signed: true }
+        | otherwise => next { phase: Draft, signed: false }
+    }
+
+    event approve()
+        requires phase == Reviewed
+    {
+        next { phase: Approved }
+    }
+
+    event schedule()
+        requires phase == Approved
+    {
+        next { phase: Scheduled }
+    }
+
+    event recall()
+        requires phase == Approved or phase == Scheduled
+    {
+        next { phase: Draft, signed: false }
+    }
+
+    event send()
+        requires phase == Scheduled
+    {
+        next { phase: Sent }
+    }
+
+    invariant sent_was_signed: phase == Sent implies signed
+}

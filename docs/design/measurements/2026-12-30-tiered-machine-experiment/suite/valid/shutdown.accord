@@ -1,0 +1,46 @@
+enum ServerPhase { Serving, Draining, Flushed, Stopped }
+
+machine Shutdown {
+    intent "A server stops only once every request it accepted has finished."
+
+    state {
+        phase: ServerPhase,
+        in_flight: i32,
+    }
+
+    init start() {
+        next { phase: Serving, in_flight: 0 }
+    }
+
+    event accept()
+        requires phase == Serving and in_flight < 64
+    {
+        next { in_flight: in_flight + 1 }
+    }
+
+    event complete()
+        requires (phase == Serving or phase == Draining) and in_flight > 0
+    {
+        next { in_flight: in_flight - 1 }
+    }
+
+    event drain()
+        requires phase == Serving
+    {
+        next { phase: Draining }
+    }
+
+    event flush()
+        requires phase == Draining and in_flight == 0
+    {
+        next { phase: Flushed }
+    }
+
+    event stop()
+        requires phase == Flushed
+    {
+        next { phase: Stopped }
+    }
+
+    invariant stopped_is_drained: phase == Stopped implies in_flight == 0
+}

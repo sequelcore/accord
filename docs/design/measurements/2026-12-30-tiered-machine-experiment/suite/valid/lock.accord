@@ -1,0 +1,53 @@
+machine SharedLock {
+    intent "Eight readers may share the lock; a writer holds it alone."
+
+    state {
+        readers: i32,
+        writer: Bool,
+        writer_waits: Bool,
+    }
+
+    init start() {
+        next { readers: 0, writer: false, writer_waits: false }
+    }
+
+    event read()
+        requires not writer and not writer_waits and readers < 8
+    {
+        next { readers: readers + 1 }
+    }
+
+    event read_done()
+        requires readers > 0
+    {
+        next { readers: readers - 1 }
+    }
+
+    event ask_write()
+        requires not writer and not writer_waits
+    {
+        next { writer_waits: true }
+    }
+
+    event write()
+        requires writer_waits and readers == 0
+    {
+        next { writer: true, writer_waits: false }
+    }
+
+    event upgrade()
+        requires readers == 1 and not writer
+    {
+        next { readers: 0, writer: true, writer_waits: false }
+    }
+
+    event write_done()
+        requires writer
+    {
+        next { writer: false }
+    }
+
+    invariant exclusive: not (writer and readers > 0)
+
+    invariant seats: 0 <= readers and readers <= 8
+}

@@ -1,0 +1,20 @@
+machine Cluster {
+    intent "A state that holds one term for each of N nodes."
+
+    state {
+        terms: List<i32>,
+        leader: i32,
+    }
+
+    init start(initial: List<i32>) {
+        next { terms: initial, leader: 0 }
+    }
+
+    event elect(node: i32)
+        requires node >= 0 and node < length(terms)
+    {
+        next { leader: node }
+    }
+
+    invariant leader_exists: leader >= 0
+}

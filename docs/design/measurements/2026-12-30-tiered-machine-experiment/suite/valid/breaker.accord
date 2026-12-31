@@ -1,0 +1,57 @@
+enum BreakerPhase { Closed, Open, HalfOpen }
+
+machine Breaker {
+    intent "Five failures in a row open the breaker, and half-open admits one probe at a time."
+
+    state {
+        phase: BreakerPhase,
+        failures: i32,
+        probes: i32,
+        backoff: i32,
+    }
+
+    init start() {
+        next { phase: Closed, failures: 0, probes: 0, backoff: 1 }
+    }
+
+    event succeed()
+        requires phase == Closed
+    {
+        next { failures: 0 }
+    }
+
+    event fail()
+        requires phase == Closed
+    decide {
+        | failures < 4 => next { failures: failures + 1 }
+        | otherwise    => next { phase: Open, failures: 0 }
+    }
+
+    event cool_down()
+        requires phase == Open
+    {
+        next { phase: HalfOpen, probes: 0 }
+    }
+
+    event probe()
+        requires phase == HalfOpen and probes == 0
+    {
+        next { probes: 1 }
+    }
+
+    event probe_ends(healthy: Bool)
+        requires phase == HalfOpen and probes == 1
+    decide {
+        | healthy       => next { phase: Closed, probes: 0, backoff: 1 }
+        | backoff <= 32 => next { phase: Open, probes: 0, backoff: backoff * 2 }
+        | otherwise     => next { phase: Open, probes: 0 }
+    }
+
+    invariant one_probe: 0 <= probes and probes <= 1
+
+    invariant probes_only_half_open: probes > 0 implies phase == HalfOpen
+
+    invariant below_threshold: 0 <= failures and failures < 5
+
+    invariant backoff_bounded: 1 <= backoff and backoff <= 64
+}
