@@ -477,8 +477,6 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
             .filter(|c| !c.helper)
             .map(|c| (c.line, c.text.clone()))
             .collect(),
-        requires: false,
-        ensures: false,
         support: machine
             .invariants
             .iter()

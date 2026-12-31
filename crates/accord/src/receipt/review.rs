@@ -73,6 +73,15 @@ pub(super) fn signature(d: &Definition) -> String {
     )
 }
 
+/// Whether `d` has a clause of the kind `keyword` names. A clause's text
+/// begins with its keyword, a reserved word, whatever follows it.
+pub(super) fn has_clause(d: &Definition, keyword: &str) -> bool {
+    d.specification.iter().any(|(_, text)| {
+        text.strip_prefix(keyword)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
 pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'static str)> {
     let mut out = vec![
         (
@@ -268,7 +277,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     } else if examples.iter().any(|e| matches!(e.run, Run::Failed { .. })) {
         out.push(("failed_example", "At least one declared example failed."));
     }
-    if d.requires {
+    if has_clause(d, "requires") {
         out.push(("admitted_domain", "Guarantees apply only to inputs meeting requires; no behavior is promised for excluded inputs."));
     }
     if d.result_type.is_none() {
@@ -276,7 +285,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     }
     match report.openness.iter().find(|o| o.function == d.name) {
         // A provider's operation, whose open cases aren't searched.
-        None if d.ensures => out.push(("openness_not_searched", "The contract is its capability's, which may leave a choice to each provider, so open cases were not searched.")),
+        None if has_clause(d, "ensures") => out.push(("openness_not_searched", "The contract is its capability's, which may leave a choice to each provider, so open cases were not searched.")),
         None => out.push(("no_postcondition", "No ensures was declared; no postcondition or open-case search establishes the intended result.")),
         Some(o) => {
             match o.openness {

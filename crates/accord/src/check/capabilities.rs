@@ -624,7 +624,7 @@ fn bind(program: &mut Program) -> Result<(), Rejected> {
     for bundle in &program.bundles {
         let given = given(program, &[], &bundle.bindings, bundle.line, bundle.file)?;
         let (line, file) = (bundle.line, bundle.file);
-        check_cycles(program, &given, &bundle.bindings, line, file, &bundle.name)?;
+        check_cycles(program, &given, line, file, &bundle.name)?;
     }
     if let Some(second) = program.binds.get(1) {
         return reject(
@@ -654,6 +654,7 @@ fn bind(program: &mut Program) -> Result<(), Rejected> {
                 ),
             );
         }
+        check_cycles(program, &given, line, file, &bind.function)?;
         bind.with = reached(program, main, given, &bind.with, line, file)?;
     }
     program.binds = binds;
@@ -680,37 +681,28 @@ fn bind(program: &mut Program) -> Result<(), Rejected> {
             continue;
         };
         let given = given(program, &with.bundles, &with.bindings, line, file)?;
-        check_cycles(
-            program,
-            &given,
-            &with.bindings,
-            line,
-            file,
-            &example.function,
-        )?;
+        check_cycles(program, &given, line, file, &example.function)?;
         let Some(function) = function else {
             // Checking the example's call reports it.
             continue;
         };
-        let with = reached(program, function, given, with, line, file)?;
-        check_closed(program, function, &with, line, file)?;
-        example.with = Some(with);
+        check_closed(program, function, &given, line, file)?;
+        example.with = Some(reached(program, function, given, with, line, file)?);
     }
     program.examples = examples;
     Ok(())
 }
 
-/// Rejects a cycle among the needs of `bindings`, reached or not. They can
-/// leave a need to another bundle.
+/// Rejects a cycle among the needs of all that is `given`, reached or not. A
+/// bundle can leave a need to another.
 fn check_cycles(
     program: &Program,
     given: &[ProviderBinding],
-    bindings: &[ProviderBinding],
     line: usize,
     file: usize,
     from: &str,
 ) -> Result<(), Rejected> {
-    for binding in bindings {
+    for binding in given {
         Closure::new(program, given, line, file, from, true).reach(&binding.capability)?;
     }
     Ok(())
@@ -940,17 +932,18 @@ impl<'g> Closure<'g> {
 }
 
 /// Rejects an example that could reach the host: it runs while the program is
-/// checked, and its pass is stored.
+/// checked, and its pass is stored. Every provider `given` is held to it,
+/// reached or not.
 fn check_closed(
     program: &Program,
     function: &Function,
-    with: &With,
+    given: &[ProviderBinding],
     line: usize,
     file: usize,
 ) -> Result<(), Rejected> {
     let bound = |f: &&Function| {
         let provider = f.operation.as_ref().and_then(|o| o.provider.as_ref());
-        provider.is_some_and(|p| with.bindings.iter().any(|b| b.provider == *p))
+        provider.is_some_and(|p| given.iter().any(|b| b.provider == *p))
     };
     for start in std::iter::once(function).chain(program.functions.iter().filter(bound)) {
         let provider = start.operation.as_ref().and_then(|o| o.provider.as_ref());

@@ -397,10 +397,6 @@ pub struct Definition {
     /// Source lines and text of every specification clause, including
     /// requires; for a machine, its invariants and helper invariants.
     pub specification: Vec<(usize, String)>,
-    /// Whether it has a `requires`.
-    pub(crate) requires: bool,
-    /// Whether it has an `ensures`.
-    pub(crate) ensures: bool,
     /// Enums used by this function, with their source variants.
     pub enums: Vec<(String, Vec<String>)>,
     /// Each variant of those enums, as `Enum.Variant`, whose value outside

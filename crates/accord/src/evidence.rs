@@ -260,6 +260,8 @@ fn with_witnesses<'u>(
 }
 
 /// The capabilities' operations whose promises some provider keeps, by name.
+/// One of a capability that promises nothing counts too, unless its package
+/// has providers and each needs something that isn't shown.
 ///
 /// A provider's proof may assume the promises of what it needs, so it shows
 /// nothing until those are kept, whether or not its body calls them: what it
@@ -289,9 +291,11 @@ fn witnessed<'p>(
     loop {
         let before = shown.len();
         for capability in &program.capabilities {
+            let needs_shown = |provider: &syntax::Provider| {
+                provider.needs.iter().all(|n| shown.contains(n.as_str()))
+            };
             let keeps = |provider: &syntax::Provider| {
-                let needs_shown = provider.needs.iter().all(|n| shown.contains(n.as_str()));
-                needs_shown
+                needs_shown(provider)
                     && units
                         .iter()
                         .filter(|unit| {
@@ -325,7 +329,15 @@ fn witnessed<'p>(
             let free = operations
                 .iter()
                 .all(|f| f.clauses.iter().all(|c| c.kind != ClauseKind::Ensures));
-            if free || witnesses(program, &capability.name).any(keeps) {
+            // One that promises nothing has nothing to prove, and still can't
+            // close a cycle of needs.
+            let mut providers = witnesses(program, &capability.name).peekable();
+            let is_shown = if free {
+                providers.peek().is_none() || providers.any(needs_shown)
+            } else {
+                providers.any(keeps)
+            };
+            if is_shown {
                 kept.extend(operations.iter().map(|f| f.name.as_str()));
                 shown.insert(&capability.name);
             }
@@ -723,9 +735,9 @@ fn check_with_units(
     let runtime = |name: &str| functions.get(name).is_some_and(|f| f.is_runtime());
     let spec = |name: &str| functions.get(name).is_some_and(|f| f.spec);
     let witnessed = witnessed(program, &units, standing_of_name);
-    let promises = |name: &str| {
-        let function = functions.get(name).filter(|f| f.is_abstract_operation());
-        function.is_some_and(|f| f.clauses.iter().any(|c| c.kind == ClauseKind::Ensures))
+    let operation = |name: &str| {
+        let function = functions.get(name);
+        function.is_some_and(|f| f.is_abstract_operation())
     };
     // The callees of `own` that aren't verified: the functions whose
     // contracts its proofs assume, then the spec functions whose definitions
@@ -738,7 +750,7 @@ fn check_with_units(
             .filter(|name| *name != own)
             .filter(|name| {
                 if runtime(name) {
-                    promises(name) && !witnessed.contains(name.as_str())
+                    operation(name) && !witnessed.contains(name.as_str())
                 } else {
                     standing_of_name(name) != Standing::Verified
                 }
@@ -811,7 +823,6 @@ fn check_with_units(
                 &unverified_callees,
                 &unverified_specs,
             );
-            let has = |kind| unit.source.clauses.iter().any(|c| c.kind == kind);
             let mut specification: Vec<(usize, String)> = unit
                 .source
                 .clauses
@@ -831,8 +842,6 @@ fn check_with_units(
                 result_type: Some(unit.source.ret.clone()),
                 effects: unit.source.listed(),
                 specification,
-                requires: has(ClauseKind::Requires),
-                ensures: has(ClauseKind::Ensures),
                 enums: unit.source_enums(),
                 written_values: unit.written_values(),
                 file: file_of(unit.source.file),

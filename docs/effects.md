@@ -167,7 +167,8 @@ example elapsed() with Fixed == 1000
   callers name the operation in
   [`unverified_callees`](receipt-json.md) and stay incomplete. Two
   providers that list each other's capability in `needs` show nothing for
-  each other, even when a body doesn't call it.
+  each other, even when a body doesn't call it or one of the two promises
+  nothing.
 - A capability's operation has no `ensures` to prove when it states none,
   and needs no provider to be declared.
 
@@ -187,9 +188,10 @@ example elapsed() with Fixed == 1000
 
 - Every capability a program or an example reaches, through `needs` too, has
   exactly one provider. A missing one, or one chosen twice, even by two
-  bundles, is an error. A choice nothing reaches is allowed, and is checked
-  as any other.
-- A cycle of `needs` is an error that shows its path.
+  bundles, is an error. A choice nothing reaches is allowed, and is held to
+  every other rule here.
+- A cycle of `needs` among all the choices, over several bundles too, is an
+  error that shows its path.
 - Every provider that needs a capability shares the one chosen for it, its
   state included.
 - An example chooses only providers that reach nothing outside Accord: no

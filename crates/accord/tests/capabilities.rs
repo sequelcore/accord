@@ -7,7 +7,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use accord::{Outcome, Package, Report, Run, Solvers, Sources, Standing, receipt, verify};
+use accord::{
+    Definition, Outcome, Package, Report, Run, Solvers, Sources, Standing, receipt, verify,
+};
 use serde_json::Value;
 
 const CRYPTO: &str = "capability Crypto {
@@ -494,6 +496,57 @@ fn caller() -> i64 / { B }
     for name in ["P.a", "Q.b", "caller"] {
         assert_eq!(standing(&report, name), Standing::Verified, "{name}");
     }
+    // A cycle through a capability that promises nothing is one too.
+    let silent = "capability A {
+    fn a() -> i64
+        ensures result == 1
+}
+
+capability B {
+    fn b() -> i64
+}
+
+provider P for A needs { B } {
+    fn a() -> i64 {
+        if b() == 1 { 1 } else { 1 }
+    }
+}
+
+provider Q for B needs { A } {
+    fn b() -> i64 {
+        a()
+    }
+}
+
+fn caller() -> i64 / { A }
+    ensures result == 1
+{
+    a()
+}
+";
+    let report = checked(silent);
+    for (name, callee) in [("P.a", "B.b"), ("Q.b", "A.a"), ("caller", "A.a")] {
+        assert_ne!(standing(&report, name), Standing::Verified, "{name}");
+        let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(definition.unverified_callees, [callee]);
+    }
+    // One with no provider in its package closes no cycle.
+    let alone = "capability Log {
+    fn log() -> Bool
+}
+
+capability A {
+    fn a() -> i64
+        ensures result == 1
+}
+
+provider P for A needs { Log } {
+    fn a() -> i64 {
+        if log() { 1 } else { 1 }
+    }
+}
+";
+    assert_eq!(standing(&checked(alone), "P.a"), Standing::Verified);
     // A need no body calls must be shown too, and is once it can be.
     let unused = source
         .replace(" needs { A }", "")
@@ -814,6 +867,77 @@ example f() with {{ {with} }} == 2
     assert_rejected(&source("C = P(\"bad\")"), &["`P` keeps a `i64`"]);
     assert_rejected(&source("C = P"), &["`P` keeps a `i64`"]);
     assert_rejected(&source("C = Q, D = R"), &["need each other"]);
+    // Two bundles are one set of choices.
+    let split = |choice: &str| {
+        let base = source("C = P(1)");
+        let base = base.split("\nexample").next().unwrap().to_string();
+        format!(
+            "{base}
+bundle X {{ C = Q }}
+
+bundle Y {{ D = R }}
+
+fn main(args: List<Text>) -> i32 {{
+    0
+}}
+
+{choice}
+"
+        )
+    };
+    checked(&split(""));
+    for choice in ["bind main with X, Y", "example f() with X, Y == 2"] {
+        assert_rejected(
+            &split(choice),
+            &["need each other", "`C` (`Q`) needs `D` (`R`) needs `C`"],
+        );
+    }
+}
+
+/// An example binds nothing that reaches the host, even where the function it
+/// calls doesn't use it.
+#[test]
+fn a_choice_nothing_reaches_is_closed_to_the_host() {
+    let source = |with: &str| {
+        format!(
+            "runtime fn write_stdout(text: Text) -> Bool / {{ stdout }}
+
+capability Log {{
+    fn log() -> Bool
+}}
+
+provider Host for Log / {{ stdout }} {{
+    fn log() -> Bool {{
+        write_stdout(\"x\")
+    }}
+}}
+
+bundle Production {{ Log = Host }}
+
+fn f() -> i64 {{
+    2
+}}
+
+example f() with {with} == 2
+"
+        )
+    };
+    for with in ["{ Log = Host }", "Production"] {
+        assert_rejected(&source(with), &["`Host` has `stdout`", "example"]);
+    }
+}
+
+/// `Definition` is public, so another crate can build one from another.
+#[test]
+fn a_definition_is_built_outside_the_crate() {
+    let report = checked(CRYPTO);
+    let d = report.definitions[0].clone();
+    let hash = d.hash.clone();
+    let alias = Definition {
+        name: "alias".into(),
+        ..d
+    };
+    assert_eq!((alias.name.as_str(), alias.hash), ("alias", hash));
 }
 
 #[test]
