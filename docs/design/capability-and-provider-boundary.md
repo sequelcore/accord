@@ -431,9 +431,15 @@ What a failure decides:
 - **4:** cache no example until the key is fixed and the test repeated.
 - **5 alone:** keep bindings and receipts, and redesign the syntax.
 
-The [scoped experiment](measurements/2026-12-30-track1-provider-experiment/README.md)
-exceeded the 32-byte budget. Reject that adapter and retest a replacement
-before migration. The full language and authoring study remain open.
+The [callback experiment](measurements/2026-12-30-track1-provider-experiment/README.md)
+exceeded the 32-byte budget. Reject that adapter. The
+[direct output buffer retry](measurements/2026-12-30-track1-direct-cabi-experiment/README.md)
+passed the three scoped gates. All five runs met both budgets, with
+pooled median overhead of 10.9955 ns at 32 bytes and 0.291% at 1 MiB.
+The scratch checker resolved three bindings without changing proofs,
+and a contract edit changed hashes and queries. No planted fault escaped.
+Continue studying direct buffers for fixed-size results. General output
+handling, the full language and authoring study, and migration remain open.
 
 ## What it replaces
 
