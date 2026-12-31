@@ -1,0 +1,31 @@
+// expect: proved, proved, refuted, proved
+// `Seven` would give 8, but a proof knows only what `Seed` promises.
+capability Seed {
+    fn seed() -> i64
+        ensures result >= 0 and result <= 100
+}
+
+capability Ids {
+    fn next_id() -> i64
+        ensures result == 8
+}
+
+fn id() -> i64 / { Ids }
+    ensures result >= 1
+{
+    next_id()
+}
+
+provider Seven for Seed {
+    fn seed() -> i64
+    {
+        7
+    }
+}
+
+provider FromSeed for Ids needs { Seed } {
+    fn next_id() -> i64
+    {
+        seed() + 1
+    }
+}

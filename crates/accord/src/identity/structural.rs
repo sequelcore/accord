@@ -6,7 +6,7 @@
 mod encode;
 
 use super::{Index, Renamer, Unit, Uses, number_effectful_calls};
-use crate::syntax::{ClauseKind, Example, Function, Program};
+use crate::syntax::{ClauseKind, Example, Function, Program, With};
 use encode::Encoding;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -271,11 +271,19 @@ pub(super) fn units<'a>(
         // Concrete generic instances have a replay graph but no proof unit.
         for example in &program.examples {
             let name = example.function.as_str();
-            if !index.varying.contains(name) {
+            let mut replayed = |name: &'a str| {
                 let replay = linked[ids[name]]
                     .expect("every component was linked")
                     .replay;
                 index.example_replays.insert(name, replay);
+            };
+            // An example's providers reach nothing outside the program, so
+            // a function that calls them gives the same result every run.
+            if let Some(with) = &example.with {
+                replayed(name);
+                bound(program, with).for_each(|f| replayed(&f.name));
+            } else if !index.varying.contains(name) {
+                replayed(name);
             }
         }
     }
@@ -321,6 +329,17 @@ pub(super) fn units<'a>(
         .collect()
 }
 
+/// The functions `with`'s providers run, in the order of its bindings and
+/// then of their capability's operations.
+fn bound<'a>(program: &'a Program, with: &'a With) -> impl Iterator<Item = &'a Function> {
+    with.bindings.iter().flat_map(|binding| {
+        program.functions.iter().filter(|f| {
+            let operation = f.operation.as_ref();
+            operation.and_then(|o| o.provider.as_ref()) == Some(&binding.provider)
+        })
+    })
+}
+
 /// All proof units share the checked program's index. A replay follows
 /// implementations at every call, including calls made by preconditions.
 pub(crate) fn example_hash(units: &[Unit], example: &Example) -> Option<String> {
@@ -338,6 +357,13 @@ pub(crate) fn example_hash(units: &[Unit], example: &Example) -> Option<String> 
     h.update((encoding.tree.len() as u64).to_be_bytes());
     h.update(encoding.tree);
     h.update(replay);
+    for function in example.with.iter().flat_map(|w| bound(index.program, w)) {
+        // Which operation it runs as, whatever its provider is called.
+        let operation = function.name.rsplit('.').next().unwrap_or_default();
+        h.update((operation.len() as u64).to_be_bytes());
+        h.update(operation);
+        h.update(index.example_replays.get(function.name.as_str())?);
+    }
     Some(super::hex_encode(&h.finalize()))
 }
 

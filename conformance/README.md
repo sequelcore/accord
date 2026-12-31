@@ -28,6 +28,9 @@ listed after every obligation, in source order; `error` means the file must
 be rejected before any obligation is generated. A case named `x-fault` or `x-<what>-fault`
 plants a fault in the correct case `x`, and must be refuted or fail.
 
+A [provider](../docs/effects.md#capabilities-and-providers)'s obligations
+come after those of the file's functions, in source order.
+
 A machine's obligations come in source order with its functions':
 
 - for each `init`, in order: that some input is allowed, when it has a

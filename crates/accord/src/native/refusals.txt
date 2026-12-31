@@ -53,6 +53,22 @@ build programs/e2-scorer: built
 build programs/safety-net: built
 build programs/wc: built
 build typescript/wc: built
+capability-bind.accord main: capability-bind.accord:18: the runtime's `Log.log`
+capability-circular-witness.accord chick: capability-circular-witness.accord:31: the runtime's `Egg.egg`
+capability-circular-witness.accord Laid.egg: capability-circular-witness.accord:17: the runtime's `Hen.hen`
+capability-circular-witness.accord Hatched.hen: capability-circular-witness.accord:24: the runtime's `Egg.egg`
+capability-false-fault.accord anything: capability-false-fault.accord:11: the runtime's `Never.never`
+capability-needs-fault.accord id: capability-needs-fault.accord:16: the runtime's `Ids.next_id`
+capability-needs-fault.accord FromSeed.next_id: capability-needs-fault.accord:29: the runtime's `Seed.seed`
+capability-needs.accord id: capability-needs.accord:16: the runtime's `Ids.next_id`
+capability-needs.accord FromSeed.next_id: capability-needs.accord:29: the runtime's `Seed.seed`
+capability-provider-fault.accord receipt_id: capability-provider-fault.accord:11: the runtime's `Crypto.sha256`
+capability-qualified.accord both: capability-qualified.accord:16: the runtime's `Left.read`
+capability-repeated-fault.accord repeats: capability-repeated-fault.accord:11: the runtime's `Crypto.sha256`
+capability-requires-fault.accord broken: capability-requires-fault.accord:10: the runtime's `Half.half`
+capability-state.accord elapsed: capability-state.accord:24: the runtime's `Clock.now_ms`
+capability-state.accord three: capability-state.accord:31: the runtime's `Clock.now_ms`
+capability.accord receipt_id: capability.accord:12: the runtime's `Crypto.sha256`
 effects-files.accord present: effects-files.accord:10: the runtime's `file_exists`
 effects-files.accord tidy: effects-files.accord:16: the runtime's `remove_file`
 effects-run-process-allowed.accord attempt: effects-run-process-allowed.accord:7: `run_process` here

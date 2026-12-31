@@ -548,6 +548,8 @@ fn traversal(name: &str, fold: &Fold, machine: &Machine, init: &str, event: &str
             event: event.to_string(),
         }))),
         written: None,
+        capabilities: Vec::new(),
+        operation: None,
         machine: None,
     }
 }
@@ -680,6 +682,8 @@ fn stepped_traversal(
             },
         }))),
         written: None,
+        capabilities: Vec::new(),
+        operation: None,
         machine: None,
     }
 }

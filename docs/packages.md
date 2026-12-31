@@ -75,7 +75,9 @@ fn label(arm: review.Arm) -> Text
 - Only a `pub` declaration is reached from another package. A `pub`
   declaration names only types other packages can name too: a `pub`
   function's parameters and result, a `pub` record's fields and a `pub`
-  enum's variants' fields name no type that isn't `pub`.
+  enum's variants' fields name no type that isn't `pub`. Nor does a `pub`
+  capability's operation, a `pub` provider's capability or state, or a `pub`
+  bundle's choice name anything that isn't.
 - An importer knows a `pub fn` by its contract and a `pub spec fn` by its
   body, as a caller in the same package does. Changing a `pub spec fn`'s
   body can break an importer's proof.
@@ -86,7 +88,9 @@ fn label(arm: review.Arm) -> Text
   import each other are an error, and so are two folders that hold packages
   of one name.
 - A runtime declaration belongs to the program's root package: an imported
-  package declares none.
+  package declares none. A
+  [capability, provider or bundle](effects.md#capabilities-and-providers)
+  can be in any package, but only the root package has a `bind`.
 - Checking a package checks every package it imports, in one receipt. An
   imported declaration is named after its package, as `review.name`, and
   its file is named after its package, as `review/review.accord`.

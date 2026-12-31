@@ -45,7 +45,7 @@ const pages = {
   '/expressions': ['Expressions', 'docs/expressions.md',
     'Accord expressions: operators and how they group, if, quantifiers, calls checked through contracts, blocks and let.'],
   '/effects': ['Effects and input', 'docs/effects.md',
-    'Accord effects: effect lists, runtime declarations, and reading input with fold, through a machine or a step function.'],
+    'Accord effects: effect lists, runtime declarations, capabilities and providers, and reading input with fold, through a machine or a step function.'],
   '/machines': ['Machines', 'docs/machines.md',
     'Accord machines: state, init, events, observers, invariants proved inductive, and machine examples.'],
   '/packages': ['Files and packages', 'docs/packages.md',

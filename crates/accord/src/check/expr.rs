@@ -391,7 +391,7 @@ impl Scope<'_> {
                         owner.clone(),
                         std::mem::take(name),
                         std::mem::take(args),
-                        line,
+                        crate::syntax::Site::at(line),
                     );
                     return self.infer(expr, expected);
                 }
@@ -409,8 +409,8 @@ impl Scope<'_> {
                 self.specialize(name, args, expected, line)?;
                 self.call(name, args, line)
             }
-            Expr::Construct(owner, variant, args, line) => {
-                self.construct(owner, variant, args, *line)
+            Expr::Construct(owner, variant, args, site) => {
+                self.construct(owner, variant, args, site.line)
             }
             Expr::Record(name, fields, line) => self.record_value(name, fields, *line),
             Expr::Field(value, owner, field, line) => self.field(value, owner, field, *line),

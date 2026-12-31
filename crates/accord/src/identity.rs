@@ -150,6 +150,8 @@ struct Index<'a> {
     records: HashMap<&'a str, &'a Record>,
     varying: HashSet<&'a str>,
     uses: HashMap<&'a str, Uses<'a>>,
+    /// The replay hash of each function an example runs: the one it calls,
+    /// and every operation of a provider it binds.
     example_replays: HashMap<&'a str, [u8; 32]>,
 }
 
@@ -164,7 +166,7 @@ impl<'a> Index<'a> {
         let mut callers = HashMap::<String, Vec<&str>>::new();
         let mut pending = Vec::new();
         for f in &program.functions {
-            if f.is_runtime() || !f.effects.is_empty() {
+            if f.is_runtime() || f.is_effectful() {
                 pending.push(f.name.as_str());
             } else {
                 for name in crate::check::body_callees(f) {
@@ -309,6 +311,7 @@ fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
             machines: Vec::new(),
             examples: Vec::new(),
             machine_examples: Vec::new(),
+            ..Default::default()
         },
         enums: renamer.enums,
         records: renamer.records,
@@ -322,7 +325,7 @@ pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
     let mut pending = vec![function];
     let mut seen = std::collections::HashSet::new();
     while let Some(f) = pending.pop() {
-        if f.is_runtime() || !f.effects.is_empty() {
+        if f.is_runtime() || f.is_effectful() {
             return true;
         }
         if seen.insert(&f.name) {

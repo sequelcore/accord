@@ -289,6 +289,9 @@ fn contract_text(report: &Report, definition: &Definition) -> Vec<String> {
                 lines.push("freedoms     none declared".to_string());
             }
         }
+        None if review::has_ensures(definition) => {
+            lines.push("open_cases   not searched (the contract is its capability's)".to_string())
+        }
         None => lines.push("open_cases   not searched (no ensures)".to_string()),
     }
     match report
@@ -343,7 +346,12 @@ fn trusted_text(definition: &Definition) -> Vec<String> {
                 format!(" / {{ {} }}", d.effects.join(", "))
             };
             format!(
-                "trusted      runtime fn {} -> {}{effects}, {}: {}",
+                "trusted      {} {} -> {}{effects}, {}: {}",
+                if d.is_operation() {
+                    "operation"
+                } else {
+                    "runtime fn"
+                },
                 d.name,
                 d.result_type.name(),
                 if d.direct { "direct" } else { "transitive" },

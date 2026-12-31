@@ -275,46 +275,38 @@ impl Parser<'_> {
         Ok(clauses)
     }
 
-    /// `/ { stdin, stdout }` after a result type: the effects, each once,
-    /// from the closed list; none when there is no `/`.
-    fn effects(&mut self) -> Result<Vec<Effect>, Diagnostic> {
+    /// `/ { stdin, Clock }` after a result type: the effects, from the closed
+    /// list, and every other name, a capability's, each once; none when there
+    /// is no `/`.
+    pub(super) fn effects(&mut self) -> Result<(Vec<Effect>, Vec<String>), Diagnostic> {
         if !self.at_sym("/") {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let start = self.pos;
         self.pos += 1;
         self.expect_sym("{")?;
-        let mut effects = Vec::new();
+        let (mut effects, mut capabilities) = (Vec::new(), Vec::new());
         while !self.at_sym("}") {
             let line = self.line();
             let name = self.name()?;
-            let Some(effect) = Effect::ALL.into_iter().find(|e| e.name() == name) else {
-                let names: Vec<String> = Effect::ALL
-                    .iter()
-                    .map(|e| format!("`{}`", e.name()))
-                    .collect();
-                return Err(Diagnostic::new(
-                    line,
-                    format!(
-                        "`{name}` isn't an effect: an effect is one of {}",
-                        names.join(", ")
-                    ),
-                ));
-            };
-            if effects.contains(&effect) {
+            let effect = Effect::ALL.into_iter().find(|e| e.name() == name);
+            if effect.is_some_and(|e| effects.contains(&e)) || capabilities.contains(&name) {
                 return Err(Diagnostic::new(line, format!("`{name}` is listed twice")));
             }
-            effects.push(effect);
+            match effect {
+                Some(effect) => effects.push(effect),
+                None => capabilities.push(name),
+            }
             if !self.at_sym("}") {
                 self.expect_sym(",")?;
             }
         }
-        if effects.is_empty() {
+        if effects.is_empty() && capabilities.is_empty() {
             return self.error("a pure function has no effect list, not an empty one");
         }
         self.expect_sym("}")?;
         self.finish(NodeKind::EffectList, start);
-        Ok(effects)
+        Ok((effects, capabilities))
     }
 
     /// `runtime fn name(params) -> Type / { effects }`, after `runtime`: a
@@ -327,7 +319,16 @@ impl Parser<'_> {
         let params = self.parameters()?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
-        let effects = self.effects()?;
+        let (effects, capabilities) = self.effects()?;
+        if let Some(name) = capabilities.first() {
+            return Err(Diagnostic::new(
+                line,
+                format!(
+                    "`{name}` isn't an effect: an effect is one of {}",
+                    Effect::list()
+                ),
+            ));
+        }
         let intent = self.intent()?;
         if self.at_sym("{") {
             return self.error("a runtime function has no body: the runtime provides it");
@@ -352,6 +353,8 @@ impl Parser<'_> {
             clauses: Vec::new(),
             body: Body::Runtime,
             written: None,
+            capabilities: Vec::new(),
+            operation: None,
             machine: None,
         })
     }
@@ -367,7 +370,7 @@ impl Parser<'_> {
         let params = self.parameters()?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
-        let effects = self.effects()?;
+        let (effects, capabilities) = self.effects()?;
         let intent = self.intent()?;
         let clauses = self.clauses(&["requires", "ensures", "decreases", "open"])?;
         let (start, first) = (self.pos, self.line());
@@ -391,6 +394,8 @@ impl Parser<'_> {
             body,
             effects,
             written,
+            capabilities,
+            operation: None,
             machine: None,
         })
     }
@@ -401,12 +406,18 @@ impl Parser<'_> {
         self.record_function(self.pos);
         let function = self.name()?;
         let args = self.arguments()?;
+        let with = if self.at_word("with") {
+            Some(self.with(true)?)
+        } else {
+            None
+        };
         self.expect_sym("==")?;
         let expected = self.expr()?;
         Ok(Example {
             function,
             file: 0,
             args,
+            with,
             expected,
             text: self.text_since(start),
             line,

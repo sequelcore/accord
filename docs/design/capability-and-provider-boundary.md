@@ -1,14 +1,18 @@
 # Capabilities and providers
 
-**Status: Proposal.** Nothing on this page is implemented, and its syntax
-isn't accepted by the compiler. The maintainers approved recording the
-design, running the [experiment](#the-experiment) and the choices under
-[Approved decisions](#approved-decisions) on 2026-12-30. The migration
-depends on the experiment's result.
+**Status: partly implemented.** Capabilities, Accord providers, bundles,
+`bind` and examples with bindings are in the compiler, for `accord check` and
+`accord run`; [Effects and input](../effects.md#capabilities-and-providers)
+owns their rules. The rest is a **proposal** the compiler doesn't accept:
+foreign providers and their artifacts, host authorities beyond today's
+effects, setup and release, laws, receipt version 19, generated code and the
+migration of `runtime fn`. The maintainers approved recording the design,
+running the [experiment](#the-experiment) and the choices under
+[Approved decisions](#approved-decisions) on 2026-12-30.
 Research cutoff: 2026-12-30. Accord baseline: `1a67544`.
 
-Today [`runtime fn`](../effects.md#runtime-declarations) names an operation
-that only Accord's own runtime can implement. This proposal replaces it with
+[`runtime fn`](../effects.md#runtime-declarations) names an operation
+that only Accord's own runtime can implement. This design replaces it with
 three declarations: a **capability** says what an operation promises, a
 **provider** implements it, and one **`bind`** at the root package chooses
 the provider for the whole program.
@@ -95,8 +99,23 @@ The evidence that shaped the rules:
 
 ## The design
 
-The fragments below show proposed syntax. The experiment may change their
-spelling. It must not change the rules.
+The experiment may change the spelling of the fragments below. It must not
+change the rules.
+
+### Settled in the first implementation
+
+- **A provider's authorities follow `/`,** as a foreign provider's do:
+  `provider Host for Log / { stdout } { … }`. `needs` lists only
+  capabilities.
+- **The state of a `pub` provider is `pub`,** since an importer writes its
+  first value.
+- **`Reply<S, V>` is built in** and known only inside a provider that keeps
+  a state.
+- **A witness must be proved, not only present.** A provider counts for its
+  capability's `ensures` once its proof rests only on promises already shown.
+  Two providers that need each other's capability never count.
+- **Receipt version 18 stays.** It lists an operation in
+  `runtime_dependencies` and has no bindings.
 
 ### Capability
 
@@ -156,7 +175,7 @@ clock is then an ordinary function over a record:
 // package clock
 pub capability Clock { fn now_ms() -> i64 }
 
-record Ticks { now: i64 }
+pub record Ticks { now: i64 }
 
 pub provider Ticking(s: Ticks) for Clock {
     fn now_ms() -> Reply<Ticks, i64> {

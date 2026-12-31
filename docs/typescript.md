@@ -159,7 +159,8 @@ bodies would collide, or if exported types share a name. It refuses two fields
 of one value that would share a name, as `x_1` and `x1` do, an exported function
 or a field with no ASCII letter or digit, and a type named as one TypeScript
 reserves, such as `string`. It also refuses a `requires` that calls a spec
-function.
+function, and a program that declares a
+[capability](effects.md#capabilities-and-providers).
 
 Spec functions are never written to the module.
 

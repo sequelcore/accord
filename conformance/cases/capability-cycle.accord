@@ -1,0 +1,25 @@
+// expect: error
+// Each provider needs the other.
+capability Egg {
+    fn egg() -> i64
+}
+
+capability Hen {
+    fn hen() -> i64
+}
+
+provider Laid for Egg needs { Hen } {
+    fn egg() -> i64
+    {
+        hen()
+    }
+}
+
+provider Hatched for Hen needs { Egg } {
+    fn hen() -> i64
+    {
+        egg()
+    }
+}
+
+bundle Loop { Egg = Laid, Hen = Hatched }

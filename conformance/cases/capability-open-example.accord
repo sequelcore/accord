@@ -1,0 +1,21 @@
+// expect: error
+// `Host` writes to the standard output, so no example can bind it.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+capability Log {
+    fn log(line: Text) -> Bool
+}
+
+provider Host for Log / { stdout } {
+    fn log(line: Text) -> Bool
+    {
+        write_stdout(line)
+    }
+}
+
+fn greet() -> Bool / { Log }
+{
+    log("hi")
+}
+
+example greet() with { Log = Host } == true

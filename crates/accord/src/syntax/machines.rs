@@ -113,6 +113,8 @@ impl Parser<'_> {
             body,
             effects: Vec::new(),
             written: None,
+            capabilities: Vec::new(),
+            operation: None,
             machine: Some(Member { role, state: 0 }),
         })
     }

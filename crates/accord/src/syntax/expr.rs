@@ -645,7 +645,7 @@ impl Parser<'_> {
             if self.at_sym("(") {
                 let args = self.arguments()?;
                 self.finish(NodeKind::Call, start);
-                return Ok(Expr::Construct(name, variant, args, line));
+                return Ok(Expr::Construct(name, variant, args, self.site(start)));
             }
             return Ok(Expr::Variant(name, variant, line));
         }

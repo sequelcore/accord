@@ -6,6 +6,7 @@
 
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) mod analysis;
+mod capabilities;
 mod declarations;
 mod expr;
 mod machines;
@@ -178,6 +179,15 @@ pub(crate) enum Effect {
 }
 
 impl Effect {
+    /// Every effect as a diagnostic lists them.
+    pub fn list() -> String {
+        Effect::ALL
+            .iter()
+            .map(|e| format!("`{}`", e.name()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     pub const ALL: [Effect; 11] = [
         Effect::Stdin,
         Effect::Input,
@@ -249,6 +259,19 @@ pub(crate) struct Site {
     pub origin: usize,
 }
 
+impl Site {
+    /// The site of what the checker writes or reads only a line of.
+    pub fn at(line: usize) -> Site {
+        Site {
+            width: None,
+            text: String::new(),
+            line,
+            call: None,
+            origin: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Expr {
     Bool(bool),
@@ -285,8 +308,9 @@ pub(crate) enum Expr {
     /// A variant with fields built like a call: its enum, which the checker
     /// sets where it is written bare, the variant, and each field with its
     /// label where written. The checker puts the fields in their declared
-    /// order, each labelled.
-    Construct(String, String, Vec<(Option<String>, Expr)>, usize),
+    /// order, each labelled. `Capability.operation(…)` is read as one too,
+    /// until the capabilities are resolved and make it a call at its site.
+    Construct(String, String, Vec<(Option<String>, Expr)>, Site),
     /// `Name { field: value, ... }`: a record's value. The checker puts the
     /// fields in their declared order.
     Record(String, Vec<(String, Expr)>, usize),
@@ -672,7 +696,6 @@ impl Expr {
             | Expr::List(_, _, line)
             | Expr::Quantified(.., line)
             | Expr::Next(_, line)
-            | Expr::Construct(.., line)
             | Expr::Record(_, _, line)
             | Expr::Field(.., line)
             | Expr::Match(_, _, line)
@@ -687,6 +710,7 @@ impl Expr {
             | Expr::Slice(.., site)
             | Expr::Neg(_, site)
             | Expr::Call(.., site)
+            | Expr::Construct(.., site)
             | Expr::Keyed(.., site)
             | Expr::Index(.., site) => site.line,
             Expr::Fold(fold) => fold.site.line,
@@ -696,6 +720,50 @@ impl Expr {
                 left.line()
             }
             Expr::Bool(_) => 0,
+        }
+    }
+
+    /// Puts the expression and all it holds on `line`.
+    pub fn relocate(&mut self, line: usize) {
+        match self {
+            Expr::Name(_, at)
+            | Expr::Variant(_, _, at)
+            | Expr::Int(_, at)
+            | Expr::Text(_, at)
+            | Expr::List(_, _, at)
+            | Expr::Quantified(.., at)
+            | Expr::Next(_, at)
+            | Expr::Record(_, _, at)
+            | Expr::Field(.., at)
+            | Expr::Match(_, _, at)
+            | Expr::Let(.., at)
+            | Expr::Length(_, at)
+            | Expr::StartsWith(.., at)
+            | Expr::TextLength(_, at) => *at = line,
+            Expr::Arith(.., site)
+            | Expr::Concat(.., site)
+            | Expr::Rational(.., site)
+            | Expr::Decimal(_, site)
+            | Expr::Slice(.., site)
+            | Expr::Neg(_, site)
+            | Expr::Call(.., site)
+            | Expr::Construct(.., site)
+            | Expr::Keyed(.., site)
+            | Expr::Index(.., site) => site.line = line,
+            Expr::Fold(fold) => fold.site.line = line,
+            Expr::Build(build) => build.site.line = line,
+            Expr::Bool(_)
+            | Expr::Not(_)
+            | Expr::Is(..)
+            | Expr::Binary(..)
+            | Expr::Order(..)
+            | Expr::If(..) => {}
+        }
+        if let Expr::Match(_, arms, _) = self {
+            arms.iter_mut().for_each(|arm| arm.line = line);
+        }
+        for child in self.children_mut() {
+            child.relocate(line);
         }
     }
 
@@ -988,12 +1056,33 @@ pub(crate) struct Function {
     pub ret: Type,
     /// What it may touch, after its result type; none for a pure function.
     pub effects: Vec<Effect>,
+    /// The capabilities whose operations it may call, listed with its
+    /// effects. For a capability's operation, that capability; for a
+    /// provider's, those the provider needs.
+    pub capabilities: Vec<String>,
+    /// What it is to a capability or a provider, for an operation of one.
+    pub operation: Option<Operation>,
     pub clauses: Vec<Clause>,
     pub body: Body,
     /// The body as written, with its first line, for a function read from
     /// source: a spec function's receipt shows it as its specification.
     pub written: Option<(usize, String)>,
     pub machine: Option<Member>,
+}
+
+/// An operation of a capability, which a caller knows by its contract, or a
+/// provider's implementation of one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Operation {
+    pub capability: String,
+    /// The provider that implements it; `None` for the capability's own.
+    pub provider: Option<String>,
+}
+
+/// The name of `owner`'s operation `name` as a function. No declaration has
+/// one: a declared name holds no `.` but its package's.
+pub(crate) fn operation_name(owner: &str, name: &str) -> String {
+    format!("{owner}.{name}")
 }
 
 /// The most calls that may run inside one another, apart from a call a
@@ -1015,6 +1104,24 @@ impl Function {
     /// `fold` becomes.
     pub fn is_runtime(&self) -> bool {
         matches!(self.body, Body::Runtime | Body::Fold(_))
+    }
+
+    /// Whether it lists an effect or a capability, so that two calls with
+    /// the same arguments may give two values.
+    pub fn is_effectful(&self) -> bool {
+        !self.effects.is_empty() || !self.capabilities.is_empty()
+    }
+
+    /// Its effects and capabilities, by name.
+    pub fn listed(&self) -> Vec<String> {
+        let effects = self.effects.iter().map(|e| e.name().to_string());
+        effects.chain(self.capabilities.iter().cloned()).collect()
+    }
+
+    /// Whether it is a capability's operation, known only by its contract:
+    /// the bound provider runs in its place.
+    pub fn is_abstract_operation(&self) -> bool {
+        matches!(&self.operation, Some(o) if o.provider.is_none())
     }
 
     /// The expressions whose value is the function's value: its body, or
@@ -1208,13 +1315,85 @@ pub(crate) struct Example {
     pub function: String,
     pub file: usize,
     pub args: Vec<(Option<String>, Expr)>,
+    /// `with Fixed`: the providers it runs with.
+    pub with: Option<With>,
     pub expected: Expr,
     pub text: String,
     pub line: usize,
 }
 
-/// Everything declared in one file, in source order within each kind.
+/// `capability Name { … }`: what each of its operations takes, returns and
+/// promises. Resolving capabilities moves the operations to the program's
+/// functions.
 #[derive(Clone, Debug)]
+pub(crate) struct Capability {
+    pub name: String,
+    pub public: bool,
+    pub operations: Vec<Function>,
+    pub line: usize,
+    pub file: usize,
+}
+
+/// `provider Name(state: Type) for Capability needs { … } / { … } { … }`.
+/// Resolving capabilities moves the operations to the program's functions.
+#[derive(Clone, Debug)]
+pub(crate) struct Provider {
+    pub name: String,
+    pub public: bool,
+    /// The state each operation reads, and gives its next value of in a
+    /// `Reply`.
+    pub state: Option<(String, Type)>,
+    pub capability: String,
+    /// The capabilities its operations call.
+    pub needs: Vec<String>,
+    /// The host authorities it has, after `/`.
+    pub effects: Vec<Effect>,
+    pub operations: Vec<Function>,
+    pub line: usize,
+    pub file: usize,
+}
+
+/// `Capability = Provider`, or `Capability = Provider(state)`.
+#[derive(Clone, Debug)]
+pub(crate) struct ProviderBinding {
+    pub capability: String,
+    pub provider: String,
+    /// The first state, given exactly when the provider keeps one.
+    pub state: Option<Expr>,
+    pub line: usize,
+}
+
+/// `bundle Name { … }`: bindings under one name.
+#[derive(Clone, Debug)]
+pub(crate) struct Bundle {
+    pub name: String,
+    pub public: bool,
+    pub bindings: Vec<ProviderBinding>,
+    pub line: usize,
+    pub file: usize,
+}
+
+/// `with Fixed`, `with Fixed, Extra` or `with { Capability = Provider }`.
+#[derive(Clone, Debug)]
+pub(crate) struct With {
+    pub bundles: Vec<String>,
+    /// The bindings written in place. Resolving capabilities adds those of
+    /// the bundles, and keeps only the capabilities reached, in name order.
+    pub bindings: Vec<ProviderBinding>,
+    pub line: usize,
+}
+
+/// `bind main with Bundle`: the program's one choice of providers.
+#[derive(Clone, Debug)]
+pub(crate) struct Bind {
+    pub function: String,
+    pub with: With,
+    pub line: usize,
+    pub file: usize,
+}
+
+/// Everything declared in one file, in source order within each kind.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Program {
     pub runtime_types: Vec<RuntimeType>,
     pub enums: Vec<Enum>,
@@ -1223,4 +1402,8 @@ pub(crate) struct Program {
     pub machines: Vec<Machine>,
     pub examples: Vec<Example>,
     pub machine_examples: Vec<MachineExample>,
+    pub capabilities: Vec<Capability>,
+    pub providers: Vec<Provider>,
+    pub bundles: Vec<Bundle>,
+    pub binds: Vec<Bind>,
 }

@@ -1,0 +1,7 @@
+// expect: error
+import clock
+
+fn now() -> i64 / { clock.Clock }
+{
+    now_ms()
+}

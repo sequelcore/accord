@@ -15,11 +15,14 @@ use crate::syntax::tree::{
 
 /// Words the grammar gives a meaning, offered as completions. Some of them
 /// are names elsewhere.
-const KEYWORDS: [&str; 53] = [
+const KEYWORDS: [&str; 59] = [
     "all",
     "and",
     "any",
+    "bind",
+    "bundle",
     "by",
+    "capability",
     "count",
     "decide",
     "decimal",
@@ -48,11 +51,13 @@ const KEYWORDS: [&str; 53] = [
     "let",
     "machine",
     "match",
+    "needs",
     "next",
     "not",
     "open",
     "or",
     "otherwise",
+    "provider",
     "pub",
     "record",
     "requires",
@@ -69,6 +74,7 @@ const KEYWORDS: [&str; 53] = [
     "until",
     "when",
     "where",
+    "with",
 ];
 
 /// How far a value's type is followed through `let`s and fields.

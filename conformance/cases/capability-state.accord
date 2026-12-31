@@ -1,0 +1,47 @@
+// expect: proved, proved, proved, passed, passed, passed
+// A stateful provider answers each call of one example from its next state.
+// `Reply` is built in there, and the program may have an enum of that name.
+enum Reply { Answered, Refused }
+
+capability Clock {
+    fn now_ms() -> i64
+        ensures result >= 0
+}
+
+record Ticks { now: i64 }
+
+provider Ticking(s: Ticks) for Clock {
+    fn now_ms() -> Reply<Ticks, i64>
+    {
+        let now = if s.now < 0 { 0 } else { s.now }
+        let next = if now < 1000000000 { now + 1000 } else { now }
+        Reply { state: Ticks { now: next }, value: now }
+    }
+}
+
+fn elapsed() -> i64 / { Clock }
+{
+    let start = now_ms()
+    let end = now_ms()
+    end - start
+}
+
+fn three() -> List<i64> / { Clock }
+{
+    [now_ms(), now_ms(), now_ms()]
+}
+
+fn answer() -> Reply
+{
+    Answered
+}
+
+bundle Fixed { Clock = Ticking(Ticks { now: 0 }) }
+
+example elapsed() with Fixed == 1000
+example three() with Fixed == [0, 1000, 2000]
+example three() with { Clock = Ticking(Ticks { now: 1000000000 }) } == [
+    1000000000,
+    1000000000,
+    1000000000,
+]

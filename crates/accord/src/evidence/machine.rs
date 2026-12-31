@@ -35,6 +35,7 @@ pub(crate) fn callee_view(program: &Program, machine: &Machine) -> Program {
         machines: Vec::new(),
         examples: Vec::new(),
         machine_examples: Vec::new(),
+        ..Default::default()
     }
 }
 

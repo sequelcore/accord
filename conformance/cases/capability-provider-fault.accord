@@ -1,0 +1,19 @@
+// expect: proved, refuted
+// The provider gives 63 characters, and the capability promises 64.
+capability Crypto {
+    fn sha256(bytes: Bytes) -> Text
+        ensures length(result) == 64
+}
+
+fn receipt_id(body: Bytes) -> Text / { Crypto }
+    ensures length(result) == 64
+{
+    sha256(bytes: body)
+}
+
+provider Short for Crypto {
+    fn sha256(bytes: Bytes) -> Text
+    {
+        "000000000000000000000000000000000000000000000000000000000000000"
+    }
+}
