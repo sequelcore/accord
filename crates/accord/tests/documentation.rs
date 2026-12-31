@@ -20,10 +20,14 @@ const REFERENCE: [&str; 7] = [
 ];
 
 fn programs(page: &str) -> Vec<String> {
+    blocks(page, "```accord")
+}
+
+fn blocks(page: &str, fence: &str) -> Vec<String> {
     let mut lines = page.lines();
     let mut programs = Vec::new();
     while let Some(line) = lines.next() {
-        if line.trim() == "```accord" {
+        if line.trim() == fence {
             let mut source = String::new();
             loop {
                 let line = lines.next().expect("unclosed Accord fence");
@@ -38,6 +42,17 @@ fn programs(page: &str) -> Vec<String> {
         }
     }
     programs
+}
+
+#[test]
+fn agent_reference_excerpts_form_one_verified_program() {
+    let page = include_str!("../../../docs/LLM.md");
+    let source = blocks(page, "```accord excerpt").join("\n");
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(&source, &solvers).expect("agent reference checks");
+    assert_eq!(report.standing, Standing::Verified, "{report:?}");
+    assert_eq!(report.definitions.len(), 2);
+    assert_eq!(report.examples.len(), 2);
 }
 
 fn program(page: &str) -> String {

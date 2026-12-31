@@ -1,5 +1,4 @@
-//! The receipt as text: each function's review view, then the program's
-//! standing and its diagnostics.
+//! The full text review and the failure-first summary for `accord check`.
 
 use super::{diagnostics, json, review};
 use crate::{
@@ -367,8 +366,61 @@ fn trusted_text(definition: &Definition) -> Vec<String> {
 /// contract's strength when it was judged, then each function's standing and
 /// the file's.
 pub fn text(report: &Report) -> String {
+    check_output(report, true, Vec::new())
+}
+
+/// The command's text view. Keep the original report in source order so
+/// diagnostic pointers still refer to the same entries in the JSON receipt.
+#[doc(hidden)]
+pub fn check_output(report: &Report, verbose: bool, mut warnings: Vec<String>) -> String {
     let mut lines = Vec::new();
-    for definition in &report.definitions {
+    let counts = if verbose {
+        lines.append(&mut warnings);
+        reviews(report, report.definitions.iter(), &mut lines);
+        String::new()
+    } else {
+        let definitions = &report.definitions;
+        for standing in [Standing::Failed, Standing::Incomplete, Standing::Unverified] {
+            let group = definitions.iter().filter(|d| d.standing == standing);
+            reviews(report, group, &mut lines);
+        }
+        let verified = definitions
+            .iter()
+            .filter(|d| d.standing == Standing::Verified)
+            .count();
+        format!("{verified} of {} definitions verified; ", definitions.len())
+    };
+    let mut findings = diagnostics::findings(report);
+    if !verbose {
+        findings.sort_by_key(|f| f["severity"] == "warning");
+    }
+    for finding in findings {
+        let place = match (verbose, finding["line"].as_u64()) {
+            (false, Some(line)) => match finding["file"].as_str() {
+                Some(file) => format!(" ({file}:{line})"),
+                None => format!(" (line {line})"),
+            },
+            _ => String::new(),
+        };
+        lines.push(format!(
+            "diagnostic   {} {}: {} ({}){place}",
+            finding["code"].as_str().unwrap_or_default(),
+            finding["function"].as_str().unwrap_or_default(),
+            finding["action"].as_str().unwrap_or_default(),
+            finding["evidence"].as_str().unwrap_or_default()
+        ));
+    }
+    lines.extend(warnings);
+    lines.push(standing_text(report, &counts));
+    lines.join("\n")
+}
+
+fn reviews<'a>(
+    report: &Report,
+    definitions: impl Iterator<Item = &'a Definition>,
+    lines: &mut Vec<String>,
+) {
+    for definition in definitions {
         let file = definition
             .file
             .as_ref()
@@ -463,15 +515,9 @@ pub fn text(report: &Report) -> String {
             definition.standing.name()
         ));
     }
-    for finding in diagnostics::findings(report) {
-        lines.push(format!(
-            "diagnostic   {} {}: {} ({})",
-            finding["code"].as_str().unwrap_or_default(),
-            finding["function"].as_str().unwrap_or_default(),
-            finding["action"].as_str().unwrap_or_default(),
-            finding["evidence"].as_str().unwrap_or_default()
-        ));
-    }
+}
+
+fn standing_text(report: &Report, counts: &str) -> String {
     let proved = report
         .verdicts
         .iter()
@@ -510,13 +556,12 @@ pub fn text(report: &Report) -> String {
     } else {
         "the file"
     };
-    lines.push(format!(
-        "standing     {what}: {} ({proved} of {} obligations proved, {reused} reused from the ledger{breakdown}; {passed} of {} examples passed)",
+    format!(
+        "standing     {what}: {} ({counts}{proved} of {} obligations proved, {reused} reused from the ledger{breakdown}; {passed} of {} examples passed)",
         report.standing.name(),
         report.verdicts.len(),
         report.examples.len()
-    ));
-    lines.join("\n")
+    )
 }
 
 #[cfg(test)]

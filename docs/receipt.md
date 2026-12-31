@@ -1,11 +1,20 @@
 # Verification results
 
-**Status: version 18, unstable until the first release.** `accord check <file or
-folder>` produces a per-function terminal review view. Add `--json` for the
-same facts as a structured record with stable diagnostic codes
-([Receipt JSON](receipt-json.md)), and `--cross-check` to also run each
-machine against what the solvers proved. Both report only checks actually
-performed; neither records human approval.
+**Status: version 18, unstable until the first release.** `accord check`
+shows failed definitions first, then incomplete and unverified ones. Each
+gets a full review, including source locations and any counterexamples.
+Diagnostics and warnings follow. The last line gives the program's standing,
+the number of verified definitions, proof and example totals and ledger reuse.
+
+```text
+accord check <file or folder> [--verbose | --json] [--cross-check] [--jobs N]
+```
+
+Use `--verbose` to review every definition in source order, including
+verified ones. Use [`--json`](receipt-json.md) for a structured receipt
+with stable diagnostic codes. Choose at most one format. Add `--cross-check`
+to also run each machine against what the solvers proved. The format changes
+neither standing nor exit code. No receipt records human approval.
 
 See [what Accord can prove](checking.md#what-accord-can-prove) to tell
 which questions a check, a contract comparison or a test can answer.
@@ -87,8 +96,8 @@ again. All four obligations now pass and the example still returns `5`.
 
 ## What each function shows
 
-The view contains its signature, used enum variants, unchecked intent, and every
-specification clause as written, including requires and declared freedoms.
+The full review contains the signature, used enum variants, unchecked intent,
+and every specification clause as written, including `requires` and declared freedoms.
 It then shows every obligation, example run, open-case result, mutation result,
 and an explicit list of what was not proved. A missing intent, absent examples,
 no postcondition, or an analysis that did not run is explicit. A `trusted`
@@ -114,7 +123,7 @@ is unverified. A declared freedom is not silently described as accepted by a
 person. Determined means one permitted result outside declared freedoms; it does
 not establish that the result is intended.
 
-Above the view, text mode warns of each function whose `requires` clauses no
+Text mode warns of each function whose `requires` clauses no
 input satisfies together: `warning      f: no input satisfies all its
 `requires` clauses`, then `The proof covers no calls. Check the requirements.`
 Both solvers must find no input of the parameters' types; an unknown answer,

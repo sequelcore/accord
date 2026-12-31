@@ -183,7 +183,7 @@ fn terminal(c: Context, path: Text, code: i64, r: Report, rule: Text) -> Checked
     requires code in [0, 1, 3]
 {
     let names = if rule == "" { [] } else { rule_names(r: r, file: rule) }
-    match run_process(program: c.binary, args: ["check", path], cwd: ".", timeout_ms: 120000) {
+    match run_process(program: c.binary, args: ["check", path, "--verbose"], cwd: ".", timeout_ms: 120000) {
         | Exited(code: k, output: out, errors: _) => {
             let file = cat([c.scratch, "/receipt.txt"])
             if k != code { refused(path: path, why: "the text and JSON receipts exit differently") }

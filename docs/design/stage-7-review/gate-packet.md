@@ -11,7 +11,7 @@ verdicts; Passed/Failed/Vacuous/TimedOut/Cancelled/NotStarted describe proof-run
 outcomes. Vacuous means nothing was verified. Cedar residuals depend on unknown
 information; Unknown is an authorization answer, not solver uncertainty.
 
-Recorded command: `accord check conformance/programs/tesota`. Display: unwrapped plain terminal
+Recorded command: `accord check conformance/programs/tesota --verbose`. Display: unwrapped plain terminal
 text; no graphical terminal viewport was captured. Data: the named conformance
 program. Interaction: run the check and read its output.
 

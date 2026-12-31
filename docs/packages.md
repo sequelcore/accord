@@ -8,8 +8,8 @@
   subfolder is a package of its own.
 - `accord check <file>` checks the file alone. A file that uses a
   declaration from its folder is checked through its folder.
-- `accord check <folder>` checks the folder's package, with every package it
-  imports, and reports each definition with its file.
+- `accord check <folder>` checks the folder's package with every package it
+  imports. Use [`--verbose`](receipt.md) to see each definition with its file.
 - In a folder that holds an `accord.toml`, a command that takes a file or
   folder uses `.` when none is given.
 
