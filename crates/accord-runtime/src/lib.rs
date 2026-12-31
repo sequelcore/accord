@@ -86,10 +86,14 @@ pub fn decoded(index: usize, given: OsString) -> Result<String, String> {
         .map_err(|_| format!("argument {} isn't valid Unicode", index + 1))
 }
 
+/// The last character in the solvers' alphabet. Arguments, input items
+/// and C calls reject larger values. OS error messages replace them.
+const LAST_CHARACTER: char = '\u{2FFFF}';
+
 /// Why the argument at `index`, counted from 0, can't be a `Text`, if it
 /// can't: a `Text` holds characters up to U+2FFFF, as SMT-LIB's strings do.
 pub fn holdable(index: usize, arg: &str) -> Result<(), String> {
-    match arg.chars().find(|c| u32::from(*c) > 0x2FFFF) {
+    match arg.chars().find(|c| *c > LAST_CHARACTER) {
         None => Ok(()),
         Some(c) => Err(format!(
             "argument {} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",
@@ -445,13 +449,7 @@ pub fn failure(error: &std::io::Error) -> String {
         _ => error
             .to_string()
             .chars()
-            .map(|c| {
-                if u32::from(c) > 0x2FFFF {
-                    '\u{FFFD}'
-                } else {
-                    c
-                }
-            })
+            .map(|c| if c > LAST_CHARACTER { '\u{FFFD}' } else { c })
             .collect(),
     }
 }
@@ -1011,7 +1009,7 @@ impl Splitting {
 /// `Text`: it must be UTF-8, with no character beyond U+2FFFF.
 pub fn item_text(read: i64, bytes: Vec<u8>) -> Result<String, String> {
     let item = String::from_utf8(bytes).map_err(|_| format!("item {read} isn't UTF-8"))?;
-    match item.chars().find(|c| u32::from(*c) > 0x2FFFF) {
+    match item.chars().find(|c| *c > LAST_CHARACTER) {
         None => Ok(item),
         Some(c) => Err(format!(
             "item {read} holds U+{:X}, beyond U+2FFFF, the last character a `Text` holds",

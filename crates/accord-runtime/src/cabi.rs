@@ -105,7 +105,7 @@ pub unsafe extern "C-unwind" fn accord_cabi_text(
     };
     let mut count = 0;
     for c in given.chars() {
-        if u32::from(c) > 0x2FFFF {
+        if c > crate::LAST_CHARACTER {
             return CHARACTER;
         }
         count += 1;

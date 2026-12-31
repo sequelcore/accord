@@ -56,11 +56,11 @@ fn guard(function: &Function) -> Option<Function> {
 /// The library as LLVM IR.
 pub(super) fn ir(
     name: &str,
-    program: &Program,
-    names: &[String],
+    checked: crate::evidence::CheckedProgram<'_>,
     exports: &[Exported],
     solvers: &Solvers,
 ) -> Result<String, Diagnostic> {
+    let (program, names) = checked.parts();
     // The guards are added once the program is checked: they are code the
     // library adds, lowered and compared with their clauses as any other.
     let mut guarded = program.clone();

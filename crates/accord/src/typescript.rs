@@ -80,10 +80,11 @@ pub fn build(sources: &Sources, solvers: &Solvers) -> Result<Build, Diagnostic> 
     check_writable(&program, &names)?;
     check_public_names(&program, &names)?;
     check_exports(&program, &names)?;
-    let report = crate::profile::timed("verify", || crate::report(&program, None, &names, solvers));
-    let modules = report.permits_execution().then(|| {
+    let (report, checked) = crate::evidence::CheckedProgram::for_build(&program, &names, solvers);
+    let modules = checked.map(|checked| {
+        let (program, names) = checked.parts();
         crate::profile::timed("lower_emit", || {
-            modules(&program, &names, &report.openness)
+            modules(program, names, &report.openness)
                 .into_iter()
                 .map(|(name, source)| Module { name, source })
                 .collect()

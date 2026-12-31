@@ -217,6 +217,14 @@ pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
 }
 
 impl Native {
+    /// Keep the entry point attached to the exact program checked for
+    /// LLVM, direct builds and in-memory execution.
+    fn checked(&self, solvers: &Solvers) -> (Report, Option<&Self>) {
+        let (report, checked) =
+            crate::evidence::CheckedProgram::for_build(&self.program, &self.names, solvers);
+        (report, checked.map(|_| self))
+    }
+
     #[cfg(test)]
     fn emit(&self, name: &str) -> Result<String, Diagnostic> {
         self.emit_with(name, None, None)
@@ -346,12 +354,9 @@ fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<Str
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
     let mode = validate::proofs::ProofOpt::from_env().map_err(|msg| Diagnostic::new(0, msg))?;
-    let report = crate::profile::timed("verify", || {
-        crate::report(&native.program, None, &native.names, solvers)
-    });
-    let ir = report
-        .permits_execution()
-        .then(|| {
+    let (report, checked) = native.checked(solvers);
+    let ir = checked
+        .map(|native| {
             crate::profile::timed("lower_emit", || {
                 let proofs = match mode {
                     validate::proofs::ProofOpt::Off => None,
@@ -629,8 +634,8 @@ pub fn direct(
     object: &Path,
     exe: &Path,
 ) -> Result<(Report, bool), String> {
-    let report = crate::report(&native.program, None, &native.names, solvers);
-    if report.permits_execution() {
+    let (report, checked) = native.checked(solvers);
+    if let Some(native) = checked {
         direct_link(
             native,
             solvers,
@@ -640,8 +645,7 @@ pub fn direct(
             std::env::var("ACCORD_DEV_DLL").as_deref() != Ok("0"),
         )?;
     }
-    let emitted = report.permits_execution();
-    Ok((report, emitted))
+    Ok((report, checked.is_some()))
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]

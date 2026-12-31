@@ -53,8 +53,8 @@ struct Verified<'a> {
 }
 impl<'a> Verified<'a> {
     fn check(native: &'a Native, solvers: &Solvers) -> Result<Self, Box<Report>> {
-        let report = crate::report(&native.program, None, &native.names, solvers);
-        if report.permits_execution() {
+        let (report, checked) = native.checked(solvers);
+        if let Some(native) = checked {
             let stamp = report.definitions.into_iter().map(|d| d.hash).collect();
             Ok(Self { native, stamp })
         } else {

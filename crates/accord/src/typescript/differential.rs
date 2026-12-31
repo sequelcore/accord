@@ -122,57 +122,107 @@ fn holds_unsafe(value: &Value) -> bool {
     }
 }
 
-/// How many sampled results were held to their function's `ensures`, and how
-/// many were too deep or too long to judge. Every function built is proved,
-/// so a result that breaks an `ensures` is a defect in the proof, the
-/// interpreter or the sampled input's admission. Meeting them on samples is
-/// an observation, never a proof.
+/// These counts describe interpreter samples, never solver outcomes.
 struct Observed {
     met: AtomicUsize,
     unjudged: AtomicUsize,
 }
 
-static ENSURES: Observed = Observed {
-    met: AtomicUsize::new(0),
-    unjudged: AtomicUsize::new(0),
-};
+static ENSURES: Observed = Observed::new();
+static CALLEES: Observed = Observed::new();
+static STATES: Observed = Observed::new();
+static SKIPPED: AtomicUsize = AtomicUsize::new(0);
 
 impl Observed {
-    /// Counts `result`, `function`'s value on `names`, as meeting every
-    /// `ensures` or as too deep to judge; or says which one it breaks.
+    const fn new() -> Self {
+        Self {
+            met: AtomicUsize::new(0),
+            unjudged: AtomicUsize::new(0),
+        }
+    }
+
+    fn report(&self, what: &str) {
+        let met = self.met.load(Ordering::Relaxed);
+        let unjudged = self.unjudged.load(Ordering::Relaxed);
+        assert!(met > 0, "no sampled {what} checked");
+        eprintln!(
+            "{what}: {met} sampled results met their claims, {unjudged} skipped at interpreter limits"
+        );
+    }
+
     fn observe(
         &self,
         function: &Function,
-        names: &interpret::Names,
+        names: &[(String, Value)],
         result: &Value,
         functions: &[Function],
     ) -> Result<(), String> {
-        if !function
-            .clauses
-            .iter()
-            .any(|c| c.kind == ClauseKind::Ensures)
-        {
+        let transition = function.machine.is_some_and(|m| m.role != Role::Observer);
+        let kind = if transition {
+            ClauseKind::Invariant
+        } else {
+            ClauseKind::Ensures
+        };
+        if !function.clauses.iter().any(|c| c.kind == kind) {
             return Ok(());
         }
-        match interpret::broken_ensures(function, names, result, functions) {
+        let broken = if transition {
+            let Value::List(next) = result else {
+                unreachable!("a transition returns its fields")
+            };
+            interpret::broken_invariant(function, next)
+        } else {
+            interpret::broken_ensures(function, names, result, functions)
+        };
+        let call = || {
+            let args = names
+                .iter()
+                .map(|(n, v)| format!("{n}: {}", v.source()))
+                .collect::<Vec<_>>();
+            format!("{}({})", function.name, args.join(", "))
+        };
+        match broken {
             Ok(None) => {
                 self.met.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
             Ok(Some(clause)) => Err(format!(
-                "{}: the proved `{clause}` fails for {names:?}, whose result is {}",
-                function.name,
+                "{} returned {}, breaking `{clause}`",
+                call(),
                 result.source()
             )),
             Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
                 self.unjudged.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
-            Err(reason) => Err(format!(
-                "{}: an `ensures` can't be evaluated: {reason}",
-                function.name
-            )),
+            Err(reason) => Err(format!("{}: can't evaluate claim: {reason}", call())),
         }
+    }
+}
+
+/// Use a fresh budget for each admitted input. The nested calls share
+/// that budget, while checking their claims consumes none of it.
+fn sample(function: &Function, names: &interpret::Names, functions: &[Function]) -> Option<Value> {
+    let mut budget = interpret::Budget::new(interpret::MAX_STEPS);
+    budget.check_return =
+        Some(|f, args, value, functions| CALLEES.observe(f, args, value, functions));
+    match interpret::execute(function, names, functions, Some(&budget)) {
+        Ok(value) => {
+            let observed = if function.machine.is_some_and(|m| m.role != Role::Observer) {
+                &STATES
+            } else {
+                &ENSURES
+            };
+            observed
+                .observe(function, names, &value, functions)
+                .unwrap_or_else(|failure| panic!("{failure}"));
+            Some(value)
+        }
+        Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
+            SKIPPED.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        Err(reason) => panic!("{}: admitted input {names:?}: {reason}", function.name),
     }
 }
 
@@ -200,20 +250,11 @@ fn expected(
         Ok(None) => {}
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", function.name),
     }
-    let result = interpret::result(function, names, functions, None);
-    if let Ok(result) = &result {
-        ENSURES
-            .observe(function, names, result, functions)
-            .unwrap_or_else(|failure| panic!("{failure}"));
-    }
-    match result {
-        Ok(result) if holds_unsafe(&result) => Some(json!({"error": "RangeError"})),
-        Ok(result) => Some(json!({"ok": to_json(&result, &function.ret, program)})),
-        Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => None,
-        Err(reason) => panic!(
-            "{}: no result for an admitted input: {reason}",
-            function.name
-        ),
+    let result = sample(function, names, functions)?;
+    if holds_unsafe(&result) {
+        Some(json!({"error": "RangeError"}))
+    } else {
+        Some(json!({"ok": to_json(&result, &function.ret, program)}))
     }
 }
 
@@ -238,7 +279,7 @@ fn expected_member(
     args: &[Value],
     functions: &[Function],
     program: &Program,
-) -> Json {
+) -> Option<Json> {
     let skip = member.machine.map_or(0, |m| m.state);
     let role = member.machine.map(|m| m.role);
     let unsafe_i64 = |ty: &Type, v: &Value| {
@@ -253,41 +294,36 @@ fn expected_member(
             .iter()
             .zip(state)
             .any(|((_, ty), v)| unsafe_i64(ty, v))
-            || !matches!(interpret::broken_invariant(member, state), Ok(None))
+            || interpret::broken_invariant(member, state)
+                .expect("can evaluate input invariants")
+                .is_some()
         {
-            return json!({"error": "RangeError"});
+            return Some(json!({"error": "RangeError"}));
         }
     }
     names.extend(own.iter().map(|(n, _)| n.clone()).zip(args.iter().cloned()));
     if own.iter().zip(args).any(|((_, ty), v)| unsafe_i64(ty, v)) {
-        return json!({"error": "RangeError"});
+        return Some(json!({"error": "RangeError"}));
     }
     // A machine's clauses call no function.
     match interpret::broken_requires(member, &names, &[]) {
-        Ok(Some(_)) => return json!({"error": "RangeError"}),
+        Ok(Some(_)) => return Some(json!({"error": "RangeError"})),
         Ok(None) => {}
         Err(reason) => panic!("{}: requires can't be evaluated: {reason}", member.name),
     }
-    if role == Some(Role::Observer) {
-        return match interpret::result(member, &names, functions, None) {
-            Ok(result) if unsafe_i64(&member.ret, &result) => json!({"error": "RangeError"}),
-            Ok(result) => json!({"ok": to_json(&result, &member.ret, program)}),
-            Err(reason) => panic!("{}: no result for an admitted state: {reason}", member.name),
+    let result = sample(member, &names, functions)?;
+    if holds_unsafe(&result) {
+        return Some(json!({"error": "RangeError"}));
+    }
+    let value = if role == Some(Role::Observer) {
+        to_json(&result, &member.ret, program)
+    } else {
+        let Value::List(next) = result else {
+            unreachable!("a transition returns its fields")
         };
-    }
-    match interpret::transition(member, &names, functions, None) {
-        Ok(next)
-            if machine
-                .state
-                .iter()
-                .zip(&next)
-                .any(|((_, ty), v)| unsafe_i64(ty, v)) =>
-        {
-            json!({"error": "RangeError"})
-        }
-        Ok(next) => json!({"ok": state_json(machine, &next, program)}),
-        Err(reason) => panic!("{}: no state for an admitted state: {reason}", member.name),
-    }
+        state_json(machine, &next, program)
+    };
+    Some(json!({"ok": value}))
 }
 
 /// Typechecks every module under `root` with the compiler `ACCORD_TSC`
@@ -400,11 +436,12 @@ fn program_calls(
         for member in machine.members() {
             let reads = member.machine.is_some_and(|m| m.role != Role::Init);
             for (state, args) in member_inputs(program, machine, member, &mut seeded) {
-                wanted.push((
-                    name.clone(),
-                    member.name.clone(),
-                    expected_member(machine, member, &state, &args, &callable, program),
-                ));
+                let Some(want) =
+                    expected_member(machine, member, &state, &args, &callable, program)
+                else {
+                    continue;
+                };
+                wanted.push((name.clone(), member.name.clone(), want));
                 let mut given: Vec<Json> = Vec::new();
                 if reads {
                     given.push(state_json(machine, &state, program));
@@ -458,14 +495,13 @@ fn generated_modules_agree_with_the_interpreter() {
         wanted.extend(more);
     }
     assert!(built > 0, "no program built");
-    let (met, unjudged) = (
-        ENSURES.met.load(Ordering::Relaxed),
-        ENSURES.unjudged.load(Ordering::Relaxed),
+    ENSURES.report("function and observer postconditions");
+    CALLEES.report("callee postconditions");
+    STATES.report("resulting state invariants");
+    eprintln!(
+        "{} admitted calls skipped at interpreter limits (sampling, not proof)",
+        SKIPPED.load(Ordering::Relaxed)
     );
-    // The samples are an observation beside the proofs; none is skipped
-    // without being counted.
-    assert!(met > 0, "no sampled result was held to an `ensures`");
-    eprintln!("{met} sampled results met every proved `ensures`; {unjudged} too deep to judge");
     compare_modules(root, built, calls, wanted);
 }
 
@@ -614,21 +650,63 @@ fn a_sampled_result_that_breaks_an_ensures_is_reported() {
         let names = vec![("x".to_string(), Value::Int(1))];
         let function = &program.functions[0];
         let result = interpret::result(function, &names, &program.functions, None).unwrap();
-        let observed = Observed {
-            met: AtomicUsize::new(0),
-            unjudged: AtomicUsize::new(0),
-        };
+        let observed = Observed::new();
         let outcome = observed.observe(function, &names, &result, &program.functions);
         (outcome, observed.met.into_inner())
     };
     let (broken, met) = check("result > x");
     let broken = broken.expect_err("a result equal to x breaks `result > x`");
     assert!(
-        broken.contains("the proved `ensures result > x` fails"),
+        broken.contains("f(x: 1) returned 1, breaking `ensures result > x`"),
         "{broken}"
     );
     assert_eq!(met, 0);
     assert_eq!(check("result == x"), (Ok(()), 1));
+}
+
+/// These bodies typecheck but deliberately violate their claims. Exercise
+/// the same admission and execution paths as the proved corpus.
+#[test]
+#[should_panic(expected = "inner(x: 3) returned 0, breaking `ensures result == x`")]
+fn a_sampled_private_callee_cannot_hide_behind_a_correct_caller() {
+    let mut program = crate::syntax::parse(
+        "fn inner(x: i32) -> i32 requires x > 0 ensures result == x { 0 }
+         fn outer(y: i32) -> i32 ensures result == 1 { let ignored = inner(x: y) 1 }",
+    )
+    .unwrap();
+    crate::check::check(&mut program, &[]).unwrap();
+    expected(
+        &program.functions[1],
+        &vec![("y".into(), Value::Int(3))],
+        &program.functions,
+        &program,
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "set(level: 1, to: 2) returned [2], breaking `invariant bounded: level <= 1`"
+)]
+fn a_sampled_event_cannot_leave_an_admitted_state_outside_the_invariant() {
+    let mut program = crate::syntax::parse(
+        "machine Gauge {
+            state { level: i32 }
+            init start() { next { level: 1 } }
+            event set(to: i32) requires to > 0 { next { level: to } }
+            invariant bounded: level <= 1
+        }",
+    )
+    .unwrap();
+    crate::check::check(&mut program, &[]).unwrap();
+    let machine = &program.machines[0];
+    expected_member(
+        machine,
+        &machine.events[0],
+        &[Value::Int(1)],
+        &[Value::Int(2)],
+        &[],
+        &program,
+    );
 }
 
 const RUNNER: &str = r#"import { readFileSync } from "node:fs";

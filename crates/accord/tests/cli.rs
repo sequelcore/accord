@@ -929,6 +929,61 @@ fn build_writes_each_module_and_lists_it() {
 }
 
 #[test]
+fn every_execution_path_requires_the_whole_program_to_pass() {
+    let folder = Folder::new("execution");
+    // A private main and a public export make the same source usable by
+    // every target. Even an unused definition must block every one of them.
+    for (claim, allowed) in [("result == x", true), ("result > x", false)] {
+        folder.write(
+            "gate.accord",
+            &format!(
+                "fn unused(x: i32) -> i32 ensures {claim} {{ x }}
+             pub fn code() -> i32 {{ 7 }}
+             fn main(args: List<Text>) -> i32 {{ code() }}"
+            ),
+        );
+        let (code, _, err) = accord_in(&folder.0, &["run", "gate.accord"]);
+        assert_eq!(code, Some(if allowed { 7 } else { 1 }), "{err}");
+        if !allowed {
+            assert!(err.contains("not run: an obligation isn't proved"), "{err}");
+        }
+        for (target, artifact) in [
+            ("typescript", "gate.ts".to_string()),
+            ("native", format!("gate{}", std::env::consts::EXE_SUFFIX)),
+            ("c", accord::native::cabi::file_name("gate")),
+        ] {
+            let out = format!("{target}-{allowed}");
+            let (code, _, err) = accord_in(
+                &folder.0,
+                &["build", "gate.accord", "--target", target, "--out", &out],
+            );
+            if target != "typescript"
+                && err.contains("[ACC0017]")
+                && std::env::var_os("CI").is_none()
+            {
+                eprintln!("{target} unavailable: {err}");
+                continue;
+            }
+            let dir = folder.0.join(out);
+            if allowed {
+                assert_eq!(code, Some(0), "{target}: {err}");
+                assert!(dir.join(artifact).is_file(), "{target} wrote no artifact");
+            } else {
+                assert_eq!(code, Some(1), "{target}: {err}");
+                assert!(
+                    err.contains("nothing written: an obligation isn't proved"),
+                    "{target}: {err}"
+                );
+                assert!(
+                    !dir.exists(),
+                    "{target} wrote output for an unproved program"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn build_exits_1_and_writes_nothing_when_an_obligation_is_refuted() {
     let out = std::env::temp_dir().join(format!("accord-refused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);

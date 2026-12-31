@@ -1260,15 +1260,21 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     }
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
-    if let Some(report) = crate::profile::timed("verify", || {
-        crate::evidence::execution_failure(&program, &names, solvers)
+    let checked = match crate::profile::timed("verify", || {
+        crate::evidence::CheckedProgram::for_run(&program, &names, solvers)
     }) {
-        return Ok(Execution::NotRun(report));
-    }
+        Ok(checked) => checked,
+        Err(report) => return Ok(Execution::NotRun(*report)),
+    };
     solvers.end_idle();
+    Ok(run_checked(checked, args))
+}
+
+fn run_checked(checked: crate::evidence::CheckedProgram<'_>, args: &[String]) -> Execution {
+    let (program, _) = checked.parts();
     for (index, arg) in args.iter().enumerate() {
         if let Err(reason) = accord_runtime::holdable(index, arg) {
-            return Ok(Execution::Stopped(reason));
+            return Execution::Stopped(reason);
         }
     }
     let main = program
@@ -1281,33 +1287,29 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     match broken_requires(main, &given, &program.functions) {
         Ok(None) => {}
         Ok(Some(clause)) => {
-            return Ok(Execution::Stopped(format!(
-                "the arguments break `{clause}`"
-            )));
+            return Execution::Stopped(format!("the arguments break `{clause}`"));
         }
-        Err(reason) => return Ok(Execution::Stopped(reason)),
+        Err(reason) => return Execution::Stopped(reason),
     }
-    Ok(
-        match launch(
-            main,
-            &given,
-            &program.functions,
-            None,
-            &Std::new(Process, &program),
-        ) {
-            Ok(Value::Int(code)) => match i32::try_from(code)
-                .map_err(|_| {
-                    format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")
-                })
-                .and_then(accord_runtime::exit_code)
-            {
-                Ok(code) => Execution::Exited(code),
-                Err(reason) => Execution::Stopped(reason),
-            },
-            Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
+    match launch(
+        main,
+        &given,
+        &program.functions,
+        None,
+        &Std::new(Process, program),
+    ) {
+        Ok(Value::Int(code)) => match i32::try_from(code)
+            .map_err(|_| {
+                format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")
+            })
+            .and_then(accord_runtime::exit_code)
+        {
+            Ok(code) => Execution::Exited(code),
             Err(reason) => Execution::Stopped(reason),
         },
-    )
+        Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
+        Err(reason) => Execution::Stopped(reason),
+    }
 }
 
 /// Checks a program as [`run`] does and, when it may run, serves requests

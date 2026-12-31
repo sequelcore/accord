@@ -231,15 +231,38 @@ pub(crate) fn report_with_units(
         .expect("a report was requested")
 }
 
-/// An execution check needs a report only when the evidence blocks execution.
-pub(crate) fn execution_failure(
-    program: &syntax::Program,
-    names: &[String],
-    solvers: &Solvers,
-) -> Option<Report> {
-    let units = crate::profile::timed("normalize", || identity::units(program));
-    check_with_units(program, &units, None, names, solvers, true)
-        .filter(|report| !report.permits_execution())
+/// Only a whole-program check can grant access. No caller can supply a
+/// report from another program or one filtered to a single file.
+pub(crate) struct CheckedProgram<'a>(&'a syntax::Program, &'a [String]);
+
+impl<'a> CheckedProgram<'a> {
+    pub(crate) fn parts(self) -> (&'a syntax::Program, &'a [String]) {
+        (self.0, self.1)
+    }
+
+    pub(crate) fn for_build(
+        program: &'a syntax::Program,
+        names: &'a [String],
+        solvers: &Solvers,
+    ) -> (Report, Option<Self>) {
+        let report = crate::profile::timed("verify", || report(program, None, names, solvers));
+        let checked = report.permits_execution().then_some(Self(program, names));
+        (report, checked)
+    }
+
+    /// A run needs a report only on refusal. The fast path checks the
+    /// same verdicts and examples before it skips report construction.
+    pub(crate) fn for_run(
+        program: &'a syntax::Program,
+        names: &'a [String],
+        solvers: &Solvers,
+    ) -> Result<Self, Box<Report>> {
+        let units = crate::profile::timed("normalize", || identity::units(program));
+        match check_with_units(program, &units, None, names, solvers, true) {
+            Some(report) if !report.permits_execution() => Err(Box::new(report)),
+            _ => Ok(Self(program, names)),
+        }
+    }
 }
 
 fn check_with_units(

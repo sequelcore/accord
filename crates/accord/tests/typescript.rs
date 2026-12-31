@@ -367,6 +367,21 @@ fn a_map_or_a_set_only_the_proofs_read_is_no_obstacle() {
 }
 
 #[test]
+fn text_boundary_counts_the_last_character_and_refuses_the_next() {
+    runs(
+        "text",
+        r#"
+        import assert from "node:assert/strict";
+        import { width } from "./words.ts";
+        assert.equal(width("\u{2FFFF}"), 1);
+        assert.throws(() => width("\u{30000}"), RangeError);
+        // JavaScript strings can also hold a lone UTF-16 surrogate.
+        assert.throws(() => width("\uD800"), RangeError);
+        "#,
+    );
+}
+
+#[test]
 fn keyed_boundaries_check_order_shape_and_exact_rationals() {
     let script = r#"
         import assert from "node:assert/strict";
