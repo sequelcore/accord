@@ -1,6 +1,6 @@
 # Comparing contracts: `accord diff`
 
-**Status:** version 2, unstable until Accord's first release, like
+**Status:** version 3, unstable until Accord's first release, like
 [the receipt](receipt-json.md).
 
 ```sh
@@ -8,20 +8,33 @@ accord diff <old> <new> [--json]
 git show main:rule.accord | accord diff - rule.accord
 ```
 
-`accord diff` compares the contracts of two revisions of a file and says,
-for each function, whether the new contract is weaker, stronger or the same.
-It's for a reviewer, and for a check that an agent didn't make a failing
-proof pass by loosening what was promised. Either file may be `-` for stdin;
-not both.
+`accord diff` compares two programs for promises the new revision no
+longer makes. Give a file or a folder on either side. A folder loads its
+`.accord` files together with the packages it imports. Pass the folder
+when a rule uses a type declared in a sibling file. A file stands alone,
+as does standard input (`-`), which can supply one side.
+
+`diff` checks names and types before comparing declarations. Use
+`accord check` separately to verify the implementation and run examples.
 
 ## Weaker and stronger
 
-A function's contract is its `requires` R and its `ensures` E. The new
-contract is **at least as strong** as the old when it accepts every input the
-old one did (`R_old ⇒ R_new`) and, on those inputs, promises everything the
-old one did (`R_old ∧ E_new ⇒ E_old`). The solvers decide that and the
-reverse, under the same rules as any obligation: both must agree, and every
-counterexample is replayed by the interpreter.
+Let R be a function's `requires` and E its `ensures`. To preserve those
+promises, the new contract must accept every input the old one did
+(`R_old ⇒ R_new`). On those inputs it must guarantee everything the old
+one did (`R_old ∧ E_new ⇒ E_old`). The solvers check both directions.
+Both must agree, and the interpreter replays each counterexample.
+
+The new function must also keep every previously closed input closed.
+An admitted input is open if any `open when` condition holds. Widening
+that freedom is a loosening even when the `ensures` stay the same. The
+solvers compare the closed inputs in both directions and report an input
+that became open. An unreachable `open when` adds no freedom.
+
+Effects are permissions. Adding `files_write` or `process` weakens a
+signature, even if the body never uses the permission. Removing a
+permission strengthens it. Order doesn't matter. This check includes
+`runtime fn` declarations.
 
 | Change | Meaning |
 | --- | --- |
@@ -29,27 +42,57 @@ counterexample is replayed by the interpreter.
 | `stronger` | It accepts more inputs or promises more, and nothing less |
 | `weaker` | It accepts fewer inputs or promises less, with what it newly allows |
 | `incomparable` | Each is stronger somewhere; reported with where the new one loosened |
-| `undecided` | The solvers didn't settle it, with the reason |
+| `undecided` | A proof or structural comparison couldn't settle it, with the reason |
 | `added` | Only in the new revision |
 | `removed` | Only in the old revision: its guarantees are gone |
 | `renamed` | The same definition under a new name |
-| `signature_changed` | Its parameter or result types changed, or the [names their values have outside Accord](#names-outside-accord), so the contracts can't be compared |
-| `no_contract` | Neither revision has a `requires` or an `ensures` |
+| `signature_changed` | Its parameter or result types, [outside names](#names-outside-accord) or runtime status changed |
+| `no_contract` | Neither revision has `requires`, `ensures` or `open when`, and no signature or table change was flagged |
 
-A loosening is reported as the input the new contract no longer accepts, or
-as an input and a result the new contract allows and the old one ruled out.
-Functions are matched by name; parameters are compared by position, so
-renaming one changes nothing.
+A function's change reports one loosening when several apply. It can
+show a rejected input, a newly allowed result for an input, a newly
+open input or added effects. Functions match by name across the program.
+Parameters match by position, so renaming one changes nothing.
 
-`diff` compares two files, each on its own: a file that uses declarations
-from its folder can't be compared yet. Only contracts and the names below
-are compared: a decision table's behaviour is the body, and a change to it
-changes the function's [identity](concepts.md), not its contract.
+If either revision has a `decide` table without an `ensures`, `diff`
+also compares the checked rows in order and the definitions they use.
+Changing a guard, result, dependency or the form of the body can yield
+`undecided` even when both versions compute the same result. This is a
+structural check. A weakening found in the clauses takes precedence.
+For ordinary bodies and tables with postconditions in both revisions,
+`diff` compares the contracts.
 
 To recognize a rename, `diff` requires the same
 [definition hash](receipt-json.md#definition-identity). Changing an unused
 `let` initializer or the value tested by a `match` while renaming a
 function produces `removed` and `added`, even if the result stays the same.
+
+## Machines, examples and intent
+
+Machines match by name. Removing a machine, an init, an event or an
+observer loses a declaration. A new machine is reported as `added`.
+For a machine present in both programs, `diff` compares the following
+parts structurally.
+
+- Invariants and helper invariants match by checked expression and role.
+  Order and labels don't matter. Adding only claims strengthens the
+  specification. Removing claims weakens it. Replacing a claim with a
+  different one is `undecided`.
+- A change to visibility, state fields, initial states, event guards,
+  transitions or observers is `undecided`, as is adding a member.
+  The report identifies the affected parts. A removal takes precedence
+  over an unresolved edit. An unchanged machine means its declarations
+  match. This comparison does not prove reachability or induction.
+
+Function examples and machine runs match by target, checked arguments or
+steps, and expected result or final condition. Order and formatting don't
+matter. Each copy counts. Editing an example removes the old one and
+adds the new one. A removal makes the verdict `weakened` even if the
+function's contract is equivalent.
+
+An `intent changed` notice shows the previous and new prose on a matched
+function, machine or member. Intent is unchecked. The notice alone
+doesn't change the exit code.
 
 ## Names outside Accord
 
@@ -72,8 +115,8 @@ weaker, which is reported instead. A function renamed at the same time is
 `removed` and `added`, not `renamed`.
 
 Renaming a type that isn't `pub`, a type itself or a parameter changes
-nothing here. A `pub` type that no function in the file takes or gives isn't
-compared.
+nothing here. A `pub` type that no function takes or gives falls outside
+this signature check.
 
 ## Spec functions
 
@@ -93,23 +136,24 @@ A `spec body changed` notice identifies edits to the body as written,
 including equivalent rewrites. It lists local contracts that call the
 definition in either revision and their comparison results. A caller may
 also have changed independently. The notice alone does not change the exit
-code. An empty caller list says nothing about importers in other files.
+code. An empty caller list says nothing about callers outside the
+compared programs.
 
 ## Exit code
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No contract got weaker |
-| 1 | A contract got weaker or incomparable, or a function was removed |
-| 3 | Nothing was proved weaker, but something couldn't be compared |
-| 2 | A usage error, such as both files given as `-`, or a folder given instead of a file |
-| 4 | A file couldn't be read or was rejected (named with its line), or the solvers couldn't be found |
+| 0 | No weakening or unresolved comparison. New functions, machines and examples and intent edits alone pass |
+| 1 | A weakening, incomparable contract or removal, even if another comparison is undecided |
+| 2 | A usage error, such as giving `-` on both sides |
+| 3 | No known weakening, but at least one comparison was undecided or a signature couldn't be compared |
+| 4 | A program couldn't be loaded or checked, or the solvers couldn't be found |
 
-## JSON, version 2
+## JSON, version 3
 
 ```json
 {
-  "comparison": 2,
+  "comparison": 3,
   "accord": "0.0.0",
   "old": "old.accord",
   "new": "new.accord",
@@ -125,14 +169,32 @@ code. An empty caller list says nothing about importers in other files.
         }
       }
     }
-  ]
+  ],
+  "machines": [],
+  "examples": [],
+  "intents": []
 }
 ```
 
-`verdict` is `kept`, `weakened` or `undecided`. A `weaker` or `incomparable`
-function has `loosening`, with either `rejects` (an input array) or `allows`
-(`inputs` and `result`); `undecided` has `reason`; `renamed` has `was`, the
-old name. Object keys come in no fixed order; arrays keep source order.
+`verdict` is `kept`, `weakened` or `undecided`. Each entry in `functions`
+or `machines` has `name` and `change`. Entries follow the new program's
+order, then removals in the old program's order. An `undecided` entry has
+`reason`. A `renamed` function has `was`, the old name.
+
+A `weaker` or `incomparable` entry has a `loosening` object with one key.
+
+| Key | Value |
+| --- | --- |
+| `rejects` | Inputs the new function rejects |
+| `allows` | An object with `inputs` and `result` |
+| `opens` | Inputs the new function leaves open |
+| `effects` | An array of added permission names |
+| `removed` | An array of removed machine members or invariant texts |
+
+`examples` lists additions and removals, each with the target `name`,
+`change` and declaration `text`. `intents` lists each edited definition's
+`name`, `old` and `new`. Missing prose is `null`. Member names include the
+machine name, as in `Counter.press`.
 
 An edited spec function has `spec_body_changed: true` and
 `contract_callers`, an array of names. Look up each name in `functions`

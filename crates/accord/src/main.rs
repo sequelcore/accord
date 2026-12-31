@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (file or folder on each side, `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -70,7 +70,7 @@ fn target_and_flags(given: &[String]) -> Result<(&str, &[String]), String> {
 /// its database opened included, stopped the only request, or never ended
 /// once the server was told to stop.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
-/// function was removed; 3 nothing proved weaker, but something couldn't be
+/// declaration was removed; 3 nothing proved weaker, but something couldn't be
 /// compared.
 /// `fmt`'s: 0 every file is formatted; 1 `--check` found one that isn't; 3 the
 /// folders hold no `.accord` file; 101 the formatter's own check of its output
@@ -80,7 +80,7 @@ fn target_and_flags(given: &[String]) -> Result<(&str, &[String]), String> {
 /// `accord.toml` or a `main.accord`, can't name a package or can't be written.
 /// `lsp`'s: 0 once the client asked it to shut down and exit, or its input
 /// ended; 1 for an exit without a shutdown, or input that isn't the protocol.
-/// For all, 2 is a usage error, a folder given to `diff` included,
+/// For all, 2 is a usage error,
 /// and `serve`'s `--db` for a `handle` that takes no database, or its absence,
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
 /// be found.
@@ -872,24 +872,14 @@ fn check_error(path: &str, as_json: bool, mut diagnostic: Diagnostic) -> ExitCod
     ExitCode::from(4)
 }
 
-/// A file's text, or stdin's for `-`.
-fn read(path: &str) -> Result<String, ExitCode> {
-    if Path::new(path).is_dir() {
-        eprintln!(
-            "{path}: is a folder; `accord diff` compares two files\n{}",
-            usage()
-        );
-        return Err(ExitCode::from(2));
+/// Each side is a program. Standard input represents a single file.
+fn revision(path: &str) -> Result<Sources, ExitCode> {
+    if path == "-" {
+        return std::io::read_to_string(std::io::stdin())
+            .map(|source| Sources::files(vec![(String::new(), source)]))
+            .map_err(|error| check_error(path, false, unavailable(&error)));
     }
-    let read = if path == "-" {
-        std::io::read_to_string(std::io::stdin())
-    } else {
-        std::fs::read_to_string(path)
-    };
-    read.map_err(|error| {
-        eprintln!("{path}: {error}");
-        ExitCode::from(4)
-    })
+    sources(Path::new(path), false).map_err(|error| check_error(path, false, error))
 }
 
 fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
@@ -897,7 +887,7 @@ fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
         eprintln!("only one side can be read from stdin\n{}", usage());
         return ExitCode::from(2);
     }
-    let (old, new) = match read(old_path).and_then(|old| Ok((old, read(new_path)?))) {
+    let (old, new) = match revision(old_path).and_then(|old| Ok((old, revision(new_path)?))) {
         Ok(sides) => sides,
         Err(code) => return code,
     };
@@ -908,15 +898,14 @@ fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
             return ExitCode::from(4);
         }
     };
-    let comparison = match diff::diff(&old, &new, &solvers) {
+    let comparison = match diff::programs(&old, &new, &solvers) {
         Ok(comparison) => comparison,
         Err((side, diagnostic)) => {
             let path = match side {
                 diff::Side::Old => old_path,
                 diff::Side::New => new_path,
             };
-            eprintln!("{path}:{}: {}", diagnostic.line, diagnostic.message);
-            return ExitCode::from(4);
+            return check_error(path, false, diagnostic);
         }
     };
     if as_json {

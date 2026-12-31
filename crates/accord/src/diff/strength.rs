@@ -5,7 +5,7 @@ use super::Loosening;
 use crate::identity::Unit;
 use crate::interpret;
 use crate::obligation::{self, Polarity};
-use crate::syntax::{ClauseKind, Function};
+use crate::syntax::{ClauseKind, Expr, Function};
 use crate::{Inputs, Outcome, Solvers};
 
 fn condition(function: &Function, kind: ClauseKind) -> String {
@@ -19,6 +19,69 @@ fn condition(function: &Function, kind: ClauseKind) -> String {
             .collect(),
         "true",
     )
+}
+
+pub(super) fn extra_effects(new: &Function, old: &Function) -> Option<Loosening> {
+    let added: Vec<_> = new
+        .effects
+        .iter()
+        .filter(|e| !old.effects.contains(e))
+        .map(|e| e.name().to_owned())
+        .collect();
+    (!added.is_empty()).then_some(Loosening::Effects(added))
+}
+
+/// A disjunction of open conditions becomes a conjunction of exclusions.
+/// Replay reads these same clauses, including calls into each revision's specs.
+fn closed(f: &Function) -> Function {
+    let mut closed = f.clone();
+    for c in &mut closed.clauses {
+        if c.kind == ClauseKind::Open {
+            c.kind = ClauseKind::Requires;
+            c.expr = Expr::Not(Box::new(c.expr.clone()));
+        }
+    }
+    closed
+}
+
+fn rejected(
+    (s, unit): (&Function, &Unit),
+    (w, weak_unit): (&Function, &Unit),
+    prelude: &str,
+    params: &[String],
+    solvers: &Solvers,
+) -> Result<Option<Inputs>, String> {
+    let (w_requires, s_requires) = (
+        condition(w, ClauseKind::Requires),
+        condition(s, ClauseKind::Requires),
+    );
+
+    // Every input the weaker contract accepts, the stronger one accepts too.
+    let accepts = format!(
+        "{prelude}(assert (and {w_requires} (not {s_requires})))\n{}",
+        obligation::ending(params)
+    );
+    let rejects = |inputs: &Inputs| -> Result<(), String> {
+        let names = interpret::admitted(w, inputs, &weak_unit.program)?;
+        match interpret::broken_requires(s, &names, &unit.program.functions)? {
+            Some(_) => Ok(()),
+            None => Err("the stronger contract accepts it too".to_string()),
+        }
+    };
+    match solvers
+        .decide(&accepts, params, Polarity::Universal, rejects)
+        .0
+    {
+        Outcome::Proved { .. } => Ok(None),
+        Outcome::Refuted {
+            evidence: crate::Refutation::Counterexample(inputs),
+        } => Ok(Some(inputs)),
+        Outcome::Undecided { reason } | Outcome::Unsupported { reason } => Err(reason),
+        Outcome::Refuted { .. }
+        | Outcome::WeakCallee { .. }
+        | Outcome::NotInductive { .. }
+        | Outcome::Blocked => Err("no counterexample".to_string()),
+    }
 }
 
 /// Whether `stronger` is at least as strong as `weaker`: `Ok(None)` if so,
@@ -41,40 +104,26 @@ pub(super) fn at_least_as_strong(
         }
     }
     let params: Vec<String> = s.params.iter().map(|(n, _)| n.clone()).collect();
-    let (w_requires, s_requires) = (
-        condition(w, ClauseKind::Requires),
-        condition(s, ClauseKind::Requires),
-    );
-
-    // Every input the weaker contract accepts, the stronger one accepts too.
-    let accepts = format!(
-        "{prelude}(assert (and {w_requires} (not {s_requires})))\n{}",
-        obligation::ending(&params)
-    );
-    let rejects = |inputs: &Inputs| -> Result<(), String> {
-        let names = interpret::admitted(w, inputs, &weak_unit.program)?;
-        match interpret::broken_requires(s, &names, s_functions)? {
-            Some(_) => Ok(()),
-            None => Err("the stronger contract accepts it too".to_string()),
-        }
-    };
-    match solvers
-        .decide(&accepts, &params, Polarity::Universal, rejects)
-        .0
-    {
-        Outcome::Proved { .. } => {}
-        Outcome::Refuted {
-            evidence: crate::Refutation::Counterexample(inputs),
-        } => return Ok(Some(Loosening::Rejects(names_from.source_inputs(&inputs)))),
-        Outcome::Undecided { reason } | Outcome::Unsupported { reason } => return Err(reason),
-        Outcome::Refuted { .. }
-        | Outcome::WeakCallee { .. }
-        | Outcome::NotInductive { .. }
-        | Outcome::Blocked => {
-            return Err("no counterexample".to_string());
-        }
+    if let Some(inputs) = rejected(stronger, weaker, &prelude, &params, solvers)? {
+        return Ok(Some(Loosening::Rejects(names_from.source_inputs(&inputs))));
     }
-
+    if let Some(effects) = extra_effects(s, w) {
+        return Ok(Some(effects));
+    }
+    // Every previously admitted, closed input must stay closed. Having
+    // checked admission above, the only new rejection here is a freedom.
+    if s.clauses.iter().any(|c| c.kind == ClauseKind::Open)
+        && let Some(inputs) = rejected(
+            (&closed(s), unit),
+            (&closed(w), weak_unit),
+            &prelude,
+            &params,
+            solvers,
+        )?
+    {
+        return Ok(Some(Loosening::Opens(names_from.source_inputs(&inputs))));
+    }
+    let w_requires = condition(w, ClauseKind::Requires);
     // On those inputs, the stronger contract promises what the weaker does.
     let ret = obligation::sort(&s.ret);
     let mut result = format!("(declare-const result {ret})\n");

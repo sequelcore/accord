@@ -196,7 +196,7 @@ impl Encoding {
             self.expr(x);
         }
     }
-    fn expr(&mut self, x: &Expr) {
+    pub(super) fn expr(&mut self, x: &Expr) {
         match x {
             Expr::Bool(v) => {
                 self.tag(0);

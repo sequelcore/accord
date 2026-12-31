@@ -10,6 +10,10 @@ fn compare(old: &str, new: &str) -> Comparison {
     diff(old, new, &solvers).expect("both revisions check")
 }
 
+fn json(comparison: &Comparison) -> serde_json::Value {
+    serde_json::from_str(&accord::diff::json(comparison, "old", "new")).unwrap()
+}
+
 fn only(comparison: &Comparison) -> &Change {
     let [function] = comparison.functions.as_slice() else {
         panic!("{comparison:?}")
@@ -384,25 +388,270 @@ fn a_dropped_property_of_the_ported_rule_is_caught() {
     assert_ne!(result, "ProofOutcome.TimedOut");
 }
 
-#[test]
-fn a_machine_on_either_side_is_refused() {
-    let solvers =
-        Solvers::from_env().expect("Z3 and cvc5 are available (see conformance/README.md)");
-    let machine = "machine Switch {
+const MACHINE: &str = "machine Counter {
+    intent \"Count presses.\"
     state { presses: i32 }
     init start() { next { presses: 0 } }
-    invariant bounded: presses >= 0
+    event press() requires presses < 100 { next { presses: presses + 1 } }
+    fn full() -> Bool { presses == 100 }
+    invariant bounded: presses >= 0 and presses <= 100
 }
 ";
-    let Err((side, refusal)) = diff(ADD, machine, &solvers) else {
-        panic!("a machine was compared");
+
+#[test]
+fn machines_report_the_member_or_claim_that_changed() {
+    let unchanged = compare(MACHINE, &MACHINE.replace("next {", "\n    next  {"));
+    assert_eq!(unchanged.verdict, Verdict::Kept);
+    assert_eq!(unchanged.machines[0].change, Change::Equivalent);
+    for (from, to, detail) in [
+        ("presses <= 100", "presses <= 200", "invariant"),
+        ("presses < 100", "presses < 50", "event press"),
+        ("presses + 1", "presses + 2", "event press"),
+        ("presses: 0", "presses: 1", "init start"),
+        ("presses == 100", "presses == 99", "observer full"),
+        ("presses: i32", "presses: i64", "state"),
+    ] {
+        let result = compare(MACHINE, &MACHINE.replace(from, to));
+        assert_eq!(result.verdict, Verdict::Undecided, "{result:?}");
+        assert!(accord::diff::text(&result).contains(detail), "{result:?}");
+    }
+    for removed in ["invariant bounded", "event press", "fn full"] {
+        let fewer = MACHINE
+            .lines()
+            .filter(|line| !line.contains(removed))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(compare(MACHINE, &fewer).verdict, Verdict::Weakened);
+        if removed == "invariant bounded" {
+            assert_eq!(compare(&fewer, MACHINE).verdict, Verdict::Kept);
+        }
+    }
+    let both = format!("{ADD}\n{MACHINE}");
+    let added = compare(ADD, &both);
+    assert_eq!(added.machines[0].change, Change::Added);
+    assert_eq!(added.verdict, Verdict::Kept);
+    let removed = compare(&both, ADD);
+    assert_eq!(removed.machines[0].change, Change::Removed);
+    assert_eq!(removed.verdict, Verdict::Weakened);
+}
+
+#[test]
+fn a_machine_depends_on_the_body_its_event_calls() {
+    let helper = "fn step(n: i32) -> i32 { n + 1 }";
+    let source = format!(
+        "{helper}\n{}",
+        MACHINE.replace("presses + 1", "step(presses)")
+    );
+    let changed = compare(&source, &source.replace("n + 1", "n + 2"));
+    assert_eq!(changed.functions[0].change, Change::NoContract);
+    assert_eq!(changed.verdict, Verdict::Undecided);
+    assert!(accord::diff::text(&changed).contains("event press"));
+}
+
+#[test]
+fn a_decision_without_a_postcondition_cannot_flip_silently() {
+    let rule = "fn allow(ok: Bool) -> Bool decide { | ok => true | otherwise => false }";
+    for after in [
+        rule.replace("=> true", "=> false"),
+        rule.replace("| ok", "| not ok"),
+        "fn allow(ok: Bool) -> Bool { not ok }".to_owned(),
+    ] {
+        let result = compare(rule, &after);
+        assert_eq!(result.verdict, Verdict::Undecided);
+        assert!(matches!(only(&result), Change::Undecided(s) if s.contains("decide")));
+    }
+    let guarded = rule.replace("decide", "requires ok decide");
+    let changed = guarded.replace("=> true", "=> false");
+    assert_eq!(compare(&guarded, &changed).verdict, Verdict::Undecided);
+    assert_eq!(compare(&guarded, rule).verdict, Verdict::Kept);
+    let renamed = rule.replace("ok", "valid").replace(" |", "\n    |");
+    assert_eq!(compare(rule, &renamed).verdict, Verdict::Kept);
+    let indirect = "fn answer() -> Bool { true }
+fn allow() -> Bool decide { | otherwise => answer() }";
+    let flipped = indirect.replace("{ true }", "{ false }");
+    assert_eq!(compare(indirect, &flipped).verdict, Verdict::Undecided);
+}
+
+#[test]
+fn newly_open_inputs_are_reported_and_replayed() {
+    let bare = "fn allow(n: i32) -> Bool ensures result implies n >= 0 { n > 0 }";
+    let open = bare.replace("{ n", "open when n > 0 { n");
+    let wider = open.replace("when n > 0", "when n >= 0");
+    for (old, new) in [(bare, open.as_str()), (open.as_str(), wider.as_str())] {
+        let result = compare(old, new);
+        assert_eq!(result.verdict, Verdict::Weakened);
+        assert!(matches!(only(&result), Change::Weaker(Loosening::Opens(_))));
+        assert_eq!(only(&compare(new, old)), &Change::Stronger);
+    }
+    let exposed = json(&compare(&open, &wider));
+    assert_eq!(
+        exposed["functions"][0]["loosening"]["opens"][0]["value"],
+        "0"
+    );
+    let split = open.replace("{ n", "open when n == 0 { n");
+    assert_eq!(only(&compare(&wider, &split)), &Change::Equivalent);
+    let restricted = bare.replace("ensures", "requires n < 0 ensures");
+    let unreachable = restricted.replace("{ n", "open when n >= 0 { n");
+    assert_eq!(
+        only(&compare(&restricted, &unreachable)),
+        &Change::Equivalent
+    );
+    let spec = format!("spec fn free(n: i32) -> Bool {{ n > 0 }}\n{bare}")
+        .replace("0 { n > 0 }", "0 open when free(n: n) { n > 0 }");
+    let edited = spec.replacen("n > 0", "n >= 0", 1);
+    assert_eq!(compare(&spec, &edited).verdict, Verdict::Weakened);
+}
+
+#[test]
+fn effects_are_permissions_independent_of_the_postcondition() {
+    let pure = "fn allow(n: Bool) -> Bool ensures result == n { n }";
+    let writes = pure.replace(" ensures", " / { files_write, process } ensures");
+    let result = compare(pure, &writes);
+    assert_eq!(result.verdict, Verdict::Weakened);
+    let text = accord::diff::text(&result);
+    assert!(
+        text.contains("files_write") && text.contains("process"),
+        "{text}"
+    );
+    assert_eq!(only(&compare(&writes, pure)), &Change::Stronger);
+    assert_eq!(
+        json(&result)["functions"][0]["loosening"]["effects"],
+        serde_json::json!(["files_write", "process"])
+    );
+    let reversed = writes.replace("files_write, process", "process, files_write");
+    assert_eq!(only(&compare(&writes, &reversed)), &Change::Equivalent);
+}
+
+#[test]
+fn runtime_signatures_also_declare_effects_and_intent() {
+    let before = "runtime fn coin() -> Bool / { stdin }";
+    let after = "runtime fn coin() -> Bool / { stdin, process } intent \"Flip a coin.\"";
+    let result = compare(before, after);
+    assert!(matches!(
+        only(&result),
+        Change::Weaker(Loosening::Effects(_))
+    ));
+    assert_eq!(result.intents[0].old, None);
+    assert_eq!(result.intents[0].new.as_deref(), Some("Flip a coin."));
+}
+
+#[test]
+fn examples_are_compared_as_declarations_including_machine_runs() {
+    let function = "fn allow(n: Bool) -> Bool ensures result == n { n }\n";
+    for (source, example, from, to) in [
+        (
+            function,
+            "example allow(true) == true",
+            "== true",
+            "== false",
+        ),
+        (
+            MACHINE,
+            "example Counter\n    start()\n    press()\n    gives presses == 1",
+            "== 1",
+            "== 2",
+        ),
+    ] {
+        let before = format!("{source}{example}\n");
+        let edited = before.replace(from, to);
+        for after in [source, &edited] {
+            let result = compare(&before, after);
+            assert_eq!(result.verdict, Verdict::Weakened);
+            assert!(accord::diff::text(&result).contains("removed      example"));
+        }
+        assert_eq!(compare(source, &before).verdict, Verdict::Kept);
+        let formatted = before.replace("==", "  ==  ");
+        assert_eq!(compare(&before, &formatted).verdict, Verdict::Kept);
+    }
+    let once = format!("{function}example allow(true) == true\n");
+    let edited = once.replace("allow(true)", "allow(false)");
+    assert_eq!(compare(&once, &edited).verdict, Verdict::Weakened);
+    let twice = format!("{once}example allow(true) == true\n");
+    let removed = compare(&twice, &once);
+    assert_eq!(removed.verdict, Verdict::Weakened);
+    assert_eq!(json(&removed)["examples"][0]["change"], "removed");
+}
+
+#[test]
+fn intent_edits_are_visible_without_a_proof_claim() {
+    let old = format!("fn allow() -> Bool intent \"Allow.\" {{ true }}\n{MACHINE}");
+    let new = old
+        .replace("Allow.", "Deny.")
+        .replace("Count presses.", "Count taps.")
+        .replace("press() requires", "press() intent \"Count one.\" requires");
+    let result = compare(&old, &new);
+    assert_eq!(result.verdict, Verdict::Kept);
+    let text = accord::diff::text(&result);
+    let json = json(&result);
+    assert!(
+        text.contains("intent changed") && text.contains("Deny."),
+        "{text}"
+    );
+    assert_eq!(json["intents"][0]["old"], "Allow.");
+    assert_eq!(json["intents"][0]["new"], "Deny.");
+    assert_eq!(json["intents"][1]["name"], "Counter");
+    assert_eq!(json["intents"][2]["name"], "Counter.press");
+}
+
+#[test]
+fn folder_diff_checks_the_gate_rule_with_its_sibling_type() {
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!("accord-gate-diff-{}", std::process::id()));
+    let original = root.join("original");
+    let edited = root.join("edited");
+    let gate = include_str!("../../../conformance/programs/tesota/gate-rule.accord");
+    let outcomes = include_str!("../../../conformance/programs/tesota/proof-outcome-rule.accord");
+    for dir in [&original, &edited] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("gate-rule.accord"), gate).unwrap();
+        fs::write(dir.join("proof-outcome-rule.accord"), outcomes).unwrap();
+    }
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_accord"))
+            .arg("diff")
+            .arg(&original)
+            .arg(&edited)
+            .arg("--json")
+            .output()
+            .unwrap()
     };
-    assert_eq!(side, accord::diff::Side::New);
-    assert!(refusal.message.contains("machines aren't compared yet"));
-    let Err((side, _)) = diff(machine, ADD, &solvers) else {
-        panic!("a machine was compared");
-    };
-    assert_eq!(side, accord::diff::Side::Old);
+    let same = run();
+    let path = edited.join("gate-rule.accord");
+    fs::write(
+        &path,
+        gate.replace("ensures changed or selected implies result", ""),
+    )
+    .unwrap();
+    let weaker = run();
+    fs::write(&path, "fn broken() -> Bool { missing }").unwrap();
+    let rejected = run();
+
+    let table = "fn ok() -> Bool decide { | otherwise => true }";
+    fs::write(&path, format!("{table}\n{MACHINE}")).unwrap();
+    let changed = format!(
+        "{}\n{}",
+        table.replace("true", "false"),
+        MACHINE.replace("presses + 1", "presses + 2")
+    );
+    fs::write(original.join("gate-rule.accord"), changed).unwrap();
+    let undecided = run();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(same.status.code(), Some(0), "{same:?}");
+    assert_eq!(weaker.status.code(), Some(1), "{weaker:?}");
+    let json: serde_json::Value = serde_json::from_slice(&weaker.stdout).unwrap();
+    assert!(
+        json["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| { f["name"] == "verification_required" && f["change"] == "weaker" })
+    );
+    assert_eq!(rejected.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("gate-rule.accord:1:"));
+    assert_eq!(undecided.status.code(), Some(3), "{undecided:?}");
+    let json: serde_json::Value = serde_json::from_slice(&undecided.stdout).unwrap();
+    assert_eq!(json["functions"][0]["change"], "undecided");
+    assert_eq!(json["machines"][0]["change"], "undecided");
 }
 
 const GUARD: &str = "pub enum Verdict { Allow = \"allow\", Block = \"block\" }

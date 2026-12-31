@@ -799,7 +799,7 @@ fn diff_exits_by_whether_a_contract_got_weaker() {
 
     assert_eq!(json.status.code(), Some(1));
     let document: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert_eq!(document["comparison"], 2);
+    assert_eq!(document["comparison"], 3);
     assert_eq!(document["verdict"], "weakened");
     assert_eq!(document["functions"][0]["change"], "weaker");
     assert!(document["functions"][0]["loosening"]["allows"].is_object());
@@ -810,11 +810,9 @@ fn diff_exits_by_whether_a_contract_got_weaker() {
     assert!(
         String::from_utf8_lossy(&rejected.stderr).contains("broken.accord:3: unknown name `b`")
     );
-    assert_eq!(folder.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&folder.stderr)
-            .contains("is a folder; `accord diff` compares two files")
-    );
+    // All three files in the folder declare `same`.
+    assert_eq!(folder.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&folder.stderr).contains("declared more than once"));
 }
 
 #[test]

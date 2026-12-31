@@ -1,4 +1,4 @@
-//! Comparing two revisions of a file's contracts. A function's contract is
+//! Comparing two revisions of a program's contracts. The logical part is
 //! its `requires` R and its `ensures` E. The new contract is at least as
 //! strong as the old when it accepts every input the old one did
 //! (`R_old ⇒ R_new`) and, on those inputs, promises everything the old one
@@ -11,6 +11,7 @@
 //! normalized, so renaming a parameter changes nothing. The names that code
 //! outside Accord reads are compared as written ([`outside`]).
 
+mod declarations;
 mod output;
 mod outside;
 mod specs;
@@ -20,8 +21,8 @@ pub use output::{VERSION, json, text};
 use strength::at_least_as_strong;
 
 use crate::identity::{self, Unit};
-use crate::syntax::{Function, Type};
-use crate::{Diagnostic, Inputs, Solvers, check, syntax};
+use crate::syntax::{Body, ClauseKind, Function, Type};
+use crate::{Diagnostic, Inputs, Solvers, Sources, package};
 
 /// Which revision a diagnostic is about.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,9 +41,15 @@ pub enum Loosening {
     /// An input both accept, with a result the new contract allows and the
     /// old one ruled out.
     Allows(Inputs, String),
+    /// An input newly covered by an `open when`.
+    Opens(Inputs),
+    /// Permissions absent from the old signature.
+    Effects(Vec<String>),
+    /// Machine members or invariants that are gone.
+    Removed(Vec<String>),
 }
 
-/// How one function's contract changed.
+/// How a definition or declaration changed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// The same contract, in meaning.
@@ -53,7 +60,7 @@ pub enum Change {
     Weaker(Loosening),
     /// Each is stronger somewhere; this is where the new one loosened.
     Incomparable(Loosening),
-    /// The solvers didn't settle it.
+    /// The comparison did not establish a direction.
     Undecided(String),
     /// Only in the new revision.
     Added,
@@ -64,7 +71,7 @@ pub enum Change {
     /// The parameter or result types changed, or a name their values have
     /// outside Accord, so the contracts can't be compared.
     SignatureChanged,
-    /// Neither revision has a `requires` or an `ensures`.
+    /// Neither revision has logical clauses, and no other change was flagged.
     NoContract,
 }
 
@@ -80,6 +87,29 @@ pub struct FunctionChange {
     pub changed_spec_callers: Option<Vec<String>>,
 }
 
+/// One machine's comparison.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineChange {
+    pub name: String,
+    pub change: Change,
+}
+
+/// A declaration added or removed, with the checked target's qualified name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExampleChange {
+    pub name: String,
+    pub text: String,
+    pub change: Change,
+}
+
+/// An edit to unchecked prose on a definition present in both revisions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IntentChange {
+    pub name: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
 /// The comparison's overall result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Verdict {
@@ -91,12 +121,18 @@ pub enum Verdict {
     Undecided,
 }
 
-/// Every function's change, and the overall verdict.
+/// The program comparison and its overall verdict.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comparison {
     /// One per function in either revision: the new revision's order, then
     /// removed functions in the old revision's order.
     pub functions: Vec<FunctionChange>,
+    /// Machines in the same order as functions.
+    pub machines: Vec<MachineChange>,
+    /// Edits appear as one removal and one addition.
+    pub examples: Vec<ExampleChange>,
+    /// Informational only.
+    pub intents: Vec<IntentChange>,
     /// The overall verdict.
     pub verdict: Verdict,
 }
@@ -105,7 +141,7 @@ fn has_contract(function: &Function) -> bool {
     function.clauses.iter().any(|c| {
         matches!(
             c.kind,
-            syntax::ClauseKind::Requires | syntax::ClauseKind::Ensures
+            ClauseKind::Requires | ClauseKind::Ensures | ClauseKind::Open
         )
     })
 }
@@ -118,7 +154,8 @@ fn same_signature(old: &Unit, new: &Unit) -> bool {
     let shape =
         |u: &Unit| -> Vec<usize> { u.program.enums.iter().map(|e| e.variants.len()).collect() };
     let types = |f: &Function| -> Vec<Type> { f.params.iter().map(|(_, t)| t.clone()).collect() };
-    a.generic.params == b.generic.params
+    a.is_runtime() == b.is_runtime()
+        && a.generic.params == b.generic.params
         && types(a) == types(b)
         && a.ret == b.ret
         && shape(old) == shape(new)
@@ -134,6 +171,16 @@ fn same_signature(old: &Unit, new: &Unit) -> bool {
             .map(|e| &e.fields))
 }
 
+fn uncontracted_table(f: &Function) -> bool {
+    matches!(f.body, Body::Decide(..)) && !f.clauses.iter().any(|c| c.kind == ClauseKind::Ensures)
+}
+
+fn table_changed(old: &Unit, new: &Unit) -> bool {
+    (uncontracted_table(old.source) || uncontracted_table(new.source))
+        && (old.callee_bodies != new.callee_bodies
+            || identity::decision_key(old) != identity::decision_key(new))
+}
+
 fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers) -> Change {
     let (Some(a), Some(b)) = (old.program.functions.first(), new.program.functions.first()) else {
         return Change::SignatureChanged;
@@ -142,7 +189,12 @@ fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers) -> Change {
         return Change::SignatureChanged;
     }
     if !has_contract(a) && !has_contract(b) {
-        return Change::NoContract;
+        return match (strength::extra_effects(b, a), strength::extra_effects(a, b)) {
+            (Some(l), Some(_)) => Change::Incomparable(l),
+            (Some(l), None) => Change::Weaker(l),
+            (None, Some(_)) => Change::Stronger,
+            (None, None) => Change::NoContract,
+        };
     }
     // Both queries mention both contracts. A collection comparison may
     // occur only in the old clauses, even when the signatures match.
@@ -165,24 +217,25 @@ fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers) -> Change {
     }
 }
 
-fn parse(source: &str, side: Side) -> Result<syntax::Program, (Side, Diagnostic)> {
-    let mut program = syntax::parse(source).map_err(|d| (side, d))?;
-    check::check(&mut program, &[]).map_err(|d| (side, d))?;
-    if let Some(machine) = program.machines.first() {
-        return Err((
-            side,
-            Diagnostic::new(machine.line, "machines aren't compared yet"),
-        ));
-    }
-    Ok(program)
+/// Compares two single-file programs.
+pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side, Diagnostic)> {
+    let file = |source: &str| Sources::files(vec![(String::new(), source.to_owned())]);
+    programs(&file(old), &file(new), solvers)
 }
 
-/// Compares the contracts of two revisions of a file.
-pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side, Diagnostic)> {
+/// Checks both revisions as complete programs before comparing their declarations.
+pub fn programs(
+    old: &Sources,
+    new: &Sources,
+    solvers: &Solvers,
+) -> Result<Comparison, (Side, Diagnostic)> {
     let solvers = &solvers.for_check();
-    let (old_program, new_program) = (parse(old, Side::Old)?, parse(new, Side::New)?);
-    let (mut old_units, mut new_units) =
-        (identity::units(&old_program), identity::units(&new_program));
+    let (old_program, _) = package::program_of(old).map_err(|d| (Side::Old, d))?;
+    let (new_program, _) = package::program_of(new).map_err(|d| (Side::New, d))?;
+    let (mut old_units, mut new_units) = (
+        identity::declarations(&old_program),
+        identity::declarations(&new_program),
+    );
     let old_specs = specs::Contracts::check(&old_program, solvers);
     let new_specs = specs::Contracts::check(&new_program, solvers);
     for unit in old_units.iter_mut().chain(&mut new_units) {
@@ -192,6 +245,7 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
     let renamed_outside =
         |old: &Function, new: &Function| outside::renamed((&old_program, old), (&new_program, new));
     let mut functions = Vec::new();
+    let mut intents = Vec::new();
     let mut matched_old = vec![false; old_units.len()];
     for unit in &new_units {
         let name = unit.source.name.clone();
@@ -199,6 +253,12 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
         let change = match find(&old_units, &name) {
             Some(i) => {
                 matched_old[i] = true;
+                declarations::intent(
+                    &mut intents,
+                    &name,
+                    &old_units[i].source.intent,
+                    &unit.source.intent,
+                );
                 changed_spec_callers =
                     new_specs.changed_callers(&old_specs, old_units[i].source, unit.source);
                 let failed = old_specs
@@ -214,6 +274,14 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
                                 if renamed_outside(old_source, unit.source) =>
                             {
                                 Change::SignatureChanged
+                            }
+                            Change::Equivalent | Change::Stronger | Change::NoContract
+                                if table_changed(&old_units[i], unit) =>
+                            {
+                                Change::Undecided(
+                                    "decide table or a dependency changed without an ensures"
+                                        .into(),
+                                )
                             }
                             change => change,
                         }
@@ -240,11 +308,22 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
                 && new_units.iter().any(|u| {
                     u.source.name == f.name
                         && u.hash == old_unit.hash
+                        && !table_changed(old_unit, u)
                         && !renamed_outside(old_unit.source, u.source)
                 })
         });
         match renamed {
-            Some(f) => f.change = Change::Renamed(old_unit.source.name.clone()),
+            Some(f) => {
+                if let Some(i) = find(&new_units, &f.name) {
+                    declarations::intent(
+                        &mut intents,
+                        &f.name,
+                        &old_unit.source.intent,
+                        &new_units[i].source.intent,
+                    );
+                }
+                f.change = Change::Renamed(old_unit.source.name.clone());
+            }
             None => functions.push(FunctionChange {
                 name: old_unit.source.name.clone(),
                 change: Change::Removed,
@@ -252,19 +331,29 @@ pub fn diff(old: &str, new: &str, solvers: &Solvers) -> Result<Comparison, (Side
             }),
         }
     }
-    let weakened = functions.iter().any(|f| {
-        matches!(
-            f.change,
-            Change::Weaker(_) | Change::Incomparable(_) | Change::Removed
-        )
-    });
-    let undecided = functions
+    let machines = declarations::machines(&old_program, &new_program, &mut intents);
+    let examples = declarations::examples(&old_program, &new_program);
+    let mut verdict = Verdict::Kept;
+    for change in functions
         .iter()
-        .any(|f| matches!(f.change, Change::Undecided(_) | Change::SignatureChanged));
-    let verdict = match (weakened, undecided) {
-        (true, _) => Verdict::Weakened,
-        (false, true) => Verdict::Undecided,
-        (false, false) => Verdict::Kept,
-    };
-    Ok(Comparison { functions, verdict })
+        .map(|f| &f.change)
+        .chain(machines.iter().map(|m| &m.change))
+        .chain(examples.iter().map(|e| &e.change))
+    {
+        match change {
+            Change::Weaker(_) | Change::Incomparable(_) | Change::Removed => {
+                verdict = Verdict::Weakened;
+                break;
+            }
+            Change::Undecided(_) | Change::SignatureChanged => verdict = Verdict::Undecided,
+            _ => {}
+        }
+    }
+    Ok(Comparison {
+        functions,
+        machines,
+        examples,
+        intents,
+        verdict,
+    })
 }
