@@ -21,6 +21,7 @@
 //! that lowering finds ill-typed, is a fault of the compiler: the build
 //! stops with exit code 101 and writes nothing.
 
+pub mod cabi;
 mod counts;
 #[cfg(test)]
 mod differential;
@@ -315,7 +316,15 @@ fn written(
     let mut module = ir::Module::new(program);
     module.solvers = solvers;
     module.proofs = proofs;
-    let symbol = module
+    let symbol = symbol(&mut module, index, names)?;
+    Ok((module.finish(), symbol))
+}
+
+/// The symbol of `program.functions[index]`, which `module` writes along with
+/// every function it calls, or a refusal of what native code doesn't build
+/// yet.
+fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<String, Diagnostic> {
+    module
         .function(index)
         .map_err(|refused| match refused.reason {
             ir::Reason::Unsupported(what) => unsupported(
@@ -329,8 +338,7 @@ fn written(
                 ..Diagnostic::new(refused.line, reason)
                     .in_file(names.get(refused.file).map_or("", String::as_str))
             },
-        })?;
-    Ok((module.finish(), symbol))
+        })
 }
 
 /// Checks `native` and writes it as LLVM IR when every obligation is proved
