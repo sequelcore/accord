@@ -9,10 +9,15 @@ git show main:rule.accord | accord diff - rule.accord
 ```
 
 `accord diff` compares two programs for promises the new revision no
-longer makes. Give a file or a folder on either side. A folder loads its
-`.accord` files together with the packages it imports. Pass the folder
-when a rule uses a type declared in a sibling file. A file stands alone,
-as does standard input (`-`), which can supply one side.
+longer makes. Give a file or a folder on either side. Pass the folder
+when a rule uses a type declared in a sibling file. It must contain at
+least one `.accord` file directly. If the files are under `src`, pass
+`src`. A file stands alone, as does standard input (`-`), which can
+supply one side.
+
+Accord loads imported packages with the program. The bundled standard
+library is available to both revisions, so dropping `import std` doesn't
+count as removing its functions.
 
 `diff` checks names and types before comparing declarations. Use
 `accord check` separately to verify the implementation and run examples.
@@ -34,7 +39,8 @@ that became open. An unreachable `open when` adds no freedom.
 Effects are permissions. Adding `files_write` or `process` weakens a
 signature, even if the body never uses the permission. Removing a
 permission strengthens it. Order doesn't matter. This check includes
-`runtime fn` declarations.
+`runtime fn` declarations. An added permission still counts as a loss
+when a changed signature or an unproved spec blocks the logical comparison.
 
 | Change | Meaning |
 | --- | --- |
@@ -46,13 +52,15 @@ permission strengthens it. Order doesn't matter. This check includes
 | `added` | Only in the new revision |
 | `removed` | Only in the old revision: its guarantees are gone |
 | `renamed` | The same definition under a new name |
-| `signature_changed` | Its parameter or result types, [outside names](#names-outside-accord) or runtime status changed |
+| `signature_changed` | Its parameter or result types, [outside names](#names-outside-accord) or runtime status changed, or it lost `pub` |
 | `no_contract` | Neither revision has `requires`, `ensures` or `open when`, and no signature or table change was flagged |
 
 A function's change reports one loosening when several apply. It can
 show a rejected input, a newly allowed result for an input, a newly
 open input or added effects. Functions match by name across the program.
-Parameters match by position, so renaming one changes nothing.
+Parameters match by position, so renaming one changes nothing. A known
+loss is `weaker` even if the reverse comparison is undecided. Only a
+loss in each direction establishes `incomparable`.
 
 If either revision has a `decide` table without an `ensures`, `diff`
 also compares the checked rows in order and the definitions they use.
@@ -66,6 +74,8 @@ To recognize a rename, `diff` requires the same
 [definition hash](receipt-json.md#definition-identity). Changing an unused
 `let` initializer or the value tested by a `match` while renaming a
 function produces `removed` and `added`, even if the result stays the same.
+Renaming a function while making it private also counts as a removal
+and an addition.
 
 ## Machines, examples and intent
 
@@ -85,10 +95,13 @@ parts structurally.
   match. This comparison does not prove reachability or induction.
 
 Function examples and machine runs match by target, checked arguments or
-steps, and expected result or final condition. Order and formatting don't
-matter. Each copy counts. Editing an example removes the old one and
-adds the new one. A removal makes the verdict `weakened` even if the
-function's contract is equivalent.
+steps, and expected result or final condition. Examples follow recognized
+function renames. Steps keep their init or event name. Arguments, variants
+and record fields match by position, as they do in contracts. Reordering
+variants can therefore change an example even when its text stays the same.
+Declaration order and formatting don't matter. Each copy counts. Editing
+an example removes the old one and adds the new one. A removal makes the
+verdict `weakened` even if the function's contract is equivalent.
 
 An `intent changed` notice shows the previous and new prose on a matched
 function, machine or member. Intent is unchecked. The notice alone
@@ -122,8 +135,8 @@ this signature check.
 
 Each contract uses its own revision's spec definitions, including calls
 through other spec functions. If either revision cannot establish that a
-needed definition is defined for every input, the comparison of that
-contract is `undecided`.
+needed definition is defined for every input, the logical comparison of
+that contract is `undecided`. An added effect takes precedence.
 
 For [recursive rewrites](checking.md#what-accord-can-prove), `diff` pairs
 functions by name, then by call order for unmatched names. If the

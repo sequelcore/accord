@@ -523,6 +523,38 @@ fn effects_are_permissions_independent_of_the_postcondition() {
 }
 
 #[test]
+fn added_effects_survive_undefined_specs_and_changed_signatures() {
+    let before = "spec fn at(xs: List<Bool>, i: i64) -> Bool { xs[i] }
+fn f(xs: List<Bool>) -> Bool requires at(xs: xs, i: 0) { true }";
+    let after = before.replace(" requires", " / { process } requires");
+    for (old, new) in [
+        (before, after.as_str()),
+        (
+            "fn f() -> Bool { true }",
+            "fn f(n: Bool) -> Bool / { process } { n }",
+        ),
+    ] {
+        let result = compare(old, new);
+        assert_eq!(result.verdict, Verdict::Weakened, "{result:?}");
+        assert_eq!(
+            result.functions.last().unwrap().change,
+            Change::Weaker(Loosening::Effects(vec!["process".into()]))
+        );
+        assert_eq!(compare(new, old).verdict, Verdict::Undecided);
+    }
+}
+
+#[test]
+fn making_a_function_private_cannot_pass_as_a_rename() {
+    let public = "pub fn allow() -> Bool ensures result { true }";
+    let private = public.replace("pub ", "");
+    assert_eq!(only(&compare(public, &private)), &Change::SignatureChanged);
+    let moved = compare(public, &private.replace("allow", "permit"));
+    assert_eq!(moved.verdict, Verdict::Weakened);
+    assert_eq!(moved.functions[1].change, Change::Removed);
+}
+
+#[test]
 fn runtime_signatures_also_declare_effects_and_intent() {
     let before = "runtime fn coin() -> Bool / { stdin }";
     let after = "runtime fn coin() -> Bool / { stdin, process } intent \"Flip a coin.\"";
@@ -573,6 +605,83 @@ fn examples_are_compared_as_declarations_including_machine_runs() {
 }
 
 #[test]
+fn examples_follow_renames_and_ignore_unused_standard_imports() {
+    let before = "fn allow(ok: Bool) -> Bool { ok }\nexample allow(true) == true";
+    let after = before.replace("allow", "permit");
+    let renamed = compare(before, &after);
+    assert_eq!(only(&renamed), &Change::Renamed("allow".into()));
+    assert!(renamed.examples.is_empty());
+    assert_eq!(renamed.verdict, Verdict::Kept);
+    let changed = compare(before, &after.replace("== true", "== false"));
+    assert_eq!(changed.verdict, Verdict::Weakened);
+    assert_eq!(changed.examples[1].name, "allow");
+    let dropped = compare(&format!("import std\n{before}"), before);
+    assert_eq!(only(&dropped), &Change::NoContract);
+    assert_eq!(dropped.verdict, Verdict::Kept);
+
+    // Both the name and the generated instance number change.
+    let generic = "fn keep<T>(v: T) -> T { v }\nexample keep(true) == true";
+    let moved = compare(
+        &format!("import std\n{generic}"),
+        &generic.replace("keep", "retain"),
+    );
+    assert_eq!(only(&moved), &Change::Renamed("keep".into()));
+    assert!(moved.examples.is_empty());
+}
+
+#[test]
+fn examples_bind_variants_and_record_fields_by_position() {
+    let before = "enum Mode { A, B }
+fn allow(m: Mode) -> Bool ensures m == A implies result open when m == B { true }
+example allow(B) == true";
+    let after = "enum Mode { B, A }
+fn allow(m: Mode) -> Bool ensures m == B implies result open when m == A { m == B }
+example allow(B) == true";
+    let record = "record Pair { first: Bool, second: Bool }
+fn read(p: Pair) -> Bool { p.first }
+example read(Pair { first: true, second: false }) == true";
+    let reordered = record.replace("first: Bool, second: Bool", "second: Bool, first: Bool");
+    let expected = "enum Mode { A, B }\nfn pick() -> Mode { B }\nexample pick() == B";
+    let swapped = expected.replace("A, B", "B, A");
+    for (old, new) in [
+        (before, after),
+        (record, reordered.as_str()),
+        (expected, swapped.as_str()),
+    ] {
+        let result = compare(old, new);
+        assert_eq!(result.verdict, Verdict::Weakened, "{result:?}");
+        assert_eq!(result.examples[1].change, Change::Removed);
+    }
+    let renamed = before
+        .replace("Mode", "Choice")
+        .replace(" B ", " Second ")
+        .replace("(B)", "(Second)");
+    assert_eq!(compare(before, &renamed).verdict, Verdict::Kept);
+    let renamed = record.replace("first", "left");
+    assert_eq!(compare(record, &renamed).verdict, Verdict::Kept);
+}
+
+#[test]
+fn runs_bind_event_arguments_by_position_and_steps_by_name() {
+    let before = "enum Mode { A, B }
+machine Switch {
+    state { on: Bool }
+    init start() { next { on: false } }
+    event set(m: Mode) { next { on: m == B } }
+    event reset(m: Mode) { next { on: false } }
+}
+example Switch start() set(B) gives on";
+    let reordered = before.replace("A, B", "B, A").replace("m == B", "m == A");
+    for after in [reordered, before.replace("set(B)", "reset(B)")] {
+        let result = compare(before, &after);
+        assert_eq!(result.verdict, Verdict::Weakened, "{result:?}");
+        assert_eq!(result.examples[1].change, Change::Removed);
+    }
+    let renamed = before.replace("m:", "mode:").replace("m ==", "mode ==");
+    assert_eq!(compare(before, &renamed).verdict, Verdict::Kept);
+}
+
+#[test]
 fn intent_edits_are_visible_without_a_proof_claim() {
     let old = format!("fn allow() -> Bool intent \"Allow.\" {{ true }}\n{MACHINE}");
     let new = old
@@ -591,6 +700,28 @@ fn intent_edits_are_visible_without_a_proof_claim() {
     assert_eq!(json["intents"][0]["new"], "Deny.");
     assert_eq!(json["intents"][1]["name"], "Counter");
     assert_eq!(json["intents"][2]["name"], "Counter.press");
+}
+
+#[test]
+fn folder_diff_rejects_a_root_with_only_nested_sources() {
+    use std::{fs, process::Command};
+    let root = std::env::temp_dir().join(format!("accord-nested-diff-{}", std::process::id()));
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("rule.accord"), ADD).unwrap();
+    for (old, new) in [(&root, &src), (&src, &root)] {
+        let result = Command::new(env!("CARGO_BIN_EXE_accord"))
+            .arg("diff")
+            .arg(old)
+            .arg(new)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(4), "{result:?}");
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.contains(&format!("{}:", root.display())), "{error}");
+        assert!(error.contains(".accord"), "{error}");
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub enum Change {
     Equivalent,
     /// The new contract promises more, or accepts more inputs, and nothing less.
     Stronger,
-    /// The new contract promises less; the old one is stronger.
+    /// A known loss, even when the reverse comparison is undecided.
     Weaker(Loosening),
     /// Each is stronger somewhere; this is where the new one loosened.
     Incomparable(Loosening),
@@ -68,8 +68,8 @@ pub enum Change {
     Removed,
     /// The same definition under the old name.
     Renamed(String),
-    /// The parameter or result types changed, or a name their values have
-    /// outside Accord, so the contracts can't be compared.
+    /// The types, outside names or runtime status changed, or the function
+    /// is no longer public.
     SignatureChanged,
     /// Neither revision has logical clauses, and no other change was flagged.
     NoContract,
@@ -181,39 +181,54 @@ fn table_changed(old: &Unit, new: &Unit) -> bool {
             || identity::decision_key(old) != identity::decision_key(new))
 }
 
-fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers) -> Change {
-    let (Some(a), Some(b)) = (old.program.functions.first(), new.program.functions.first()) else {
-        return Change::SignatureChanged;
-    };
-    if !same_signature(old, new) {
-        return Change::SignatureChanged;
-    }
-    if !has_contract(a) && !has_contract(b) {
-        return match (strength::extra_effects(b, a), strength::extra_effects(a, b)) {
-            (Some(l), Some(_)) => Change::Incomparable(l),
-            (Some(l), None) => Change::Weaker(l),
-            (None, Some(_)) => Change::Stronger,
-            (None, None) => Change::NoContract,
+fn compare(old: &mut Unit, new: &Unit, solvers: &Solvers, failed: Option<String>) -> Change {
+    let added = strength::extra_effects(new.source, old.source);
+    let removed = strength::extra_effects(old.source, new.source);
+    let blocked = failed
+        .map(Change::Undecided)
+        .or_else(|| (!same_signature(old, new)).then_some(Change::SignatureChanged));
+    // A permission alone can witness a loss. Removing one can establish
+    // strength only when the logical comparison also succeeds.
+    if blocked.is_some() || (!has_contract(old.source) && !has_contract(new.source)) {
+        return match (added, removed, blocked) {
+            (Some(l), Some(_), _) => Change::Incomparable(l),
+            (Some(l), None, _) => Change::Weaker(l),
+            (None, _, Some(change)) => change,
+            (None, Some(_), None) => Change::Stronger,
+            (None, None, None) => Change::NoContract,
         };
     }
     // Both queries mention both contracts. A collection comparison may
     // occur only in the old clauses, even when the signatures match.
     let mut declarations = new.program.clone();
     specs::merge(old, new, &mut declarations, solvers);
-    let a = &old.program.functions[0];
+    let (a, b) = (&old.program.functions[0], &new.program.functions[0]);
     declarations.functions[0]
         .clauses
         .extend_from_slice(&a.clauses);
     let definitions = crate::obligation::definitions(&declarations);
     // The new revision's names read the loosenings in source terms.
-    let new_is_strong = at_least_as_strong((b, new), (a, old), new, &definitions, solvers);
-    let old_is_strong = at_least_as_strong((a, old), (b, new), new, &definitions, solvers);
+    let new_is_strong = match added {
+        Some(loss) => Ok(Some(loss)),
+        None => at_least_as_strong((b, new), (a, old), new, &definitions, solvers),
+    };
+    let old_is_strong = match removed {
+        Some(loss) => Ok(Some(loss)),
+        None => at_least_as_strong((a, old), (b, new), new, &definitions, solvers),
+    };
+    directions(new_is_strong, old_is_strong)
+}
+
+fn directions(
+    new_is_strong: Result<Option<Loosening>, String>,
+    old_is_strong: Result<Option<Loosening>, String>,
+) -> Change {
     match (new_is_strong, old_is_strong) {
+        (Ok(Some(loosening)), Ok(Some(_))) => Change::Incomparable(loosening),
+        (Ok(Some(loosening)), _) => Change::Weaker(loosening),
         (Err(reason), _) | (_, Err(reason)) => Change::Undecided(reason),
         (Ok(None), Ok(None)) => Change::Equivalent,
         (Ok(None), Ok(Some(_))) => Change::Stronger,
-        (Ok(Some(loosening)), Ok(None)) => Change::Weaker(loosening),
-        (Ok(Some(loosening)), Ok(Some(_))) => Change::Incomparable(loosening),
     }
 }
 
@@ -230,8 +245,14 @@ pub fn programs(
     solvers: &Solvers,
 ) -> Result<Comparison, (Side, Diagnostic)> {
     let solvers = &solvers.for_check();
-    let (old_program, _) = package::program_of(old).map_err(|d| (Side::Old, d))?;
-    let (new_program, _) = package::program_of(new).map_err(|d| (Side::New, d))?;
+    let revision = |sources: &Sources, side| {
+        if sources.packages.first().is_none_or(|p| p.files.is_empty()) {
+            return Err((side, Diagnostic::new(0, "no `.accord` file in this folder")));
+        }
+        package::program_of(sources).map_err(|d| (side, d))
+    };
+    let (old_program, _) = revision(old, Side::Old)?;
+    let (new_program, _) = revision(new, Side::New)?;
     let (mut old_units, mut new_units) = (
         identity::declarations(&old_program),
         identity::declarations(&new_program),
@@ -242,8 +263,9 @@ pub fn programs(
         specs::retain_contract_specs(unit);
     }
     let find = |units: &[Unit<'_>], name: &str| units.iter().position(|u| u.source.name == name);
-    let renamed_outside =
-        |old: &Function, new: &Function| outside::renamed((&old_program, old), (&new_program, new));
+    let interface_changed = |old: &Function, new: &Function| {
+        (old.public && !new.public) || outside::renamed((&old_program, old), (&new_program, new))
+    };
     let mut functions = Vec::new();
     let mut intents = Vec::new();
     let mut matched_old = vec![false; old_units.len()];
@@ -264,28 +286,21 @@ pub fn programs(
                 let failed = old_specs
                     .failure(&name, "old")
                     .or_else(|| new_specs.failure(&name, "new"));
-                match failed {
-                    Some(reason) => Change::Undecided(reason),
-                    None => {
-                        let old_source = old_units[i].source;
-                        match compare(&mut old_units[i], unit, solvers) {
-                            // What it newly allows says more than a new name.
-                            Change::Equivalent | Change::Stronger | Change::NoContract
-                                if renamed_outside(old_source, unit.source) =>
-                            {
-                                Change::SignatureChanged
-                            }
-                            Change::Equivalent | Change::Stronger | Change::NoContract
-                                if table_changed(&old_units[i], unit) =>
-                            {
-                                Change::Undecided(
-                                    "decide table or a dependency changed without an ensures"
-                                        .into(),
-                                )
-                            }
-                            change => change,
-                        }
+                let old_source = old_units[i].source;
+                match compare(&mut old_units[i], unit, solvers, failed) {
+                    Change::Equivalent | Change::Stronger | Change::NoContract
+                        if interface_changed(old_source, unit.source) =>
+                    {
+                        Change::SignatureChanged
                     }
+                    Change::Equivalent | Change::Stronger | Change::NoContract
+                        if table_changed(&old_units[i], unit) =>
+                    {
+                        Change::Undecided(
+                            "decide table or a dependency changed without an ensures".into(),
+                        )
+                    }
+                    change => change,
                 }
             }
             None => Change::Added,
@@ -309,7 +324,7 @@ pub fn programs(
                     u.source.name == f.name
                         && u.hash == old_unit.hash
                         && !table_changed(old_unit, u)
-                        && !renamed_outside(old_unit.source, u.source)
+                        && !interface_changed(old_unit.source, u.source)
                 })
         });
         match renamed {
@@ -332,7 +347,7 @@ pub fn programs(
         }
     }
     let machines = declarations::machines(&old_program, &new_program, &mut intents);
-    let examples = declarations::examples(&old_program, &new_program);
+    let examples = declarations::examples(&old_program, &new_program, &functions);
     let mut verdict = Verdict::Kept;
     for change in functions
         .iter()
@@ -356,4 +371,22 @@ pub fn programs(
         intents,
         verdict,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, Loosening, directions};
+
+    #[test]
+    fn an_unknown_reverse_direction_cannot_erase_a_counterexample() {
+        let loss = Loosening::Rejects(Vec::new());
+        assert_eq!(
+            directions(Ok(Some(loss.clone())), Err("unknown".into())),
+            Change::Weaker(loss.clone())
+        );
+        assert_eq!(
+            directions(Err("unknown".into()), Ok(Some(loss))),
+            Change::Undecided("unknown".into())
+        );
+    }
 }

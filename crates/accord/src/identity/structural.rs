@@ -222,10 +222,12 @@ pub(super) fn units<'a>(
 }
 
 /// Diff sees declared runtime signatures too. Synthetic functions produced
-/// by lowering folds have no declaration of their own.
+/// by lowering folds have no declaration of their own. The bundled library
+/// remains available to callers even if one revision drops its import.
 pub(crate) fn declarations(program: &Program) -> Vec<Unit<'_>> {
     select(program, None, |f| {
         !matches!(f.body, crate::syntax::Body::Fold(_))
+            && !matches!(f.name.split_once('.'), Some((crate::package::STANDARD, _)))
     })
 }
 

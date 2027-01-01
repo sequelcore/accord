@@ -107,9 +107,6 @@ pub(super) fn at_least_as_strong(
     if let Some(inputs) = rejected(stronger, weaker, &prelude, &params, solvers)? {
         return Ok(Some(Loosening::Rejects(names_from.source_inputs(&inputs))));
     }
-    if let Some(effects) = extra_effects(s, w) {
-        return Ok(Some(effects));
-    }
     // Every previously admitted, closed input must stay closed. Having
     // checked admission above, the only new rejection here is a freedom.
     if s.clauses.iter().any(|c| c.kind == ClauseKind::Open)

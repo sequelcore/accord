@@ -1,7 +1,7 @@
 //! Declarations outside the function strength relation. Compare checked
 //! structure, keeping source locations and formatting out of the decision.
 
-use super::{Change, ExampleChange, IntentChange, Loosening, MachineChange};
+use super::{Change, ExampleChange, FunctionChange, IntentChange, Loosening, MachineChange};
 use crate::identity::expression_key;
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type};
 use crate::{evidence, identity};
@@ -27,17 +27,32 @@ pub(super) fn intent(
 struct Example<'a> {
     machine: bool,
     name: &'a str,
+    type_arguments: &'a [Type],
     inputs: Vec<Vec<u8>>,
     expected: Vec<u8>,
 }
 
 fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
+    if program.examples.is_empty() && program.machine_examples.is_empty() {
+        return Vec::new();
+    }
+    let value = identity::example_keys(program);
     let calls = program.examples.iter().map(|e| {
+        // The checker numbers generic instances in discovery order. That
+        // number can change with an unrelated import or example.
+        let Some(target) = program.functions.iter().find(|f| f.name == e.function) else {
+            unreachable!("a checked example names a function")
+        };
         let key = Example {
             machine: false,
-            name: &e.function,
-            inputs: e.args.iter().map(|(_, x)| expression_key(x)).collect(),
-            expected: expression_key(&e.expected),
+            name: target.origin(),
+            type_arguments: target
+                .generic
+                .instance
+                .as_ref()
+                .map_or(&[], |(_, args)| args.as_slice()),
+            inputs: e.args.iter().map(|(_, x)| value(x)).collect(),
+            expected: value(&e.expected),
         };
         (key, e.text.as_str())
     });
@@ -45,23 +60,35 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
         let key = Example {
             machine: true,
             name: &e.machine,
-            inputs: e.steps.iter().map(expression_key).collect(),
-            expected: expression_key(&e.gives),
+            type_arguments: &[],
+            inputs: e.steps.iter().map(&value).collect(),
+            expected: value(&e.gives),
         };
         (key, e.text.as_str())
     });
     calls.chain(runs).collect()
 }
 
-pub(super) fn examples(old: &Program, new: &Program) -> Vec<ExampleChange> {
+pub(super) fn examples(
+    old: &Program,
+    new: &Program,
+    functions: &[FunctionChange],
+) -> Vec<ExampleChange> {
     let mut remaining = examples_in(old);
     let mut edits = Vec::new();
-    for (key, text) in examples_in(new) {
+    for (mut key, text) in examples_in(new) {
+        let name = key.name;
+        if !key.machine
+            && let Some(f) = functions.iter().find(|f| f.name == name)
+            && let Change::Renamed(was) = &f.change
+        {
+            key.name = was;
+        }
         if let Some(i) = remaining.iter().position(|(old, _)| *old == key) {
             remaining.remove(i);
         } else {
             edits.push(ExampleChange {
-                name: key.name.to_owned(),
+                name: name.to_owned(),
                 text: text.to_owned(),
                 change: Change::Added,
             });

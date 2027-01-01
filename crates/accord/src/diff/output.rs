@@ -70,8 +70,7 @@ fn change_text(name: &str, change: &Change) -> String {
         Change::Renamed(old) => format!(": was `{old}`"),
         Change::Removed => ": its guarantees are gone".to_string(),
         Change::SignatureChanged => {
-            ": its types, outside names or runtime status changed, so the contracts can't be compared"
-                .to_string()
+            ": its types, outside names, visibility or runtime status changed".to_string()
         }
         _ => String::new(),
     };
