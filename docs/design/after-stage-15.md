@@ -49,8 +49,10 @@ slow one, so this comes first.
   program. How the time divides on `wc` is open
   ([#207](https://github.com/sequelcore/accord/issues/207),
   [#220](https://github.com/sequelcore/accord/issues/220)).
-- `accord build` attaches no ledger for either target, so it decides every
-  obligation again. `check` and `run` reuse them.
+- At the decision revision, `accord build` attached no ledger for either
+  target. By [the stage 18 measurements](measurements/2026-12-31-stage-18/README.md),
+  both build targets used the shared ledger. The measurements separate
+  repeated verification from native compilation.
 - The same baseline attributed about 60% of the build time of both E2
   programs to `clang -O2`. A spot check at this revision gave less for the
   scorer: 1.6 s to compile its LLVM IR, without linking, in builds of 5.3 and
