@@ -7,8 +7,9 @@ import { accordLanguage } from './language.js'
 
 export const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const parser = read('../crates/accord/src/syntax/parser.rs')
-export const keywords = parser.split('fn is_keyword(')[1].split('}')[0].match(/"[a-z_]+"/g)
-  .map(word => word.slice(1, -1))
+// Only the match patterns are reserved words. The arms return diagnostic labels.
+const patterns = parser.split('fn reserved_for(')[1].split('}')[0]
+export const keywords = Array.from(patterns.matchAll(/"([a-z_]+)"\s*(?=\||=>)/g), match => match[1])
 const { language } = accordLanguage(keywords)
 
 function highlight(source) {

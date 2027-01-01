@@ -2,11 +2,17 @@ import { existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { challenges, faultId, fixedId, index, lessons, origin, page, programs, read, repositoryLinks, routes, starterId } from './docs.js'
+import { challenges, faultId, fixedId, index, keywords, lessons, origin, page, programs, read, repositoryLinks, routes, starterId } from './docs.js'
 import { docsServer } from './server.js'
 import { describe, diagnosticText } from './verification.js'
 import { check } from './check.js'
 import { glossary } from './help.js'
+
+test('the editor offers reserved words and built-ins without diagnostic labels', () => {
+  for (const word of ['length', 'slice', 'requires', 'import']) assert.ok(keywords.includes(word), word)
+  assert.ok(!keywords.includes('keyword'))
+  assert.ok(!keywords.includes('built-in function'))
+})
 
 test('cursor help links to real sections of the language reference', () => {
   for (const [word, [reference, explanation]] of glossary) {
