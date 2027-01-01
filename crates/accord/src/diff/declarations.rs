@@ -27,7 +27,7 @@ pub(super) fn intent(
 struct Example<'a> {
     machine: bool,
     name: &'a str,
-    type_arguments: &'a [Type],
+    type_arguments: Vec<u8>,
     inputs: Vec<Vec<u8>>,
     expected: Vec<u8>,
 }
@@ -37,6 +37,7 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
         return Vec::new();
     }
     let value = identity::example_keys(program);
+    let instance = identity::instance_keys(program);
     let calls = program.examples.iter().map(|e| {
         // The checker numbers generic instances in discovery order. That
         // number can change with an unrelated import or example.
@@ -46,11 +47,7 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
         let key = Example {
             machine: false,
             name: target.origin(),
-            type_arguments: target
-                .generic
-                .instance
-                .as_ref()
-                .map_or(&[], |(_, args)| args.as_slice()),
+            type_arguments: instance(target),
             inputs: e.args.iter().map(|(_, x)| value(x)).collect(),
             expected: value(&e.expected),
         };
@@ -60,7 +57,7 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
         let key = Example {
             machine: true,
             name: &e.machine,
-            type_arguments: &[],
+            type_arguments: Vec::new(),
             inputs: e.steps.iter().map(&value).collect(),
             expected: value(&e.gives),
         };

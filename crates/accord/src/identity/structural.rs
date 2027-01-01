@@ -339,6 +339,19 @@ fn select<'a>(
         .collect()
 }
 
+/// Instance numbers and private type names can change between revisions.
+/// Keep the concrete argument types and their field and variant structure.
+pub(crate) fn instance_keys(program: &Program) -> impl Fn(&Function) -> Vec<u8> {
+    let index = Index::new(program);
+    move |target| {
+        let mut names = Renamer::new(&index, false);
+        let mut encoding = Encoding::default();
+        encoding.arguments(&names.arguments(&target.generic));
+        encoding.types(&mut names);
+        encoding.tree
+    }
+}
+
 /// A checked expression without locations or formatting. Keep source names
 /// for free variables such as state fields. Used only for declaration diffs.
 pub(crate) fn expression_key(expr: &crate::syntax::Expr) -> Vec<u8> {

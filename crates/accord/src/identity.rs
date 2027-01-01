@@ -16,7 +16,9 @@
 mod normalize;
 mod source;
 mod structural;
-pub(crate) use structural::{decision_key, declarations, example_hash, expression_key};
+pub(crate) use structural::{
+    decision_key, declarations, example_hash, expression_key, instance_keys,
+};
 
 use normalize::Renamer;
 use sha2::{Digest, Sha256};

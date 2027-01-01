@@ -630,6 +630,32 @@ fn examples_follow_renames_and_ignore_unused_standard_imports() {
 }
 
 #[test]
+fn private_type_renames_preserve_generic_examples() {
+    let source = "record Pair { first: Bool }
+fn keep<T>(v: T) -> T { v }
+example keep(Pair { first: true }) == Pair { first: true }";
+    let result = compare(source, &source.replace("Pair", "Duo"));
+    assert!(result.examples.is_empty(), "{result:?}");
+    assert_eq!(result.verdict, Verdict::Kept);
+}
+
+#[test]
+fn matching_renames_reserves_public_candidates_for_public_functions() {
+    let result = compare(
+        "fn a() -> Bool { true }\npub fn b() -> Bool { true }",
+        "pub fn c() -> Bool { true }\nfn d() -> Bool { true }",
+    );
+    assert_eq!(result.verdict, Verdict::Kept);
+    assert_eq!(result.functions.len(), 2);
+    assert!(
+        result
+            .functions
+            .iter()
+            .all(|f| matches!(f.change, Change::Renamed(_)))
+    );
+}
+
+#[test]
 fn examples_bind_variants_and_record_fields_by_position() {
     let before = "enum Mode { A, B }
 fn allow(m: Mode) -> Bool ensures m == A implies result open when m == B { true }

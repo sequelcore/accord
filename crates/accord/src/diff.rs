@@ -313,11 +313,16 @@ pub fn programs(
     }
     // Compare the structural identities captured before trimming to contracts.
     // Equal result terms alone can hide an edited, evaluated initializer.
-    for (_, old_unit) in old_units
+    // A private definition can match either visibility. Reserve public
+    // candidates for the definitions that require them first.
+    let mut unmatched: Vec<_> = old_units
         .iter()
         .enumerate()
         .filter(|(i, _)| !matched_old[*i])
-    {
+        .map(|(_, unit)| unit)
+        .collect();
+    unmatched.sort_by_key(|unit| !unit.source.public);
+    for old_unit in unmatched {
         let renamed = functions.iter_mut().find(|f| {
             f.change == Change::Added
                 && new_units.iter().any(|u| {

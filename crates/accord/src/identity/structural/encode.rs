@@ -67,7 +67,7 @@ impl Encoding {
         self.len(b.index);
         self.opt(b.bound.as_ref(), |e, b| e.tag(*b as u8));
     }
-    fn arguments(&mut self, args: &[Type]) {
+    pub(super) fn arguments(&mut self, args: &[Type]) {
         self.len(args.len());
         for ty in args {
             self.ty(ty);
