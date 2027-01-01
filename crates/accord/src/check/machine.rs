@@ -90,6 +90,7 @@ pub(super) fn check(
         machines: Vec::new(),
         examples: Vec::new(),
         machine_examples: Vec::new(),
+        ..Default::default()
     })?;
     for invariant in &mut machine.invariants {
         let scope = Scope {

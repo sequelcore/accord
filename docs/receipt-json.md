@@ -59,7 +59,7 @@ Each definition has these fields:
 | `trusted_axioms[]` | Each law its proofs assume that the solvers haven't both proved ([below](#trusted-operations-and-axioms)) |
 | `obligations[]` | Every proof obligation with its outcome |
 | `examples[]` | Every declared example with its execution result |
-| `openness` | Open-case search result and all declared freedoms; null if no ensures |
+| `openness` | Open-case search result and all declared freedoms; null if no ensures, or for a provider's operation |
 | `strength` | Mutation result; null when not run |
 | `not_proved[]` | Limits, each with a stable kind and explanatory message |
 
@@ -90,7 +90,9 @@ The field is still a hexadecimal SHA-256 digest.
 
 `runtime_dependencies[]` lists each [runtime operation](effects.md#runtime-declarations)
 a definition calls: those its own code calls first, then those only a
-function it calls reaches, each once. A `fold` isn't listed here; its rule is
+function it calls reaches, each once. An operation of a
+[capability](effects.md#capabilities-and-providers) is listed too, as
+`Clock.now_ms`, with its capability in `effects`; no provider is named. A `fold` isn't listed here; its rule is
 the `fold_trusted` limit.
 
 | Field | Meaning |
@@ -101,9 +103,11 @@ the `fold_trusted` limit.
 | `effects[]` | Its declared effects, as written |
 | `assumptions[]` | What each call is trusted for, never proved: `returns`, it gives a value rather than running forever; `respects_effects`, it touches only its declared effects; `valid_values`, it gives a valid value of its result type. Always all three |
 
-A caller's proofs know nothing else of the operation: no `ensures` is
+A caller's proofs know nothing else of a runtime operation: no `ensures` is
 assumed of it, so its proofs hold of every value of its result type, and a
 replacement that gives other valid values is held to the same obligations.
+Of a capability's operation they know its `ensures`, which each provider
+proves in its own entry, named as `Ticking.now_ms`.
 
 `trusted_axioms[]` lists the laws a definition's proofs assume and only one
 solver proves. A parametric definition's proofs assume that `<` is a strict
@@ -307,7 +311,10 @@ have been replayed by the interpreter before they are reported.
   and ACC0014, not as `openness_undecided` or ACC0010.
 
 Every free entry is an exact `open when` clause. Open cases, undecided searches
-and blocked ones make standing incomplete. No ensures means null, not determined. A domain enum
+and blocked ones make standing incomplete. No ensures means null, not determined. A
+[provider](effects.md#capabilities-and-providers)'s operation is null too, with
+the limit `openness_not_searched`: its contract is the capability's, which may
+leave a choice to each provider. A domain enum
 variant named Unknown is unrelated to an undecided solver outcome.
 
 ## Mutation and unproved claims

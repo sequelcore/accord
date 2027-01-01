@@ -73,6 +73,15 @@ pub(super) fn signature(d: &Definition) -> String {
     )
 }
 
+/// Whether `d` has a clause of the kind `keyword` names. A clause's text
+/// begins with its keyword, a reserved word, whatever follows it.
+pub(super) fn has_clause(d: &Definition, keyword: &str) -> bool {
+    d.specification.iter().any(|(_, text)| {
+        text.strip_prefix(keyword)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
 pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'static str)> {
     let mut out = vec![
         (
@@ -109,12 +118,37 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
         .runtime_callees
         .iter()
         .partition(|name| crate::syntax::is_traversal(name));
+    macro_rules! operations {
+        () => {
+            "It calls operations of capabilities, and its proofs know only their contracts: they assume each `ensures`, and that each call returns a valid value of its own. A provider written in Accord proves the `ensures`, and this receipt doesn't say which provider a program binds."
+        };
+    }
+    macro_rules! runtime {
+        () => {
+            "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call. Each is trusted to return, to touch only its declared effects and to give a valid value of its result type; `runtime_dependencies` lists them."
+        };
+    }
+    macro_rules! process {
+        () => {
+            "Runtime calls are trusted to return valid values and respect their declared effects. A child launched with process runs outside Accord's effect restrictions. It can read or write files and launch other programs. See runtime_dependencies."
+        };
+    }
+    let operations = d.runtime_dependencies.iter().filter(|r| r.is_operation());
+    let operations = operations.count();
+    let launches = d
+        .runtime_dependencies
+        .iter()
+        .any(|r| r.effects.iter().any(|e| e == "process"));
     if !provided.is_empty() {
         out.push((
             "runtime_trusted",
-            if d.runtime_dependencies.iter().any(|dep| dep.effects.iter().any(|e| e == "process")) {
-                "Runtime calls are trusted to return valid values and respect their declared effects. A child launched with process runs outside Accord's effect restrictions. It can read or write files and launch other programs. See runtime_dependencies."
-            } else { "It calls functions the runtime provides, which are trusted, not proved: its proofs know only the type of each one's result, a value of its own for every call. Each is trusted to return, to touch only its declared effects and to give a valid value of its result type; `runtime_dependencies` lists them." },
+            match (launches, operations) {
+                (true, 0) => process!(),
+                (true, _) => concat!(process!(), " ", operations!()),
+                (false, 0) => runtime!(),
+                (false, n) if n == provided.len() => operations!(),
+                (false, _) => concat!(runtime!(), " ", operations!()),
+            },
         ));
     }
     if !trusted_axioms(d).is_empty() {
@@ -243,16 +277,15 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     } else if examples.iter().any(|e| matches!(e.run, Run::Failed { .. })) {
         out.push(("failed_example", "At least one declared example failed."));
     }
-    if d.specification
-        .iter()
-        .any(|(_, c)| c.starts_with("requires "))
-    {
+    if has_clause(d, "requires") {
         out.push(("admitted_domain", "Guarantees apply only to inputs meeting requires; no behavior is promised for excluded inputs."));
     }
     if d.result_type.is_none() {
         return out;
     }
     match report.openness.iter().find(|o| o.function == d.name) {
+        // A provider's operation, whose open cases aren't searched.
+        None if has_clause(d, "ensures") => out.push(("openness_not_searched", "The contract is its capability's, which may leave a choice to each provider, so open cases were not searched.")),
         None => out.push(("no_postcondition", "No ensures was declared; no postcondition or open-case search establishes the intended result.")),
         Some(o) => {
             match o.openness {

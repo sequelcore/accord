@@ -1,0 +1,19 @@
+// expect: refuted, proved
+// Each call is a value of its own, even with equal arguments.
+capability Crypto {
+    fn sha256(bytes: Bytes) -> Text
+        ensures length(result) == 64
+}
+
+fn repeats(body: Bytes) -> Bool / { Crypto }
+    ensures result
+{
+    sha256(bytes: body) == sha256(bytes: body)
+}
+
+provider Zeros for Crypto {
+    fn sha256(bytes: Bytes) -> Text
+    {
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}

@@ -4,7 +4,7 @@
 use super::Types;
 use super::{Scope, ordered, type_name};
 use crate::Diagnostic;
-use crate::syntax::{Example, Function};
+use crate::syntax::{Example, Function, ProviderBinding};
 
 /// Checks an example's call against its function, and puts its arguments in
 /// the order of the parameters, each labelled.
@@ -56,5 +56,41 @@ pub(super) fn check(
             function.name,
             type_name(&function.ret)
         ),
+    )
+}
+
+/// Checks the first state `binding` gives its provider: a constant of the
+/// state's type, as an example's arguments are.
+pub(super) fn state(
+    types: Types<'_>,
+    functions: &[Function],
+    binding: &mut ProviderBinding,
+) -> Result<(), Diagnostic> {
+    let Some(state) = &mut binding.state else {
+        return Ok(());
+    };
+    let provider = Some(&binding.provider);
+    let (_, ty) = functions
+        .iter()
+        .find(|f| {
+            f.operation
+                .as_ref()
+                .is_some_and(|o| o.provider.as_ref() == provider)
+        })
+        .and_then(|f| f.params.first())
+        .expect("a stateful provider's operations take its state");
+    let scope = Scope {
+        types,
+        params: &[],
+        result: None,
+        spec: false,
+        functions: None,
+        indexing: false,
+        bound: false,
+    };
+    scope.value(
+        state,
+        ty,
+        &format!("`{}` keeps a `{}`", binding.provider, type_name(ty)),
     )
 }

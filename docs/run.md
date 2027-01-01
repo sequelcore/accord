@@ -59,7 +59,9 @@ as `accord check` keeps them, so a program that hasn't changed starts without
 deciding them again.
 
 The program must have `fn main(args: List<Text>) -> i32`, with any effects;
-without one, or with another signature, the source is rejected.
+without one, or with another signature, the source is rejected. When `main`
+lists a [capability](effects.md#capabilities-and-providers), `bind main with`
+chooses its providers, and the interpreter runs their bodies.
 
 ## What the runtime provides
 

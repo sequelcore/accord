@@ -11,7 +11,7 @@ use accord_runtime::{OpenFile, Splitting};
 
 use crate::check::holds_handle;
 use crate::evidence::CheckedProgram;
-use crate::interpret::{Host, Value, broken_requires, launch};
+use crate::interpret::{Host, Providers, Value, broken_requires, launch};
 use crate::syntax::{Body, ClauseKind, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
 
@@ -949,11 +949,14 @@ impl<S: Streams> Host for Std<S> {
     }
 }
 
+/// The command that runs a program without building it.
+const RUN: &str = "accord run";
+
 /// Rejects a program `accord run` can't run: one without `fn main(args:
 /// List<Text>) -> i32`, or with a runtime declaration the runtime doesn't
 /// provide as declared.
 fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
-    check_provided(program, names, "accord run")?;
+    check_provided(program, names, RUN)?;
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
@@ -968,6 +971,17 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             main.line,
             main.file,
             "`accord run` runs `fn main(args: List<Text>) -> i32`, with any effects".to_string(),
+        );
+    }
+    if let Some(capability) = main.capabilities.first()
+        && program.binds.is_empty()
+    {
+        return reject(
+            main.line,
+            main.file,
+            format!(
+                "`main` uses `{capability}`, and nothing chooses its provider: write `bind main with` a bundle that binds it"
+            ),
         );
     }
     Ok(())
@@ -1133,7 +1147,7 @@ pub(crate) fn handler(
 }
 
 /// Rejects a runtime declaration that the runtime `command` gives doesn't
-/// provide as declared. `accord run`'s runtime, in Rust, and the one
+/// provide as declared, and capabilities, which only `accord run` runs yet. `accord run`'s runtime, in Rust, and the one
 /// `accord build` writes, in TypeScript, provide the same declarations.
 pub(crate) fn check_provided(
     program: &Program,
@@ -1143,6 +1157,18 @@ pub(crate) fn check_provided(
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
+    if command != RUN
+        && let Some(capability) = program.capabilities.first()
+    {
+        return reject(
+            capability.line,
+            capability.file,
+            format!(
+                "`{command}` doesn't write capabilities yet, and this program declares `{}`: `{RUN}` runs it",
+                capability.name
+            ),
+        );
+    }
     if let Some(declared) = program
         .runtime_types
         .iter()
@@ -1160,7 +1186,7 @@ pub(crate) fn check_provided(
     let declared = program
         .functions
         .iter()
-        .filter(|f| matches!(f.body, Body::Runtime));
+        .filter(|f| matches!(f.body, Body::Runtime) && !f.is_abstract_operation());
     for function in declared {
         match provided.iter().find(|p| p.name == function.name) {
             None => {
@@ -1290,13 +1316,13 @@ fn run_checked(checked: CheckedProgram<Program>, args: &[String]) -> Execution {
         }
         Err(reason) => return Execution::Stopped(reason),
     }
-    match launch(
-        main,
-        &given,
-        &program.functions,
-        None,
-        &Std::new(Process, program),
-    ) {
+    let runtime = Std::new(Process, program);
+    let bindings = program.binds.first().map_or(&[][..], |b| &b.with.bindings);
+    let providers = match Providers::new(bindings, &program.functions, Some(&runtime)) {
+        Ok(providers) => providers,
+        Err(reason) => return Execution::Stopped(reason),
+    };
+    match launch(main, &given, &program.functions, None, &providers) {
         Ok(Value::Int(code)) => match i32::try_from(code)
             .map_err(|_| {
                 format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")

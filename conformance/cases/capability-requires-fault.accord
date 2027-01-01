@@ -1,0 +1,11 @@
+// expect: proved, refuted
+// The call breaks the operation's `requires`.
+capability Half {
+    fn half(n: i64) -> i64
+        requires n >= 0
+}
+
+fn broken() -> i64 / { Half }
+{
+    half(-1)
+}

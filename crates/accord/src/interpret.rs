@@ -14,6 +14,7 @@
 mod enumerate;
 mod eval;
 mod machine;
+mod providers;
 mod replay;
 mod stops;
 mod value;
@@ -24,6 +25,7 @@ use eval::{Env, Mode, body};
 #[cfg(test)]
 pub(crate) use eval::{too_deep, too_long};
 pub(crate) use machine::{broken_invariant, fields, run as run_machine, transition};
+pub(crate) use providers::{Provided, Providers};
 pub(crate) use replay::{Replay, assumed, fails, replay};
 #[cfg(test)]
 pub(crate) use value::insert;
@@ -158,6 +160,12 @@ pub(crate) trait Host: Sync {
     fn carries(&self, _function: &str) -> bool {
         true
     }
+
+    /// What runs in place of `operation`, a capability's, or none when
+    /// nothing is bound to it.
+    fn provided(&self, _operation: &str) -> Option<Provided<'_>> {
+        None
+    }
 }
 
 /// Runs `function` in code on `names`, with `host` giving each runtime
@@ -184,8 +192,9 @@ pub(crate) fn launch(
     body(function, &env)
 }
 
-/// Runs an example: `Ok` when the call gives the expected result, otherwise
-/// why it doesn't. `functions` are those its function may call.
+/// Runs an example with the providers it binds: `Ok` when the call gives the
+/// expected result, otherwise why it doesn't. `functions` are those its
+/// function may call, the providers' operations among them.
 pub(crate) fn run(
     example: &Example,
     function: &Function,
@@ -197,7 +206,16 @@ pub(crate) fn run(
         .iter()
         .map(|(label, expr)| Ok((label.clone().unwrap_or_default(), constants.eval(expr)?)))
         .collect::<Result<Vec<_>, String>>()?;
-    let got = execute(function, &names, functions, None)?;
+    let got = match &example.with {
+        None => execute(function, &names, functions, None)?,
+        Some(with) => {
+            if let Some(clause) = broken_requires(function, &names, functions)? {
+                return Err(format!("the call breaks `{clause}`"));
+            }
+            let providers = Providers::new(&with.bindings, functions, None)?;
+            launch(function, &names, functions, None, &providers)?
+        }
+    };
     let want = constants.eval(&example.expected)?;
     if got == want {
         Ok(())

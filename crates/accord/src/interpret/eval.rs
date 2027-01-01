@@ -499,8 +499,20 @@ impl Env<'_> {
                                     self.step_through(stepped, &names, host, &site.text)
                                 }
                             },
+                            _ if callee.is_abstract_operation() => {
+                                let provided = host.provided(name).ok_or_else(|| {
+                                    format!("nothing is bound to provide `{}`", site.text)
+                                })?;
+                                provided.answer(names, |names| {
+                                    self.enter(provided.function, names, site)
+                                })
+                            }
                             _ => host.call(&callee.name, &names),
                         },
+                        (None, None) if callee.is_abstract_operation() => Err(format!(
+                            "`{}` is a capability's, which runs only with a provider bound to it",
+                            site.text
+                        )),
                         (None, None) => Err(format!(
                             "`{}` is the runtime's, which only `accord run` provides",
                             site.text
@@ -525,37 +537,7 @@ impl Env<'_> {
                     }
                     return Ok(value);
                 }
-                let depth = self.depth + 1;
-                if depth >= MAX_DEPTH {
-                    return Err(format!(
-                        "`{}` runs more than {MAX_DEPTH} {TOO_DEEP}",
-                        site.text
-                    ));
-                }
-                // A spec function's integers are mathematical, wherever
-                // it is called from.
-                let mode = if callee.spec { Mode::Spec } else { self.mode };
-                let env = Env {
-                    names: &names,
-                    result: None,
-                    mode,
-                    functions: self.functions,
-                    assumed: None,
-                    runtime: None,
-                    host: self.host,
-                    depth,
-                    budget: self.budget,
-                };
-                let result = if self.depth == 0 && self.functions.iter().any(measured) {
-                    deep(false, || body(callee, &env))
-                } else {
-                    body(callee, &env)
-                }?;
-                #[cfg(test)]
-                if let Some(check) = self.budget.and_then(|b| b.check_return) {
-                    check(callee, &names, &result, self.functions)?;
-                }
-                Ok(result)
+                self.enter(callee, &names, site)
             }
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)
@@ -962,6 +944,46 @@ fn frame(function: &Function, env: &Env, again: &mut dyn FnMut()) -> Result<Valu
 }
 
 impl Env<'_> {
+    /// Runs `callee` on `names`, inside the call at `site`.
+    fn enter(
+        &self,
+        callee: &Function,
+        names: &[(String, Value)],
+        site: &Site,
+    ) -> Result<Value, String> {
+        let depth = self.depth + 1;
+        if depth >= MAX_DEPTH {
+            return Err(format!(
+                "`{}` runs more than {MAX_DEPTH} {TOO_DEEP}",
+                site.text
+            ));
+        }
+        // A spec function's integers are mathematical, wherever
+        // it is called from.
+        let mode = if callee.spec { Mode::Spec } else { self.mode };
+        let env = Env {
+            names,
+            result: None,
+            mode,
+            functions: self.functions,
+            assumed: None,
+            runtime: None,
+            host: self.host,
+            depth,
+            budget: self.budget,
+        };
+        let result = if self.depth == 0 && self.functions.iter().any(measured) {
+            deep(false, || body(callee, &env))
+        } else {
+            body(callee, &env)
+        }?;
+        #[cfg(test)]
+        if let Some(check) = self.budget.and_then(|b| b.check_return) {
+            check(callee, names, &result, self.functions)?;
+        }
+        Ok(result)
+    }
+
     /// `expr`, in tail position of `function`: an `if` or a `match` passes
     /// its tail position on; a call to `function` itself gives its
     /// arguments, once its `requires` holds of them. When replaying a model,

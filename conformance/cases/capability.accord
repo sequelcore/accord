@@ -1,0 +1,37 @@
+// expect: proved, proved, proved, passed, passed
+// A caller proves its contract from the operation's, and either provider
+// answers its examples.
+capability Crypto {
+    fn sha256(bytes: Bytes) -> Text
+        ensures length(result) == 64
+}
+
+fn receipt_id(body: Bytes) -> Text / { Crypto }
+    ensures length(result) == 64
+{
+    sha256(bytes: body)
+}
+
+provider Zeros for Crypto {
+    fn sha256(bytes: Bytes) -> Text
+    {
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}
+
+provider Ones for Crypto {
+    fn sha256(bytes: Bytes) -> Text
+    {
+        "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+}
+
+bundle Fixed { Crypto = Zeros }
+
+example receipt_id(body: [
+    1,
+    2,
+]) with Fixed == "0000000000000000000000000000000000000000000000000000000000000000"
+example receipt_id(body: [1, 2]) with {
+    Crypto = Ones,
+} == "1111111111111111111111111111111111111111111111111111111111111111"

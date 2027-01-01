@@ -35,6 +35,14 @@ impl Encoding {
         names.expr(&mut expected, &[]);
         self.args(&args);
         self.expr(&expected);
+        for binding in example.with.iter().flat_map(|w| &w.bindings) {
+            self.str(&binding.capability);
+            let mut state = binding.state.clone();
+            if let Some(state) = &mut state {
+                names.expr(state, &[]);
+            }
+            self.opt(state.as_ref(), Self::expr);
+        }
         self.types(names);
     }
 
@@ -418,9 +426,15 @@ impl Encoding {
             e.tag(m.role as u8);
             e.len(m.state);
         });
-        self.len(f.effects.len());
+        // No capability is named as an effect is, so one list tells them
+        // apart. A capability's name is part of a contract; what is bound to
+        // it isn't.
+        self.len(f.effects.len() + f.capabilities.len());
         for effect in &f.effects {
             self.str(effect.name());
+        }
+        for capability in &f.capabilities {
+            self.str(capability);
         }
         self.len(f.params.len());
         for (_, ty) in &f.params {

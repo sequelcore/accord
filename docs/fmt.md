@@ -22,6 +22,8 @@ There is nothing to configure.
   them would exceed the width, the whole table is left unaligned.
 - A list, call or record split over several lines ends with a trailing comma.
 - The `{` that opens the body of a `fn` or `spec fn` is on its own line.
+- A `capability` and a `provider` put each operation on its own lines. A
+  `bundle` stays on one line when it fits.
 - Each file keeps its LF or CRLF line endings and ends with one newline.
 
 [Syntax](syntax.md#a-complete-example) has a complete program.

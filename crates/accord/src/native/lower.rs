@@ -1262,8 +1262,8 @@ impl<'a> Lowering<'a> {
                 None => declined(*line, format!("`{name}` here")),
             },
             Expr::Variant(owner, variant, line) => self.construct(owner, variant, &[], *line),
-            Expr::Construct(owner, variant, args, line) => {
-                self.construct(owner, variant, args, *line)
+            Expr::Construct(owner, variant, args, site) => {
+                self.construct(owner, variant, args, site.line)
             }
             Expr::Record(name, fields, line) => {
                 let ty = typed(&Type::Record(name.clone()), self.program, *line)?;

@@ -33,10 +33,12 @@ fn status(ok: Bool) -> i32 / { stderr }
   and arguments. See [runtime operations](run.md#what-the-runtime-provides).
 - A function calls only functions whose effects are within its own list. A
   pure function is within every list. A call outside that is an error that
-  names the missing effect, in a body, a decision table or a clause.
+  names the missing effect, in a body, a decision table or a clause. The
+  step of a [`fold`](#passing-items-to-a-step-function) is such a call.
 - A spec function, a machine's `init`, event or observer, and an `example`
   touch nothing. A spec function or a machine member can't have a list, and
-  an example can't call a function that has one.
+  an example can't call a function that has an effect. It can call one that
+  lists only [capabilities](#capabilities-and-providers).
 - A function with effects has a contract about the values it returns,
   proved as any other's. The operations that reach outside Accord are the
   [runtime's](#runtime-declarations).
@@ -88,6 +90,125 @@ runtime fn open_file(path: Text) -> Opened / { files_read }
   See the runtime support for
   [TypeScript](typescript.md#effects-and-the-runtime) and
   [native code](native.md).
+
+## Capabilities and providers
+
+A **capability** says what a group of operations takes, returns and
+promises. A **provider** implements every one of them in Accord. A function
+that uses a capability names it, never its provider, so a program and an
+example can each choose their own.
+
+This program reads a clock twice. The example gives it a clock that moves
+one second at each reading.
+
+```accord
+capability Clock {
+    fn now_ms() -> i64
+        ensures result >= 0
+}
+
+fn elapsed() -> i64 / { Clock }
+{
+    let start = now_ms()
+    let end = now_ms()
+    end - start
+}
+
+record Ticks { now: i64 }
+
+provider Ticking(s: Ticks) for Clock {
+    fn now_ms() -> Reply<Ticks, i64>
+    {
+        let now = if s.now < 0 { 0 } else { s.now }
+        let next = if now < 1000000000 { now + 1000 } else { now }
+        Reply { state: Ticks { now: next }, value: now }
+    }
+}
+
+bundle Fixed { Clock = Ticking(Ticks { now: 0 }) }
+
+example elapsed() with Fixed == 1000
+```
+
+| Form | Meaning |
+| --- | --- |
+| `capability Name { fn op(params) -> Type clauses … }` | Operations with their `intent`, `requires` and `ensures`, and no body |
+| `provider Impl for Cap { fn op(params) -> Type body … }` | One body for each operation, with the capability's parameters and result, and no clauses of its own |
+| `needs { A, B }` after the capability | The capabilities its bodies call |
+| `/ { stdout }` before the provider's `{` | The [effects](#effects) its bodies have. They are the only place a provider names them |
+| `provider Impl(s: State) for Cap` | A provider that keeps a state |
+| `bundle Name { Cap = Impl, … }` | A named set of choices |
+| `bind main with Name` | The program's choice, made once and only in its root package. `bind main with A, B` joins two bundles |
+| `example call with Name == value` | An example's choice. `with { Cap = Impl }` writes it in place |
+
+### Calling an operation
+
+- A function lists each capability it calls, directly or not, in its effect
+  list, beside its effects. A call to one it doesn't list is an error.
+- An operation is called by its name, `now_ms()`, or by its capability's,
+  `Clock.now_ms()`. When two capabilities in view have an operation of that
+  name, only the second form is accepted. One from another package is
+  `clock.Clock`, and its operation `clock.Clock.now_ms()` or `now_ms()`.
+- The caller proves the operation's `requires` and then knows its `ensures`,
+  and nothing about who answers. Choosing another provider changes none of
+  the caller's hash, obligations or solver queries.
+- Each call is a value of its own. Two calls with equal arguments aren't
+  assumed equal.
+- A spec function, a clause and a machine's member can't call one.
+
+### What a provider proves
+
+- Both solvers must prove each operation's `ensures` from its `requires`,
+  as for a function. A provider that breaks one is refuted.
+- What it needs is known by contract, never by the provider bound to it.
+- A capability with an `ensures` is rejected unless a provider in the
+  capability's own package implements it: `ensures false` would otherwise
+  make every caller's proof empty. Until such a provider proves the clause,
+  callers name the operation in
+  [`unverified_callees`](receipt-json.md) and stay incomplete. Two
+  providers that list each other's capability in `needs` show nothing for
+  each other, even when a body doesn't call it or one of the two promises
+  nothing, in whichever package each is.
+- A capability's operation has no `ensures` to prove when it states none,
+  and needs no provider to be declared.
+
+### A provider that keeps a state
+
+- Its bodies read the state by its name and return `Reply<State, Type>`,
+  with the next `state` and the `value` the caller gets. The operation's
+  `ensures` is about the value.
+- `Reply` is known only inside such a provider. In a package with one, a
+  record, or an enum with type parameters, can't be named `Reply`.
+- A choice gives the first state, `Ticking(Ticks { now: 0 })`. Each example
+  starts from it again.
+- Only an example can choose one. `bind main` rejects it.
+- When the provider is `pub`, so is its state's type.
+
+### Choosing providers
+
+- Every capability a program or an example reaches, through `needs` too, has
+  exactly one provider. A missing one, or one chosen twice, even by two
+  bundles, is an error. A choice nothing reaches is allowed, and is held to
+  every other rule here.
+- A cycle of `needs` among all the choices, over several bundles too, is an
+  error that shows its path.
+- Every provider that needs a capability shares the one chosen for it, its
+  state included.
+- An example chooses only providers that reach nothing outside Accord: no
+  effect, and no runtime function, even one with no effect. It then gives
+  the same result each time, and a pass is reused until its function, a
+  provider it chooses or needs, or a first state changes.
+- `main` that lists a capability needs a `bind` to
+  [run](run.md#when-it-runs).
+
+### Limits
+
+- Providers are written in Accord. One in another language is a
+  [proposal](design/capability-and-provider-boundary.md).
+- `accord run` and `accord check` support capabilities. `accord build`, for
+  every target, and `accord serve` refuse a program that declares one.
+- A capability has no type parameters, and its operations name no runtime
+  type.
 
 ## Reading input with `fold`
 

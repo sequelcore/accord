@@ -7,6 +7,15 @@ use super::Reach;
 use crate::Diagnostic;
 use crate::syntax::{Body, Enum, Expr, Function, Generics, Machine, Program, Start};
 
+/// What `f` is declared as: an operation is its owner's, whose name its own
+/// begins with.
+fn declaration(f: &Function) -> &str {
+    match &f.operation {
+        Some(o) => o.provider.as_ref().unwrap_or(&o.capability),
+        None => &f.name,
+    }
+}
+
 /// The package a declaration is named after, empty for the root package's.
 fn package(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(package, _)| package)
@@ -92,8 +101,9 @@ impl<'a> Names<'a> {
         let mut functions = self.program.functions.iter().chain(self.observers);
         if functions.any(|f| {
             f.params.is_empty()
-                && f.effects.is_empty()
+                && !f.is_effectful()
                 && !f.is_runtime()
+                && f.operation.is_none()
                 && package(&f.name) == self.package
                 && local(&f.name) == name
         }) {
@@ -221,7 +231,7 @@ pub(super) fn check(
             .map_err(|d| d.in_file(&file(at)))?;
     }
     for f in &program.functions {
-        let names = Names::of(program, reach, &f.name);
+        let names = Names::of(program, reach, declaration(f));
         names
             .declared(f)
             .and_then(|()| names.function(f))

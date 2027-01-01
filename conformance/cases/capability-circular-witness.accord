@@ -1,0 +1,32 @@
+// expect: proved, proved, proved
+// Each promise is proved only from the other, so neither shows that a result
+// can meet it, and a caller is not verified.
+capability Egg {
+    fn egg() -> i64
+        ensures false
+}
+
+capability Hen {
+    fn hen() -> i64
+        ensures false
+}
+
+provider Laid for Egg needs { Hen } {
+    fn egg() -> i64
+    {
+        hen()
+    }
+}
+
+provider Hatched for Hen needs { Egg } {
+    fn hen() -> i64
+    {
+        egg()
+    }
+}
+
+fn chick() -> i64 / { Egg }
+    ensures result == 1
+{
+    egg()
+}

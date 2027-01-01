@@ -146,7 +146,7 @@ fn run_guide_proves_the_maximum_and_the_output_length() {
 fn reference_examples_meet_their_obligations_and_pass_their_examples() {
     let solvers = Solvers::from_env().expect("solvers");
     let examples: Vec<_> = REFERENCE.iter().flat_map(|page| programs(page)).collect();
-    assert_eq!(examples.len(), 14);
+    assert_eq!(examples.len(), 15);
     for source in examples {
         let report = verify(&source, &solvers).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
         for verdict in report.verdicts {

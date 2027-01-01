@@ -1,0 +1,37 @@
+// expect: proved, passed
+// A qualified call names its capability, and a name only one listed
+// capability has needs none.
+capability Left {
+    fn read() -> i64
+    fn left(n: i64) -> i64
+        requires n >= 0
+}
+
+capability Right {
+    fn read() -> i64
+}
+
+fn both() -> List<i64> / { Left, Right }
+{
+    [Left.read(), Right.read(), left(3)]
+}
+
+provider One for Left {
+    fn read() -> i64
+    {
+        1
+    }
+    fn left(n: i64) -> i64
+    {
+        n
+    }
+}
+
+provider Two for Right {
+    fn read() -> i64
+    {
+        2
+    }
+}
+
+example both() with { Left = One, Right = Two } == [1, 2, 3]

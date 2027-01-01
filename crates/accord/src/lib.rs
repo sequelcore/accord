@@ -359,7 +359,9 @@ impl DefinitionKind {
 /// A runtime operation a definition calls, directly or not, as the program
 /// declares it. Nothing about it is proved: a caller's proofs trust that it
 /// returns, touches only its declared effects and gives a valid value of its
-/// result type.
+/// result type. A capability's operation, as `Crypto.sha256`, is one too: its
+/// one effect is the capability, and a caller's proofs also assume its
+/// `ensures`, which each provider written in Accord proves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeDependency {
     /// The operation's name.
@@ -371,6 +373,16 @@ pub struct RuntimeDependency {
     pub result_type: Type,
     /// Its declared effects, as written.
     pub effects: Vec<String>,
+}
+
+impl RuntimeDependency {
+    /// Whether it is a capability's operation, named after its capability.
+    pub(crate) fn is_operation(&self) -> bool {
+        self.effects
+            .first()
+            .and_then(|capability| self.name.strip_prefix(capability.as_str()))
+            .is_some_and(|rest| rest.starts_with('.'))
+    }
 }
 
 /// One function's or machine's identity, unchecked intent, and standing.

@@ -3,7 +3,7 @@ import { StreamLanguage } from '@codemirror/language'
 export const types = new Set(['i32', 'i64', 'u8', 'Bool', 'Text', 'List', 'Bytes', 'Map', 'Set'])
 
 export function accordLanguage(words) {
-  const keywords = new Set([...words, 'spec', 'decreases', 'machine', 'invariant', 'event', 'init', 'record'])
+  const keywords = new Set([...words, 'spec', 'decreases', 'machine', 'invariant', 'event', 'init', 'record', 'capability', 'provider', 'needs', 'bundle', 'bind', 'with'])
   const language = StreamLanguage.define({
     token(stream) {
       if (stream.eatSpace()) return null

@@ -194,16 +194,164 @@ fn runtime_dependencies(
                 name: name.clone(),
                 direct: direct.contains(name),
                 result_type: declared.ret.clone(),
-                effects: declared
-                    .effects
-                    .iter()
-                    .map(|e| e.name().to_string())
-                    .collect(),
+                effects: declared.listed(),
             })
         })
         .collect();
     out.sort_by_key(|d| !d.direct);
     out
+}
+
+/// Whether the capability `name` promises something: an operation of it has
+/// an `ensures`.
+fn promises(program: &syntax::Program, name: &str) -> bool {
+    program
+        .functions
+        .iter()
+        .filter(|f| f.is_abstract_operation() && f.capabilities.iter().any(|c| c == name))
+        .any(|f| f.clauses.iter().any(|c| c.kind == ClauseKind::Ensures))
+}
+
+/// The providers of `program` that can show the promises of the capability
+/// `name` can be kept: those of its own package. One that promises nothing
+/// can be shown by any package's, as any can close a cycle of needs.
+fn witnesses<'p>(
+    program: &'p syntax::Program,
+    name: &str,
+) -> impl Iterator<Item = &'p syntax::Provider> {
+    let package = |name: &str| {
+        name.rsplit_once('.')
+            .map(|(package, _)| package.to_string())
+    };
+    let anywhere = !promises(program, name);
+    program.providers.iter().filter(move |p| {
+        p.capability == name && (anywhere || package(&p.name) == package(&p.capability))
+    })
+}
+
+/// `needed`, with the operations of every provider that can show that the
+/// capabilities it reaches keep their promises, and what those reach. A
+/// provider reaches each capability it needs, called or not.
+fn with_witnesses<'u>(
+    program: &'u syntax::Program,
+    units: &'u [identity::Unit<'_>],
+    mut needed: HashSet<&'u str>,
+) -> HashSet<&'u str> {
+    if program.providers.is_empty() {
+        return needed;
+    }
+    let mut reached: HashSet<&str> = HashSet::new();
+    loop {
+        let capabilities: Vec<&str> = program
+            .functions
+            .iter()
+            .filter(|f| f.operation.is_some() && needed.contains(f.name.as_str()))
+            .flat_map(|f| f.capabilities.iter().map(String::as_str))
+            .filter(|capability| reached.insert(capability))
+            .collect();
+        if capabilities.is_empty() {
+            return needed;
+        }
+        let providers: HashSet<&str> = capabilities
+            .into_iter()
+            .flat_map(|capability| witnesses(program, capability))
+            .map(|provider| provider.name.as_str())
+            .collect();
+        for unit in units {
+            let operation = unit.source.operation.as_ref();
+            if operation
+                .and_then(|o| o.provider.as_deref())
+                .is_some_and(|p| providers.contains(p))
+            {
+                needed.insert(&unit.source.name);
+                needed.extend(unit.inventory().callees.iter().map(String::as_str));
+            }
+        }
+    }
+}
+
+/// The capabilities' operations whose promises some provider keeps, by name.
+/// One of a capability that promises nothing counts too, unless the program
+/// has providers of it and each needs something that isn't shown.
+///
+/// A provider's proof may assume the promises of what it needs, so it shows
+/// nothing until those are kept, whether or not its body calls them: what it
+/// declares is what `bind` follows. Starting from none and adding what follows
+/// keeps two providers that need each other's capability from each resting on
+/// the other's impossible promise.
+fn witnessed<'p>(
+    program: &'p syntax::Program,
+    units: &[&identity::Unit<'_>],
+    standing: impl Fn(&str) -> Standing,
+) -> HashSet<&'p str> {
+    let mut kept: HashSet<&str> = HashSet::new();
+    // The capabilities whose operations are in `kept`.
+    let mut shown: HashSet<&str> = HashSet::new();
+    let abstracts: HashSet<&str> = program
+        .functions
+        .iter()
+        .filter(|f| f.is_abstract_operation())
+        .map(|f| f.name.as_str())
+        .collect();
+    let runtime: HashSet<&str> = program
+        .functions
+        .iter()
+        .filter(|f| f.is_runtime())
+        .map(|f| f.name.as_str())
+        .collect();
+    loop {
+        let before = shown.len();
+        for capability in &program.capabilities {
+            let needs_shown = |provider: &syntax::Provider| {
+                provider.needs.iter().all(|n| shown.contains(n.as_str()))
+            };
+            let keeps = |provider: &syntax::Provider| {
+                needs_shown(provider)
+                    && units
+                        .iter()
+                        .filter(|unit| {
+                            let operation = unit.source.operation.as_ref();
+                            operation.and_then(|o| o.provider.as_deref())
+                                == Some(provider.name.as_str())
+                        })
+                        .all(|unit| {
+                            // One with nothing to prove has no evidence, and
+                            // promises nothing.
+                            matches!(
+                                standing(&unit.source.name),
+                                Standing::Verified | Standing::NoPostcondition | Standing::Unverified
+                            ) && unit.inventory().callees.iter().all(|callee| {
+                                let callee = callee.as_str();
+                                if abstracts.contains(callee) {
+                                    kept.contains(callee)
+                                } else {
+                                    *callee == unit.source.name
+                                        || runtime.contains(callee)
+                                        || standing(callee).passed()
+                                }
+                            })
+                        })
+            };
+            // One that promises nothing has nothing to prove, and still can't
+            // close a cycle of needs.
+            let mut providers = witnesses(program, &capability.name).peekable();
+            let is_shown = if promises(program, &capability.name) {
+                providers.any(keeps)
+            } else {
+                providers.peek().is_none() || providers.any(needs_shown)
+            };
+            if is_shown {
+                let operations = program.functions.iter().filter(|f| {
+                    f.is_abstract_operation() && f.capabilities.contains(&capability.name)
+                });
+                kept.extend(operations.map(|f| f.name.as_str()));
+                shown.insert(&capability.name);
+            }
+        }
+        if shown.len() == before {
+            return kept;
+        }
+    }
 }
 
 /// Everything a check establishes about a checked program's functions: all
@@ -306,6 +454,7 @@ fn check_with_units(
                 .flat_map(|(_, c)| c.callees.iter().map(String::as_str)),
         )
         .collect();
+    let needed = with_witnesses(program, all_units, needed);
     let units: Vec<_> = all_units
         .iter()
         .filter(|unit| needed.contains(unit.source.name.as_str()))
@@ -486,7 +635,11 @@ fn check_with_units(
     let slots: Vec<_> = units.iter().zip(manifests).collect();
     let openness = crate::profile::timed("openness", || {
         crate::parallel::in_parallel(&slots, solvers.batch_workers(), |(unit, (_, hit))| {
-            if hit.as_ref().is_some_and(|manifest| manifest.determined) {
+            // A capability's contract may leave a choice to its providers,
+            // so a case it leaves open is no fault of one.
+            if unit.source.operation.is_some() {
+                None
+            } else if hit.as_ref().is_some_and(|manifest| manifest.determined) {
                 Some(openness::describe(unit, Openness::Determined))
             } else {
                 openness::search(unit, solvers)
@@ -621,15 +774,27 @@ fn check_with_units(
     };
     let runtime = |name: &str| functions.get(name).is_some_and(|f| f.is_runtime());
     let spec = |name: &str| functions.get(name).is_some_and(|f| f.spec);
+    let witnessed = witnessed(program, &units, standing_of_name);
+    let operation = |name: &str| {
+        let function = functions.get(name);
+        function.is_some_and(|f| f.is_abstract_operation())
+    };
     // The callees of `own` that aren't verified: the functions whose
     // contracts its proofs assume, then the spec functions whose definitions
     // they rest on. A function that calls itself has its own standing
-    // already, and the runtime's functions are trusted.
+    // already, and the runtime's functions are trusted. A capability's
+    // operation is verified once a provider shows its promise can be kept.
     let unverified = |own: &str, callees: &[String]| -> (Vec<String>, Vec<String>) {
         callees
             .iter()
-            .filter(|name| *name != own && !runtime(name))
-            .filter(|name| !standing_of_name(name).passed())
+            .filter(|name| *name != own)
+            .filter(|name| {
+                if runtime(name) {
+                    operation(name) && !witnessed.contains(name.as_str())
+                } else {
+                    !standing_of_name(name).passed()
+                }
+            })
             .cloned()
             .partition(|name| !spec(name))
     };
@@ -715,12 +880,7 @@ fn check_with_units(
                 line: unit.source.line,
                 params: unit.source.params.clone(),
                 result_type: Some(unit.source.ret.clone()),
-                effects: unit
-                    .source
-                    .effects
-                    .iter()
-                    .map(|e| e.name().to_string())
-                    .collect(),
+                effects: unit.source.listed(),
                 specification,
                 enums: unit.source_enums(),
                 written_values: unit.written_values(),

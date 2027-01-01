@@ -1,0 +1,23 @@
+// expect:
+// The program's one choice of providers, one of which reaches the host.
+runtime fn write_stdout(text: Text) -> Bool / { stdout }
+
+capability Log {
+    fn log(line: Text) -> Bool
+}
+
+provider Host for Log / { stdout } {
+    fn log(line: Text) -> Bool
+    {
+        write_stdout(line)
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { Log }
+{
+    if log("hi") { 0 } else { 1 }
+}
+
+bundle Production { Log = Host }
+
+bind main with Production
