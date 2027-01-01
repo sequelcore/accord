@@ -929,6 +929,78 @@ fn build_writes_each_module_and_lists_it() {
 }
 
 #[test]
+fn every_execution_path_requires_the_whole_program_to_pass() {
+    let folder = Folder::new("execution");
+    // Every entry point uses the same source. Even an unused definition
+    // must block every one of them.
+    for (claim, allowed) in [("result == x", true), ("result > x", false)] {
+        folder.write(
+            "gate.accord",
+            &format!(
+                r#"runtime type Chunks
+enum Reply {{ Answered(text: Text), Refused(reason: Text) }}
+fn unused(x: i32) -> i32 ensures {claim} {{ x }}
+pub fn code() -> i32 {{ 7 }}
+fn main(args: List<Text>) -> i32 {{ code() }}
+fn handle(body: Chunks) -> Reply / {{ input }} {{ Answered(text: "ok") }}"#
+            ),
+        );
+        let (code, _, err) = accord_in(&folder.0, &["run", "gate.accord"]);
+        assert_eq!(code, Some(if allowed { 7 } else { 1 }), "{err}");
+        if !allowed {
+            assert!(err.contains("not run: an obligation isn't proved"), "{err}");
+        }
+        // Command::output closes stdin. A proved server announces its
+        // loopback address before EOF stops it. A refusal must never bind.
+        let (code, stdout, err) = accord_in(
+            &folder.0,
+            &["serve", "gate.accord", "--shutdown-on-stdin-eof"],
+        );
+        assert_eq!(code, Some(if allowed { 0 } else { 1 }), "{err}");
+        if allowed {
+            assert!(stdout.starts_with("listening on 127.0.0.1:"), "{stdout}");
+        } else {
+            assert!(stdout.is_empty(), "unproved server started: {stdout}");
+            assert!(err.contains("not run: an obligation isn't proved"), "{err}");
+        }
+        let executable = format!("gate{}", std::env::consts::EXE_SUFFIX);
+        for (target, entry, artifact) in [
+            ("typescript", None, "gate.ts".to_string()),
+            ("native", None, executable.clone()),
+            ("native", Some("handle"), executable),
+            ("c", None, accord::native::cabi::file_name("gate")),
+        ] {
+            let path = entry.unwrap_or(target);
+            let out = format!("{path}-{allowed}");
+            let mut args = vec!["build", "gate.accord", "--target", target, "--out", &out];
+            if let Some(entry) = entry {
+                args.extend(["--entry", entry]);
+            }
+            let (code, _, err) = accord_in(&folder.0, &args);
+            if target != "typescript"
+                && err.contains("[ACC0017]")
+                && std::env::var_os("CI").is_none()
+            {
+                eprintln!("{path} unavailable: {err}");
+                continue;
+            }
+            let dir = folder.0.join(out);
+            if allowed {
+                assert_eq!(code, Some(0), "{path}: {err}");
+                assert!(dir.join(artifact).is_file(), "{path} wrote no artifact");
+            } else {
+                assert_eq!(code, Some(1), "{path}: {err}");
+                assert!(
+                    err.contains("nothing written: an obligation isn't proved"),
+                    "{path}: {err}"
+                );
+                assert!(!dir.exists(), "{path} wrote output for an unproved program");
+            }
+        }
+    }
+}
+
+#[test]
 fn build_exits_1_and_writes_nothing_when_an_obligation_is_refuted() {
     let out = std::env::temp_dir().join(format!("accord-refused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);

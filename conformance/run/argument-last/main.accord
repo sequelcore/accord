@@ -1,0 +1,7 @@
+// The last Text character must survive the argument boundary unchanged.
+// argument-beyond tries the very next character.
+fn main(args: List<Text>) -> i32
+    requires length(args) == 1
+{
+    if args[0] == "\u{2FFFF}" { 0 } else { 1 }
+}

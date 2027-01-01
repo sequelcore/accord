@@ -52,12 +52,13 @@ pub(crate) fn broken_ensures(
     result: &Value,
     functions: &[Function],
 ) -> Result<Option<String>, String> {
-    first_broken(
+    first_broken_within(
         function,
         names,
         Some(result),
         ClauseKind::Ensures,
         functions,
+        Some(&Budget::new(MAX_STEPS)),
     )
 }
 

@@ -231,15 +231,49 @@ pub(crate) fn report_with_units(
         .expect("a report was requested")
 }
 
-/// An execution check needs a report only when the evidence blocks execution.
-pub(crate) fn execution_failure(
-    program: &syntax::Program,
-    names: &[String],
-    solvers: &Solvers,
-) -> Option<Report> {
-    let units = crate::profile::timed("normalize", || identity::units(program));
-    check_with_units(program, &units, None, names, solvers, true)
-        .filter(|report| !report.permits_execution())
+/// Only a whole-program check can grant access. No caller can supply a
+/// report from another program or one filtered to a single file.
+/// Builds borrow their sources. Runs own the program so a server can
+/// move it into the handler shared by its worker threads.
+pub(crate) struct CheckedProgram<P>(P);
+
+impl<'p, 'n> CheckedProgram<(&'p syntax::Program, &'n [String])> {
+    pub(crate) fn parts(self) -> (&'p syntax::Program, &'n [String]) {
+        self.0
+    }
+
+    pub(crate) fn for_build(
+        program: &'p syntax::Program,
+        names: &'n [String],
+        solvers: &Solvers,
+    ) -> (Report, Option<Self>) {
+        let report = crate::profile::timed("verify", || report(program, None, names, solvers));
+        let checked = report.permits_execution().then_some(Self((program, names)));
+        (report, checked)
+    }
+}
+
+impl CheckedProgram<syntax::Program> {
+    pub(crate) fn program(&self) -> &syntax::Program {
+        &self.0
+    }
+
+    /// A run needs a report only on refusal. The fast path checks the
+    /// same verdicts and examples before it skips report construction.
+    pub(crate) fn for_run(
+        program: syntax::Program,
+        names: &[String],
+        solvers: &Solvers,
+    ) -> Result<Self, Box<Report>> {
+        let report = crate::profile::timed("verify", || {
+            let units = crate::profile::timed("normalize", || identity::units(&program));
+            check_with_units(&program, &units, None, names, solvers, true)
+        });
+        match report {
+            Some(report) if !report.permits_execution() => Err(Box::new(report)),
+            _ => Ok(Self(program)),
+        }
+    }
 }
 
 fn check_with_units(

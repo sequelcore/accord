@@ -48,12 +48,19 @@ pub(super) struct Env<'a> {
 /// calls as the model's values allow.
 pub(crate) const MAX_STEPS: usize = 100_000;
 
+/// Only differential runs opt in. Replays and contract evaluation don't
+/// observe calls as executions of proved code.
+#[cfg(test)]
+type CheckReturn = fn(&Function, &[(String, Value)], &Value, &[Function]) -> Result<(), String>;
+
 /// The calls one or more runs may make between them, a call a function makes
 /// to itself in tail position included. A run that would make one more
 /// fails.
 pub(crate) struct Budget {
     limit: usize,
     used: AtomicUsize,
+    #[cfg(test)]
+    pub(crate) check_return: Option<CheckReturn>,
 }
 
 impl Budget {
@@ -61,6 +68,8 @@ impl Budget {
         Budget {
             limit,
             used: AtomicUsize::new(0),
+            #[cfg(test)]
+            check_return: None,
         }
     }
 
@@ -537,10 +546,16 @@ impl Env<'_> {
                     depth,
                     budget: self.budget,
                 };
-                if self.depth == 0 && self.functions.iter().any(measured) {
-                    return deep(false, || body(callee, &env));
+                let result = if self.depth == 0 && self.functions.iter().any(measured) {
+                    deep(false, || body(callee, &env))
+                } else {
+                    body(callee, &env)
+                }?;
+                #[cfg(test)]
+                if let Some(check) = self.budget.and_then(|b| b.check_return) {
+                    check(callee, &names, &result, self.functions)?;
                 }
-                body(callee, &env)
+                Ok(result)
             }
             Expr::Quantified(quantifier, name, range, condition, _) => {
                 self.quantified(*quantifier, name, range, condition)

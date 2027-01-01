@@ -31,6 +31,7 @@ mod solver;
 mod syntax;
 mod typescript;
 
+#[cfg(test)]
 use evidence::report;
 
 pub use diagnostic::DiagnosticCode;
