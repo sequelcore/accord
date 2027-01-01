@@ -190,12 +190,27 @@ pub(super) fn bare_state<'a>(types: Types<'a>, ty: &Type) -> Option<&'a str> {
     }
 }
 
+fn any_fold(function: &Function, test: &impl Fn(&Fold) -> bool) -> bool {
+    fn holds(expr: &Expr, test: &impl Fn(&Fold) -> bool) -> bool {
+        matches!(expr, Expr::Fold(fold) if test(fold))
+            || expr.children().into_iter().any(|child| holds(child, test))
+    }
+    body_exprs(function)
+        .into_iter()
+        .any(|expr| holds(expr, test))
+}
+
 /// Whether `function`'s body holds a `fold`.
 pub(super) fn holds_fold(function: &Function) -> bool {
-    fn holds(expr: &Expr) -> bool {
-        matches!(expr, Expr::Fold(_)) || expr.children().into_iter().any(holds)
-    }
-    body_exprs(function).into_iter().any(holds)
+    any_fold(function, &|_| true)
+}
+
+/// Whether a `fold` in `function` uses the function itself as its step.
+pub(super) fn is_own_step(function: &Function) -> bool {
+    any_fold(
+        function,
+        &|fold| matches!(&fold.start, Start::State { step, .. } if *step == function.name),
+    )
 }
 
 /// Rejects a `fold` in a machine's member, a pure function of its state.

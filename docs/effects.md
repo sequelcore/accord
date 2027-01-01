@@ -210,6 +210,10 @@ state the call returns to the next call.
   arguments are computed once, before the first item, so none may read the
   state or the item. The source is `Items`, or
   [`Chunks`](#passing-chunks-to-a-step-function).
+- A function can't use itself as a step, even with `decreases`. Neither
+  the step nor `until` may call back into the function that holds the
+  `fold`, even through another function. Calls in the first state and
+  other arguments follow the usual [recursion rules](contracts.md#recursion).
 - The step's `requires` on the state must hold of `first`, an obligation of
   the function the `fold` is in. Its `ensures` must give them again, an
   obligation of the step. Outside `until`, that is all a proof knows of the
