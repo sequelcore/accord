@@ -7,6 +7,7 @@ use crate::{
 /// A definition's standing from its own evidence.
 pub(super) fn standing_of<'a>(
     kind: DefinitionKind,
+    has_postcondition: bool,
     verdicts: impl Iterator<Item = &'a Verdict>,
     examples: impl Iterator<Item = &'a ExampleRun>,
     openness: Option<&Openness>,
@@ -38,8 +39,8 @@ pub(super) fn standing_of<'a>(
     match (failed, open, any) {
         (true, _, _) => Standing::Failed,
         (false, true, _) => Standing::Incomplete,
-        // Only ordinary functions with ensures have an open-case search.
-        (false, false, true) if kind == DefinitionKind::Function && openness.is_none() => {
+        // Providers inherit postconditions but skip the open-case search.
+        (false, false, true) if kind == DefinitionKind::Function && !has_postcondition => {
             Standing::NoPostcondition
         }
         (false, false, true) => Standing::Verified,
@@ -162,6 +163,7 @@ mod tests {
         let of = |v: &[&Verdict], e: &[&ExampleRun]| {
             standing_of(
                 DefinitionKind::Function,
+                false,
                 v.iter().copied(),
                 e.iter().copied(),
                 None,
@@ -184,6 +186,7 @@ mod tests {
         assert_eq!(
             standing_of(
                 DefinitionKind::Function,
+                true,
                 proved_only.iter().copied(),
                 [].iter(),
                 Some(&open)
@@ -195,6 +198,7 @@ mod tests {
         assert_eq!(
             standing_of(
                 DefinitionKind::Function,
+                true,
                 failing.iter().copied(),
                 [].iter(),
                 Some(&open)
@@ -210,6 +214,7 @@ mod tests {
         let spec = |v: &[&Verdict]| {
             standing_of(
                 DefinitionKind::SpecFunction,
+                false,
                 v.iter().copied(),
                 [].iter(),
                 None,

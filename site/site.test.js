@@ -82,6 +82,7 @@ test('documentation links to repository files name files that exist', () => {
 
 test('search and documentation links resolve to rendered headings', () => {
   assert.ok(index.some(entry => entry.href === '/contracts#decision-tables'))
+  assert.ok(index.some(entry => entry.href === '/llm#contracts'))
   const routes = new Set(index.map(entry => entry.href.split('#')[0]))
   for (const route of routes) {
     const html = page(route)

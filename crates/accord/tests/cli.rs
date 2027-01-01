@@ -226,14 +226,72 @@ fn check_exits_0_when_every_obligation_is_proved() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(
-        stdout.lines().filter(|l| l.starts_with("proved")).count(),
-        2
-    );
+    assert!(stdout.contains("1 of 1 definitions verified"), "{stdout}");
+    assert!(stdout.contains("2 of 2 obligations proved"), "{stdout}");
+    assert!(!stdout.contains("review_hash"), "{stdout}");
+    assert!(!stdout.lines().any(|l| l.starts_with("proved")), "{stdout}");
     assert!(
         stdout.contains("standing     the file: verified"),
         "{stdout}"
     );
+}
+
+#[test]
+fn check_leads_with_failures_and_keeps_the_full_review_in_verbose_mode() {
+    let folder = Folder::new("failure-first");
+    folder.write(
+        "mixed.accord",
+        "fn good(x: Bool) -> Bool ensures result == x { x }
+fn unchecked(x: Bool) -> Bool { x }
+fn loose(x: Bool) -> Bool ensures result implies x { x }
+fn wrong(x: Bool) -> Bool
+    ensures result == x
+{
+    false
+}
+",
+    );
+    let (code, brief, stderr) = accord_in(&folder.0, &["check", "."]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(brief.starts_with("function     fn wrong(x: Bool) -> Bool (mixed.accord)"));
+    let problem = brief
+        .find("refuted      wrong (line 5): ensures result == x")
+        .unwrap();
+    let witness = brief.find("fails with x = true").unwrap();
+    assert_eq!(
+        brief.lines().nth(1),
+        Some("refuted      wrong (line 5): ensures result == x"),
+        "{brief}"
+    );
+    let open = brief
+        .find("standing     loose (mixed.accord): incomplete")
+        .unwrap();
+    let missing = brief
+        .find("standing     unchecked (mixed.accord): unverified")
+        .unwrap();
+    let diagnostic = brief
+        .find("diagnostic   ACC0002 wrong: inspect_counterexample (/definitions/3/obligations/0) (mixed.accord:5)")
+        .unwrap();
+    let summary = brief.find("1 of 4 definitions verified").unwrap();
+    assert!(
+        problem < witness && witness < open && open < missing,
+        "{brief}"
+    );
+    assert!(missing < summary && diagnostic < summary, "{brief}");
+    assert!(
+        diagnostic < brief.find("diagnostic   ACC0006 loose").unwrap(),
+        "{brief}"
+    );
+    assert!(brief.contains("standing     the folder: failed"), "{brief}");
+    assert!(!brief.contains("fn good("), "{brief}");
+
+    let (code, full, stderr) = accord_in(&folder.0, &["check", ".", "--verbose", "--cross-check"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(full.starts_with("function     fn good(x: Bool) -> Bool (mixed.accord)"));
+    assert_eq!(full.matches("review_hash  ").count(), 4, "{full}");
+    assert!(full.contains("proved       good (line 1): ensures result == x"));
+    assert!(full.contains("fails with x = true"));
+    assert!(full.contains("standing     the folder: failed"));
 }
 
 #[test]
@@ -251,6 +309,16 @@ fn check_takes_each_flag_once_in_any_order() {
     let twice = accord(&["check", &case("choice"), "--cross-check", "--cross-check"]);
     assert_eq!(twice.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&twice.stderr).contains("--cross-check"));
+    for (first, second) in [
+        ("--verbose", "--verbose"),
+        ("--json", "--verbose"),
+        ("--verbose", "--json"),
+    ] {
+        let output = accord(&["check", &case("choice"), first, second]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--verbose"));
+    }
 }
 
 #[test]
@@ -301,7 +369,7 @@ fn check_reports_intent_as_unchecked_and_does_not_count_it_as_evidence() {
     assert!(definitions[1]["obligations"].as_array().unwrap().is_empty());
     assert!(definitions[2].get("intent").is_some_and(|v| v.is_null()));
 
-    let text = accord(&["check", &case("intent")]);
+    let text = accord(&["check", &case("intent"), "--verbose"]);
     assert_eq!(text.status.code(), Some(3));
     let text = String::from_utf8(text.stdout).expect("text receipt");
     assert!(
@@ -375,7 +443,18 @@ fn check_exits_3_when_nothing_is_checked() {
 #[test]
 fn check_distinguishes_examples_and_safety_from_postconditions() {
     let path = case("receipt-standing");
-    let text = accord(&["check", &path]);
+    let brief = accord(&["check", &path]);
+    assert_eq!(brief.status.code(), Some(0));
+    let short = String::from_utf8_lossy(&brief.stdout);
+    for name in ["safe", "sampled"] {
+        assert!(
+            short.contains(&format!("standing     {name}: no_postcondition")),
+            "{short}"
+        );
+    }
+    assert!(short.contains("2 of 4 definitions verified"), "{short}");
+    assert!(short.contains("the file: no_postcondition"), "{short}");
+    let text = accord(&["check", &path, "--verbose"]);
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert_eq!(text.status.code(), Some(0), "{text:?}");
     let output = accord(&["check", &path, "--json"]);
@@ -496,7 +575,7 @@ fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
         text.1
     );
     assert!(
-        text.1.contains("standing     identity: verified"),
+        text.1.contains("standing     the file: verified"),
         "{}",
         text.1
     );
@@ -593,9 +672,10 @@ fn never(n: i64) -> i64
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(stdout.matches("warning      ").count(), 1, "{stdout}");
     assert!(
-        stdout.starts_with("warning      never: no input satisfies all its `requires` clauses\n"),
+        stdout.contains("warning      never: no input satisfies all its `requires` clauses\n"),
         "{stdout}"
     );
+    assert!(stdout.starts_with("function     fn sign("), "{stdout}");
     let stdout = String::from_utf8_lossy(&nested.stdout);
     assert!(
         stdout.contains("line 3: ensures n == 0 implies n > 3 implies result == 0\n"),
@@ -748,7 +828,7 @@ fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
         "twice.accord",
         "pub fn twice(total: i32) -> i32\n    requires total <= 100 and total >= 0 ensures result >= total { total + total }\n",
     );
-    let checked = accord(&["check", &file]);
+    let checked = accord(&["check", &file, "--verbose"]);
     let out = dir.join("out");
     let built = accord(&["build", &file, "--out", &out.to_string_lossy()]);
     let module = std::fs::read_to_string(out.join("twice.ts"));
@@ -761,7 +841,7 @@ fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
     invariant always: on or not on }
 ",
     );
-    let machine = accord(&["check", &lamp]);
+    let machine = accord(&["check", &lamp, "--verbose"]);
     let _ = std::fs::remove_dir_all(&dir);
 
     let machine = String::from_utf8_lossy(&machine.stdout);
@@ -920,7 +1000,7 @@ fn check_takes_a_folder_as_one_program() {
         "{}/../../conformance/programs/shared-enum",
         env!("CARGO_MANIFEST_DIR")
     );
-    let whole = accord(&["check", &folder]);
+    let whole = accord(&["check", &folder, "--verbose"]);
     let stdout = String::from_utf8_lossy(&whole.stdout);
     assert_eq!(whole.status.code(), Some(3), "{stdout}");
     assert!(
@@ -961,7 +1041,7 @@ fn check_takes_a_package_with_every_package_it_imports() {
         "{}/../../conformance/packages/import/main",
         env!("CARGO_MANIFEST_DIR")
     );
-    let whole = accord(&["check", &main]);
+    let whole = accord(&["check", &main, "--verbose"]);
     let stdout = String::from_utf8_lossy(&whole.stdout);
     assert!(
         stdout.contains("fn review.name(arm: review.Arm) -> Text (review/review.accord)"),

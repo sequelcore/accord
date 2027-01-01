@@ -319,7 +319,9 @@ fn witnessed<'p>(
                             // promises nothing.
                             matches!(
                                 standing(&unit.source.name),
-                                Standing::Verified | Standing::NoPostcondition | Standing::Unverified
+                                Standing::Verified
+                                    | Standing::NoPostcondition
+                                    | Standing::Unverified
                             ) && unit.inventory().callees.iter().all(|callee| {
                                 let callee = callee.as_str();
                                 if abstracts.contains(callee) {
@@ -741,6 +743,10 @@ fn check_with_units(
         let name = &unit.source.name;
         standing_of(
             kind_of(unit),
+            unit.source
+                .clauses
+                .iter()
+                .any(|c| c.kind == syntax::ClauseKind::Ensures),
             verdicts_by_function
                 .get(name)
                 .into_iter()
@@ -926,6 +932,7 @@ fn check_with_units(
         definition.standing = with_callees(
             standing_of(
                 DefinitionKind::Machine,
+                false,
                 checked.verdicts.iter(),
                 checked.runs.iter(),
                 None,

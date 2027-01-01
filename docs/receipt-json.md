@@ -326,7 +326,7 @@ is judged as its proof would be, each call it makes, to itself included,
 through the callee's contract; a counterexample is replayed the same way. A
 caught mutant breaks the contract. A rejected one breaks another obligation (a
 call's `requires`, termination, a value's range, an index), so the compiler
-refuses it whatever the contract says; the text view shows the count only when
+refuses it whatever the contract says. The verbose view shows the count only when
 it isn't zero. Equivalent mutants are proved to behave the same on admitted
 inputs. A survivor changes behavior while meeting the contract; it warns about
 contract strength but does not change standing.
@@ -350,7 +350,7 @@ freedoms, unrun or incomplete mutation analysis, and surviving mutants. These
 are scope statements, not additional solver proofs or approvals.
 
 A spec function has no examples, `ensures` or mutants: it is a definition, not
-a contract. Its `not_proved` lists none of them missing, and its text view
+a contract. Its `not_proved` lists none of them missing, and its verbose view
 shows instead whether it is `defined` for every input, with how many of its
 obligations were proved, saying so when it has none. In their place it lists
 `spec_unfolding`: a caller's proof knows it by one step of its definition at

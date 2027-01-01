@@ -1,8 +1,8 @@
 # Syntax
 
-Start with the complete example below, or
-[run your first program](run.md#count-seats). Each part of the language has
-its own page:
+Start with the complete example below or [run your first program](run.md#count-seats).
+The [coding agent reference](LLM.md) covers the language and commands on one
+page. For details, use the links below.
 
 | Page | Covers |
 | --- | --- |

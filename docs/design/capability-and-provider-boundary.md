@@ -5,7 +5,7 @@
 `accord run`; [Effects and input](../effects.md#capabilities-and-providers)
 owns their rules. The rest is a **proposal** the compiler doesn't accept:
 foreign providers and their artifacts, host authorities beyond today's
-effects, setup and release, laws, receipt version 19, generated code and the
+effects, setup and release, laws, binding receipts, generated code and the
 migration of `runtime fn`. The maintainers approved recording the design,
 running the [experiment](#the-experiment) and the choices under
 [Approved decisions](#approved-decisions) on 2026-12-30.
@@ -114,7 +114,7 @@ change the rules.
 - **A witness must be proved, not only present.** A provider counts for its
   capability's `ensures` once its proof rests only on promises already shown.
   Two providers that need each other's capability never count.
-- **Receipt version 18 stays.** It lists an operation in
+- **[Receipt version 19](../receipt-json.md)** lists an operation in
   `runtime_dependencies` and has no bindings.
 
 ### Capability
@@ -309,9 +309,9 @@ Accord can't verify what foreign code does. The
 [CI proposal](verified-ci-architecture.md#tier-1-cache-pure-test-verdicts)
 owns the cache key.
 
-## Receipt version 19
+## Proposed binding receipts
 
-[Version 18](../receipt-json.md) is current. Two parts change.
+This proposal changes two parts of the [current receipt](../receipt-json.md).
 
 Each definition gets `capability_dependencies[]` in place of
 `runtime_dependencies[]`. It names the capability, the operation and the

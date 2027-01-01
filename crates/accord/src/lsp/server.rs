@@ -207,7 +207,7 @@ fn prove(job: &Job) -> Option<Result<Proof, Unproved>> {
     let checked = guarded(|| {
         crate::solver::cancellable(&solvers, &job.cancel, |solvers| {
             let (program, names) = crate::package::program_of(&job.sources)?;
-            Ok::<_, crate::Diagnostic>(crate::report(&program, None, &names, solvers))
+            Ok::<_, crate::Diagnostic>(crate::evidence::report(&program, None, &names, solvers))
         })
     });
     Some(match checked {

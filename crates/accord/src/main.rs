@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (file or folder on each side, `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--verbose | --json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (file or folder on each side, `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -125,7 +125,7 @@ fn run() -> ExitCode {
         }
         [command, given @ ..] if command == "check" => match target_and_flags(given) {
             Ok((path, flags)) => match check_flags(flags) {
-                Some((as_json, cross_check, jobs)) => check(path, as_json, cross_check, jobs),
+                Some((output, cross_check, jobs)) => check(path, output, cross_check, jobs),
                 None => misused(""),
             },
             Err(problem) => misused(&problem),
@@ -692,36 +692,39 @@ fn finished(path: &str, ended: Result<Execution, Diagnostic>) -> ExitCode {
     }
 }
 
-/// Each check flag may appear once, in any order.
-fn check_flags(flags: &[String]) -> Option<(bool, bool, Option<std::num::NonZeroUsize>)> {
+#[derive(PartialEq)]
+enum CheckOutput {
+    Concise,
+    Verbose,
+    Json,
+}
+
+/// Each check flag may appear once, with at most one output format.
+fn check_flags(flags: &[String]) -> Option<(CheckOutput, bool, Option<std::num::NonZeroUsize>)> {
     let mut jobs = None;
     let mut flags = flags.iter();
-    let (mut as_json, mut cross_check) = (false, false);
+    let mut output = CheckOutput::Concise;
+    let mut cross_check = false;
     while let Some(flag) = flags.next() {
-        let seen = match flag.as_str() {
-            "--jobs" if jobs.is_none() => {
-                jobs = Some(flags.next()?.parse().ok()?);
-                continue;
-            }
-            "--json" => &mut as_json,
-            "--cross-check" => &mut cross_check,
+        match flag.as_str() {
+            "--jobs" if jobs.is_none() => jobs = Some(flags.next()?.parse().ok()?),
+            "--json" if output == CheckOutput::Concise => output = CheckOutput::Json,
+            "--verbose" if output == CheckOutput::Concise => output = CheckOutput::Verbose,
+            "--cross-check" if !cross_check => cross_check = true,
             _ => return None,
-        };
-        if *seen {
-            return None;
         }
-        *seen = true;
     }
-    Some((as_json, cross_check, jobs))
+    Some((output, cross_check, jobs))
 }
 
 /// Checks a file on its own, or a folder as one program.
 fn check(
     path: &str,
-    as_json: bool,
+    output: CheckOutput,
     cross_check: bool,
     jobs: Option<std::num::NonZeroUsize>,
 ) -> ExitCode {
+    let as_json = output == CheckOutput::Json;
     if jobs.is_none()
         && std::env::var_os("ACCORD_JOBS").is_some_and(|v| {
             v.to_str()
@@ -763,7 +766,10 @@ fn check(
     if as_json {
         println!("{}", receipt::json(&report, path));
     } else {
-        println!("{}", receipt::text(&report));
+        println!(
+            "{}",
+            receipt::check_output(&report, output == CheckOutput::Verbose)
+        );
     }
     match report.standing {
         Standing::Verified | Standing::NoPostcondition => ExitCode::SUCCESS,

@@ -38,6 +38,8 @@ const pages = {
     'How Accord reaches each verification outcome: replaying counterexamples, undecided reasons, blocked conclusions, machine exploration and mutation.'],
   '/syntax': ['Syntax', 'docs/syntax.md',
     'Accord syntax at a glance: a complete example, every kind of declaration, naming and layout, and a map of the language reference.'],
+  '/llm': ['Coding agent reference', 'docs/LLM.md',
+    'Write and check Accord in one page. Look up syntax, types, contracts, effects, machines, packages, commands and verification outcomes.'],
   '/contracts': ['Functions and contracts', 'docs/contracts.md',
     'Accord contract clauses: intent, requires, ensures and open when, decision tables, recursion with decreases, and spec functions.'],
   '/types': ['Types and values', 'docs/types.md',
