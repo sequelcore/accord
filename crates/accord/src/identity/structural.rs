@@ -73,6 +73,7 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
     let uses = Uses {
         calls: names.functions.clone(),
         enums: names.enums.clone(),
+        records: names.records.clone(),
         contract_calls,
         contract_enums,
     };

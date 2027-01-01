@@ -4,7 +4,7 @@
 //! the enums it uses become `E0`, `E1`, ... in order of first use, and their
 //! variants `v0`, `v1`, ... by position. Obligations come from the normalized
 //! function, so a rename changes no script, and a script declares only the
-//! enums its function and its callees' contracts use.
+//! types its function, its callees' contracts and emitted spec definitions use.
 //!
 //! A caller relies on its callees' contracts. Changing a body alone preserves
 //! a caller's proof unless it changes whether calls can reach the runtime
@@ -74,8 +74,8 @@ pub(crate) struct Unit<'a> {
 pub(crate) struct Lowered<'a> {
     /// The normalized function first, then every function it calls, directly
     /// or not, as `f0`, `f1`, ...; its direct callees come first among them.
-    /// Its enums are those the function and its direct callees' contracts
-    /// use, the only ones a script declares. After the callees comes the
+    /// Its types cover the function, direct contracts and every emitted
+    /// spec definition. After the callees comes the
     /// `until` of each `fold` it holds, as a function of its own
     /// ([`Renamer::stop`]): the function's obligations read it.
     pub program: Program,
@@ -109,6 +109,7 @@ impl std::ops::DerefMut for Unit<'_> {
 struct Uses<'a> {
     calls: Vec<&'a Function>,
     enums: Vec<&'a Enum>,
+    records: Vec<&'a Record>,
     contract_calls: usize,
     contract_enums: usize,
 }
@@ -269,8 +270,7 @@ fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
     {
         function.name = format!("f{index}");
     }
-    // The direct callees' contracts, then every callee's body: the
-    // enums found before the bodies are the ones a script declares.
+    // The direct callees' contracts precede the bodies needed for replay.
     let direct = renamer.functions.len();
     let mut callees: Vec<Function> = (0..direct)
         .map(|index| {
@@ -314,8 +314,27 @@ fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
         renamer.body(&mut callees[index], &callee.params);
         index += 1;
     }
-    let enums: Vec<Enum> = (0..visible).map(|i| renamer.enumeration(i)).collect();
-    let records: Vec<Record> = (0..visible_records).map(|i| renamer.record(i)).collect();
+    // Every reachable spec is emitted, even one reached only through
+    // replay bodies. Include its types and their fields, without exposing
+    // types private to ordinary bodies or changing their replay positions.
+    let mut spec_types = HashSet::new();
+    for f in renamer.functions.iter().filter(|f| f.spec) {
+        let uses = &renamer.index.uses[f.name.as_str()];
+        spec_types.extend(uses.enums.iter().map(|e| e.name.as_str()));
+        spec_types.extend(uses.records.iter().map(|r| r.name.as_str()));
+    }
+    let mut enums = Vec::new();
+    for i in 0..renamer.enums.len() {
+        if i < visible || spec_types.contains(renamer.enums[i].name.as_str()) {
+            enums.push(renamer.enumeration(i));
+        }
+    }
+    let mut records = Vec::new();
+    for i in 0..renamer.records.len() {
+        if i < visible_records || spec_types.contains(renamer.records[i].name.as_str()) {
+            records.push(renamer.record(i));
+        }
+    }
     let callee_names = renamer
         .functions
         .iter()
