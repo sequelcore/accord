@@ -1,10 +1,11 @@
 //! Fixed-frame x64 emitter and independent instruction and relocation decoder.
 #[cfg(test)]
-use super::{emit, ir::Module, ownership};
+use super::{emit, ir::Module};
 use super::{
-    flow::{Block, Function, Instruction, Terminator, Value},
+    flow::{Block, Instruction, Terminator, Value},
     ir::{Code, Ty},
     lower::{self, Handles, Op, Runtime},
+    ownership::VerifiedFlow as Flow,
 };
 #[cfg(test)]
 use crate::interpret;
@@ -15,15 +16,14 @@ const SOURCE: &str = "
 fn score(x: i64, y: i64) -> i64 { if x < y { scale(x: y - x) } else { x + y } }
 fn scale(x: i64) -> i64 { x * 3 }
 ";
+#[cfg(all(windows, target_env = "msvc"))]
+mod coff;
 mod frame;
 #[cfg(test)]
 mod lemmas;
-mod runtime;
-type Flow = Function<Op>;
-#[cfg(all(windows, target_env = "msvc"))]
-mod coff;
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 pub(crate) mod ram;
+mod runtime;
 
 // RSP is fixed after PUSH RBP, optional probes and SUB RSP, imm32.
 // Windows requires descending unwind codes and four-byte alignment.
@@ -67,12 +67,13 @@ fn reachable(
     let mut ids = vec![Code::Function(native.index)];
     let mut fs = Vec::new();
     while let Some(&id) = ids.get(fs.len()) {
-        let mut f = super::ir::settled(
+        let f = super::ir::settled(
             lower::function(&native.program, id).map_err(|e| e.what)?,
             &native.program,
-        );
+        )?;
         // Compare program identities before assigning dense image indices.
         super::validate::gate(&native.program, id, &f, solvers)?;
+        let mut f = f.into_inner();
         for b in &mut f.blocks {
             for ins in &mut b.instructions {
                 let Instruction::Define { op, .. } = ins else {
@@ -126,7 +127,9 @@ fn reachable(
                 }
             }
         }
-        fs.push(f);
+        // Renumbering consumes the original verification. Check the exact
+        // body emitted and decoded, without inserting counts a second time.
+        fs.push(Flow::check(f, &native.program).map_err(|fault| fault.to_string())?);
     }
     Ok(fs)
 }
@@ -140,6 +143,7 @@ fn fixture(source: &str) -> (Program, Vec<Flow>) {
                 lower::function(&program, Code::Function(i)).unwrap(),
                 &program,
             )
+            .unwrap()
         })
         .collect();
     (program, fs)
@@ -1550,16 +1554,17 @@ fn run(bytes: &[u8], x: i64, y: i64) -> i64 {
 
 #[test]
 fn division_and_remainder() {
-    let (_, mut fs) = fixture("fn pair(x: i64, y: i64) -> i64 { x + y }");
+    let (program, mut fs) = fixture("fn pair(x: i64, y: i64) -> i64 { x + y }");
+    let mut f = fs.pop().unwrap().into_inner();
     let Instruction::Define {
         op: Op::Checked { arith, .. },
         ..
-    } = &mut fs[0].blocks[0].instructions[0]
+    } = &mut f.blocks[0].instructions[0]
     else {
         panic!()
     };
     *arith = Arith::Div;
-    ownership::verify(&fs[0]).unwrap();
+    let fs = [Flow::check(f, &program).unwrap()];
     for rem in [false, true] {
         let mut image = build(&fs, rem, None).unwrap();
         decode(&fs, &image, rem, None).unwrap();

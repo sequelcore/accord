@@ -17,9 +17,8 @@
 //! code writes LLVM. A program is refused for the first construct lowering
 //! declines that evaluation reaches from `main`, a call reaching its callee
 //! first, with the line it names; from `handle` when the executable serves
-//! requests ([`handler`]). A check that fails, or a checked program
-//! that lowering finds ill-typed, is a fault of the compiler: the build
-//! stops with exit code 101 and writes nothing.
+//! requests ([`handler`]). A failed ownership check returns a compiler
+//! fault naming the function before the build writes anything.
 
 pub mod cabi;
 mod counts;
@@ -333,6 +332,8 @@ fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<Str
                 names,
                 &format!("native code doesn't build {what} yet"),
             ),
+            ir::Reason::Ownership(message) => Diagnostic::new(refused.line, message)
+                .in_file(names.get(refused.file).map_or("", String::as_str)),
             ir::Reason::Undecided(reason) => Diagnostic {
                 code: DiagnosticCode::ObligationUndecided,
                 ..Diagnostic::new(refused.line, reason)
