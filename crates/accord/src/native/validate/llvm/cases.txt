@@ -1,0 +1,30 @@
+# Directory under conformance | scalar functions
+native/overflow-add-i32 grow
+native/overflow-sub-u8 less
+native/overflow-neg-i64 flip
+native/scalars spread
+native/widths top_u8 bottom_i32 top_i64 least_i64 product
+native/operators compare_u8 compare_i32 compare_i64
+programs/safety-net bit hook.exit_code
+programs/wc ascii_space two_byte_space three_byte_space plus
+# Fault | function | concrete arguments where the mutation must differ
+!unsigned-add grow 2147483647
+!wrong-operand grow 0
+!unsigned-sub less 0
+!wrong-sign spread -1 1
+!reverse-branch spread 1 2
+!negation flip 2
+!product product 3037000499 3037000499
+!phi-order compare_u8 1 2
+!drop-stop grow 2147483647
+!deny-exit hook.exit_code 0 1
+# Reader and domain challenges. Every one must be refused.
+?partial-store grow
+?partial-load grow
+?message-length grow
+?poison grow
+?unknown-instruction grow
+?missing-incoming compare_u8
+?empty-domain grow
+?narrow-domain grow
+?unmodelled-call low_bits
