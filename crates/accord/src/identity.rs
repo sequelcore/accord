@@ -869,6 +869,29 @@ fn total(low: Tally) -> Fed<Tally> / { stdin }
     const HELPER: &str = "{\n    small(n: n)\n}";
 
     #[test]
+    fn only_a_helpers_contract_can_add_a_spec_dependency_to_its_caller() {
+        let source = "spec fn enabled(n: i64) -> Bool { n > 0 }
+fn test(n: i64) -> Bool ensures result == enabled(n: n) { n > 0 }
+fn helper(n: i64) -> Bool { true }
+fn caller(n: i64) -> Bool { helper(n: n) }";
+        let hash = |program: &str, name: &str| {
+            identities(program)
+                .into_iter()
+                .find(|(n, ..)| n == name)
+                .unwrap()
+                .1
+        };
+        let edited = source.replace("{ true }", "{ test(n: n) }");
+        assert_ne!(hash(source, "helper"), hash(&edited, "helper"));
+        assert_eq!(hash(source, "caller"), hash(&edited, "caller"));
+
+        let contracted = edited.replace("{ test(", "ensures result == enabled(n: n) { test(");
+        let changed = contracted.replace("n > 0", "n >= 0");
+        assert_ne!(hash(&edited, "caller"), hash(&contracted, "caller"));
+        assert_ne!(hash(&contracted, "caller"), hash(&changed, "caller"));
+    }
+
+    #[test]
     fn a_helper_s_body_leaves_the_identity_of_a_caller_that_folds() {
         let with = |body: &str| total_with(&[(HELPER, &format!("{{\n    {body}\n}}"))]);
         let before = with("n < 3");
