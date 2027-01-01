@@ -289,7 +289,8 @@ Result values use the same shape without name. Types are:
 - `{"kind":"set","element":{"kind":"text"}}`: value is a JSON array of
   decoded values in the built-in order.
 - `{"kind":"runtime","name":"Chunks"}`: a `runtime type`, whose values only
-  the runtime makes; no witness holds one.
+  the runtime makes. In a counterexample, value is the name the solver gave
+  one, which only tells it from others; no program can write it.
 
 Consumers can act on decoded data without parsing Accord prose or literals.
 `source` supports reproducing a case; it is not the decoded value. If a manually

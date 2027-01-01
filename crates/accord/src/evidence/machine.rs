@@ -401,6 +401,10 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
     for (m, (obligations, row)) in obligations.iter().zip(solved).enumerate() {
         for (o, (ob, decided)) in obligations.iter().zip(row).enumerate() {
             let (outcome, reused, exploration) = settle.decide(m, o, ob, decided);
+            let mut parameters = super::named_types(&units[m], ob, &outcome);
+            if parameters.is_empty() {
+                parameters.clone_from(&units[m].source.params);
+            }
             verdicts.push(Verdict {
                 stand_in: Vec::new(),
                 kind: match ob.claim {
@@ -423,7 +427,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
                 clause: ob.clause.clone(),
                 line: ob.line,
                 exploration,
-                parameters: units[m].source.params.clone(),
+                parameters,
             });
         }
     }

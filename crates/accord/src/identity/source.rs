@@ -114,6 +114,28 @@ impl Unit<'_> {
         )
     }
 
+    /// A normalized type, such as `E0`, in source terms.
+    pub fn source_type(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Enum(n) => Type::Enum(
+                position(n, 'E')
+                    .and_then(|index| self.enums.get(index))
+                    .map_or_else(|| n.clone(), |e| e.name.clone()),
+            ),
+            Type::Record(n) => Type::Record(
+                position(n, 'R')
+                    .and_then(|index| self.records.get(index))
+                    .map_or_else(|| n.clone(), |r| r.name.clone()),
+            ),
+            Type::List(t) => Type::List(Box::new(self.source_type(t))),
+            Type::Set(t) => Type::Set(Box::new(self.source_type(t))),
+            Type::Map(k, v) => {
+                Type::Map(Box::new(self.source_type(k)), Box::new(self.source_type(v)))
+            }
+            _ => ty.clone(),
+        }
+    }
+
     /// A normalized value of type `ty`, in source terms.
     pub fn source_typed_value(&self, value: &str, ty: &Type) -> String {
         interpret::read(value, ty)

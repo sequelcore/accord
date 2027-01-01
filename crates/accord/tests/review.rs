@@ -378,3 +378,138 @@ fn small(a: i64, b: i64) -> i64 ensures result <= a { if a < b { a } else { b } 
         assert!(!limited(&json, name, "order_axioms"));
     }
 }
+
+/// Every input of every counterexample in `report`, as the receipt gives it.
+fn counterexample_inputs(report: &accord::Report) -> Vec<serde_json::Value> {
+    let j: serde_json::Value = serde_json::from_str(&receipt::json(report, "rule")).unwrap();
+    j["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|d| d["obligations"].as_array().unwrap())
+        .filter_map(|o| o["counterexample"].as_array())
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_runtime_calls_value_is_typed_in_a_counterexample() {
+    let solvers = Solvers::from_env().unwrap();
+    let source = "enum Reading { Low, High(level: u8) }
+runtime fn read() -> Reading / { stdin }
+fn low(name: Text) -> Bool / { stdin }
+    ensures result
+{ read() == Low }";
+    let inputs = counterexample_inputs(&verify(source, &solvers).unwrap());
+    let [name, read] = &inputs[..] else {
+        panic!("the parameter, then the call's value: {inputs:?}");
+    };
+    assert_eq!(name["name"], "name");
+    assert_eq!(name["valid"], true, "{name}");
+    assert_eq!(read["name"], "read() #1");
+    assert_eq!(read["valid"], true, "{read}");
+    assert_eq!(
+        read["type"],
+        serde_json::json!({"kind": "enum", "name": "Reading"})
+    );
+    assert_eq!(read["value"]["variant"], "High", "{read}");
+}
+
+/// Cases whose counterexample names a runtime call, a `fold` or its item.
+#[test]
+fn every_value_a_runtime_counterexample_names_is_typed() {
+    let solvers = Solvers::from_env().unwrap();
+    for (case, source) in [
+        (
+            "runtime-fresh-fault",
+            include_str!("../../../conformance/cases/runtime-fresh-fault.accord"),
+        ),
+        (
+            "fold-fault",
+            include_str!("../../../conformance/cases/fold-fault.accord"),
+        ),
+        (
+            "fold-step-taken-fault",
+            include_str!("../../../conformance/cases/fold-step-taken-fault.accord"),
+        ),
+        (
+            "fold-until-fault",
+            include_str!("../../../conformance/cases/fold-until-fault.accord"),
+        ),
+    ] {
+        let inputs = counterexample_inputs(&verify(source, &solvers).unwrap());
+        assert!(!inputs.is_empty(), "{case} has a counterexample");
+        for input in inputs {
+            assert_eq!(input["valid"], true, "{case}: {input}");
+            assert!(!input["type"].is_null(), "{case}: {input}");
+        }
+    }
+}
+
+#[test]
+fn a_folds_result_is_decoded_as_a_parameter() {
+    let solvers = Solvers::from_env().unwrap();
+    let source = "machine Tally {
+    state {
+        n: i64,
+    }
+
+    init start() {
+        next { n: 0 }
+    }
+}
+
+fn report(fed: Fed<Tally>) -> i64
+    ensures result == 0
+{
+    match fed {
+        | Ended(t)                          => t.n
+        | Interrupted(state: t, message: _) => t.n
+    }
+}";
+    let inputs = counterexample_inputs(&verify(source, &solvers).unwrap());
+    let [fed] = &inputs[..] else {
+        panic!("one parameter: {inputs:?}");
+    };
+    assert_eq!(fed["valid"], true, "{fed}");
+    assert_eq!(fed["type"]["name"], "Fed<Tally>");
+    assert!(fed["value"]["fields"]["state"]["n"].is_string(), "{fed}");
+}
+
+#[test]
+fn an_imported_type_is_decoded() {
+    let solvers = Solvers::from_env().unwrap();
+    let package = |name: &str, dependencies: &[&str], source: &str| accord::Package {
+        name: name.to_string(),
+        dependencies: dependencies.iter().map(|d| (*d).to_string()).collect(),
+        files: vec![(format!("{name}.accord"), source.to_string())],
+    };
+    let sources = accord::Sources {
+        packages: vec![
+            package(
+                "app",
+                &["geo"],
+                "import geo
+
+fn wrong(p: geo.Point, s: geo.Side) -> Bool
+    ensures not result
+{ p.x > 0 }",
+            ),
+            package(
+                "geo",
+                &[],
+                "pub record Point { x: i64, }
+
+pub enum Side { Left, Right(at: Point) }",
+            ),
+        ],
+    };
+    let report = accord::verify_program(&sources, None, &solvers).unwrap();
+    let inputs = counterexample_inputs(&report);
+    assert_eq!(inputs.len(), 2, "{inputs:?}");
+    for (input, name) in inputs.iter().zip(["geo.Point", "geo.Side"]) {
+        assert_eq!(input["valid"], true, "{input}");
+        assert_eq!(input["type"]["name"], name);
+    }
+}

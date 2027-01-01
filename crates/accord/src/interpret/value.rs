@@ -183,6 +183,26 @@ impl Reader<'_> {
         (len > 0).then_some(word)
     }
 
+    /// Keep the type argument of `Fed`, including nested type applications.
+    fn type_argument(&mut self) -> Option<&str> {
+        let start = self.at;
+        let mut depth = 0;
+        for (index, byte) in self.rest().bytes().enumerate() {
+            match byte {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.at += index + 1;
+                        return Some(&self.text[start..self.at]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// `name: value, ...` up to `close`.
     fn fields(&mut self, close: &str) -> Option<Vec<(String, Value)>> {
         let mut fields = Vec::new();
@@ -267,19 +287,32 @@ impl Reader<'_> {
         if let Ok(n) = word.parse() {
             return Some(Value::Int(n));
         }
-        if self.eat(".") {
-            let variant = self.word()?;
-            let fields = if self.eat("(") {
-                self.fields(")")?
-            } else {
-                Vec::new()
-            };
-            return Some(Value::Variant(word, variant, fields));
+        // An imported type's name starts with its package's, and a `fold`'s
+        // holds what it folds into: `geo.Point`, `Fed<geo.Tally>`.
+        let mut name = word;
+        if name == "Fed" && self.rest().starts_with('<') {
+            name.push_str(self.type_argument()?);
+        }
+        let mut last_dot = None;
+        while self.eat(".") {
+            last_dot = Some(name.len());
+            name.push('.');
+            name.push_str(&self.word()?);
         }
         if self.eat("{") {
-            return Some(Value::Record(word, self.fields("}")?));
+            return Some(Value::Record(name, self.fields("}")?));
         }
-        None
+        let (owner, variant) = name.split_at(last_dot?);
+        let fields = if self.eat("(") {
+            self.fields(")")?
+        } else {
+            Vec::new()
+        };
+        Some(Value::Variant(
+            owner.to_string(),
+            variant[1..].to_string(),
+            fields,
+        ))
     }
 }
 
@@ -360,4 +393,25 @@ pub(crate) fn read(value: &str, ty: &Type) -> Option<Value> {
     let read = reader.value()?;
     reader.skip_space();
     (reader.rest().is_empty() && shaped(&read, ty)).then_some(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dot_inside_a_fold_type_does_not_begin_a_variant() {
+        let ty = Type::Enum("Fed<List<geo.Point>>".into());
+        let source = "Fed<List<geo.Point>>.Ended(state: [geo.Point { x: 3 }])";
+        assert_eq!(read(source, &ty).unwrap().source(), source);
+        for broken in [
+            "Fed<List<geo.Point>.Ended(state: [])",
+            "Fed<List<geo.Point>>",
+            "Fed<List<geo.Point>>..Ended",
+            "Fed<List<geo.Other>>.Ended(state: [])",
+            "Fed<List<geo.Point>>.Ended(state: []) trailing",
+        ] {
+            assert!(read(broken, &ty).is_none(), "{broken}");
+        }
+    }
 }

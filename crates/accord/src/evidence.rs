@@ -18,27 +18,60 @@ use crate::{
     mutation, obligation, openness, syntax,
 };
 
-/// The value a model gives each runtime call of `o`, named by the call as
-/// written and its place among the function's potentially effectful calls.
+/// Each runtime call of `o`: its constant in the script, its name for a
+/// person, the call as written and its place among the function's potentially
+/// effectful calls, and its normalized type.
+fn runtime_calls<'a>(
+    o: &'a obligation::Obligation,
+) -> impl Iterator<Item = (&'a str, String, &'a crate::Type)> {
+    o.calls.iter().filter_map(|(constant, call)| {
+        let syntax::Expr::Call(name, _, site) = call else {
+            return None;
+        };
+        let callee = o
+            .program
+            .functions
+            .iter()
+            .find(|f| f.name == *name && f.is_runtime())?;
+        let named = format!("{} #{}", site.text, site.call? + 1);
+        Some((constant.as_str(), named, &callee.ret))
+    })
+}
+
+/// The value a model gives each runtime call of `o`.
 fn runtime_values(unit: &identity::Unit, o: &obligation::Obligation, model: &Inputs) -> Inputs {
-    o.calls
-        .iter()
-        .filter_map(|(constant, call)| {
-            let syntax::Expr::Call(name, _, site) = call else {
-                return None;
-            };
-            let callee = o
-                .program
-                .functions
-                .iter()
-                .find(|f| f.name == *name && f.is_runtime())?;
-            let value = model.iter().find(|(n, _)| n == constant)?.1.clone();
-            Some((
-                format!("{} #{}", site.text, site.call? + 1),
-                unit.source_typed_value(&value, &callee.ret),
-            ))
+    runtime_calls(o)
+        .filter_map(|(constant, named, ty)| {
+            let value = &model.iter().find(|(n, _)| n == constant)?.1;
+            Some((named, unit.source_typed_value(value, ty)))
         })
         .collect()
+}
+
+/// The source type of everything a counterexample to `o` names, when it
+/// names more than its function's parameters: a runtime call's value, or the
+/// item each step of a `fold` takes. Empty otherwise.
+fn named_types(
+    unit: &identity::Unit,
+    o: &obligation::Obligation,
+    outcome: &Outcome,
+) -> Vec<(String, crate::Type)> {
+    let (Outcome::Refuted {
+        evidence: Refutation::Counterexample(inputs),
+    }
+    | Outcome::NotInductive { inputs, .. }) = outcome
+    else {
+        return Vec::new();
+    };
+    let others: Vec<_> = runtime_calls(o)
+        .map(|(_, named, ty)| (named, unit.source_type(ty)))
+        .chain(fold_item(o).map(|(named, ty)| (named, unit.source_type(ty))))
+        .filter(|(named, _)| inputs.iter().any(|(name, _)| name == named))
+        .collect();
+    if others.is_empty() {
+        return others;
+    }
+    unit.source.params.iter().cloned().chain(others).collect()
 }
 
 /// The value of `o`'s `until`'s parameter at `index`, in source terms, when
@@ -54,6 +87,18 @@ fn taken(
     Some(unit.source_typed_value(value, ty))
 }
 
+/// What the steps of the `fold` whose `until` `o` is about take: its name for
+/// a person and its type.
+fn fold_item<'a>(o: &'a obligation::Obligation) -> Option<(String, &'a crate::Type)> {
+    let stop = o.stop.as_ref()?;
+    let (_, ty) = stop.until.params.get(1)?;
+    let noun = match ty {
+        crate::Type::Bytes => "chunk",
+        _ => "item",
+    };
+    Some((format!("every {noun} of `{}`", stop.fold), ty))
+}
+
 /// The input of the run that breaks `o`, a claim of an `until`: the `fold`
 /// takes the model's item again and again.
 fn fold_input(
@@ -61,15 +106,8 @@ fn fold_input(
     o: &obligation::Obligation,
     model: &Inputs,
 ) -> Option<(String, String)> {
-    let stop = o.stop.as_ref()?;
-    let noun = match stop.until.params.get(1)?.1 {
-        crate::Type::Bytes => "chunk",
-        _ => "item",
-    };
-    Some((
-        format!("every {noun} of `{}`", stop.fold),
-        taken(unit, o, model, 1)?,
-    ))
+    let (named, _) = fold_item(o)?;
+    Some((named, taken(unit, o, model, 1)?))
 }
 
 /// The state a model has the step of `o`'s `fold` give, by the step's name.
@@ -528,6 +566,21 @@ fn check_with_units(
                         Some(&|| interpret::enumerate(o, &unit.program)),
                     )
                 });
+                let outcome = match outcome {
+                    Outcome::Proved { witness } => Outcome::Proved {
+                        witness: witness.map(|mut inputs| {
+                            inputs.retain(|(name, _)| {
+                                o.function.params.iter().any(|(p, _)| p == name)
+                            });
+                            inputs
+                        }),
+                    },
+                    other if stand_in.is_empty() => outcome_of(unit, o, other),
+                    other => other,
+                };
+                if stand_in.is_empty() {
+                    parameters = named_types(unit, o, &outcome);
+                }
                 Verdict {
                     kind: match o.claim {
                         obligation::Claim::Ensures(_) => ObligationKind::Postcondition,
@@ -543,18 +596,7 @@ fn check_with_units(
                         obligation::Claim::Invariants => ObligationKind::Invariant,
                         obligation::Claim::Allowed => ObligationKind::Allowed,
                     },
-                    outcome: match outcome {
-                        Outcome::Proved { witness } => Outcome::Proved {
-                            witness: witness.map(|mut inputs| {
-                                inputs.retain(|(name, _)| {
-                                    o.function.params.iter().any(|(p, _)| p == name)
-                                });
-                                inputs
-                            }),
-                        },
-                        other if stand_in.is_empty() => outcome_of(unit, o, other),
-                        other => other,
-                    },
+                    outcome,
                     function: unit.source.name.clone(),
                     key: identity::hash(&o.script),
                     definition: unit.hash.clone(),
