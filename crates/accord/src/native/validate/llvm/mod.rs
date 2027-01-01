@@ -55,6 +55,45 @@ fn guard_inventory(p: &Program) {
 }
 
 #[test]
+fn the_review_fixture_keeps_the_boundary_at_ten() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/design/measurements/2027-01-01-executable-review");
+    let files = crate::load(&path).unwrap();
+    let native = native::program(&files).unwrap();
+    let p = &native.program;
+    let index = p
+        .functions
+        .iter()
+        .position(|f| f.name == "threshold")
+        .unwrap();
+    let solvers = Solvers::from_env().unwrap();
+    let module = native::build(&native, &solvers, "main")
+        .unwrap()
+        .ir
+        .unwrap();
+    let (_, symbol) = native::written(p, &native.names, index, None, None).unwrap();
+    let body = reader::function(&module, &symbol).unwrap();
+    let check = |text: &str, inputs: &[i128]| {
+        validate(
+            p,
+            index,
+            &module,
+            text,
+            "(and (<= 0 p0) (<= p0 255))",
+            inputs,
+            &solvers,
+        )
+    };
+    assert_eq!(check(body, &[]), Ok(true), "{body}");
+    let altered = body.replacen("icmp sge", "icmp sgt", 1);
+    assert_ne!(body, altered, "{body}");
+    assert_eq!(check(&altered, &[]), Ok(false));
+    assert_eq!(check(&altered, &[10]), Ok(false));
+    assert_eq!(check(&altered, &[11]), Ok(true));
+    println!("threshold module sha256 {:x}", Sha256::digest(&module));
+}
+
+#[test]
 fn emitted_integers_preserve_returns_and_stops() {
     let root = corpus();
     let solvers = Solvers::from_env().unwrap();
