@@ -86,6 +86,13 @@ block body, see [Count seats](run.md#count-seats).
 - Functions, parameters and values are `snake_case`; types and variants are
   `PascalCase`.
 - A function, event or `init` names each parameter once.
+- The built-in functions `decimal`, `length`, `slice` and `starts_with`
+  reserve their names. For example, use `let size = length(items)`.
+- These keywords are also reserved anywhere a name is expected.
+  `all`, `and`, `any`, `count`, `decide`, `else`, `ensures`, `enum`,
+  `example`, `false`, `fn`, `fold`, `if`, `implies`, `import`, `in`,
+  `indices`, `intent`, `let`, `match`, `not`, `open`, `or`, `otherwise`,
+  `pub`, `requires`, `result`, `runtime`, `true` and `when`.
 - A value's name, whether a parameter's, a machine field's or one a `let`,
   quantifier, pattern or `fold` binds, can't be a type of its package, nor a
   variant of its package or one that a package it lists, or `std` where it

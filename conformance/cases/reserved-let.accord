@@ -1,0 +1,5 @@
+// expect: error
+fn twice(n: i64) -> i64 {
+    let length = n + n
+    length
+}

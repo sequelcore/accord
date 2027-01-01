@@ -1,0 +1,4 @@
+// expect: error
+record Part {
+    slice: Bytes,
+}
