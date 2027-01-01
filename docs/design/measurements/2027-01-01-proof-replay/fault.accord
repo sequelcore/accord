@@ -1,0 +1,6 @@
+fn next(n: i32) -> i32
+    requires n < 2147483647
+    ensures result > n
+{
+    n
+}
