@@ -258,6 +258,11 @@ fn wrong(x: Bool) -> Bool
         .find("refuted      wrong (line 5): ensures result == x")
         .unwrap();
     let witness = brief.find("fails with x = true").unwrap();
+    assert_eq!(
+        brief.lines().nth(1),
+        Some("refuted      wrong (line 5): ensures result == x"),
+        "{brief}"
+    );
     let open = brief
         .find("standing     loose (mixed.accord): incomplete")
         .unwrap();
@@ -273,6 +278,10 @@ fn wrong(x: Bool) -> Bool
         "{brief}"
     );
     assert!(missing < summary && diagnostic < summary, "{brief}");
+    assert!(
+        diagnostic < brief.find("diagnostic   ACC0006 loose").unwrap(),
+        "{brief}"
+    );
     assert!(brief.contains("standing     the folder: failed"), "{brief}");
     assert!(!brief.contains("fn good("), "{brief}");
 

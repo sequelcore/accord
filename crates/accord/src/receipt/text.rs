@@ -376,13 +376,13 @@ pub fn check_output(report: &Report, verbose: bool, mut warnings: Vec<String>) -
     let mut lines = Vec::new();
     let counts = if verbose {
         lines.append(&mut warnings);
-        reviews(report, report.definitions.iter(), &mut lines);
+        reviews(report, report.definitions.iter(), &mut lines, true);
         String::new()
     } else {
         let definitions = &report.definitions;
         for standing in [Standing::Failed, Standing::Incomplete, Standing::Unverified] {
             let group = definitions.iter().filter(|d| d.standing == standing);
-            reviews(report, group, &mut lines);
+            reviews(report, group, &mut lines, false);
         }
         let verified = definitions
             .iter()
@@ -392,7 +392,21 @@ pub fn check_output(report: &Report, verbose: bool, mut warnings: Vec<String>) -
     };
     let mut findings = diagnostics::findings(report);
     if !verbose {
-        findings.sort_by_key(|f| f["severity"] == "warning");
+        findings.sort_by_key(|f| {
+            let standing = report
+                .definitions
+                .iter()
+                .find(|d| f["function"] == d.name)
+                .map(|d| d.standing);
+            (
+                f["severity"] == "warning",
+                match standing {
+                    Some(Standing::Failed) => 0,
+                    Some(Standing::Incomplete) => 1,
+                    _ => 2,
+                },
+            )
+        });
     }
     for finding in findings {
         let place = match (verbose, finding["line"].as_u64()) {
@@ -419,6 +433,7 @@ fn reviews<'a>(
     report: &Report,
     definitions: impl Iterator<Item = &'a Definition>,
     lines: &mut Vec<String>,
+    verbose: bool,
 ) {
     for definition in definitions {
         let file = definition
@@ -436,52 +451,90 @@ fn reviews<'a>(
             "{label:<13}{}{file}",
             review::signature(definition)
         ));
-        let metadata = json::definition_json(report, definition);
-        lines.push(format!(
-            "review_hash  {}",
-            metadata["review_hash"].as_str().unwrap_or_default()
-        ));
-        for (name, variants) in &definition.enums {
+        if verbose {
+            let metadata = json::definition_json(report, definition);
             lines.push(format!(
-                "type         enum {name} {{ {} }}",
-                variants.join(", ")
+                "review_hash  {}",
+                metadata["review_hash"].as_str().unwrap_or_default()
             ));
-        }
-        lines.push(match &definition.intent {
-            Some(intent) => format!(
-                "intent       {}{file} (unchecked): {intent}",
-                definition.name
-            ),
-            None => format!("intent       {}{file}: not declared", definition.name),
-        });
-        for (line, clause) in &definition.support {
-            lines.push(format!("support      line {line}: {clause}"));
-        }
-        if definition.specification.is_empty() {
-            lines.push("specification none declared".to_string());
-        }
-        for (line, clause) in &definition.specification {
-            lines.push(format!("specification line {line}: {clause}"));
-        }
-        let verdicts: Vec<_> = report
-            .verdicts
-            .iter()
-            .filter(|v| v.function == definition.name)
-            .collect();
-        lines.extend(verdicts.iter().map(|v| verdict_text(v)));
-        if !verdicts
-            .iter()
-            .any(|v| matches!(v.outcome, Outcome::Refuted { .. }))
-        {
-            lines.push("counterexamples none reported (this alone is not a proof)".to_string());
-        }
-        if spec {
-            lines.push(definedness_text(definition, &verdicts));
+            for (name, variants) in &definition.enums {
+                lines.push(format!(
+                    "type         enum {name} {{ {} }}",
+                    variants.join(", ")
+                ));
+            }
+            lines.push(match &definition.intent {
+                Some(intent) => format!(
+                    "intent       {}{file} (unchecked): {intent}",
+                    definition.name
+                ),
+                None => format!("intent       {}{file}: not declared", definition.name),
+            });
+            for (line, clause) in &definition.support {
+                lines.push(format!("support      line {line}: {clause}"));
+            }
+            if definition.specification.is_empty() {
+                lines.push("specification none declared".to_string());
+            }
+            for (line, clause) in &definition.specification {
+                lines.push(format!("specification line {line}: {clause}"));
+            }
+            let verdicts: Vec<_> = report
+                .verdicts
+                .iter()
+                .filter(|v| v.function == definition.name)
+                .collect();
+            lines.extend(verdicts.iter().map(|v| verdict_text(v)));
+            if !verdicts
+                .iter()
+                .any(|v| matches!(v.outcome, Outcome::Refuted { .. }))
+            {
+                lines.push("counterexamples none reported (this alone is not a proof)".to_string());
+            }
+            if spec {
+                lines.push(definedness_text(definition, &verdicts));
+            } else {
+                lines.extend(contract_text(report, definition));
+            }
+            for (kind, message) in review::limits(report, definition) {
+                lines.push(format!("not_proved   {kind}: {message}"));
+            }
         } else {
-            lines.extend(contract_text(report, definition));
-        }
-        for (kind, message) in review::limits(report, definition) {
-            lines.push(format!("not_proved   {kind}: {message}"));
+            let verdicts = || {
+                report
+                    .verdicts
+                    .iter()
+                    .filter(|v| v.function == definition.name)
+            };
+            lines.extend(
+                verdicts()
+                    .filter(|v| matches!(v.outcome, Outcome::Refuted { .. }))
+                    .map(verdict_text),
+            );
+            lines.extend(
+                report
+                    .examples
+                    .iter()
+                    .filter(|e| e.function == definition.name && e.run != Run::Passed)
+                    .map(example_text),
+            );
+            if let Some(o) = report
+                .openness
+                .iter()
+                .find(|o| o.function == definition.name)
+            {
+                lines.extend(openness_text(o));
+            }
+            lines.extend(
+                verdicts()
+                    .filter(|v| {
+                        !matches!(
+                            v.outcome,
+                            Outcome::Refuted { .. } | Outcome::Proved { witness: None }
+                        )
+                    })
+                    .map(verdict_text),
+            );
         }
         lines.extend(trusted_text(definition));
         let named = |names: &[String]| {

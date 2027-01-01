@@ -1,8 +1,9 @@
 # Verification results
 
 **Status: version 18, unstable until the first release.** `accord check`
-shows failed definitions first, then incomplete and unverified ones. Each
-gets a full review, including source locations and any counterexamples.
+shows failed definitions first, then incomplete and unverified ones. It
+shows refutations and failed examples before unresolved obligations,
+with source locations and counterexamples.
 Diagnostics and warnings follow. The last line gives the program's standing,
 the number of verified definitions, proof and example totals and ledger reuse.
 

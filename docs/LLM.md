@@ -72,7 +72,8 @@ called in specifications.
   is unavailable in `requires` and `open when`.
 - Quantify with `all x in xs: x >= 0`, `any x in xs: x == 0` or
   `count i in indices(xs): xs[i] > 0`. In code, build a list with
-  `for x in xs where x > 0: x` or total values with `sum x in xs: x`.
+  `for x in xs where x > 0: x` or total `Rat` values with `sum x in xs: x`.
+  An undecided integer [sum bound](semantics.md) blocks `run` and `build`.
 - Start a `Map<K, V>` or `Set<T>` with `Map.empty` or `Set.empty`.
   `insert(m, k, v)` and `insert(s, x)` return new values. `keys(m)` gives
   keys in order. Generic bounds are `T: Eq` for equality and `K: Ord`

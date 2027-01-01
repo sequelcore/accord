@@ -37,9 +37,8 @@ fn positive(n: i64) -> Bool
   specification, with mathematical integers.
 - A function may have several. An input is covered when any of them holds.
 - The compiler reports an **open case**, an input for which the contract
-  allows two different results, only where no `open when` covers it. The
-  receipt lists every freedom declared, so an accepted freedom is never
-  silent.
+  allows two different results, only where no `open when` covers it. Use
+  `accord check --verbose` or `--json` to see every declared freedom.
 
 ## Decision tables
 
