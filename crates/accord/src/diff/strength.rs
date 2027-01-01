@@ -22,11 +22,11 @@ fn condition(function: &Function, kind: ClauseKind) -> String {
 }
 
 pub(super) fn extra_effects(new: &Function, old: &Function) -> Option<Loosening> {
+    let allowed = old.listed();
     let added: Vec<_> = new
-        .effects
-        .iter()
-        .filter(|e| !old.effects.contains(e))
-        .map(|e| e.name().to_owned())
+        .listed()
+        .into_iter()
+        .filter(|e| !allowed.contains(e))
         .collect();
     (!added.is_empty()).then_some(Loosening::Effects(added))
 }

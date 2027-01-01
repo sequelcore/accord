@@ -11,6 +11,7 @@
 //! normalized, so renaming a parameter changes nothing. The names that code
 //! outside Accord reads are compared as written ([`outside`]).
 
+mod bindings;
 mod declarations;
 mod output;
 mod outside;
@@ -94,6 +95,14 @@ pub struct MachineChange {
     pub change: Change,
 }
 
+/// A changed capability, provider, bundle or entry-point binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BindingChange {
+    pub kind: &'static str,
+    pub name: String,
+    pub change: Change,
+}
+
 /// A declaration added or removed, with the checked target's qualified name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExampleChange {
@@ -129,6 +138,8 @@ pub struct Comparison {
     pub functions: Vec<FunctionChange>,
     /// Machines in the same order as functions.
     pub machines: Vec<MachineChange>,
+    /// Changes to capability declarations and resolved bindings.
+    pub bindings: Vec<BindingChange>,
     /// Edits appear as one removal and one addition.
     pub examples: Vec<ExampleChange>,
     /// Informational only.
@@ -328,6 +339,9 @@ pub fn programs(
                 && new_units.iter().any(|u| {
                     u.source.name == f.name
                         && u.hash == old_unit.hash
+                        && (old_unit.source.operation.is_none()
+                            || (u.callee_bodies == old_unit.callee_bodies
+                                && identity::decision_key(old_unit) == identity::decision_key(u)))
                         && !table_changed(old_unit, u)
                         && !interface_changed(old_unit.source, u.source)
                 })
@@ -352,12 +366,15 @@ pub fn programs(
         }
     }
     let machines = declarations::machines(&old_program, &new_program, &mut intents);
-    let examples = declarations::examples(&old_program, &new_program, &functions);
+    let renamed = bindings::provider_renames(&old_program, &new_program, &functions);
+    let bindings = bindings::changes(&old_program, &new_program, &renamed, &functions);
+    let examples = declarations::examples(&old_program, &new_program, &functions, &renamed);
     let mut verdict = Verdict::Kept;
     for change in functions
         .iter()
         .map(|f| &f.change)
         .chain(machines.iter().map(|m| &m.change))
+        .chain(bindings.iter().map(|b| &b.change))
         .chain(examples.iter().map(|e| &e.change))
     {
         match change {
@@ -372,6 +389,7 @@ pub fn programs(
     Ok(Comparison {
         functions,
         machines,
+        bindings,
         examples,
         intents,
         verdict,

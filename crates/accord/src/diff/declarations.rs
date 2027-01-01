@@ -1,7 +1,9 @@
 //! Declarations outside the function strength relation. Compare checked
 //! structure, keeping source locations and formatting out of the decision.
 
-use super::{Change, ExampleChange, FunctionChange, IntentChange, Loosening, MachineChange};
+use super::{
+    Change, ExampleChange, FunctionChange, IntentChange, Loosening, MachineChange, bindings,
+};
 use crate::identity::expression_key;
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type};
 use crate::{evidence, identity};
@@ -28,11 +30,15 @@ struct Example<'a> {
     machine: bool,
     name: &'a str,
     type_arguments: Vec<u8>,
+    bindings: Vec<bindings::Choice>,
     inputs: Vec<Vec<u8>>,
     expected: Vec<u8>,
 }
 
-fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
+fn examples_in<'p>(
+    program: &'p Program,
+    renamed: &bindings::Renames,
+) -> Vec<(Example<'p>, &'p str)> {
     if program.examples.is_empty() && program.machine_examples.is_empty() {
         return Vec::new();
     }
@@ -48,6 +54,11 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
             machine: false,
             name: target.origin(),
             type_arguments: instance(target),
+            bindings: e
+                .with
+                .as_ref()
+                .map(|w| bindings::choices(&w.bindings, &value, renamed))
+                .unwrap_or_default(),
             inputs: e.args.iter().map(|(_, x)| value(x)).collect(),
             expected: value(&e.expected),
         };
@@ -58,6 +69,7 @@ fn examples_in(program: &Program) -> Vec<(Example<'_>, &str)> {
             machine: true,
             name: &e.machine,
             type_arguments: Vec::new(),
+            bindings: Vec::new(),
             inputs: e.steps.iter().map(&value).collect(),
             expected: value(&e.gives),
         };
@@ -70,10 +82,11 @@ pub(super) fn examples(
     old: &Program,
     new: &Program,
     functions: &[FunctionChange],
+    renamed: &bindings::Renames,
 ) -> Vec<ExampleChange> {
-    let mut remaining = examples_in(old);
+    let mut remaining = examples_in(old, &bindings::Renames::new());
     let mut edits = Vec::new();
-    for (mut key, text) in examples_in(new) {
+    for (mut key, text) in examples_in(new, renamed) {
         let name = key.name;
         if !key.machine
             && let Some(f) = functions.iter().find(|f| f.name == name)

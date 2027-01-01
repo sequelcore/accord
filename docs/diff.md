@@ -77,6 +77,23 @@ function produces `removed` and `added`, even if the result stays the same.
 Renaming a function while making it private also counts as a removal
 and an addition.
 
+## Capabilities and bindings
+
+A capability in a function's effect list and a provider's `needs` are
+permissions. Adding one weakens the signature. Changing one permission
+to another loses a guarantee in both directions.
+
+`diff` compares the provider and initial state chosen for each capability
+in a bundle or an entry point. It compares resolved choices, so writing
+the same bindings in another order changes nothing. A different choice,
+a change to the capability or state type of a provider, or loss of `pub`
+is `undecided`. Removing a capability, provider or bundle loses a
+declaration. Adding or removing an entry point's binding is `undecided`.
+Adding, renaming or strengthening an operation on a public capability
+is also `undecided` because other packages may implement it.
+As with other functions, matching operation contracts do not establish
+that two implementations behave identically.
+
 ## Machines, examples and intent
 
 Machines match by name. Removing a machine, an init, an event or an
@@ -95,8 +112,9 @@ parts structurally.
   match. This comparison does not prove reachability or induction.
 
 Function examples and machine runs match by target, checked arguments or
-steps, and expected result or final condition. Examples follow recognized
-function renames. Steps keep their init or event name. Arguments, variants
+steps, resolved providers, initial states and expected result or final
+condition. Examples follow recognized function and private provider
+renames. Steps keep their init or event name. Arguments, variants
 and record fields match by position, as they do in contracts. Reordering
 variants can therefore change an example even when its text stays the same.
 Declaration order and formatting don't matter. Each copy counts. Editing
@@ -184,6 +202,7 @@ compared programs.
     }
   ],
   "machines": [],
+  "bindings": [],
   "examples": [],
   "intents": []
 }
@@ -203,6 +222,11 @@ A `weaker` or `incomparable` entry has a `loosening` object with one key.
 | `opens` | Inputs the new function leaves open |
 | `effects` | An array of added permission names |
 | `removed` | An array of removed machine members or invariant texts |
+
+`bindings` lists changed declarations by `kind` (`capability`, `provider`,
+`bundle` or `bind`), `name` and `change`. A `bind` names its entry point.
+An `undecided` entry includes a `reason`. New or removed declarations
+are `added` or `removed`. Unchanged declarations are omitted.
 
 `examples` lists additions and removals, each with the target `name`,
 `change` and declaration `text`. `intents` lists each edited definition's

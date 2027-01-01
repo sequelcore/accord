@@ -930,3 +930,121 @@ fn a_rename_cannot_hide_an_edit_to_an_evaluated_expression() {
         assert_eq!(edited.verdict, Verdict::Weakened);
     }
 }
+
+#[test]
+fn capabilities_and_provider_needs_are_permissions() {
+    let pure = "capability Clock { fn now_ms() -> i64 }
+capability Seed { fn seed() -> i64 }
+provider Fixed for Clock { fn now_ms() -> i64 { 0 } }
+fn f() -> i64 { 0 }";
+    let clock = pure.replace("f() -> i64 { 0 }", "f() -> i64 / { Clock } { now_ms() }");
+    let change = |old, new, name: &str| {
+        compare(old, new)
+            .functions
+            .into_iter()
+            .find(|f| f.name == name)
+            .unwrap()
+            .change
+    };
+    assert_eq!(
+        change(pure, &clock, "f"),
+        Change::Weaker(Loosening::Effects(vec!["Clock".into()]))
+    );
+    assert_eq!(change(&clock, pure, "f"), Change::Stronger);
+    let seed = clock.replace("/ { Clock } { now_ms()", "/ { Seed } { seed()");
+    assert_eq!(
+        change(&clock, &seed, "f"),
+        Change::Incomparable(Loosening::Effects(vec!["Seed".into()]))
+    );
+    let needs = pure.replace("for Clock {", "for Clock needs { Seed } {");
+    assert_eq!(
+        change(pure, &needs, "Fixed.now_ms"),
+        Change::Weaker(Loosening::Effects(vec!["Seed".into()]))
+    );
+}
+
+#[test]
+fn examples_compare_resolved_providers_and_initial_state() {
+    let base = include_str!("../../../conformance/cases/capability-state.accord");
+    for new in [
+        base.replace("Ticks", "Moments"),
+        base.replace("Ticking", "Counting"),
+    ] {
+        assert_eq!(compare(base, &new).verdict, Verdict::Kept);
+    }
+    let before = base.replace(
+        "elapsed() with Fixed",
+        "elapsed() with { Clock = Ticking(Ticks { now: 0 }) }",
+    );
+    assert_eq!(compare(base, &before).verdict, Verdict::Kept);
+    let after = before.replace("now: 0 }) } == 1000", "now: 5 }) } == 1000");
+    let edits = compare(&before, &after);
+    assert_eq!(edits.examples.len(), 2, "{edits:?}");
+    assert_eq!(edits.verdict, Verdict::Weakened);
+    let fixed = "capability Clock { fn now_ms() -> i64 }
+provider A for Clock { fn now_ms() -> i64 { 1 } }
+provider B for Clock { fn now_ms() -> i64 { 1 } }
+fn f() -> i64 / { Clock } { now_ms() }
+example f() with { Clock = A } == 1";
+    let switched = fixed.replace("Clock = A", "Clock = B");
+    assert_eq!(compare(fixed, &switched).verdict, Verdict::Weakened);
+}
+
+#[test]
+fn changing_a_helper_is_not_a_provider_rename() {
+    let old = "capability Clock { fn now_ms() -> i64 }
+fn one() -> i64 { 1 }
+fn two() -> i64 { 2 }
+provider A for Clock { fn now_ms() -> i64 { one() } }
+bundle Live { Clock = A }
+fn main(args: List<Text>) -> i32 / { Clock } { if now_ms() > 1 { 0 } else { 1 } }
+bind main with Live";
+    let new = old
+        .replace("A for Clock", "B for Clock")
+        .replace("= A", "= B")
+        .replace("{ one() }", "{ two() }");
+    assert_ne!(compare(old, &new).verdict, Verdict::Kept);
+}
+
+#[test]
+fn public_capabilities_also_have_external_implementers() {
+    let old = "pub capability Clock { fn now_ms() -> i64 ensures result >= 0 }
+provider A for Clock { fn now_ms() -> i64 { 10 } }";
+    let added = old
+        .replace(">= 0 }", ">= 0\nfn reset() -> i64 }")
+        .replace("{ 10 } }", "{ 10 }\nfn reset() -> i64 { 0 } }");
+    for new in [added, old.replace(">= 0", ">= 10")] {
+        let result = compare(old, &new);
+        assert_eq!(result.verdict, Verdict::Undecided, "{result:?}");
+    }
+}
+
+#[test]
+fn binding_changes_and_lost_visibility_cannot_claim_preservation() {
+    let before = "pub capability Clock { fn now_ms() -> i64 }
+pub provider A for Clock { fn now_ms() -> i64 { 1 } }
+pub provider B for Clock { fn now_ms() -> i64 { 2 } }
+pub bundle Live { Clock = A }
+fn main(args: List<Text>) -> i32 / { Clock } { if now_ms() > 0 { 0 } else { 1 } }
+bind main with Live";
+    assert_eq!(compare(before, before).verdict, Verdict::Kept);
+    let after = before.replace("Clock = A", "Clock = B");
+    let changed = compare(before, &after);
+    assert_eq!(changed.verdict, Verdict::Undecided);
+    let doc = json(&changed);
+    for (kind, name) in [("bundle", "Live"), ("bind", "main")] {
+        assert!(
+            doc["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["kind"] == kind && b["name"] == name && b["change"] == "undecided"),
+            "{doc}"
+        );
+    }
+    for (lines, kind) in [(1, "capability"), (2, "provider"), (4, "bundle")] {
+        let old = before.lines().take(lines).collect::<Vec<_>>().join("\n");
+        let new = old.replace(&format!("pub {kind}"), kind);
+        assert_eq!(compare(&old, &new).verdict, Verdict::Undecided, "{kind}");
+    }
+}

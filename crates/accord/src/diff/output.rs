@@ -111,6 +111,9 @@ pub fn text(comparison: &Comparison) -> String {
     for m in &comparison.machines {
         lines.push(change_text(&format!("machine {}", m.name), &m.change));
     }
+    for b in &comparison.bindings {
+        lines.push(change_text(&format!("{} {}", b.kind, b.name), &b.change));
+    }
     for e in &comparison.examples {
         lines.push(format!("{:<12} {} ({})", e.change.name(), e.text, e.name));
     }
@@ -204,6 +207,15 @@ pub fn json(comparison: &Comparison, old: &str, new: &str) -> String {
         .iter()
         .map(|m| change_json(&m.name, &m.change))
         .collect();
+    let bindings: Vec<_> = comparison
+        .bindings
+        .iter()
+        .map(|b| {
+            let mut entry = change_json(&b.name, &b.change);
+            entry["kind"] = serde_json::json!(b.kind);
+            entry
+        })
+        .collect();
     let examples: Vec<_> = comparison
         .examples
         .iter()
@@ -222,6 +234,7 @@ pub fn json(comparison: &Comparison, old: &str, new: &str) -> String {
         "verdict": comparison.verdict.name(),
         "functions": functions,
         "machines": machines,
+        "bindings": bindings,
         "examples": examples,
         "intents": intents,
     });
