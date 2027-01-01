@@ -8,7 +8,7 @@
 //! what a `requires` builds is compared with what the caller gave.
 
 use crate::syntax::{
-    Arith, Body, Expr, Form, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
+    Arith, Body, Expr, Function, Op, Owner, Program, Quantifier, Type, Width, quoted,
 };
 
 use super::inferred::Known;
@@ -218,12 +218,17 @@ impl Scope<'_> {
         fields.iter().find(|(f, _)| f == field).map(|(_, t)| t)
     }
 
-    /// The type of `expr`, where the writer needs it: to compare or test
-    /// a record or a variant, or to read a list.
+    /// The type of `expr` where it has one of its own. An integer literal
+    /// takes its width from its context, such as the other operand of `==`.
     pub(super) fn ty(&self, expr: &Expr) -> Option<Type> {
         match expr {
             Expr::Rational(name, ..) => Some(crate::rat::signature(name).1),
-            Expr::Arith(.., site) | Expr::Neg(_, site) if site.width.is_none() => Some(Type::Rat),
+            Expr::Arith(.., site) | Expr::Neg(_, site) => {
+                Some(site.width.map_or(Type::Rat, Type::Int))
+            }
+            Expr::Length(..) | Expr::TextLength(..) | Expr::Quantified(Quantifier::Count, ..) => {
+                Some(Type::Int(Width::I64))
+            }
             Expr::Name(name, _) => self.param(name).cloned(),
             Expr::Field(_, owner, field, _) => self.field_type(owner.as_ref(), field).cloned(),
             Expr::Index(list, ..) => match self.ty(list)? {
@@ -264,40 +269,6 @@ impl Scope<'_> {
                 .iter()
                 .any(|e| e.name == *name && e.has_fields()),
             _ => false,
-        }
-    }
-
-    /// The integer width of `expr`, where it has one of its own.
-    pub(super) fn width(&self, expr: &Expr) -> Option<Width> {
-        match expr {
-            Expr::Call(name, ..) => match self.callee(name).map(|f| &f.ret) {
-                Some(Type::Int(width)) => Some(*width),
-                _ => None,
-            },
-            Expr::Name(name, _) => match self.param(name) {
-                Some(Type::Int(width)) => Some(*width),
-                _ => None,
-            },
-            Expr::Arith(.., site) | Expr::Neg(_, site) => site.width,
-            Expr::Field(_, owner, field, _) => match self.field_type(owner.as_ref(), field) {
-                Some(Type::Int(width)) => Some(*width),
-                _ => None,
-            },
-            Expr::Match(_, arms, _) => arms.iter().find_map(|arm| self.width(&arm.result)),
-            Expr::Length(..) | Expr::TextLength(..) | Expr::Quantified(Quantifier::Count, ..) => {
-                Some(Width::I64)
-            }
-            Expr::Build(build) if build.form == Form::Sum => build.site.width,
-            Expr::Keyed(op, _, ordered, _) => match Scope::keyed_type(*op, ordered) {
-                Some(Type::Int(width)) => Some(width),
-                _ => None,
-            },
-            Expr::If(_, then, otherwise) => self.width(then).or_else(|| self.width(otherwise)),
-            Expr::Let(name, ty, _, rest, _) => self
-                .binding(name, ty.as_ref())
-                .0
-                .with(|scope| scope.width(rest)),
-            _ => None,
         }
     }
 
@@ -524,7 +495,7 @@ impl Scope<'_> {
                     self.wrapped(right, None)
                 )
             }
-            Expr::Decimal(value, _) => format!("String({})", self.bare(value, self.width(value))),
+            Expr::Decimal(value, site) => format!("String({})", self.bare(value, site.width)),
             // Two equal maps or sets hold the same keys in the same order,
             // so their arrays are equal by contents.
             Expr::Order(op @ (Op::Eq | Op::Ne), left, right, _) => {
@@ -764,7 +735,10 @@ impl Scope<'_> {
             let (l, r) = (self.bare(left, None), self.bare(right, None));
             return in_turn(combined, Some("boolean"), &l, &r);
         }
-        let width = self.width(left).or_else(|| self.width(right));
+        let width = match self.ty(left).or_else(|| self.ty(right)) {
+            Some(Type::Int(width)) => Some(width),
+            _ => None,
+        };
         let mut l = self.wrapped(left, width);
         let r = match op {
             // The right operand is read only where the left one leaves the

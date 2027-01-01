@@ -126,3 +126,15 @@ pub fn listed(bytes: Set<u8>, b: u8, order: Bytes) -> Bool
 {
     keys(bytes) == order
 }
+
+/// A literal key, the value it retrieves and the keys read back as lists.
+pub fn zero_keys(m: Map<i64, i64>, s: Set<i64>) -> List<Bool> {
+    [
+        if 0 in m { m[0] == 0 } else { false },
+        0 in s,
+        if length(keys(m)) > 0 { keys(m)[0] == 0 } else { false },
+        if length(keys(s)) > 0 { 0 == keys(s)[0] } else { false },
+    ]
+}
+
+example zero_keys(m: insert(Map.empty, 0, 0), s: insert(Set.empty, 0)) == [true, true, true, true]
