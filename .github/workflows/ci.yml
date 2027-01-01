@@ -45,7 +45,7 @@ jobs:
           cargo clippy --locked -p accord --lib --target wasm32-unknown-unknown -- -D warnings
       - uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 24.24.0
       # Node strips types without checking them.
       - name: Install the pinned TypeScript compiler
         run: npm ci --prefix scripts/typecheck
@@ -86,7 +86,7 @@ jobs:
         name: Install Node, which runs the generated TypeScript
         uses: actions/setup-node@v4.4.0
         with:
-          node-version: 24
+          node-version: 24.24.0
       - name: Install the pinned TypeScript compiler
         run: npm ci --prefix scripts/typecheck
       # Native code is tested with the lowest and highest LLVM major in its
