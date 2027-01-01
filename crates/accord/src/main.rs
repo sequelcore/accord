@@ -432,7 +432,7 @@ fn clang(path: &str) -> Result<native::Clang, ExitCode> {
 /// Writes a file, or a folder as one program, as a shared library in `out`,
 /// with its C header, its Python and Rust bindings, its LLVM IR and its
 /// receipt, once every obligation is proved and every example passes. Nothing
-/// is written when clang can't be found or a `pub fn` can't be exported.
+/// is written when clang can't be found or a public function or machine can't be exported.
 fn build_c(path: &str, out: &str) -> ExitCode {
     let sources = match sources(Path::new(path), true) {
         Ok(sources) => sources,

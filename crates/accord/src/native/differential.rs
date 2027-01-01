@@ -31,14 +31,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::ir::{Helper, Module, Ty, counted, elements, lower, state_type};
+use super::ir::{Helper, Module, Ty, counted, declare_state, elements, lower, state_type};
 use super::{Clang, compile, ir, maps};
 use crate::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::parallel::{in_parallel, threads, with_solver_pairs};
 use crate::run::{Scripted, Std};
-use crate::syntax::{Effect, Function, Program, Record, Role, Type, Width};
+use crate::syntax::{Effect, Function, Program, Role, Type, Width};
 use crate::{Solvers, Sources};
 
 fn clang() -> Option<Clang> {
@@ -357,22 +357,12 @@ fn callable_members(program: &Program) -> Vec<(usize, usize)> {
 }
 
 /// `program`, with the record each machine's state is declared for every
-/// machine: `check` declares it only for a machine a `fold` feeds, the one
-/// way native code reaches a machine, so that its members are built and
-/// compared even where no `fold` feeds it.
+/// machine, so that its members are built and compared even where no `fold`
+/// feeds it.
 fn with_states(program: &Program) -> Program {
     let mut program = program.clone();
-    for machine in &program.machines {
-        if !program.records.iter().any(|r| r.name == machine.name) {
-            program.records.push(Record {
-                generic: Default::default(),
-                name: machine.name.clone(),
-                public: machine.public,
-                fields: machine.state.clone(),
-                line: machine.line,
-                file: machine.file,
-            });
-        }
+    for machine in 0..program.machines.len() {
+        declare_state(&mut program, machine);
     }
     program
 }

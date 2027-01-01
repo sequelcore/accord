@@ -7,8 +7,8 @@
 
 use std::fmt::Write;
 
-use super::header::{crossing, given, number, read};
-use super::{Exported, Kind, Names, STATUSES, Shape, distinct};
+use super::header::{crossing, given, held, number, read};
+use super::{Exported, Kind, Names, STATUSES, Shape, distinct, states};
 use crate::Diagnostic;
 use crate::syntax::ClauseKind;
 
@@ -51,7 +51,7 @@ fn owned(shape: &Shape, root: &str) -> String {
         Kind::Int(width) => width.name().to_string(),
         Kind::Text => "::std::string::String".to_string(),
         Kind::List(element) => format!("::std::vec::Vec<{}>", owned(element, root)),
-        _ => format!("{root}{}", camel(&shape.ty.name())),
+        _ => format!("{root}{}", camel(&shape.name)),
     }
 }
 
@@ -60,7 +60,9 @@ fn borrowed(shape: &Shape, root: &str) -> String {
     match &shape.kind {
         Kind::Text => "&str".to_string(),
         Kind::List(element) => format!("&[{}]", owned(element, root)),
-        Kind::Record(_) | Kind::Variant(..) => format!("&{}", owned(shape, root)),
+        Kind::Record(_) | Kind::Variant(..) | Kind::State { .. } => {
+            format!("&{}", owned(shape, root))
+        }
         _ => owned(shape, root),
     }
 }
@@ -76,16 +78,37 @@ fn c_type(name: &str, shape: &Shape, comes_in: bool, root: &str) -> String {
             _ => "i64",
         }
         .to_string(),
-        (false, true) => format!("{root}{name}_{}_in_t", shape.key),
-        (false, false) => format!("{root}{name}_{}_t", shape.key),
+        (false, true) if !shape.is_state() => format!("{root}{name}_{}_in_t", shape.key),
+        (false, _) => format!("{root}{name}_{}_t", shape.key),
     }
 }
 
-/// The type of a record or an enum, as a program in Rust declares it.
-fn declaration(shape: &Shape) -> String {
-    let name = camel(&shape.ty.name());
+/// The type of a record or an enum, as a program in Rust declares it, or of a
+/// machine's states.
+fn declaration(library: &str, shape: &Shape) -> String {
+    let name = camel(&shape.name);
     let mut out = String::new();
     match &shape.kind {
+        Kind::State { .. } => {
+            return format!(
+                "
+/// A state of `{}`, which never changes. The library keeps it until this is
+/// dropped.
+#[derive(Debug)]
+pub struct {name}({});
+
+impl ::std::ops::Drop for {name} {{
+    fn drop(&mut self) {{
+        // SAFETY: it is a pointer to the number the library gave.
+        unsafe {{ ffi::{library}_{}_release(&self.0) }};
+    }}
+}}
+",
+                shape.name,
+                c_type(library, shape, false, "ffi::"),
+                shape.key
+            );
+        }
         Kind::Enum(e) => {
             let _ = writeln!(
                 out,
@@ -168,6 +191,7 @@ fn structure(name: &str, shape: &Shape, comes_in: bool) -> String {
             }
             declare(&given, members);
         }
+        Kind::State { .. } => declare(&given, vec![("id".to_string(), "u64".to_string())]),
         _ => unreachable!("a number has no struct"),
     }
     out
@@ -257,6 +281,7 @@ fn into(name: &str, shape: &Shape) -> String {
             }
             out.push_str("        }\n        given\n");
         }
+        Kind::State { .. } => unreachable!("a state goes in as it came out"),
     }
     out.push_str("    }\n");
     out
@@ -284,6 +309,9 @@ fn from(name: &str, shape: &Shape) -> String {
         out
     };
     match &shape.kind {
+        Kind::State { .. } => {
+            let _ = writeln!(out, "        {gives}(*value)");
+        }
         Kind::Bool => out.push_str("        *value != 0\n"),
         Kind::Int(_) => out.push_str("        *value\n"),
         Kind::Enum(e) => {
@@ -337,14 +365,14 @@ fn from(name: &str, shape: &Shape) -> String {
 
 /// The function that calls an export.
 fn wrapper(name: &str, export: &Exported) -> String {
-    let function = &export.function.name;
+    let function = &export.name;
     let params: Vec<String> = export
         .params
         .iter()
         .map(|(param, shape)| format!("{}: {}", raw(param), borrowed(shape, "")))
         .collect();
     let mut out = String::from("\n");
-    for clause in &export.function.clauses {
+    for clause in export.clauses {
         if clause.kind == ClauseKind::Requires {
             for line in clause.text.lines() {
                 let _ = writeln!(out, "// {}", line.trim());
@@ -362,6 +390,10 @@ fn wrapper(name: &str, export: &Exported) -> String {
     );
     let mut args = Vec::new();
     for (at, (param, shape)) in export.params.iter().enumerate() {
+        if shape.is_state() {
+            args.push(format!("&{}.0", raw(param)));
+            continue;
+        }
         let given = if shape.number() { "&" } else { "" };
         let _ = writeln!(
             out,
@@ -429,9 +461,9 @@ pub(super) fn rust(name: &str, exports: &[Exported]) -> Result<String, Diagnosti
     }
     let mut names = Names::new(name);
     for shape in crossing(exports) {
-        let declared = declaration(shape);
+        let declared = declaration(name, shape);
         if !declared.is_empty() {
-            let own = names.take(camel(&shape.ty.name()))?;
+            let own = names.take(camel(&shape.name))?;
             if own == "Self" {
                 return Err(super::refused("Rust can't name a type `Self`".to_string()));
             }
@@ -444,7 +476,7 @@ pub(super) fn rust(name: &str, exports: &[Exported]) -> Result<String, Diagnosti
     let _ = write!(
         out,
         "
-/// How many results' texts and lists are not yet freed. These functions free
+/// {} These functions free
 /// their own.
 pub fn live() -> i64 {{
     // SAFETY: it takes nothing.
@@ -452,8 +484,12 @@ pub fn live() -> i64 {{
 }}
 
 /// The library as its header declares it.
-pub mod ffi {{"
+pub mod ffi {{",
+        held(exports)
     );
+    for shape in states(exports) {
+        out.push_str(&structure(name, shape, false));
+    }
     // An argument's text or list is made by the function a field's is, so its
     // struct is declared even where no field needs it.
     for (comes_in, shapes) in [(true, given(exports)), (false, read(exports))] {
@@ -477,7 +513,7 @@ pub mod ffi {{"
                     "{own}: *const {}, {param}_length: usize",
                     c_type(name, element, true, "")
                 )),
-                Kind::Record(_) | Kind::Variant(..) => {
+                Kind::Record(_) | Kind::Variant(..) | Kind::State { .. } => {
                     params.push(format!("{own}: *const {}", c_type(name, shape, true, "")));
                 }
                 _ => params.push(format!("{own}: i64")),
@@ -490,8 +526,16 @@ pub mod ffi {{"
         let _ = writeln!(
             out,
             "        pub fn {name}_{}({}) -> i32;",
-            export.function.name,
+            export.name,
             params.join(", ")
+        );
+    }
+    for shape in states(exports) {
+        let _ = writeln!(
+            out,
+            "        pub fn {name}_{}_release(state: *const {}) -> i32;",
+            shape.key,
+            c_type(name, shape, true, "")
         );
     }
     let _ = write!(
@@ -507,7 +551,9 @@ mod convert {{
 "
     );
     for shape in distinct(exports.iter().flat_map(|e| e.params.iter().map(|(_, s)| s))) {
-        out.push_str(&into(name, shape));
+        if !shape.is_state() {
+            out.push_str(&into(name, shape));
+        }
     }
     for shape in distinct(exports.iter().map(|e| &e.result)) {
         out.push_str(&from(name, shape));

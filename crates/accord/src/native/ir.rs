@@ -69,7 +69,7 @@ use std::hash::Hash;
 
 use super::flow::Function as Flow;
 use super::ownership::VerifiedFlow;
-use crate::syntax::{Function, Program, Type, Width};
+use crate::syntax::{Function, Program, Record, Type, Width};
 
 /// A value native code holds, as LLVM holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -246,12 +246,30 @@ pub(super) fn offset(program: &Program, e: usize, variant: &str, field: &str) ->
     Some(1 + before + within)
 }
 
-/// The record a machine's state is, which `check` declares for it.
+/// The record a machine's state is, which `check` or [`declare_state`]
+/// declares for it.
 pub(crate) fn state_type(program: &Program, machine: usize) -> Result<Ty, String> {
     lower(
         &Type::Record(program.machines[machine].name.clone()),
         program,
     )
+}
+
+/// Declares the record of `program.machines[machine]`'s state, where `check`
+/// hasn't: it does only for a machine a `fold` feeds.
+pub(super) fn declare_state(program: &mut Program, machine: usize) {
+    let machine = &program.machines[machine];
+    if program.records.iter().any(|r| r.name == machine.name) {
+        return;
+    }
+    program.records.push(Record {
+        generic: Default::default(),
+        name: machine.name.clone(),
+        public: machine.public,
+        fields: machine.state.clone(),
+        line: machine.line,
+        file: machine.file,
+    });
 }
 
 /// Why native emission stopped, and where.
@@ -496,6 +514,7 @@ impl<'a> Module<'a> {
 
     /// The symbol of `program.functions[index]`, which is written along
     /// with every function it calls.
+    #[cfg(test)]
     pub(crate) fn function(&mut self, index: usize) -> Result<String, Refusal> {
         self.code(Code::Function(index))
     }
@@ -1218,17 +1237,8 @@ mod tests {
             .into_iter()
             .filter_map(|(name, sources)| {
                 let (mut program, names) = crate::package::program_of(&sources).ok()?;
-                for machine in program.machines.clone() {
-                    if !program.records.iter().any(|r| r.name == machine.name) {
-                        program.records.push(crate::syntax::Record {
-                            generic: Default::default(),
-                            name: machine.name.clone(),
-                            public: machine.public,
-                            fields: machine.state.clone(),
-                            line: machine.line,
-                            file: machine.file,
-                        });
-                    }
+                for machine in 0..program.machines.len() {
+                    super::declare_state(&mut program, machine);
                 }
                 Some((name, program, names))
             })

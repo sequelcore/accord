@@ -870,6 +870,51 @@ fn the_guide_s_library_answers_as_its_comments_say() {
 }
 
 #[test]
+fn a_c_host_can_branch_and_release_machine_states() {
+    let Some(python) = tools() else { return };
+    let dir = scratch("arena");
+    let program = include_str!("fixtures/cabi/arena.accord");
+    for name in ["arena", "other"] {
+        let file = format!("{name}.accord");
+        fs::write(dir.join(&file), program).unwrap();
+        // Building runs the examples, which assert the same transitions as C.
+        let built = accord(&dir, &["build", &file, "--target", "c", "--out", "build"]);
+        succeeded("build the machine library", &built);
+    }
+    let build = dir.join("build");
+    fs::write(build.join("host.c"), include_str!("fixtures/cabi/arena.c")).unwrap();
+    let host = build.join(format!("c_host{EXE}"));
+    let mut cc = Command::new(std::env::var_os("ACCORD_CLANG").unwrap_or_else(|| "clang".into()));
+    cc.current_dir(&build)
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "host.c"]);
+    if cfg!(windows) {
+        cc.args(["arena.lib", "other.lib"]);
+    } else {
+        cc.args(["-L.", "-larena", "-lother"])
+            .arg(format!("-Wl,-rpath,{}", build.display()));
+    }
+    succeeded(
+        "compile the C host",
+        &cc.arg("-o").arg(&host).output().unwrap(),
+    );
+    succeeded("step the machines", &Command::new(host).output().unwrap());
+
+    let built = Built {
+        name: "arena",
+        dir: build,
+        python,
+    };
+    for source in ["arena_host.rs", "arena_host.py"] {
+        fs::copy(fixture(source), built.dir.join(source)).unwrap();
+    }
+    built.compile(&built.dir.join("arena_host.rs"));
+    built.rust(&[]);
+    let mut command = Command::new(&built.python);
+    command.args(["-B", "arena_host.py"]).arg(built.library());
+    built.ran("Python", command);
+}
+
+#[test]
 fn what_a_c_library_cannot_give_is_refused() {
     let solvers = Solvers::from_env().expect("Z3 and cvc5");
     let refusal = |source: &str, name: &str| match cabi::build(&sources(source), &solvers, name) {
@@ -962,10 +1007,6 @@ fn what_a_c_library_cannot_give_is_refused() {
         (
             "pub fn g(n: i64) -> i64 { n }\npub fn f(x: Rat) -> i64 { 0 }",
             "doesn't export `f`",
-        ),
-        (
-            "pub machine Counter { state { n: i64 } init start() { next { n: 0 } } event reset() { next { n: 0 } } }\npub fn f(n: i64) -> i64 { n }",
-            "the machine `Counter`",
         ),
     ] {
         let words = refusal(source, "refund");

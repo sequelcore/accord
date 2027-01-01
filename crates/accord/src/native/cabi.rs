@@ -18,8 +18,15 @@
 //! the library made the other. Neither the header nor a binding names a
 //! value's own layout.
 //!
-//! A library is refused whole when one `pub fn` can't cross ([`Shape::of`]):
-//! none is left out unsaid.
+//! Each init, event and observer of a `pub machine` is a C function too. The
+//! library keeps every state and never changes one: an init or an event makes
+//! a new state, and the host holds a number for it, which it releases. A
+//! number the library didn't give, or gave for another machine, is refused.
+//! So no member runs on a state its proofs don't cover, and no invariant is
+//! computed at a call. A host reads a state's fields and can't write them.
+//!
+//! A library is refused whole when one `pub fn` or `pub machine` can't cross
+//! ([`Shape::of`], [`state`]): none is left out unsaid.
 
 mod header;
 mod ir;
@@ -31,12 +38,13 @@ use std::path::Path;
 
 use accord_runtime::cabi as status;
 
+use super::ir::Code;
 use super::{Clang, Report, Solvers, Sources, compile, unsupported};
 use crate::Diagnostic;
-use crate::syntax::{Enum, Function, Program, Type, Width, default_text};
+use crate::syntax::{Clause, Enum, Program, Role, Type, Width, default_text};
 
 /// Every status, by the name hosts read, with what it means.
-const STATUSES: [(&str, i32, &str); 12] = [
+const STATUSES: [(&str, i32, &str); 14] = [
     ("OK", status::OK, "the result is written"),
     ("POINTER", status::POINTER, "a pointer is null or unaligned"),
     ("RANGE", status::RANGE, "a number is outside its type"),
@@ -73,6 +81,12 @@ const STATUSES: [(&str, i32, &str); 12] = [
         status::TYPE,
         "a binding was given a value of another shape; no function returns it",
     ),
+    (
+        "STALE",
+        status::STALE,
+        "the library holds no such state: it was released, or never given",
+    ),
+    ("MACHINE", status::MACHINE, "the state is another machine's"),
 ];
 
 // The runtime refuses a host's list longer than the proofs assume.
@@ -112,6 +126,9 @@ pub struct Files {
 /// A type that crosses.
 struct Shape<'a> {
     ty: Type,
+    /// What a message or a binding calls it: its type's name, or `Round
+    /// fields` for what a state of `Round` holds.
+    name: String,
     /// Its part of a C or Python name, unique in the library: `quote`,
     /// `list_text`.
     key: String,
@@ -130,6 +147,12 @@ enum Kind<'a> {
     /// An enum with fields: a tag, then a struct for each variant that has
     /// fields.
     Variant(&'a Enum, Vec<Variant<'a>>),
+    /// A state of `program.machines[machine]`, which the library keeps, as
+    /// the number it gave for it. Each field is a number.
+    State {
+        machine: usize,
+        fields: Vec<(&'a str, Shape<'a>)>,
+    },
 }
 
 /// A variant of an enum with fields.
@@ -146,25 +169,12 @@ impl<'a> Shape<'a> {
         let shape = |key: &str, kind| {
             Ok(Shape {
                 ty: ty.clone(),
+                name: ty.name(),
                 key: key.to_string(),
                 kind,
             })
         };
-        let fields = |owner: &str, fields: &'a [(String, Type)]| {
-            fields
-                .iter()
-                .map(|(field, ty)| {
-                    if !identifier(field) {
-                        return Err(format!(
-                            "the field `{field}` of `{owner}` has a name C, Python or Rust can't use"
-                        ));
-                    }
-                    Shape::of(ty, program)
-                        .map(|shape| (field.as_str(), shape))
-                        .map_err(|why| format!("in the field `{field}` of `{owner}`, {why}"))
-                })
-                .collect::<Result<Vec<_>, _>>()
-        };
+        let fields = |owner: &str, fields| Shape::fields(owner, fields, program);
         match ty {
             Type::Bool => shape("bool", Kind::Bool),
             Type::Int(width) => shape(width.name(), Kind::Int(*width)),
@@ -216,11 +226,34 @@ impl<'a> Shape<'a> {
         }
     }
 
+    /// How each of `owner`'s `fields` crosses, or why one can't.
+    fn fields(
+        owner: &str,
+        fields: &'a [(String, Type)],
+        program: &'a Program,
+    ) -> Result<Vec<(&'a str, Shape<'a>)>, String> {
+        fields
+            .iter()
+            .map(|(field, ty)| {
+                if !identifier(field) {
+                    return Err(format!(
+                        "the field `{field}` of `{owner}` has a name C, Python or Rust can't use"
+                    ));
+                }
+                Shape::of(ty, program)
+                    .map(|shape| (field.as_str(), shape))
+                    .map_err(|why| format!("in the field `{field}` of `{owner}`, {why}"))
+            })
+            .collect()
+    }
+
     /// The shapes a value of this one holds, directly.
     fn parts(&self) -> Vec<&Shape<'a>> {
         match &self.kind {
             Kind::List(element) => vec![element],
-            Kind::Record(fields) => fields.iter().map(|(_, f)| f).collect(),
+            Kind::Record(fields) | Kind::State { fields, .. } => {
+                fields.iter().map(|(_, f)| f).collect()
+            }
             Kind::Variant(_, variants) => variants
                 .iter()
                 .flat_map(|v| v.fields.iter().map(|(_, f)| f))
@@ -232,6 +265,11 @@ impl<'a> Shape<'a> {
     /// Whether it crosses as a number alone.
     fn number(&self) -> bool {
         matches!(self.kind, Kind::Bool | Kind::Int(_) | Kind::Enum(_))
+    }
+
+    /// Whether it is a state the library keeps.
+    fn is_state(&self) -> bool {
+        matches!(self.kind, Kind::State { .. })
     }
 
     /// Where a value that went out as `at` holds each buffer the host frees:
@@ -278,6 +316,7 @@ impl Kind<'_> {
             Kind::List(element) => format!("a list of {}", element.ty.name()),
             Kind::Record(_) => "a record".to_string(),
             Kind::Variant(e, _) => format!("a value of {}", e.name),
+            Kind::State { .. } => "a state the library keeps".to_string(),
         }
     }
 }
@@ -349,14 +388,27 @@ fn refused(why: String) -> Diagnostic {
 
 /// A function the library exports, and how its values cross.
 struct Exported<'a> {
-    index: usize,
-    function: &'a Function,
+    /// The compiled function it calls, or `None` when it gives the fields of
+    /// the state it takes.
+    code: Option<Code>,
+    /// Its name after the library's: `round_tick`.
+    name: String,
+    clauses: &'a [Clause],
+    /// An event's and an observer's first is the state.
     params: Vec<(&'a str, Shape<'a>)>,
     result: Shape<'a>,
 }
 
-/// Checks `sources` and writes every `pub fn` of its root package as a
-/// library called `name`, the prefix of every name in it.
+/// Each machine whose states cross, once, as the shape of its states. Every
+/// one has a function that takes a state and gives its fields.
+fn states<'s, 'a>(exports: &'s [Exported<'a>]) -> Vec<&'s Shape<'a>> {
+    let mut states = distinct(exports.iter().flat_map(|e| e.params.iter().map(|(_, s)| s)));
+    states.retain(|shape| shape.is_state());
+    states
+}
+
+/// Checks `sources` and writes every `pub fn` and `pub machine` of its root
+/// package as a library called `name`, the prefix of every name in it.
 pub fn build(sources: &Sources, solvers: &Solvers, name: &str) -> Result<Library, Diagnostic> {
     let (program, names) = crate::package::program_of(sources)?;
     crate::run::check_provided(&program, &names, "accord build")?;
@@ -367,37 +419,7 @@ pub fn build(sources: &Sources, solvers: &Solvers, name: &str) -> Result<Library
             "`{name}`, from the file's or folder's name, can't start a C library's names: use lower-case letters, digits and `_`, and no word C, Python or Rust keeps"
         )));
     }
-    // An imported package's names have a `.`.
-    let root = |name: &str| !name.contains('.');
-    if let Some(machine) = program.machines.iter().find(|m| m.public && root(&m.name)) {
-        return Err(unsupported(
-            machine.line,
-            machine.file,
-            &names,
-            &format!(
-                "a C library doesn't export the machine `{}` yet",
-                machine.name
-            ),
-        ));
-    }
-    let exports = program
-        .functions
-        .iter()
-        .enumerate()
-        // A spec function is part of the contracts, and never code.
-        .filter(|(_, f)| f.public && !f.spec && root(&f.name))
-        .map(|(index, function)| exported(&program, &names, index, function))
-        .collect::<Result<Vec<_>, _>>()?;
-    if exports.is_empty() {
-        return Err(Diagnostic::new(
-            0,
-            "no `pub fn` to export: a C library exports each one",
-        ));
-    }
-    let every = exports
-        .iter()
-        .flat_map(|e| e.params.iter().map(|(_, s)| s).chain([&e.result]));
-    one_type_a_key(every)?;
+    let exports = exports(&program, &names)?;
     let header = header::header(name, &exports)?;
     let rust = rust::rust(name, &exports)?;
     let (report, checked) = crate::evidence::CheckedProgram::for_build(&program, &names, solvers);
@@ -414,8 +436,45 @@ pub fn build(sources: &Sources, solvers: &Solvers, name: &str) -> Result<Library
     Ok(Library { report, files })
 }
 
+/// What the library exports: each `pub fn` of the root package, then each
+/// `pub machine`'s inits, events and observers and the function that gives a
+/// state's fields; or why one can't be exported.
+fn exports<'a>(program: &'a Program, names: &[String]) -> Result<Vec<Exported<'a>>, Diagnostic> {
+    // An imported package's names have a `.`.
+    let root = |name: &str| !name.contains('.');
+    let mut exports = program
+        .functions
+        .iter()
+        .enumerate()
+        // A spec function is part of the contracts, and never code.
+        .filter(|(_, f)| f.public && !f.spec && root(&f.name))
+        .map(|(index, _)| exported(program, names, Code::Function(index)))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (machine, declared) in program.machines.iter().enumerate() {
+        if !declared.public || !root(&declared.name) {
+            continue;
+        }
+        for member in 0..declared.members().count() {
+            exports.push(exported(program, names, Code::Member { machine, member })?);
+        }
+        exports.push(fields(program, names, machine)?);
+    }
+    if exports.is_empty() {
+        return Err(Diagnostic::new(
+            0,
+            "no `pub fn` to export, and no `pub machine`: a C library exports each one",
+        ));
+    }
+    let every = exports
+        .iter()
+        .flat_map(|e| e.params.iter().map(|(_, s)| s).chain([&e.result]));
+    one_type_a_key(every)?;
+    Ok(exports)
+}
+
 /// Refuses two types whose names in C are the same, such as `List<i64>` and
-/// a record called `ListI64`.
+/// a record called `ListI64`, or a machine's state the library keeps and the
+/// same state inside a `Fed`, which crosses whole.
 fn one_type_a_key<'s, 'a: 's>(
     shapes: impl Iterator<Item = &'s Shape<'a>>,
 ) -> Result<(), Diagnostic> {
@@ -423,13 +482,17 @@ fn one_type_a_key<'s, 'a: 's>(
     let mut waiting: Vec<&Shape> = shapes.collect();
     while let Some(shape) = waiting.pop() {
         match known.iter().find(|k| k.key == shape.key) {
-            Some(same) if same.ty == shape.ty => {}
+            Some(same) if same.ty == shape.ty && same.is_state() == shape.is_state() => {}
+            Some(same) if same.ty == shape.ty => {
+                return Err(refused(format!(
+                    "a state of `{}` can't cross both as the machine's and inside a `Fed`",
+                    shape.name
+                )));
+            }
             Some(other) => {
                 return Err(refused(format!(
                     "the types `{}` and `{}` are both `{}` in C",
-                    other.ty.name(),
-                    shape.ty.name(),
-                    shape.key
+                    other.name, shape.name, shape.key
                 )));
             }
             None => {
@@ -479,20 +542,82 @@ fn identifier(name: &str) -> bool {
         && !RESERVED.contains(&format!(" {name} "))
 }
 
-/// The `pub fn` at `index` as an export, or why it can't be one.
+/// A state of `program.machines[machine]` as it crosses, or why it can't.
+fn state(program: &Program, machine: usize) -> Result<Shape<'_>, String> {
+    let declared = &program.machines[machine];
+    let name = &declared.name;
+    if declared.state.is_empty() {
+        return Err("its state has no field".to_string());
+    }
+    // Compiled code holds a state as the record of this name.
+    let record = program.records.iter().find(|r| r.name == *name);
+    if record.is_some_and(|record| record.fields != declared.state) {
+        return Err(format!("a record is called `{name}` too"));
+    }
+    let fields = Shape::fields(name, &declared.state, program)?;
+    assert!(
+        fields.iter().all(|(_, shape)| shape.number()),
+        "a checked state holds only numbers"
+    );
+    Ok(Shape {
+        ty: Type::Record(name.clone()),
+        name: name.clone(),
+        key: named(name)?,
+        kind: Kind::State { machine, fields },
+    })
+}
+
+/// The function that gives what a state of `program.machines[machine]` holds,
+/// or why there can't be one.
+fn fields<'a>(
+    program: &'a Program,
+    names: &[String],
+    machine: usize,
+) -> Result<Exported<'a>, Diagnostic> {
+    let declared = &program.machines[machine];
+    let refused = |why: String| {
+        let what = format!(
+            "a C library doesn't export the machine `{}` yet: {why}",
+            declared.name
+        );
+        unsupported(declared.line, declared.file, names, &what)
+    };
+    let held = Shape::fields(&declared.name, &declared.state, program).map_err(refused)?;
+    let state = state(program, machine).map_err(refused)?;
+    let name = format!("{}_fields", state.key);
+    let result = Shape {
+        ty: state.ty.clone(),
+        name: format!("{} fields", state.name),
+        key: name.clone(),
+        kind: Kind::Record(held),
+    };
+    Ok(Exported {
+        code: None,
+        name,
+        clauses: &[],
+        params: vec![("state", state)],
+        result,
+    })
+}
+
+/// `code` as an export, or why it can't be one.
 fn exported<'a>(
     program: &'a Program,
     names: &[String],
-    index: usize,
-    function: &'a Function,
+    code: Code,
 ) -> Result<Exported<'a>, Diagnostic> {
-    let name = &function.name;
+    let (function, machine) = code.of(program);
+    let machine = machine.map(|machine| (machine, &program.machines[machine].name));
+    let called = match machine {
+        Some((_, machine)) => format!("{machine}.{}", function.name),
+        None => function.name.clone(),
+    };
     let refused = |why: String| {
         unsupported(
             function.line,
             function.file,
             names,
-            &format!("a C library doesn't export `{name}` yet: {why}"),
+            &format!("a C library doesn't export `{called}` yet: {why}"),
         )
     };
     if function.is_runtime() || !function.generic.params.is_empty() {
@@ -503,13 +628,26 @@ fn exported<'a>(
     if !function.effects.is_empty() {
         return Err(refused("it has effects".to_string()));
     }
-    if !identifier(name) {
+    let name = match machine {
+        Some((_, machine)) => format!("{}_{}", named(machine).map_err(refused)?, function.name),
+        None => function.name.clone(),
+    };
+    if !identifier(&name) {
         return Err(refused("C, Python or Rust can't use its name".to_string()));
     }
+    let role = function.machine.map(|member| member.role);
     let mut params: Vec<(&str, Shape)> = Vec::new();
     // A text's or a list's length is a parameter of its own.
     let mut taken = HashSet::new();
-    for (param, ty) in &function.params {
+    if let Some((machine, _)) = machine
+        && role != Some(Role::Init)
+    {
+        params.push(("state", state(program, machine).map_err(refused)?));
+        taken.insert("state".to_string());
+    }
+    // A member's first parameters are its machine's fields.
+    let own = function.machine.map_or(0, |member| member.state);
+    for (param, ty) in &function.params[own..] {
         if !identifier(param) {
             return Err(refused(format!(
                 "the parameter `{param}` has a name C, Python or Rust can't use"
@@ -527,12 +665,20 @@ fn exported<'a>(
         }
         params.push((param, shape));
     }
-    let result = Shape::of(&function.ret, program)
-        .map_err(|why| refused(format!("in the result, {why}")))?;
+    let result = match machine {
+        // An init's or an event's value is the next state.
+        Some((machine, _)) if role != Some(Role::Observer) => state(program, machine),
+        _ => Shape::of(&function.ret, program),
+    }
+    .map_err(|why| refused(format!("in the result, {why}")))?;
     Ok(Exported {
-        index,
-        function,
+        code: Some(code),
+        name,
+        clauses: &function.clauses,
         params,
         result,
     })
 }
+
+#[cfg(test)]
+mod tests;

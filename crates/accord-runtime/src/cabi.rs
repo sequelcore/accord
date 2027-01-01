@@ -7,7 +7,9 @@
 //! No value crosses with its [`Header`]: a text or a list comes in as memory
 //! the host keeps, and goes out as a buffer of its own, which the host frees
 //! through [`accord_cabi_free`]. A list's buffer owns those of the texts and
-//! lists inside it, so the host frees one buffer for the whole list.
+//! lists inside it, so the host frees one buffer for the whole list. A
+//! machine's state never goes out: the host gets a number for it
+//! ([`states`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -15,6 +17,9 @@ use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
 use super::{ALIVE, Header, accord_alloc, elements, halt, heap, request};
+
+#[path = "cabi_states.rs"]
+mod states;
 
 /// The call gave its result.
 pub const OK: i32 = 0;
@@ -40,6 +45,10 @@ pub const FOREIGN: i32 = 9;
 pub const LENGTH: i32 = 10;
 /// A binding was given a value of the wrong shape. The library never gives it.
 pub const TYPE: i32 = 11;
+/// The library holds no such state: it was released, or never given.
+pub const STALE: i32 = 12;
+/// A state is another machine's.
+pub const MACHINE: i32 = 13;
 
 /// The most elements a list holds, which every proof about one assumes.
 pub const LONGEST: u64 = 4_294_967_295;
@@ -59,8 +68,8 @@ thread_local! {
 
 /// Runs `body` on `frame` and gives its status. Whatever happens, no value
 /// this thread allocated for the call outlives it, and unless the status is
-/// [`OK`] neither does a buffer. Only then may the caller hand on what `body`
-/// wrote: a fault can show after `body` has returned.
+/// [`OK`] neither does a buffer. Only then may the caller hand on
+/// what `body` wrote: a fault can show after `body` has returned.
 ///
 /// # Safety
 ///
@@ -243,15 +252,25 @@ pub extern "C" fn accord_cabi_free(data: *mut u8) -> i32 {
     OK
 }
 
-/// How many buffers hosts haven't freed, a list and all in it as one, and
-/// values this thread's calls left behind.
+/// How many buffers hosts haven't freed, a list and all in it as one, how
+/// many states they haven't released, and how many values this thread's calls
+/// left behind.
 #[unsafe(no_mangle)]
 pub extern "C" fn accord_cabi_live() -> i64 {
-    held().len() as i64 + ALIVE.load()
+    let buffers = held().len() as i64;
+    buffers + states::count() + ALIVE.load()
 }
 
 fn held() -> std::sync::MutexGuard<'static, BTreeMap<usize, Vec<usize>>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held by each test that reads [`accord_cabi_live`], as what it counts is
+/// every thread's.
+#[cfg(test)]
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -373,6 +392,7 @@ mod tests {
     // One test, as the buffers held are every thread's.
     #[test]
     fn a_buffer_is_the_hosts_only_after_a_good_call_and_is_freed_once() {
+        let _alone = alone();
         let faults: [fn(*mut Header) -> i32; 3] = [
             // The value is never freed, which shows once the body is done.
             |_| OK,

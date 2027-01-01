@@ -13,7 +13,7 @@
 use std::fmt::Write;
 
 use super::header::{constants, crossing, enums, filled, number, read};
-use super::{Exported, Kind, STATUSES, Shape, distinct};
+use super::{Exported, Kind, STATUSES, Shape, distinct, states};
 
 /// What every binding starts with, after its constants.
 const CHECKS: &str = "
@@ -57,13 +57,33 @@ def _take(text):
 
 ";
 
+/// What a binding with machines adds to [`CHECKS`]. A state is released when
+/// Python is done with the object that holds it: nothing shares its number, so
+/// one the host has released already is only refused again.
+const STATE: &str = "
+class _State:
+    def __init__(self, given, release):
+        self.pointer = _ctypes.pointer(given)
+        self.release = release
+
+    def __del__(self):
+        self.release(self.pointer)
+
+
+def _held(value, kind):
+    if type(value) is not _State or value.pointer._type_ is not kind:
+        raise _Refused(STATUS_TYPE)
+    return value.pointer
+
+";
+
 /// The `ctypes` type of what comes in for a `shape`, or of what goes out.
 fn c_type(shape: &Shape, comes_in: bool) -> String {
     match (shape.number(), comes_in) {
         (true, true) => "_ctypes.c_int64".to_string(),
         (true, false) => format!("_ctypes.c_{}", number(&shape.kind).trim_end_matches("_t")),
-        (false, true) => format!("{}_in_t", shape.key),
-        (false, false) => format!("{}_t", shape.key),
+        (false, true) if !shape.is_state() => format!("{}_in_t", shape.key),
+        (false, _) => format!("{}_t", shape.key),
     }
 }
 
@@ -107,6 +127,12 @@ fn structure(shape: &Shape, comes_in: bool) -> String {
                 members.push((variant.member.clone(), inner));
             }
             class(&name, members);
+        }
+        Kind::State { .. } => {
+            class(
+                &name,
+                vec![("id".to_string(), "_ctypes.c_uint64".to_string())],
+            );
         }
         _ => unreachable!("a number has no struct"),
     }
@@ -282,11 +308,13 @@ fn words(shape: &Shape) -> String {
             })
             .collect::<Vec<_>>()
             .join(" or "),
+        Kind::State { .. } => format!("a state of {}", shape.name),
     }
 }
 
 /// The binding.
 pub(super) fn python(name: &str, exports: &[Exported]) -> String {
+    let states = states(exports);
     let mut out = "\"\"\"Written by Accord. Experimental: this interface can change.
 
 Each method of `Library` gives a status and a result, `None` unless the status
@@ -295,12 +323,18 @@ variant's constant, and one with fields a tuple of that constant and the
 variant's fields. A list is a list. Texts and lists are copied, and the
 library's own are freed. An argument must be of Python's own types: a value of
 a subclass is refused.
-\"\"\"
-
-import ctypes as _ctypes
-
 "
     .to_string();
+    if !states.is_empty() {
+        out.push_str(
+            "
+A machine's state is an object to give back to the methods of its machine. An
+event gives a new one and leaves the one it is given. A state is released with
+its object, or before that by its machine's `release`.
+",
+        );
+    }
+    out.push_str("\"\"\"\n\nimport ctypes as _ctypes\n\n");
     for (status, number, _) in STATUSES {
         let _ = writeln!(out, "STATUS_{status} = {number}");
     }
@@ -310,6 +344,12 @@ import ctypes as _ctypes
         }
     }
     out.push_str(CHECKS);
+    if !states.is_empty() {
+        out.push_str(STATE);
+    }
+    for shape in &states {
+        out.push_str(&structure(shape, false));
+    }
     for (comes_in, shapes) in [(true, filled(exports)), (false, read(exports))] {
         for shape in shapes {
             out.push_str(&structure(shape, comes_in));
@@ -344,7 +384,7 @@ class Library:
 "
     );
     for export in exports {
-        let function = &export.function.name;
+        let function = &export.name;
         let mut types: Vec<String> = Vec::new();
         for (_, shape) in &export.params {
             types.push(match &shape.kind {
@@ -353,7 +393,7 @@ class Library:
                     "_ctypes.POINTER({}), _ctypes.c_size_t",
                     c_type(element, true)
                 ),
-                Kind::Record(_) | Kind::Variant(..) => {
+                Kind::Record(_) | Kind::Variant(..) | Kind::State { .. } => {
                     format!("_ctypes.POINTER({})", c_type(shape, true))
                 }
                 _ => c_type(shape, true),
@@ -371,15 +411,46 @@ class Library:
             types.join(", ")
         );
     }
+    for shape in &states {
+        let key = &shape.key;
+        let _ = write!(
+            out,
+            "        self._{key}_release = dll.{name}_{key}_release
+        self._{key}_release.argtypes = [_ctypes.POINTER({})]
+",
+            c_type(shape, true)
+        );
+    }
     for export in exports {
         out.push_str(&method(export));
+    }
+    for shape in states {
+        out.push_str(&release(shape));
     }
     out
 }
 
+/// The method that releases a state before Python is done with its object.
+fn release(shape: &Shape) -> String {
+    format!(
+        "
+    def {key}_release(self, state):
+        # (state: {}) -> None
+        try:
+            _given = _held(state, {})
+        except _Refused as _refused:
+            return _refused.status, None
+        return self._{key}_release(_given), None
+",
+        words(shape),
+        c_type(shape, true),
+        key = shape.key,
+    )
+}
+
 /// The method that calls an export.
 fn method(export: &Exported) -> String {
-    let function = &export.function.name;
+    let function = &export.name;
     let params: String = export
         .params
         .iter()
@@ -408,6 +479,7 @@ fn method(export: &Exported) -> String {
             Kind::Record(_) | Kind::Variant(..) => {
                 format!("_ctypes.byref(_to_{}({param}, _keep))", shape.key)
             }
+            Kind::State { .. } => format!("_held({param}, {})", c_type(shape, true)),
             _ => format!("_number({param})"),
         };
         let _ = writeln!(out, "                {arg},");
@@ -426,9 +498,10 @@ fn method(export: &Exported) -> String {
     );
     let shape = &export.result;
     let owned = shape.owned("_out");
-    let value = match shape.number() {
-        true => read_from(shape, "_out.value"),
-        false => read_from(shape, "_out"),
+    let value = match shape.kind {
+        Kind::State { .. } => format!("_State(_out, self._{}_release)", shape.key),
+        _ if shape.number() => read_from(shape, "_out.value"),
+        _ => read_from(shape, "_out"),
     };
     if owned.is_empty() {
         let _ = writeln!(out, "        return STATUS_OK, {value}");

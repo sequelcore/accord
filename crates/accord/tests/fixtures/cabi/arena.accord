@@ -1,0 +1,128 @@
+// What `arena.c` steps. Each `example` is a run the client makes too, so the
+// interpreter gives the values the client expects.
+
+/// Where a round is.
+pub enum Phase { Ready, Playing, Over }
+
+/// A round of three ticks. Its invariants allow states no run reaches, such
+/// as a score before the first tick.
+pub machine Round {
+    state {
+        phase: Phase,
+        ticks: i32,
+        score: i32,
+    }
+
+    init start() {
+        next { phase: Ready, ticks: 0, score: 0 }
+    }
+
+    /// Goes on with a round that was saved without its score.
+    init resume(from_ticks: i32)
+        requires from_ticks >= 1 and from_ticks <= 2
+    {
+        next { phase: Playing, ticks: from_ticks, score: 0 }
+    }
+
+    event begin()
+        requires phase == Ready
+    {
+        next { phase: Playing }
+    }
+
+    event tick()
+        requires phase == Playing
+    decide {
+        | ticks == 2 => next { phase: Over, ticks: 3 }
+        | otherwise  => next { ticks: ticks + 1 }
+    }
+
+    event hit(points: i32)
+        requires phase == Playing and ticks > 0
+        requires points >= 1 and points <= 10
+        requires score + points <= 100
+    {
+        next { score: score + points }
+    }
+
+    fn won() -> Bool
+        ensures result == (phase == Over and score >= 10)
+    {
+        phase == Over and score >= 10
+    }
+
+    /// The score of a round that is over, with a bonus.
+    fn final_score(bonus: i32) -> i32
+        requires phase == Over
+        requires bonus >= 0 and bonus <= 5
+        ensures result == score + bonus
+    {
+        score + bonus
+    }
+
+    invariant bounded: ticks >= 0 and ticks <= 3 and score >= 0 and score <= 100
+    invariant ends_at_three: (phase == Over) == (ticks == 3)
+}
+
+/// Another machine, whose states aren't a round's.
+pub machine Door {
+    state { is_open: Bool }
+
+    init shut() {
+        next { is_open: false }
+    }
+
+    event toggle() {
+        next { is_open: not is_open }
+    }
+}
+
+/// The nearest number of points a hit can give.
+pub fn clamp(points: i32) -> i32
+    ensures result >= 1 and result <= 10
+    ensures points >= 1 and points <= 10 implies result == points
+    ensures points < 1 implies result == 1
+    ensures points > 10 implies result == 10
+{
+    if points < 1 { 1 } else if points > 10 { 10 } else { points }
+}
+
+example clamp(points: 12) == 10
+
+example Round
+    start()
+    begin()
+    gives phase == Playing and ticks == 0 and score == 0
+
+example Round
+    start()
+    begin()
+    tick()
+    hit(points: 10)
+    gives phase == Playing and ticks == 1 and score == 10
+
+example Round
+    start()
+    begin()
+    tick()
+    tick()
+    gives phase == Playing and ticks == 2 and score == 0
+
+example Round
+    start()
+    begin()
+    tick()
+    hit(points: 10)
+    tick()
+    tick()
+    gives phase == Over and ticks == 3 and score == 10
+
+example Round
+    resume(from_ticks: 2)
+    tick()
+    gives phase == Over and ticks == 3 and score == 0
+
+example Door
+    shut()
+    toggle()
+    gives is_open

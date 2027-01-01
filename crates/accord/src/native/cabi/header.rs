@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
-use super::{Exported, Kind, Names, STATUSES, Shape, distinct, refused};
+use super::{Exported, Kind, Names, STATUSES, Shape, distinct, refused, states};
 use crate::Diagnostic;
 use crate::syntax::{ClauseKind, Enum, Width, default_text};
 
@@ -21,8 +21,9 @@ fn c_type(name: &str, shape: &Shape, comes_in: bool) -> String {
     match (shape.number(), comes_in) {
         (true, true) => "int64_t".to_string(),
         (true, false) => number(&shape.kind).to_string(),
-        (false, true) => format!("{name}_{}_in_t", shape.key),
-        (false, false) => format!("{name}_{}_t", shape.key),
+        // The host gives back the state it was given.
+        (false, true) if !shape.is_state() => format!("{name}_{}_in_t", shape.key),
+        (false, _) => format!("{name}_{}_t", shape.key),
     }
 }
 
@@ -87,6 +88,15 @@ fn structure(name: &str, shape: &Shape, comes_in: bool, given: &str) -> String {
     out
 }
 
+/// What `live` counts.
+pub(super) fn held(exports: &[Exported]) -> &'static str {
+    if states(exports).is_empty() {
+        "How many results' texts and lists are not yet freed."
+    } else {
+        "How many results' texts and lists are not yet freed, and states not yet released."
+    }
+}
+
 /// The constant that names each variant's number, without the library's
 /// name: `PLAN_FREE`.
 pub(super) fn constants(shape: &Shape, e: &Enum) -> Vec<String> {
@@ -140,6 +150,24 @@ pub(super) fn given<'s, 'a>(exports: &'s [Exported<'a>]) -> Vec<&'s Shape<'a>> {
     structs(distinct(params))
 }
 
+/// The struct that holds the number of a state of `shape`'s machine.
+fn state(name: &str, shape: &Shape) -> String {
+    let (key, machine) = (&shape.key, &shape.name);
+    format!(
+        "
+/* A state of {machine}. The library keeps it and never changes it. Copy this
+   and use it on any thread, but release it once, whatever copies there are. An
+   event gives a new state and leaves the one it is given, still to be
+   released. All zero is no state. `{name}_{key}_fields` reads what one holds,
+   and no function takes that back. A result can't be written over a state. */
+typedef struct {{
+    uint64_t id;
+}} {};
+",
+        c_type(name, shape, false)
+    )
+}
+
 /// Takes the name of every struct the header or a binding declares, and
 /// refuses a parameter or a field that would hide one.
 fn types(name: &str, exports: &[Exported], names: &mut Names) -> Result<(), Diagnostic> {
@@ -148,6 +176,9 @@ fn types(name: &str, exports: &[Exported], names: &mut Names) -> Result<(), Diag
         for shape in shapes {
             types.insert(names.take(c_type(name, shape, comes_in))?);
         }
+    }
+    for shape in states(exports) {
+        types.insert(names.take(c_type(name, shape, false))?);
     }
     let hides = |what: String| {
         Err(refused(format!(
@@ -158,14 +189,14 @@ fn types(name: &str, exports: &[Exported], names: &mut Names) -> Result<(), Diag
         for (param, _) in &export.params {
             // Python's types don't start with the library's name.
             if types.contains(*param) || types.contains(&format!("{name}_{param}")) {
-                let function = &export.function.name;
+                let function = &export.name;
                 return hides(format!("the parameter `{param}` of `{function}`"));
             }
         }
     }
     // In C++ a member hides a type from the members beside it.
     for shape in crossing(exports) {
-        let owner = shape.ty.name();
+        let owner = &shape.name;
         let field = |fields: &[(&str, Shape)]| {
             let hidden = fields.iter().find(|(field, _)| types.contains(*field));
             hidden.map_or(Ok(()), |(field, _)| {
@@ -188,9 +219,10 @@ fn types(name: &str, exports: &[Exported], names: &mut Names) -> Result<(), Diag
     Ok(())
 }
 
-/// Those of `shapes` that cross as structs.
+/// Those of `shapes` that cross as structs of their parts.
 fn structs<'s, 'a>(shapes: Vec<&'s Shape<'a>>) -> Vec<&'s Shape<'a>> {
-    shapes.into_iter().filter(|s| !s.number()).collect()
+    let parted = |s: &&Shape| !s.number() && !s.is_state();
+    shapes.into_iter().filter(parted).collect()
 }
 
 /// The header, or a refusal when two of its names, or of the structs a binding
@@ -237,10 +269,13 @@ enum {{
             out.push_str(&structure(name, shape, comes_in, &given));
         }
     }
+    for shape in states(exports) {
+        out.push_str(&state(name, shape));
+    }
     for export in exports {
-        let symbol = names.take(format!("{name}_{}", export.function.name))?;
+        let symbol = names.take(format!("{name}_{}", export.name))?;
         out.push('\n');
-        for clause in &export.function.clauses {
+        for clause in export.clauses {
             if clause.kind == ClauseKind::Requires {
                 let _ = writeln!(out, "/* {} */", clause.text.replace("*/", "* /"));
             }
@@ -255,7 +290,7 @@ enum {{
                     "const {} *{param}, size_t {param}_length",
                     c_type(name, element, true)
                 ),
-                Kind::Record(_) | Kind::Variant(..) => {
+                Kind::Record(_) | Kind::Variant(..) | Kind::State { .. } => {
                     format!("const {} *{param}", c_type(name, shape, true))
                 }
                 number => format!("int64_t {param} /* {} */", number.words()),
@@ -264,6 +299,19 @@ enum {{
         params.push(format!("{} *out", c_type(name, &export.result, false)));
         let _ = writeln!(out, "int32_t {symbol}(\n    {}\n);", params.join(",\n    "));
     }
+    for shape in states(exports) {
+        let symbol = names.take(format!("{name}_{}_release", shape.key))?;
+        let _ = write!(
+            out,
+            "
+/* Releases a state of {}, on any thread. All zero is released already. */
+int32_t {symbol}(const {} *state);
+",
+            shape.name,
+            c_type(name, shape, true)
+        );
+    }
+    let held = held(exports);
     let free = names.take(format!("{name}_free"))?;
     let live = names.take(format!("{name}_live"))?;
     let _ = write!(
@@ -274,7 +322,7 @@ enum {{
    Null is freed already. */
 int32_t {free}(void *data);
 
-/* How many results' texts and lists are not yet freed. */
+/* {held} */
 int64_t {live}(void);
 
 #ifdef __cplusplus
