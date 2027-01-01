@@ -267,15 +267,7 @@ pub(super) fn parse_with_nodes(
         nesting: 0,
         nodes: spans.is_some().then(Vec::new),
     };
-    let mut program = Program {
-        runtime_types: Vec::new(),
-        enums: Vec::new(),
-        records: Vec::new(),
-        functions: Vec::new(),
-        machines: Vec::new(),
-        examples: Vec::new(),
-        machine_examples: Vec::new(),
-    };
+    let mut program = Program::default();
     while parser.peek().is_some() {
         if parser.at_word("import") {
             return parser.error("a file's `import` lines come before its declarations");
@@ -326,6 +318,28 @@ pub(super) fn parse_with_nodes(
             machine.public = public;
             program.machines.push(machine);
             NodeKind::Machine
+        } else if parser.at_word("capability") {
+            let mut capability = parser.capability()?;
+            capability.public = public;
+            program.capabilities.push(capability);
+            NodeKind::Capability
+        } else if parser.at_word("provider") {
+            let mut provider = parser.provider()?;
+            provider.public = public;
+            program.providers.push(provider);
+            NodeKind::Provider
+        } else if parser.at_word("bundle") {
+            let mut bundle = parser.bundle()?;
+            bundle.public = public;
+            program.bundles.push(bundle);
+            NodeKind::Bundle
+        } else if parser.at_word("bind") {
+            if public {
+                return parser
+                    .error("a `bind` can't be `pub`: it is the root package's own choice");
+            }
+            program.binds.push(parser.bind()?);
+            NodeKind::Bind
         } else if parser.at_word("example") {
             // `example f(…) == v` calls a function; `example M` runs a machine.
             if matches!(

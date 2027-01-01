@@ -1,0 +1,25 @@
+// expect: proved, proved, proved, passed, passed
+// open: determined, determined
+fn safe(n: i32) -> i32
+    requires n < 100
+{
+    n + 1
+}
+
+fn sampled(n: i32) -> i32 { n }
+
+fn specified(n: i32) -> i32
+    ensures result == n
+{
+    n
+}
+
+fn caller(n: i32) -> Bool
+    ensures result
+{
+    let x = sampled(n)
+    x == x
+}
+
+example sampled(1) == 1
+example specified(2) == 2

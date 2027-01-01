@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::check::{Reach, check_packages};
-use crate::syntax::{self, Body, Expr, Function, Program, Start, Type};
+use crate::syntax::{self, Body, Expr, Function, Program, ProviderBinding, Start, Type, With};
 use crate::{Diagnostic, DiagnosticCode};
 
 /// The file that names a package and the packages it imports.
@@ -339,13 +339,20 @@ fn declared(source: &str) -> BTreeSet<String> {
             .chain(program.records.into_iter().map(|r| r.name))
             .chain(program.functions.into_iter().map(|f| f.name))
             .chain(program.machines.into_iter().map(|m| m.name))
+            .chain(program.capabilities.into_iter().map(|c| c.name))
+            .chain(program.providers.into_iter().map(|p| p.name))
+            .chain(program.bundles.into_iter().map(|b| b.name))
             .collect();
     }
     let name = |line: &str| {
         let mut words = line
             .split_whitespace()
             .skip_while(|w| matches!(*w, "pub" | "spec" | "runtime"));
-        matches!(words.next()?, "fn" | "type" | "enum" | "record" | "machine").then_some(())?;
+        matches!(
+            words.next()?,
+            "fn" | "type" | "enum" | "record" | "machine" | "capability" | "provider" | "bundle"
+        )
+        .then_some(())?;
         let name = words
             .next()?
             .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -753,6 +760,13 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
                 )
                 .in_file(&file));
             }
+            if let (true, Some(bind)) = (index > 0, declared.binds.first()) {
+                return Err(Diagnostic::new(
+                    bind.line,
+                    "only the program's root package binds `main`: a package it imports declares capabilities, providers and bundles",
+                )
+                .in_file(&file));
+            }
             set_file(&mut declared, names.len());
             names.push(file);
             append(&mut part, declared);
@@ -785,15 +799,7 @@ pub(crate) fn program_of(sources: &Sources) -> Result<(Program, Vec<String>), Di
 }
 
 fn empty() -> Program {
-    Program {
-        runtime_types: Vec::new(),
-        enums: Vec::new(),
-        records: Vec::new(),
-        functions: Vec::new(),
-        machines: Vec::new(),
-        examples: Vec::new(),
-        machine_examples: Vec::new(),
-    }
+    Program::default()
 }
 
 fn set_file(program: &mut Program, file: usize) {
@@ -815,6 +821,16 @@ fn set_file(program: &mut Program, file: usize) {
         .machine_examples
         .iter_mut()
         .for_each(|e| e.file = file);
+    for capability in &mut program.capabilities {
+        capability.file = file;
+        capability.operations.iter_mut().for_each(|o| o.file = file);
+    }
+    for provider in &mut program.providers {
+        provider.file = file;
+        provider.operations.iter_mut().for_each(|o| o.file = file);
+    }
+    program.bundles.iter_mut().for_each(|b| b.file = file);
+    program.binds.iter_mut().for_each(|b| b.file = file);
 }
 
 fn append(program: &mut Program, part: Program) {
@@ -825,6 +841,10 @@ fn append(program: &mut Program, part: Program) {
     program.machines.extend(part.machines);
     program.examples.extend(part.examples);
     program.machine_examples.extend(part.machine_examples);
+    program.capabilities.extend(part.capabilities);
+    program.providers.extend(part.providers);
+    program.bundles.extend(part.bundles);
+    program.binds.extend(part.binds);
 }
 
 /// The names a package's `pub` declarations have.
@@ -841,10 +861,16 @@ fn publics(program: &Program) -> Vec<String> {
         .iter()
         .filter(|m| m.public)
         .map(|m| &m.name);
+    let capabilities = program.capabilities.iter().filter(|c| c.public);
+    let providers = program.providers.iter().filter(|p| p.public);
+    let bundles = program.bundles.iter().filter(|b| b.public);
     functions
         .chain(enums)
         .chain(records)
         .chain(machines)
+        .chain(capabilities.map(|c| &c.name))
+        .chain(providers.map(|p| &p.name))
+        .chain(bundles.map(|b| &b.name))
         .cloned()
         .collect()
 }
@@ -853,10 +879,11 @@ fn publics(program: &Program) -> Vec<String> {
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
     /// It names a declaration of the program: a function, enum, record,
-    /// machine or runtime type.
+    /// machine, runtime type, capability, provider or bundle.
     Declaration,
     /// It refers to a declaration: a type, a call, a variant's enum, a
-    /// record's value, an example's function or machine.
+    /// record's value, an example's function or machine, a capability listed
+    /// or needed, a provider or bundle bound.
     Reference,
     /// A name an expression reads: a parameter, a binding, or a bare variant.
     Value,
@@ -916,6 +943,9 @@ fn names(program: &mut Program, visit: &mut Visit) -> Result<(), Rejected> {
             expr_names(arg, e.file, visit)?;
         }
         expr_names(&mut e.expected, e.file, visit)?;
+        if let Some(with) = &mut e.with {
+            with_names(with, e.file, visit)?;
+        }
     }
     for e in &mut program.machine_examples {
         visit(&mut e.machine, Use::Reference, e.file, e.line)?;
@@ -923,6 +953,56 @@ fn names(program: &mut Program, visit: &mut Visit) -> Result<(), Rejected> {
             expr_names(step, e.file, visit)?;
         }
         expr_names(&mut e.gives, e.file, visit)?;
+    }
+    for c in &mut program.capabilities {
+        visit(&mut c.name, Use::Declaration, c.file, c.line)?;
+        for operation in &mut c.operations {
+            function_names(operation, c.file, visit)?;
+        }
+    }
+    for p in &mut program.providers {
+        let (file, line) = (p.file, p.line);
+        visit(&mut p.name, Use::Declaration, file, line)?;
+        visit(&mut p.capability, Use::Reference, file, line)?;
+        for need in &mut p.needs {
+            visit(need, Use::Reference, file, line)?;
+        }
+        if let Some((_, ty)) = &mut p.state {
+            type_names(ty, &mut |n| visit(n, Use::Reference, file, line))?;
+        }
+        for operation in &mut p.operations {
+            function_names(operation, file, visit)?;
+        }
+    }
+    for b in &mut program.bundles {
+        visit(&mut b.name, Use::Declaration, b.file, b.line)?;
+        binding_names(&mut b.bindings, b.file, visit)?;
+    }
+    for b in &mut program.binds {
+        visit(&mut b.function, Use::Reference, b.file, b.line)?;
+        with_names(&mut b.with, b.file, visit)?;
+    }
+    Ok(())
+}
+
+fn with_names(with: &mut With, file: usize, visit: &mut Visit) -> Result<(), Rejected> {
+    for bundle in &mut with.bundles {
+        visit(bundle, Use::Reference, file, with.line)?;
+    }
+    binding_names(&mut with.bindings, file, visit)
+}
+
+fn binding_names(
+    bindings: &mut [ProviderBinding],
+    file: usize,
+    visit: &mut Visit,
+) -> Result<(), Rejected> {
+    for binding in bindings {
+        visit(&mut binding.capability, Use::Reference, file, binding.line)?;
+        visit(&mut binding.provider, Use::Reference, file, binding.line)?;
+        if let Some(state) = &mut binding.state {
+            expr_names(state, file, visit)?;
+        }
     }
     Ok(())
 }
@@ -935,6 +1015,9 @@ fn function_names(f: &mut Function, file: usize, visit: &mut Visit) -> Result<()
         type_names(ty, &mut |n| visit(n, Use::Reference, file, line))?;
     }
     type_names(&mut f.ret, &mut |n| visit(n, Use::Reference, file, line))?;
+    for capability in &mut f.capabilities {
+        visit(capability, Use::Reference, file, line)?;
+    }
     for clause in &mut f.clauses {
         expr_names(&mut clause.expr, file, visit)?;
     }
@@ -1028,8 +1111,9 @@ fn reachable(
 
 /// Checks that a package's `pub` declarations name only types other
 /// packages can name too: a `pub` function's parameters and result, a `pub`
-/// record's fields, a `pub` enum's variants' fields and a `pub` machine's
-/// state. A runtime type is the runtime's, never `pub`, and only the root
+/// record's fields, a `pub` enum's variants' fields, a `pub` machine's state
+/// and a `pub` capability's operations. What a `pub` function, provider or
+/// bundle lists, provides, needs or binds must be `pub` too. A runtime type is the runtime's, never `pub`, and only the root
 /// package declares one.
 pub(crate) fn public_types(program: &Program) -> Result<(), Rejected> {
     let private: Vec<&str> = program
@@ -1045,6 +1129,11 @@ pub(crate) fn public_types(program: &Program) -> Result<(), Rejected> {
                 .map(|r| r.name.as_str()),
         )
         .collect();
+    let hides = |owner: &str, hidden: &str| {
+        format!(
+            "`{owner}` is `pub` but names `{hidden}`, which isn't: make `{hidden}` `pub`, or `{owner}` not"
+        )
+    };
     let check = |owner: &str, ty: &Type, file: usize, line: usize| {
         let mut found = None;
         let mut ty = ty.clone();
@@ -1055,15 +1144,7 @@ pub(crate) fn public_types(program: &Program) -> Result<(), Rejected> {
             Ok(())
         });
         match found {
-            Some(hidden) => Err((
-                Diagnostic::new(
-                    line,
-                    format!(
-                        "`{owner}` is `pub` but names `{hidden}`, which isn't: make `{hidden}` `pub`, or `{owner}` not"
-                    ),
-                ),
-                file,
-            )),
+            Some(hidden) => Err((Diagnostic::new(line, hides(owner, &hidden)), file)),
             None => Ok(()),
         }
     };
@@ -1091,6 +1172,53 @@ pub(crate) fn public_types(program: &Program) -> Result<(), Rejected> {
             check(&m.name, ty, m.file, m.line)?;
         }
     }
+    let unlisted: Vec<&str> = program
+        .capabilities
+        .iter()
+        .filter(|c| !c.public)
+        .map(|c| c.name.as_str())
+        .chain(
+            program
+                .providers
+                .iter()
+                .filter(|p| !p.public)
+                .map(|p| p.name.as_str()),
+        )
+        .collect();
+    let named = |owner: &str, name: &String, file: usize, line: usize| {
+        if unlisted.contains(&name.as_str()) {
+            Err((Diagnostic::new(line, hides(owner, name)), file))
+        } else {
+            Ok(())
+        }
+    };
+    for f in program.functions.iter().filter(|f| f.public) {
+        for capability in &f.capabilities {
+            named(&f.name, capability, f.file, f.line)?;
+        }
+    }
+    for c in program.capabilities.iter().filter(|c| c.public) {
+        for o in &c.operations {
+            for (_, ty) in &o.params {
+                check(&c.name, ty, c.file, o.line)?;
+            }
+            check(&c.name, &o.ret, c.file, o.line)?;
+        }
+    }
+    for p in program.providers.iter().filter(|p| p.public) {
+        for name in p.needs.iter().chain([&p.capability]) {
+            named(&p.name, name, p.file, p.line)?;
+        }
+        if let Some((_, ty)) = &p.state {
+            check(&p.name, ty, p.file, p.line)?;
+        }
+    }
+    for b in program.bundles.iter().filter(|b| b.public) {
+        for binding in &b.bindings {
+            named(&b.name, &binding.capability, b.file, binding.line)?;
+            named(&b.name, &binding.provider, b.file, binding.line)?;
+        }
+    }
     Ok(())
 }
 
@@ -1105,6 +1233,9 @@ fn qualify(program: &mut Program, package: &str) {
         .chain(program.records.iter().map(|r| &r.name))
         .chain(program.functions.iter().map(|f| &f.name))
         .chain(program.machines.iter().map(|m| &m.name))
+        .chain(program.capabilities.iter().map(|c| &c.name))
+        .chain(program.providers.iter().map(|p| &p.name))
+        .chain(program.bundles.iter().map(|b| &b.name))
         .cloned()
         .collect();
     let qualified = names(program, &mut |name, used, _, _| {

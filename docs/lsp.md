@@ -49,6 +49,9 @@ After an edit, hover does not say `verified` until the code is checked again.
   [packages](packages.md). The standard library `std` has hover only, since
   its source is not a file on disk.
 - **Completion** offers names and keywords.
+- [Capabilities, providers and bundles](effects.md#capabilities-and-providers)
+  have diagnostics and formatting. They have no symbols, hover or definition
+  yet.
 
 ## Files and folders
 

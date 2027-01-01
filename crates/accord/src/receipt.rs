@@ -1,5 +1,5 @@
-//! The receipt: one check's report, as text for people and as JSON for
-//! agents. Both carry the same record. The JSON schema is documented in
+//! One check's report as a concise summary, full text review or JSON.
+//! The JSON schema is documented in
 //! `docs/receipt-json.md`; it is versioned and may change until the first release.
 
 mod diagnostics;
@@ -8,7 +8,7 @@ mod review;
 mod text;
 
 pub use json::{NativeOutput, json, native_json, rejection};
-pub use text::text;
+pub use text::{check_output, text};
 
 use crate::Standing;
 
@@ -22,13 +22,14 @@ pub(crate) fn states(count: usize) -> String {
 }
 
 /// The receipt schema's version.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 impl Standing {
     /// The standing's name, as the receipt writes it.
     pub fn name(self) -> &'static str {
         match self {
             Standing::Verified => "verified",
+            Standing::NoPostcondition => "no_postcondition",
             Standing::Incomplete => "incomplete",
             Standing::Failed => "failed",
             Standing::Unverified => "unverified",

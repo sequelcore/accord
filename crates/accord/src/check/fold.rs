@@ -82,6 +82,26 @@ fn body_exprs(function: &Function) -> Vec<&Expr> {
     }
 }
 
+/// The functions `function`'s `fold`s pass each item to, before they are
+/// lowered.
+pub(super) fn steps(function: &Function) -> Vec<String> {
+    fn find(expr: &Expr, out: &mut Vec<String>) {
+        if let Expr::Fold(fold) = expr
+            && let Start::State { step, .. } = &fold.start
+        {
+            out.push(step.clone());
+        }
+        for child in expr.children() {
+            find(child, out);
+        }
+    }
+    let mut out = Vec::new();
+    for expr in body_exprs(function) {
+        find(expr, &mut out);
+    }
+    out
+}
+
 /// Declares, for each machine a `Fed<M>` names or a `fold` feeds, the record
 /// `M` of its state and the enum `Fed<M>`; for each record, the enum
 /// `Fed<R>`. A name that is neither is left for the checker to reject.
@@ -190,12 +210,27 @@ pub(super) fn bare_state<'a>(types: Types<'a>, ty: &Type) -> Option<&'a str> {
     }
 }
 
+fn any_fold(function: &Function, test: &impl Fn(&Fold) -> bool) -> bool {
+    fn holds(expr: &Expr, test: &impl Fn(&Fold) -> bool) -> bool {
+        matches!(expr, Expr::Fold(fold) if test(fold))
+            || expr.children().into_iter().any(|child| holds(child, test))
+    }
+    body_exprs(function)
+        .into_iter()
+        .any(|expr| holds(expr, test))
+}
+
 /// Whether `function`'s body holds a `fold`.
 pub(super) fn holds_fold(function: &Function) -> bool {
-    fn holds(expr: &Expr) -> bool {
-        matches!(expr, Expr::Fold(_)) || expr.children().into_iter().any(holds)
-    }
-    body_exprs(function).into_iter().any(holds)
+    any_fold(function, &|_| true)
+}
+
+/// Whether a `fold` in `function` uses the function itself as its step.
+pub(super) fn is_own_step(function: &Function) -> bool {
+    any_fold(
+        function,
+        &|fold| matches!(&fold.start, Start::State { step, .. } if *step == function.name),
+    )
 }
 
 /// Rejects a `fold` in a machine's member, a pure function of its state.
@@ -548,6 +583,8 @@ fn traversal(name: &str, fold: &Fold, machine: &Machine, init: &str, event: &str
             event: event.to_string(),
         }))),
         written: None,
+        capabilities: Vec::new(),
+        operation: None,
         machine: None,
     }
 }
@@ -680,6 +717,8 @@ fn stepped_traversal(
             },
         }))),
         written: None,
+        capabilities: Vec::new(),
+        operation: None,
         machine: None,
     }
 }

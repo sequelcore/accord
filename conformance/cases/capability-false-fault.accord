@@ -1,0 +1,19 @@
+// expect: proved, refuted
+// No result meets this promise, so its provider cannot prove it.
+capability Never {
+    fn never(n: i64) -> i64
+        ensures false
+}
+
+fn anything(n: i64) -> i64 / { Never }
+    ensures result == 1
+{
+    never(n)
+}
+
+provider Tries for Never {
+    fn never(n: i64) -> i64
+    {
+        1
+    }
+}

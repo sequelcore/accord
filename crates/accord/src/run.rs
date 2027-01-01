@@ -10,7 +10,8 @@ use accord_runtime::net::{self, Handled, Options, Reply, Request};
 use accord_runtime::{OpenFile, Splitting};
 
 use crate::check::holds_handle;
-use crate::interpret::{Host, Value, broken_requires, launch};
+use crate::evidence::CheckedProgram;
+use crate::interpret::{Host, Providers, Value, broken_requires, launch};
 use crate::syntax::{Body, ClauseKind, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
 
@@ -948,11 +949,14 @@ impl<S: Streams> Host for Std<S> {
     }
 }
 
+/// The command that runs a program without building it.
+const RUN: &str = "accord run";
+
 /// Rejects a program `accord run` can't run: one without `fn main(args:
 /// List<Text>) -> i32`, or with a runtime declaration the runtime doesn't
 /// provide as declared.
 fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic> {
-    check_provided(program, names, "accord run")?;
+    check_provided(program, names, RUN)?;
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
@@ -967,6 +971,17 @@ fn check_runnable(program: &Program, names: &[String]) -> Result<(), Diagnostic>
             main.line,
             main.file,
             "`accord run` runs `fn main(args: List<Text>) -> i32`, with any effects".to_string(),
+        );
+    }
+    if let Some(capability) = main.capabilities.first()
+        && program.binds.is_empty()
+    {
+        return reject(
+            main.line,
+            main.file,
+            format!(
+                "`main` uses `{capability}`, and nothing chooses its provider: write `bind main with` a bundle that binds it"
+            ),
         );
     }
     Ok(())
@@ -1132,7 +1147,7 @@ pub(crate) fn handler(
 }
 
 /// Rejects a runtime declaration that the runtime `command` gives doesn't
-/// provide as declared. `accord run`'s runtime, in Rust, and the one
+/// provide as declared, and capabilities, which only `accord run` runs yet. `accord run`'s runtime, in Rust, and the one
 /// `accord build` writes, in TypeScript, provide the same declarations.
 pub(crate) fn check_provided(
     program: &Program,
@@ -1142,6 +1157,18 @@ pub(crate) fn check_provided(
     let reject = |line: usize, file: usize, message: String| {
         Err(Diagnostic::new(line, message).in_file(names.get(file).map_or("", String::as_str)))
     };
+    if command != RUN
+        && let Some(capability) = program.capabilities.first()
+    {
+        return reject(
+            capability.line,
+            capability.file,
+            format!(
+                "`{command}` doesn't write capabilities yet, and this program declares `{}`: `{RUN}` runs it",
+                capability.name
+            ),
+        );
+    }
     if let Some(declared) = program
         .runtime_types
         .iter()
@@ -1159,7 +1186,7 @@ pub(crate) fn check_provided(
     let declared = program
         .functions
         .iter()
-        .filter(|f| matches!(f.body, Body::Runtime));
+        .filter(|f| matches!(f.body, Body::Runtime) && !f.is_abstract_operation());
     for function in declared {
         match provided.iter().find(|p| p.name == function.name) {
             None => {
@@ -1260,15 +1287,19 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     }
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
-    if let Some(report) = crate::profile::timed("verify", || {
-        crate::evidence::execution_failure(&program, &names, solvers)
-    }) {
-        return Ok(Execution::NotRun(report));
-    }
+    let checked = match CheckedProgram::for_run(program, &names, solvers) {
+        Ok(checked) => checked,
+        Err(report) => return Ok(Execution::NotRun(*report)),
+    };
     solvers.end_idle();
+    Ok(run_checked(checked, args))
+}
+
+fn run_checked(checked: CheckedProgram<Program>, args: &[String]) -> Execution {
+    let program = checked.program();
     for (index, arg) in args.iter().enumerate() {
         if let Err(reason) = accord_runtime::holdable(index, arg) {
-            return Ok(Execution::Stopped(reason));
+            return Execution::Stopped(reason);
         }
     }
     let main = program
@@ -1281,33 +1312,29 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     match broken_requires(main, &given, &program.functions) {
         Ok(None) => {}
         Ok(Some(clause)) => {
-            return Ok(Execution::Stopped(format!(
-                "the arguments break `{clause}`"
-            )));
+            return Execution::Stopped(format!("the arguments break `{clause}`"));
         }
-        Err(reason) => return Ok(Execution::Stopped(reason)),
+        Err(reason) => return Execution::Stopped(reason),
     }
-    Ok(
-        match launch(
-            main,
-            &given,
-            &program.functions,
-            None,
-            &Std::new(Process, &program),
-        ) {
-            Ok(Value::Int(code)) => match i32::try_from(code)
-                .map_err(|_| {
-                    format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")
-                })
-                .and_then(accord_runtime::exit_code)
-            {
-                Ok(code) => Execution::Exited(code),
-                Err(reason) => Execution::Stopped(reason),
-            },
-            Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
+    let runtime = Std::new(Process, program);
+    let bindings = program.binds.first().map_or(&[][..], |b| &b.with.bindings);
+    let providers = match Providers::new(bindings, &program.functions, Some(&runtime)) {
+        Ok(providers) => providers,
+        Err(reason) => return Execution::Stopped(reason),
+    };
+    match launch(main, &given, &program.functions, None, &providers) {
+        Ok(Value::Int(code)) => match i32::try_from(code)
+            .map_err(|_| {
+                format!("`main` gave {code}, which isn't an exit code: those run from 0 to 255")
+            })
+            .and_then(accord_runtime::exit_code)
+        {
+            Ok(code) => Execution::Exited(code),
             Err(reason) => Execution::Stopped(reason),
         },
-    )
+        Ok(other) => Execution::Stopped(format!("`main` gave {}", other.source())),
+        Err(reason) => Execution::Stopped(reason),
+    }
 }
 
 /// Checks a program as [`run`] does and, when it may run, serves requests
@@ -1331,14 +1358,14 @@ pub fn serve(
         return Ok(Execution::Misused(misfit.to_string()));
     }
     let solvers = solvers()?;
-    let report = crate::report(&program, None, &names, &solvers);
-    if !report.permits_execution() {
-        return Ok(Execution::NotRun(report));
-    }
+    let checked = match CheckedProgram::for_run(program, &names, &solvers) {
+        Ok(checked) => checked,
+        Err(report) => return Ok(Execution::NotRun(*report)),
+    };
     solvers.end_idle();
     let HandlerSpec { index, headers, .. } = spec;
     let ended = net::serve(options, &headers, name, move |request| {
-        replied(&program, index, request)
+        replied(checked.program(), index, request)
     });
     Ok(match ended {
         Ok(()) => Execution::Exited(0),

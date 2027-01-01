@@ -1,0 +1,26 @@
+// expect: error
+// A program runs on real providers: only an example binds one with a state.
+capability Clock {
+    fn now_ms() -> i64
+        ensures result >= 0
+}
+
+record Ticks { now: i64 }
+
+provider Ticking(s: Ticks) for Clock {
+    fn now_ms() -> Reply<Ticks, i64>
+    {
+        let now = if s.now < 0 { 0 } else { s.now }
+        let next = if now < 1000000000 { now + 1000 } else { now }
+        Reply { state: Ticks { now: next }, value: now }
+    }
+}
+
+fn main(args: List<Text>) -> i32 / { Clock }
+{
+    if now_ms() == 0 { 0 } else { 1 }
+}
+
+bundle Fixed { Clock = Ticking(Ticks { now: 0 }) }
+
+bind main with Fixed

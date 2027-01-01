@@ -159,7 +159,8 @@ bodies would collide, or if exported types share a name. It refuses two fields
 of one value that would share a name, as `x_1` and `x1` do, an exported function
 or a field with no ASCII letter or digit, and a type named as one TypeScript
 reserves, such as `string`. It also refuses a `requires` that calls a spec
-function.
+function, and a program that declares a
+[capability](effects.md#capabilities-and-providers).
 
 Spec functions are never written to the module.
 
@@ -342,14 +343,17 @@ one of them ordered differently by UTF-16 unit than by code point, each
 4,096 combinations per function. For a machine, the same inputs for each
 init, event and observer, and for events and observers, states built from its
 fields' values and the integers its clauses name, most of them breaking an
-invariant or helper invariant, which the module must reject. An input that
-needs more than the interpreter's 1000 calls inside one another, not
-counting calls in tail position, isn't compared. Agreement on those inputs is evidence, not a
-proof.
+invariant or helper invariant, which the module must reject.
 
-The same tests hold the interpreter's result for each sampled function input
-that its `requires` admit to every `ensures` of that function, which the
-solvers proved. A result that breaks one fails the test, and the test counts
-the results it judged and those too deep to judge. That checks the proofs
-against the interpreter on samples only. It doesn't cover machine members or
-callees' contracts, and both sides share the parser and the checker.
+On admitted inputs the tests also check the interpreter's results against
+the claims the solvers proved. They check each function or observer return
+against its `ensures`, including returns from nested calls to private
+functions. A tail call to the same function reuses its frame, so only the
+return to the caller is checked. After each init or event they check the
+new state against every invariant and helper invariant.
+
+The tests count calls they couldn't compare and claims they couldn't
+evaluate within the interpreter's limits of 1,000 nested calls and 100,000
+steps. A broken claim fails the test and names the call, input and claim.
+These checks cover only the samples tried. They don't prove equivalence,
+and both sides share the parser and the checker.

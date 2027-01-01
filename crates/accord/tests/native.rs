@@ -46,10 +46,15 @@ fn cases() -> Vec<PathBuf> {
 /// A fresh temporary folder holding a copy of `case`'s program, so the
 /// ledger and the output land outside the repository.
 fn folder_for(case: &Path, name: &str) -> PathBuf {
+    let dir = fresh_folder(name);
+    fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
+    dir
+}
+
+fn fresh_folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("accord-native-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("a temporary folder");
-    fs::copy(case.join("main.accord"), dir.join("main.accord")).expect("main.accord copied");
     dir
 }
 
@@ -192,6 +197,42 @@ fn every_case_builds_and_runs_as_the_interpreter_runs_it() {
 }
 
 #[test]
+fn native_receipt_preserves_both_vacuity_warnings() {
+    let dir = fresh_folder("vacuity");
+    fs::write(
+        dir.join("main.accord"),
+        "fn impossible(n: i32) -> i32 requires n > 0 requires n < 0 ensures result == 7 { n }
+fn idle(n: i32) -> i32 requires n > 0 ensures n == 0 implies result != n { n }
+fn main(args: List<Text>) -> i32 { 0 }",
+    )
+    .unwrap();
+    let built = build(&dir);
+    if without_clang(&built) {
+        fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_str(&read(&dir.join("bin/main.receipt.json"))).expect("JSON");
+    for code in ["ACC0019", "ACC0020"] {
+        assert!(
+            receipt["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == code),
+            "{code}: {}",
+            receipt["diagnostics"]
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_receipt_records_the_clang_that_built_the_executable() {
     let case = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/native/zero");
     let dir = folder_for(&case, "receipt");
@@ -207,7 +248,7 @@ fn the_receipt_records_the_clang_that_built_the_executable() {
     );
     let receipt: serde_json::Value =
         serde_json::from_str(&read(&dir.join("bin/main.receipt.json"))).expect("JSON");
-    assert_eq!(receipt["receipt"], 18);
+    assert_eq!(receipt["receipt"], 19);
     // The check's record, as `accord check --json` gives it: `main` has no
     // obligation, so nothing is proved of it.
     assert_eq!(receipt["standing"], "unverified");

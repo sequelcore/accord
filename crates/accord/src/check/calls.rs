@@ -4,7 +4,7 @@
 use super::expr::Scope;
 use super::{Types, type_name};
 use crate::Diagnostic;
-use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Traversal, Type};
+use crate::syntax::{Body, ClauseKind, Expr, Function, Program, Start, Traversal, Type};
 
 /// What a call needs to know about the function it calls.
 #[derive(Clone)]
@@ -129,7 +129,18 @@ pub(super) fn ordered(
 /// The names of the functions `expr` calls, inner calls first, each once.
 pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
     match expr {
-        Expr::Fold(_) | Expr::Build(_) => expr.children().into_iter().for_each(|c| callees(c, out)),
+        Expr::Fold(fold) => {
+            for child in expr.children() {
+                callees(child, out);
+            }
+            // The source, first state, arguments and `until` are children.
+            // The step itself is stored by name until the fold is lowered.
+            if let Start::State { step, .. } = &fold.start
+                && !out.contains(step)
+            {
+                out.push(step.clone());
+            }
+        }
         Expr::Call(name, args, _) => {
             for (_, arg) in args {
                 callees(arg, out);
@@ -139,7 +150,8 @@ pub(crate) fn callees(expr: &Expr, out: &mut Vec<String>) {
             }
         }
         Expr::Not(inner) | Expr::Neg(inner, _) => callees(inner, out),
-        Expr::Construct(..)
+        Expr::Build(_)
+        | Expr::Construct(..)
         | Expr::Record(..)
         | Expr::Field(..)
         | Expr::Match(..)
@@ -265,6 +277,17 @@ pub(super) fn check_recursion(program: &Program) -> Result<(), Diagnostic> {
         }
         let callees = body_callees(function);
         let direct = callees.contains(&function.name);
+        // Only explicit self-calls have arguments at which we can prove a
+        // decrease. The traversal supplies each step's state and item.
+        if direct && super::fold::is_own_step(function) {
+            return Err(Diagnostic::new(
+                function.line,
+                format!(
+                    "`{}` calls itself as a `fold` step: recursion through a step isn't supported",
+                    function.name
+                ),
+            ));
+        }
         let mut pending: Vec<String> = callees
             .into_iter()
             .filter(|name| *name != function.name)

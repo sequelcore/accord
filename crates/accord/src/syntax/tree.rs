@@ -41,6 +41,22 @@ pub(crate) enum NodeKind {
     Example,
     /// `example Machine`, a [`NodeKind::Call`] per step, then `gives condition`.
     MachineExample,
+    /// `capability Name { … }`, an [`NodeKind::Operation`] each.
+    Capability,
+    /// `provider Name(state: Type) for Capability needs { … } / { … } { … }`.
+    Provider,
+    /// A `fn` of a capability, with no body, or of a provider.
+    Operation,
+    /// `needs { Tls, … }`.
+    Needs,
+    /// `bundle Name { … }`, a [`NodeKind::ProviderBinding`] each.
+    Bundle,
+    /// `Capability = Provider`, its first state an [`NodeKind::ArgList`].
+    ProviderBinding,
+    /// `bind main` and a [`NodeKind::With`].
+    Bind,
+    /// `with Bundle, …` or `with { Capability = Provider, … }`.
+    With,
 
     // A machine's members.
     /// `state` and a [`NodeKind::FieldList`].
@@ -638,7 +654,7 @@ mod tests {
         }
         assert!(trees > 300, "only {trees} files parsed");
         // The corpus reaches the whole grammar.
-        assert_eq!(kinds.len(), 58, "{kinds:?}");
+        assert_eq!(kinds.len(), 66, "{kinds:?}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed, passed
-// What this consumer knows of receipt 18. An unknown schema, diagnostic code,
+// What this consumer knows of receipt 19. An unknown schema, diagnostic code,
 // trust entry or unusable witness stops it.
 
 fn get(f: Map<Text, Text>, k: Text) -> Text { if k in f { f[k] } else { "" } }
@@ -78,7 +78,7 @@ fn wire_problem(r: Report, known: List<Text>, found: Set<Text>) -> Text {
     let problems = for f in defs where definition_problem(f) != "": definition_problem(f)
     let codes = for k in keys(r.codes) where k in r.codes: r.codes[k]
     let evidence = for k in keys(r.evidence) where k in r.evidence: r.evidence[k]
-    if r.receipt != "18" or r.status != "checked" { "unknown receipt contract" }
+    if r.receipt != "19" or r.status != "checked" { "unknown receipt contract" }
     else if length(problems) > 0 { problems[0] }
     else if not (all c in codes: c != "" and c in known) { "unknown diagnostic code" }
     else if length(codes) != length(evidence)
@@ -146,22 +146,22 @@ fn diagnosed(code: Text, evidence: Text, receipt: Text) -> List<Text> {
 
 // Diagnostic, trust and evidence checks for the receipt reader.
 fn known_wire() -> Text {
-    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "18")),
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "19")),
         known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
 }
 
 fn old_receipt() -> Text {
-    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "17")),
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/definitions", receipt: "18")),
         known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
 }
 
 fn unknown_code() -> Text {
-    wire_problem(r: facts(diagnosed(code: "ACC9999", evidence: "/definitions", receipt: "18")),
+    wire_problem(r: facts(diagnosed(code: "ACC9999", evidence: "/definitions", receipt: "19")),
         known: ["ACC0012"], found: insert(Set.empty, "/definitions"))
 }
 
 fn unresolved() -> Text {
-    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/nowhere", receipt: "18")),
+    wire_problem(r: facts(diagnosed(code: "ACC0012", evidence: "/nowhere", receipt: "19")),
         known: ["ACC0012"], found: Set.empty)
 }
 
@@ -172,7 +172,7 @@ fn stand_in_named() -> Text {
         "        }", "      ],", "      \"runtime_dependencies\": [],", "      \"scope\": {",
         "        \"kind\": \"parametric\",", "        \"parameters\": [", "          {", "            \"bound\": \"Ord\",",
         "            \"name\": \"K\"", "          }", "        ]", "      },", "      \"trusted_axioms\": []", "    }",
-        "  ],", "  \"diagnostics\": [],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]),
+        "  ],", "  \"diagnostics\": [],", "  \"receipt\": 19,", "  \"status\": \"checked\"", "}"]),
         known: [], found: Set.empty)
 }
 
@@ -181,7 +181,7 @@ fn stand_in_missing() -> Text {
         "          \"counterexample\": []", "        }", "      ],", "      \"runtime_dependencies\": [],",
         "      \"scope\": {", "        \"kind\": \"parametric\",", "        \"parameters\": [", "          {",
         "            \"bound\": \"Ord\",", "            \"name\": \"K\"", "          }", "        ]", "      },",
-        "      \"trusted_axioms\": []", "    }", "  ],", "  \"diagnostics\": [],", "  \"receipt\": 18,",
+        "      \"trusted_axioms\": []", "    }", "  ],", "  \"diagnostics\": [],", "  \"receipt\": 19,",
         "  \"status\": \"checked\"", "}"]),
         known: [], found: Set.empty)
 }
@@ -228,7 +228,7 @@ example obligation_ok(f: insert(insert(Map.empty, "o/counterexample", "[]"), "o/
     o: "o", names: ["K"]) == true
 example obligation_ok(f: insert(insert(Map.empty, "o/counterexample", "[]"), "o/stand_in/K", "\"i64\""),
     o: "o", names: ["K", "T"]) == false
-example wanted(Report { receipt: "18", status: "checked", standing: "", defs: Map.empty, cur: Map.empty,
+example wanted(Report { receipt: "19", status: "checked", standing: "", defs: Map.empty, cur: Map.empty,
     codes: Map.empty, evidence: insert(insert(Map.empty, 0, "\"\""), 1, "\"/definitions\"") }) == ["/definitions"]
 example openness(insert(Map.empty, "openness/open", "{")) == "open"
 example openness(insert(Map.empty, "openness/determined", "true")) == "determined"
@@ -238,15 +238,15 @@ example outcomes(insert(insert(Map.empty, "obligations/000000/outcome", "\"refut
     "obligations/000000/counterexample", "[]")) == ["refuted"]
 example category_problem(t: Task { task: "", domain: "", category: "body", standing: "failed",
     openness: "undecided", examples: rat(0), required: "", witness: ObjectView { value: Null, nodes: Map.empty } },
-    r: Report { receipt: "18", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
+    r: Report { receipt: "19", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
         defs: insert(Map.empty, 0, insert(insert(insert(Map.empty, "obligations/000000/outcome", "\"refuted\""),
             "strength", "null"), "openness/free", "[]")) }) == ""
 example category_problem(t: Task { task: "", domain: "", category: "body", standing: "failed",
     openness: "undecided", examples: rat(0), required: "", witness: ObjectView { value: Null, nodes: Map.empty } },
-    r: Report { receipt: "18", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
+    r: Report { receipt: "19", status: "checked", standing: "failed", cur: Map.empty, codes: Map.empty, evidence: Map.empty,
         defs: insert(Map.empty, 0, insert(Map.empty, "obligations/000000/outcome", "\"proved\"")) }) == "refutation doesn't match the category"
-example facts(["{", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]) == Report {
-    receipt: "18", status: "checked", standing: "", defs: Map.empty, cur: Map.empty, codes: Map.empty, evidence: Map.empty }
-example diagnosed(code: "ACC0012", evidence: "", receipt: "18") == ["{", "  \"definitions\": [],",
+example facts(["{", "  \"receipt\": 19,", "  \"status\": \"checked\"", "}"]) == Report {
+    receipt: "19", status: "checked", standing: "", defs: Map.empty, cur: Map.empty, codes: Map.empty, evidence: Map.empty }
+example diagnosed(code: "ACC0012", evidence: "", receipt: "19") == ["{", "  \"definitions\": [],",
     "  \"diagnostics\": [", "    {", "      \"code\": \"ACC0012\",", "      \"evidence\": \"\"",
-    "    }", "  ],", "  \"receipt\": 18,", "  \"status\": \"checked\"", "}"]
+    "    }", "  ],", "  \"receipt\": 19,", "  \"status\": \"checked\"", "}"]

@@ -67,7 +67,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use super::flow::{Function as Flow, Operation};
+use super::flow::Function as Flow;
+use super::ownership::VerifiedFlow;
 use crate::syntax::{Function, Program, Type, Width};
 
 /// A value native code holds, as LLVM holds it.
@@ -265,6 +266,7 @@ pub(crate) struct Refusal {
 pub(crate) enum Reason {
     Unsupported(String),
     Undecided(String),
+    Ownership(String),
 }
 
 /// `ty` as native code holds it, or what it is when native code doesn't
@@ -414,20 +416,13 @@ impl Code {
 }
 
 /// `function` with its reference counts inserted, once the verifier has
-/// accepted them. A function it rejects is a fault of the compiler: the
-/// build panics, naming the function and what the verifier found, which
-/// ends `accord build` with exit code 101 before it writes anything.
+/// accepted them. A rejection names the function and the compiler fault.
 pub(super) fn settled(
     function: Flow<super::lower::Op>,
     program: &Program,
-) -> Flow<super::lower::Op> {
-    let function = super::counts::insert(function);
-    let checked = super::ownership::verify(&function)
-        .and_then(|()| super::lower::origins(&function, program, super::lower::Op::signature));
-    if let Err(fault) = checked {
-        panic!("{}", fault_message(&fault));
-    }
-    function
+) -> Result<VerifiedFlow, String> {
+    VerifiedFlow::check(super::counts::insert(function), program)
+        .map_err(|fault| fault_message(&fault))
 }
 
 /// How a function the verifier rejects is reported.
@@ -542,7 +537,14 @@ impl<'a> Module<'a> {
                     });
                 }
             };
-            let flow = settled(lowered, self.program);
+            let flow = settled(lowered, self.program).map_err(|message| {
+                let (f, _) = next.of(self.program);
+                Refusal {
+                    line: f.line,
+                    file: f.file,
+                    reason: Reason::Ownership(message),
+                }
+            })?;
             let mut plan = None;
             if let Some(solvers) = self.solvers {
                 let validated = super::validate::gate(self.program, next, &flow, solvers).map_err(
@@ -1141,9 +1143,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "compiler fault: held: b0: %0 is a `Text` taken as a `Bool`; this is a bug in Accord, please report it"
-    )]
     fn a_function_the_verifier_rejects_stops_the_build() {
         // A value on the heap returned as a `Bool`: no counts can make
         // that balance.
@@ -1160,7 +1159,11 @@ mod tests {
                 end: Terminator::Return(Value(0)),
             }],
         };
-        settled(function, &sized());
+        let error = settled(function, &sized()).unwrap_err();
+        assert_eq!(
+            error,
+            "compiler fault: held: b0: %0 is a `Text` taken as a `Bool`; this is a bug in Accord, please report it"
+        );
     }
 
     #[test]
@@ -1285,7 +1288,7 @@ mod tests {
                 let Ok(lowered) = function(&p, code) else {
                     continue;
                 };
-                match check(&p, code, &settled(lowered, &p), &solvers) {
+                match check(&p, code, &settled(lowered, &p).unwrap(), &solvers) {
                     Verdict::Validated => validated += 1,
                     Verdict::Unsupported => unsupported += 1,
                     other => failures.push(format!("{name} {}: {other:?}", f.name)),
@@ -1334,7 +1337,7 @@ mod tests {
                         let text = lowered.to_string();
                         let reaches = [" runtime ", " fold ", " = mark", " = chunk", " = item"];
                         runtime += usize::from(reaches.iter().any(|op| text.contains(op)));
-                        settled(lowered, &program);
+                        settled(lowered, &program).unwrap();
                     }
                     Err(Declined { line, what, .. }) => {
                         refusals += 1;

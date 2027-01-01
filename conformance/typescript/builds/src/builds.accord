@@ -51,3 +51,14 @@ example positions(
     reviewer: "a",
 ) == [1]
 example widths(xs: [300, 7, -2, 7, 99, 100]) == [-2, 7, 7, 99]
+
+/// Count zeroes by index, keeping the zeroes in a second list.
+pub fn zero_counts(xs: List<i64>) -> Bool
+    requires length(xs) < 10
+{
+    let zeroes = for x in xs where x == 0: x
+    let n = sum i in indices(xs) where xs[i] == 0: length([i])
+    n == length(zeroes)
+}
+
+example zero_counts(xs: [0, 1, 0]) == true

@@ -124,6 +124,36 @@ fn an_escaping_handle_is_rejected_with_what_to_do_instead() {
 }
 
 #[test]
+fn fold_cycles_are_rejected_by_the_recursion_check() {
+    let solvers = Solvers::from_env().expect("solvers");
+    for (source, reason) in [
+        (
+            include_str!("../../../conformance/cases/fold-step-recursive.accord"),
+            "`counted` calls itself as a `fold` step",
+        ),
+        (
+            include_str!("../../../conformance/cases/fold-step-recursive-measured.accord"),
+            "`counted` calls itself as a `fold` step",
+        ),
+        (
+            include_str!("../../../conformance/cases/fold-step-mutual.accord"),
+            "`read` calls itself through another function",
+        ),
+        (
+            include_str!("../../../conformance/cases/fold-until-recursive.accord"),
+            "`read` calls itself through another function",
+        ),
+        (
+            include_str!("../../../conformance/cases/fold-from-recursive.accord"),
+            "`read` calls itself: give it a `decreases` measure",
+        ),
+    ] {
+        let diagnostic = verify(source, &solvers).expect_err(reason);
+        assert!(diagnostic.message.starts_with(reason), "{diagnostic:?}");
+    }
+}
+
+#[test]
 fn every_case_gives_its_declared_outcomes() {
     // Cross-checking, every run from an init is also judged against what
     // the solvers proved, so a disagreement between them fails a case here.
@@ -380,7 +410,7 @@ fn generic_lookup_has_one_proof_and_concrete_witnesses() {
         assert_eq!(outcomes(&report), expected(source));
         let json: serde_json::Value =
             serde_json::from_str(&accord::receipt::json(&report, "find.accord")).unwrap();
-        assert_eq!(json["receipt"], 18);
+        assert_eq!(json["receipt"], 19);
         let defs = json["definitions"].as_array().unwrap();
         assert_eq!(defs[0]["scope"]["kind"], "parametric");
         assert_eq!(defs[0]["scope"]["parameters"][0]["bound"], "Ord");

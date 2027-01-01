@@ -22,17 +22,41 @@
 
 mod ascii;
 
-use super::flow::{Block, Function, Instruction, Terminator, Value};
+use super::flow::{Block, Instruction, Terminator, Value};
 use super::ir::{Code, Helper, Lines, Module, Refusal, Ty};
 use super::lower::{Answer, Op, Runtime};
+use super::ownership::VerifiedFlow;
 use crate::obligation::MAX_LENGTH;
 use crate::syntax::{Arith, Body, MAX_DEPTH, Op as Operator, Width};
+
+/// A normal external `compile_fail` example would fail on module privacy
+/// even if `define` accepted raw IR. Type-check this call inside the crate
+/// and require the type mismatch at the writer itself.
+///
+/// ```rust
+/// let output = std::process::Command::new(env!("CARGO"))
+///     .args(["rustc", "--locked", "--lib", "--profile", "check", "--", "--cfg", "doctest"])
+///     .output().unwrap();
+/// let errors = String::from_utf8_lossy(&output.stderr);
+/// assert!(!output.status.success() && errors.contains("error[E0308]")
+///     && errors.contains("define(module, code, raw, plan)")
+///     && errors.contains("expected `&VerifiedFlow`"), "{errors}");
+/// ```
+#[cfg(doctest)]
+fn unverified_flow_cannot_be_written(
+    module: &mut Module,
+    code: Code,
+    raw: &super::flow::Function<Op>,
+    plan: &super::validate::proofs::Plan,
+) {
+    let _ = define(module, code, raw, plan);
+}
 
 /// The LLVM definition of `function`, the lowered form of `code`.
 pub(crate) fn define(
     module: &mut Module,
     code: Code,
-    function: &Function<Op>,
+    function: &VerifiedFlow,
     plan: &super::validate::proofs::Plan,
 ) -> Result<String, Refusal> {
     // Constants are written where they are used, which may come before
@@ -132,7 +156,7 @@ fn label(block: Block) -> String {
 
 struct Writer<'f> {
     plan: &'f super::validate::proofs::Plan,
-    function: &'f Function<Op>,
+    function: &'f VerifiedFlow,
     out: Lines,
     /// The constant each value defined by [`Op::Constant`] is.
     constants: Vec<Option<String>>,

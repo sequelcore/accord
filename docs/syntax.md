@@ -1,15 +1,15 @@
 # Syntax
 
-Start with the complete example below, or
-[run your first program](run.md#count-seats). Each part of the language has
-its own page:
+Start with the complete example below or [run your first program](run.md#count-seats).
+The [coding agent reference](LLM.md) covers the language and commands on one
+page. For details, use the links below.
 
 | Page | Covers |
 | --- | --- |
 | [Functions and contracts](contracts.md) | Clauses, decision tables, recursion and spec functions |
 | [Types and values](types.md) | Integers, text, lists, bytes, maps, sets, records, enums and `match` |
 | [Expressions](expressions.md) | Operators, `if`, quantifiers, building values with `for`, `sum`, `group` and `sort`, calls, blocks and `let` |
-| [Effects and input](effects.md) | Effect lists, `input` included, runtime declarations and reading input with `fold` |
+| [Effects and input](effects.md) | Effect lists, `input` included, runtime declarations, capabilities and their providers, and reading input with `fold` |
 | [Machines](machines.md) | State, events, invariants and machine examples |
 | [Files and packages](packages.md) | Folders, `accord.toml` and `import` |
 | [Semantics and limits](semantics.md) | What a proof relies on, and the limits on values, recursion and nesting |
@@ -71,10 +71,12 @@ block body, see [Count seats](run.md#count-seats).
 | `spec fn name(params) -> Type body` | A [spec function](contracts.md#spec-functions): a definition that only specifications call, never run as code |
 | `record Name { field: Type, … }` | A type whose values have every one of the named fields |
 | `enum Name { A, B, … }` | A type whose values are exactly the listed variants. A variant may carry fields: `B(field: Type, …)` ([records, enums and `match`](types.md#records-enums-and-match)) |
-| `example call == value` | A concrete case, checked by running it |
+| `example call == value` | A concrete case, checked by running it. `example call with Name == value` chooses its [providers](effects.md#choosing-providers) |
 | `machine Name { … }` | A [machine](machines.md): a state, the events that change it and its invariants |
 | `runtime type`, `runtime fn` | An operation or a type the [runtime](effects.md#runtime-declarations) provides |
-| `/ { stdin, stdout }` after a function's result type | The [effects](effects.md#effects) it may have: `stdin`, `input`, `stdout`, `stderr`, `files_read`, `files_write`, `database_read`, `database_write`, `process`, `env` and `exit`. With no list it is pure |
+| `capability Name { … }`, `provider Impl for Name { … }` | [Operations](effects.md#capabilities-and-providers) with their contracts, and their implementation in Accord |
+| `bundle Name { Cap = Impl, … }`, `bind main with Name` | A set of [chosen providers](effects.md#choosing-providers), and the program's choice |
+| `/ { stdin, stdout }` after a function's result type | The [effects](effects.md#effects) it may have: `stdin`, `input`, `stdout`, `stderr`, `files_read`, `files_write`, `database_read`, `database_write`, `process`, `env` and `exit`, and the capabilities it uses. With no list it is pure |
 | `pub` before a declaration | Reached from other [packages](packages.md), and a function or machine is exported from its file's [TypeScript module](typescript.md). Within a package every file sees every declaration either way |
 | `import name` | At the top of a file: reaches the `pub` declarations of a listed package or the bundled `std`, as `name.declaration` ([packages](packages.md#import)) |
 | `///` before a declaration | Documentation for people; never checked |

@@ -20,10 +20,14 @@ const REFERENCE: [&str; 7] = [
 ];
 
 fn programs(page: &str) -> Vec<String> {
+    blocks(page, "```accord")
+}
+
+fn blocks(page: &str, fence: &str) -> Vec<String> {
     let mut lines = page.lines();
     let mut programs = Vec::new();
     while let Some(line) = lines.next() {
-        if line.trim() == "```accord" {
+        if line.trim() == fence {
             let mut source = String::new();
             loop {
                 let line = lines.next().expect("unclosed Accord fence");
@@ -38,6 +42,17 @@ fn programs(page: &str) -> Vec<String> {
         }
     }
     programs
+}
+
+#[test]
+fn agent_reference_excerpts_form_one_verified_program() {
+    let page = include_str!("../../../docs/LLM.md");
+    let source = blocks(page, "```accord excerpt").join("\n");
+    let solvers = Solvers::from_env().expect("solvers");
+    let report = verify(&source, &solvers).expect("agent reference checks");
+    assert_eq!(report.standing, Standing::Verified, "{report:?}");
+    assert_eq!(report.definitions.len(), 2);
+    assert_eq!(report.examples.len(), 2);
 }
 
 fn program(page: &str) -> String {
@@ -130,7 +145,14 @@ fn breaking_the_contract_keeps_the_example_passing() {
 fn run_guide_proves_the_maximum_and_the_output_length() {
     let solvers = Solvers::from_env().expect("solvers");
     let report = verify(&program(RUN), &solvers).expect("run guide checks");
-    assert_eq!(report.standing, Standing::Verified);
+    assert_eq!(report.standing, Standing::NoPostcondition);
+    for (name, expected) in [
+        ("larger", Standing::Verified),
+        ("main", Standing::NoPostcondition),
+    ] {
+        let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(definition.standing, expected, "{name}");
+    }
     assert_eq!(report.examples.len(), 1);
     assert_eq!(report.verdicts.len(), 3);
 }
@@ -139,7 +161,7 @@ fn run_guide_proves_the_maximum_and_the_output_length() {
 fn reference_examples_meet_their_obligations_and_pass_their_examples() {
     let solvers = Solvers::from_env().expect("solvers");
     let examples: Vec<_> = REFERENCE.iter().flat_map(|page| programs(page)).collect();
-    assert_eq!(examples.len(), 14);
+    assert_eq!(examples.len(), 15);
     for source in examples {
         let report = verify(&source, &solvers).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
         for verdict in report.verdicts {

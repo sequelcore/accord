@@ -28,6 +28,34 @@ use super::flow::{
     Block, ENTRY, Function, Gives, Instruction, Operation, Terminator, Use, Value, type_name,
 };
 use super::ir::Ty;
+use super::lower::{self, Op};
+use crate::syntax::Program;
+
+/// Only the verifier can seal a counted function. Emission may read it,
+/// but changing even a call target requires verifying the new IR.
+#[derive(Debug)]
+pub(super) struct VerifiedFlow(Function<Op>);
+
+impl VerifiedFlow {
+    pub(super) fn check(function: Function<Op>, program: &Program) -> Result<Self, Fault> {
+        verify(&function)?;
+        lower::origins(&function, program, Op::signature)?;
+        Ok(Self(function))
+    }
+
+    #[cfg(all(target_arch = "x86_64", any(test, all(windows, target_env = "msvc"))))]
+    pub(super) fn into_inner(self) -> Function<Op> {
+        self.0
+    }
+}
+
+impl std::ops::Deref for VerifiedFlow {
+    type Target = Function<Op>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 /// A function whose counts don't balance.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -3,6 +3,7 @@
 //! the width of each integer literal and arithmetic operation.
 
 mod calls;
+mod capabilities;
 mod example;
 mod expr;
 mod fold;
@@ -383,6 +384,8 @@ pub(crate) fn check_packages(
     files: &[String],
     reach: &[Reach],
 ) -> Result<(), Diagnostic> {
+    capabilities::resolve(program, reach)
+        .map_err(|(d, file)| d.in_file(files.get(file).map_or("", String::as_str)))?;
     names::check(program, files, reach)?;
     if files.is_empty() {
         return generics::expand(program, files);
@@ -477,7 +480,7 @@ fn check_program(
             ret: f.ret.clone(),
             state: Vec::new(),
             spec: f.spec,
-            effectful: !f.effects.is_empty() || f.is_runtime(),
+            effectful: f.is_effectful() || f.is_runtime(),
         })
         .collect();
     for (index, function) in program.functions.iter_mut().enumerate() {
@@ -544,6 +547,19 @@ fn check_program(
                 .map_err(|d| d.in_file(&file))?;
         }
         example::check(types, functions, example).map_err(|d| d.in_file(&file))?;
+        for binding in example
+            .with
+            .iter_mut()
+            .flat_map(|w| w.bindings.iter_mut().chain(&mut w.unreached))
+        {
+            example::state(types, functions, binding).map_err(|d| d.in_file(&file))?;
+        }
+    }
+    for bundle in &mut program.bundles {
+        let file = name(bundle.file);
+        for binding in &mut bundle.bindings {
+            example::state(types, functions, binding).map_err(|d| d.in_file(&file))?;
+        }
     }
     for run in &mut program.machine_examples {
         let file = name(run.file);
@@ -571,8 +587,8 @@ fn check_runtime_types(program: &Program) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// The effect rule: a function calls only functions whose effects are
-/// within its own; a spec function, a machine's member and an example touch
+/// The effect rule: a function calls, itself or as a `fold`'s step, only
+/// functions whose effects and capabilities are within its own; a spec function, a machine's member and an example touch
 /// nothing. Or the diagnostic, with the file it is in.
 fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
     let members = program.machines.iter().flat_map(Machine::members);
@@ -585,7 +601,7 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
                 function.name
             ));
         }
-        if !function.effects.is_empty() {
+        if function.is_effectful() {
             if function.spec {
                 return at(format!(
                     "`{}` is a spec function, which is never run, so it has no effects",
@@ -605,6 +621,10 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
                 .iter()
                 .any(|f| f.name == *name && f.is_runtime())
         };
+        let operation = |name: &String| {
+            let mut functions = program.functions.iter();
+            functions.any(|f| f.name == *name && f.is_abstract_operation())
+        };
         let mut in_clauses = Vec::new();
         for clause in &function.clauses {
             callees(&clause.expr, &mut in_clauses);
@@ -616,12 +636,18 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
             .find(|name| runtime(name))
         {
             return at(format!(
-                "`{}` calls `{callee}`, which the runtime provides, where only Accord's own definitions can run: a spec function or a clause",
-                function.name
+                "`{}` calls `{callee}`, which {}, where only Accord's own definitions can run: a spec function or a clause",
+                function.name,
+                if operation(callee) {
+                    "a provider gives"
+                } else {
+                    "the runtime provides"
+                }
             ));
         }
         let mut called = body;
         called.extend(in_clauses);
+        called.extend(fold::steps(function));
         for callee in called {
             let Some(callee) = program.functions.iter().find(|f| f.name == callee) else {
                 continue;
@@ -637,6 +663,16 @@ fn check_effects(program: &Program) -> Result<(), (Diagnostic, usize)> {
                     callee.name,
                     missing.name(),
                     function.name
+                ));
+            }
+            if let Some(missing) = callee
+                .capabilities
+                .iter()
+                .find(|c| !function.capabilities.contains(c))
+            {
+                return at(format!(
+                    "`{}` calls `{}`, which uses `{missing}`: add it to `{}`'s effects",
+                    function.name, callee.name, function.name
                 ));
             }
         }
@@ -786,6 +822,15 @@ fn check_function(
         .chain([&function.ret])
     {
         check_type(types, ty, function.line)?;
+        if function.operation.is_some() && types.holds(ty, &|t| matches!(t, Type::Runtime(_))) {
+            return Err(Diagnostic::new(
+                function.line,
+                format!(
+                    "`{}` takes or gives a value only the runtime makes, which no provider can: an operation's types are Accord's own",
+                    function.name
+                ),
+            ));
+        }
         if let Some(machine) = fold::bare_state(types, ty) {
             return Err(Diagnostic::new(
                 function.line,

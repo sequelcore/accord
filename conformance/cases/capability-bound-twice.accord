@@ -1,0 +1,25 @@
+// expect: error
+// Two bundles bind the same capability.
+capability Crypto {
+    fn sha256(bytes: Bytes) -> Text
+        ensures length(result) == 64
+}
+
+fn receipt_id(body: Bytes) -> Text / { Crypto }
+    ensures length(result) == 64
+{
+    sha256(bytes: body)
+}
+
+provider Zeros for Crypto {
+    fn sha256(bytes: Bytes) -> Text
+    {
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}
+
+bundle First { Crypto = Zeros }
+
+bundle Second { Crypto = Zeros }
+
+example receipt_id(body: []) with First, Second == "0000000000000000000000000000000000000000000000000000000000000000"

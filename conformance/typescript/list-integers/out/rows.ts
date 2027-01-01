@@ -4,6 +4,7 @@
 // interpreter.
 // Each exported function checks its parameters and its `requires`, and
 // throws a TypeError or a RangeError when one doesn't hold.
+// Open case in pair: its contract allows more than one result for some inputs.
 
 export function firstOr(xs: readonly number[], fallback: number): number {
   if (!Array.isArray(xs)) {
@@ -90,6 +91,62 @@ export function pair(a: number, b: number): readonly number[] {
 
 function fn$pair(a: bigint, b: bigint): readonly bigint[] {
   return [a, b];
+}
+
+export function compareFirst(xs: readonly number[]): readonly boolean[] {
+  if (!Array.isArray(xs)) {
+    throw new TypeError("compareFirst: xs must be a List<i64>");
+  }
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`compareFirst: xs[${index0$}] must be an i64`);
+    }
+    if (!Number.isSafeInteger(item0$)) {
+      throw new RangeError(`compareFirst: xs[${index0$}] must be a safe integer`);
+    }
+    return BigInt(item0$);
+  });
+  if (!(BigInt(checked$xs.length) > 0n)) {
+    throw new RangeError("compareFirst: requires length(xs) > 0");
+  }
+  return fn$compareFirst(checked$xs);
+}
+
+function fn$compareFirst(xs: readonly bigint[]): readonly boolean[] {
+  return [xs[Number(0n)]! === 0n, 0n !== xs[Number(0n)]!, xs[Number(0n)]! < 0n, 0n <= xs[Number(0n)]!, xs[Number(0n)]! > 0n, 0n >= xs[Number(0n)]!];
+}
+
+export function exact(): boolean {
+  return fn$exact();
+}
+
+function fn$exact(): boolean {
+  return ((xs) => ((xs[Number(0n)]! < 9007199254740993n) && (9007199254740993n <= xs[Number(1n)]!)) && (String(9007199254740993n) === String(xs[Number(1n)]!)))(fn$pair(9007199254740992n, 9007199254740993n));
+}
+
+export function zeroes(xs: readonly number[]): readonly boolean[] {
+  if (!Array.isArray(xs)) {
+    throw new TypeError("zeroes: xs must be a List<i64>");
+  }
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`zeroes: xs[${index0$}] must be an i64`);
+    }
+    if (!Number.isSafeInteger(item0$)) {
+      throw new RangeError(`zeroes: xs[${index0$}] must be a safe integer`);
+    }
+    return BigInt(item0$);
+  });
+  if (!(BigInt(checked$xs.length) > 0n)) {
+    throw new RangeError("zeroes: requires length(xs) > 0");
+  }
+  return fn$zeroes(checked$xs);
+}
+
+function fn$zeroes(xs: readonly bigint[]): readonly boolean[] {
+  return ((first) => [first === 0n, ((xs[Number(0n)]! < 0n) ? 0n : xs[Number(0n)]!) === 0n, (xs[Number(0n)]! * 1n) === 0n, xs.includes(0n), fn$firstOr(xs, 0n) === 0n, BigInt(xs.filter((x) => x === 0n).length) !== 0n])(xs[Number(0n)]!);
 }
 
 // The value of `value`, which a safe integer must hold, as a number.

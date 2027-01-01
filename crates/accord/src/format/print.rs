@@ -350,15 +350,18 @@ fn print(node: SyntaxNode) -> Doc {
         NodeKind::File => unreachable!("nothing holds a file"),
         NodeKind::DecideRow | NodeKind::MatchArm => unreachable!("a table prints its rows"),
 
-        NodeKind::Function | NodeKind::SpecFn | NodeKind::RuntimeFn | NodeKind::Observer => {
-            function(node, true)
-        }
+        NodeKind::Function
+        | NodeKind::SpecFn
+        | NodeKind::RuntimeFn
+        | NodeKind::Observer
+        | NodeKind::Operation => function(node, true),
         NodeKind::Init | NodeKind::Event => function(node, false),
-        NodeKind::Machine => machine(node),
+        NodeKind::Machine | NodeKind::Capability | NodeKind::Provider => members(node),
         NodeKind::MachineExample => machine_example(node),
         NodeKind::State => state(node),
 
         NodeKind::Import
+        | NodeKind::Bind
         | NodeKind::RuntimeType
         | NodeKind::Intent
         | NodeKind::Requires
@@ -373,9 +376,10 @@ fn print(node: SyntaxNode) -> Doc {
         | NodeKind::FieldInit
         | NodeKind::Invariant => spaced(node, |_, after| is(after, ":")),
         NodeKind::TypeParamList | NodeKind::Type => spaced(node, |before, _| !is(before, ",")),
-        NodeKind::Record | NodeKind::EnumVariant | NodeKind::Example => {
-            spaced(node, |_, after| is_list(after))
-        }
+        NodeKind::Record
+        | NodeKind::EnumVariant
+        | NodeKind::Example
+        | NodeKind::ProviderBinding => spaced(node, |_, after| is_list(after)),
         NodeKind::UnaryExpr => spaced(node, |before, _| is(before, "-")),
         NodeKind::QualifiedName
         | NodeKind::NameExpr
@@ -385,8 +389,14 @@ fn print(node: SyntaxNode) -> Doc {
         | NodeKind::FieldExpr
         | NodeKind::ParenExpr => spaced(node, |_, _| true),
 
+        NodeKind::With if node.nodes().all(|n| n.kind() != NodeKind::ProviderBinding) => {
+            spaced(node, |_, after| is(after, ","))
+        }
         NodeKind::Enum
         | NodeKind::EffectList
+        | NodeKind::Needs
+        | NodeKind::Bundle
+        | NodeKind::With
         | NodeKind::RecordLit
         | NodeKind::Next
         | NodeKind::Pattern => bracketed(node),
@@ -462,16 +472,21 @@ fn function(node: SyntaxNode, own_line: bool) -> Doc {
     out.doc()
 }
 
-/// A machine's members, each on its lines.
-fn machine(node: SyntaxNode) -> Doc {
+/// The members of a machine, a capability or a provider, each on its lines.
+fn members(node: SyntaxNode) -> Doc {
     let children = parts(node);
     let open = children
         .iter()
         .position(|child| is(*child, "{"))
-        .expect("a machine has braces");
+        .expect("members are in braces");
     let mut out = Seq::default();
     for &child in &children[..=open] {
-        out.add(Sep::Space, child);
+        let separator = if is_list(child) {
+            Sep::None
+        } else {
+            Sep::Space
+        };
+        out.add(separator, child);
     }
     let close = last_token(node);
     out.indented(|inside| {
@@ -542,6 +557,9 @@ impl List {
             NodeKind::FieldList
                 | NodeKind::Enum
                 | NodeKind::EffectList
+                | NodeKind::Needs
+                | NodeKind::Bundle
+                | NodeKind::With
                 | NodeKind::RecordLit
                 | NodeKind::Next
         );

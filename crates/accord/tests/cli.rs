@@ -226,14 +226,72 @@ fn check_exits_0_when_every_obligation_is_proved() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(
-        stdout.lines().filter(|l| l.starts_with("proved")).count(),
-        2
-    );
+    assert!(stdout.contains("1 of 1 definitions verified"), "{stdout}");
+    assert!(stdout.contains("2 of 2 obligations proved"), "{stdout}");
+    assert!(!stdout.contains("review_hash"), "{stdout}");
+    assert!(!stdout.lines().any(|l| l.starts_with("proved")), "{stdout}");
     assert!(
         stdout.contains("standing     the file: verified"),
         "{stdout}"
     );
+}
+
+#[test]
+fn check_leads_with_failures_and_keeps_the_full_review_in_verbose_mode() {
+    let folder = Folder::new("failure-first");
+    folder.write(
+        "mixed.accord",
+        "fn good(x: Bool) -> Bool ensures result == x { x }
+fn unchecked(x: Bool) -> Bool { x }
+fn loose(x: Bool) -> Bool ensures result implies x { x }
+fn wrong(x: Bool) -> Bool
+    ensures result == x
+{
+    false
+}
+",
+    );
+    let (code, brief, stderr) = accord_in(&folder.0, &["check", "."]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(brief.starts_with("function     fn wrong(x: Bool) -> Bool (mixed.accord)"));
+    let problem = brief
+        .find("refuted      wrong (line 5): ensures result == x")
+        .unwrap();
+    let witness = brief.find("fails with x = true").unwrap();
+    assert_eq!(
+        brief.lines().nth(1),
+        Some("refuted      wrong (line 5): ensures result == x"),
+        "{brief}"
+    );
+    let open = brief
+        .find("standing     loose (mixed.accord): incomplete")
+        .unwrap();
+    let missing = brief
+        .find("standing     unchecked (mixed.accord): unverified")
+        .unwrap();
+    let diagnostic = brief
+        .find("diagnostic   ACC0002 wrong: inspect_counterexample (/definitions/3/obligations/0) (mixed.accord:5)")
+        .unwrap();
+    let summary = brief.find("1 of 4 definitions verified").unwrap();
+    assert!(
+        problem < witness && witness < open && open < missing,
+        "{brief}"
+    );
+    assert!(missing < summary && diagnostic < summary, "{brief}");
+    assert!(
+        diagnostic < brief.find("diagnostic   ACC0006 loose").unwrap(),
+        "{brief}"
+    );
+    assert!(brief.contains("standing     the folder: failed"), "{brief}");
+    assert!(!brief.contains("fn good("), "{brief}");
+
+    let (code, full, stderr) = accord_in(&folder.0, &["check", ".", "--verbose", "--cross-check"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(full.starts_with("function     fn good(x: Bool) -> Bool (mixed.accord)"));
+    assert_eq!(full.matches("review_hash  ").count(), 4, "{full}");
+    assert!(full.contains("proved       good (line 1): ensures result == x"));
+    assert!(full.contains("fails with x = true"));
+    assert!(full.contains("standing     the folder: failed"));
 }
 
 #[test]
@@ -251,6 +309,16 @@ fn check_takes_each_flag_once_in_any_order() {
     let twice = accord(&["check", &case("choice"), "--cross-check", "--cross-check"]);
     assert_eq!(twice.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&twice.stderr).contains("--cross-check"));
+    for (first, second) in [
+        ("--verbose", "--verbose"),
+        ("--json", "--verbose"),
+        ("--verbose", "--json"),
+    ] {
+        let output = accord(&["check", &case("choice"), first, second]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--verbose"));
+    }
 }
 
 #[test]
@@ -264,7 +332,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 18);
+    assert_eq!(receipt["receipt"], 19);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -301,7 +369,7 @@ fn check_reports_intent_as_unchecked_and_does_not_count_it_as_evidence() {
     assert!(definitions[1]["obligations"].as_array().unwrap().is_empty());
     assert!(definitions[2].get("intent").is_some_and(|v| v.is_null()));
 
-    let text = accord(&["check", &case("intent")]);
+    let text = accord(&["check", &case("intent"), "--verbose"]);
     assert_eq!(text.status.code(), Some(3));
     let text = String::from_utf8(text.stdout).expect("text receipt");
     assert!(
@@ -372,8 +440,99 @@ fn check_exits_3_when_nothing_is_checked() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("unverified"));
 }
 
-/// A proof under `requires` no input meets covers no call: the text
-/// receipt says so above itself, and nothing else changes.
+#[test]
+fn check_distinguishes_examples_and_safety_from_postconditions() {
+    let path = case("receipt-standing");
+    let brief = accord(&["check", &path]);
+    assert_eq!(brief.status.code(), Some(0));
+    let short = String::from_utf8_lossy(&brief.stdout);
+    for name in ["safe", "sampled"] {
+        assert!(
+            short.contains(&format!("standing     {name}: no_postcondition")),
+            "{short}"
+        );
+    }
+    assert!(short.contains("2 of 4 definitions verified"), "{short}");
+    assert!(short.contains("the file: no_postcondition"), "{short}");
+    let text = accord(&["check", &path, "--verbose"]);
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert_eq!(text.status.code(), Some(0), "{text:?}");
+    let output = accord(&["check", &path, "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let definitions = receipt["definitions"].as_array().unwrap();
+    assert_eq!(definitions.len(), 4);
+    for (d, (name, standing)) in definitions.iter().zip([
+        ("safe", "no_postcondition"),
+        ("sampled", "no_postcondition"),
+        ("specified", "verified"),
+        ("caller", "verified"),
+    ]) {
+        assert_eq!(d["name"], name);
+        assert_eq!(d["standing"], standing);
+        assert_eq!(d["unverified_callees"], serde_json::json!([]));
+        assert!(
+            stdout.contains(&format!("standing     {name}: {standing}")),
+            "{stdout}"
+        );
+    }
+    assert_eq!(receipt["standing"], "no_postcondition");
+    assert!(stdout.contains("standing     the file: no_postcondition"));
+}
+
+#[test]
+fn a_helper_without_ensures_still_builds_and_runs() {
+    let folder = Folder::new("helper");
+    folder.write("main.accord", "fn zero() -> i32 { 0 }\nexample zero() == 0\nfn main(args: List<Text>) -> i32 { zero() }\n");
+    for args in [
+        &["build", "main.accord", "--out", "built"][..],
+        &["run", "main.accord"],
+    ] {
+        let (code, stdout, stderr) = accord_in(&folder.0, args);
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn check_reports_only_proved_vacuity_with_source_evidence() {
+    let output = accord(&["check", &case("receipt-vacuity"), "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let j: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let warnings: Vec<_> = j["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| matches!(d["code"].as_str(), Some("ACC0019" | "ACC0020")))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{}", j["diagnostics"]);
+    for (warning, code, name, line, pointer) in [
+        (
+            warnings[0],
+            "ACC0019",
+            "impossible",
+            3,
+            "/definitions/0/specification",
+        ),
+        (
+            warnings[1],
+            "ACC0020",
+            "reachable",
+            14,
+            "/definitions/1/specification/2",
+        ),
+    ] {
+        assert_eq!(warning["code"], code);
+        assert_eq!(warning["function"], name);
+        assert_eq!(warning["line"], line);
+        assert_eq!(warning["severity"], "warning");
+        assert_eq!(warning["action"], "review_specification");
+        assert_eq!(warning["evidence"], pointer);
+        assert!(j.pointer(pointer).is_some());
+    }
+    assert_eq!(j["standing"], "verified");
+}
+
+/// A proof under `requires` no input meets covers no call.
 #[test]
 fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
     let dir = std::env::temp_dir().join(format!("accord-empty-domain-{}", std::process::id()));
@@ -416,23 +575,20 @@ fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
         text.1
     );
     assert!(
-        text.1.contains("standing     identity: verified"),
+        text.1.contains("standing     the file: verified"),
         "{}",
         text.1
     );
     assert_eq!(json.0, Some(0));
-    assert!(
-        json.1.starts_with('{') && !json.1.contains("warning"),
-        "{}",
-        json.1
-    );
+    let receipt: serde_json::Value = serde_json::from_str(&json.1).unwrap();
+    assert_eq!(receipt["diagnostics"][0]["code"], "ACC0019");
     assert_eq!(control.0, Some(0));
     assert!(!control.1.contains("warning"), "{}", control.1);
 }
 
 /// An `implies` whose left side no input meets says nothing, whether the
 /// `requires`, the type or the left side itself rules the input out. The
-/// proof stands, so only the text view warns.
+/// proof stands and both views warn.
 #[test]
 fn check_warns_of_an_implies_no_input_reaches_and_changes_nothing_else() {
     for (name, line, clause) in [
@@ -466,7 +622,20 @@ fn check_warns_of_an_implies_no_input_reaches_and_changes_nothing_else() {
         );
         let json = accord(&["check", &case(name), "--json"]);
         assert_eq!(json.status.code(), Some(0));
-        assert!(!String::from_utf8_lossy(&json.stdout).contains("warning"));
+        let receipt: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let warning = receipt["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == "ACC0020")
+            .unwrap();
+        assert_eq!(warning["line"], line);
+        assert_eq!(
+            receipt
+                .pointer(warning["evidence"].as_str().unwrap())
+                .unwrap()["text"],
+            clause
+        );
     }
 }
 
@@ -503,9 +672,10 @@ fn never(n: i64) -> i64
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(stdout.matches("warning      ").count(), 1, "{stdout}");
     assert!(
-        stdout.starts_with("warning      never: no input satisfies all its `requires` clauses\n"),
+        stdout.contains("warning      never: no input satisfies all its `requires` clauses\n"),
         "{stdout}"
     );
+    assert!(stdout.starts_with("function     fn sign("), "{stdout}");
     let stdout = String::from_utf8_lossy(&nested.stdout);
     assert!(
         stdout.contains("line 3: ensures n == 0 implies n > 3 implies result == 0\n"),
@@ -555,6 +725,15 @@ fn check_says_what_a_rejected_name_would_be_taken_for() {
 /// receipt's conclusions are.
 #[test]
 fn check_withholds_the_warning_when_the_requires_rest_on_an_undefined_spec_function() {
+    let json = accord(&["check", &case("spec-fn-row-blocked-fault"), "--json"]);
+    let receipt: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(
+        !receipt["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| matches!(d["code"].as_str(), Some("ACC0019" | "ACC0020")))
+    );
     let output = accord(&["check", &case("spec-fn-row-blocked-fault")]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "`bad` fails:\n{stdout}");
@@ -649,7 +828,7 @@ fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
         "twice.accord",
         "pub fn twice(total: i32) -> i32\n    requires total <= 100 and total >= 0 ensures result >= total { total + total }\n",
     );
-    let checked = accord(&["check", &file]);
+    let checked = accord(&["check", &file, "--verbose"]);
     let out = dir.join("out");
     let built = accord(&["build", &file, "--out", &out.to_string_lossy()]);
     let module = std::fs::read_to_string(out.join("twice.ts"));
@@ -662,7 +841,7 @@ fn a_clause_s_text_ends_with_its_expression_when_more_follows_on_its_line() {
     invariant always: on or not on }
 ",
     );
-    let machine = accord(&["check", &lamp]);
+    let machine = accord(&["check", &lamp, "--verbose"]);
     let _ = std::fs::remove_dir_all(&dir);
 
     let machine = String::from_utf8_lossy(&machine.stdout);
@@ -799,7 +978,7 @@ fn diff_exits_by_whether_a_contract_got_weaker() {
 
     assert_eq!(json.status.code(), Some(1));
     let document: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON");
-    assert_eq!(document["comparison"], 2);
+    assert_eq!(document["comparison"], 3);
     assert_eq!(document["verdict"], "weakened");
     assert_eq!(document["functions"][0]["change"], "weaker");
     assert!(document["functions"][0]["loosening"]["allows"].is_object());
@@ -810,11 +989,9 @@ fn diff_exits_by_whether_a_contract_got_weaker() {
     assert!(
         String::from_utf8_lossy(&rejected.stderr).contains("broken.accord:3: unknown name `b`")
     );
-    assert_eq!(folder.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&folder.stderr)
-            .contains("is a folder; `accord diff` compares two files")
-    );
+    // All three files in the folder declare `same`.
+    assert_eq!(folder.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&folder.stderr).contains("declared more than once"));
 }
 
 #[test]
@@ -823,7 +1000,7 @@ fn check_takes_a_folder_as_one_program() {
         "{}/../../conformance/programs/shared-enum",
         env!("CARGO_MANIFEST_DIR")
     );
-    let whole = accord(&["check", &folder]);
+    let whole = accord(&["check", &folder, "--verbose"]);
     let stdout = String::from_utf8_lossy(&whole.stdout);
     assert_eq!(whole.status.code(), Some(3), "{stdout}");
     assert!(
@@ -864,7 +1041,7 @@ fn check_takes_a_package_with_every_package_it_imports() {
         "{}/../../conformance/packages/import/main",
         env!("CARGO_MANIFEST_DIR")
     );
-    let whole = accord(&["check", &main]);
+    let whole = accord(&["check", &main, "--verbose"]);
     let stdout = String::from_utf8_lossy(&whole.stdout);
     assert!(
         stdout.contains("fn review.name(arm: review.Arm) -> Text (review/review.accord)"),
@@ -926,6 +1103,78 @@ fn build_writes_each_module_and_lists_it() {
         );
     }
     let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn every_execution_path_requires_the_whole_program_to_pass() {
+    let folder = Folder::new("execution");
+    // Every entry point uses the same source. Even an unused definition
+    // must block every one of them.
+    for (claim, allowed) in [("result == x", true), ("result > x", false)] {
+        folder.write(
+            "gate.accord",
+            &format!(
+                r#"runtime type Chunks
+enum Reply {{ Answered(text: Text), Refused(reason: Text) }}
+fn unused(x: i32) -> i32 ensures {claim} {{ x }}
+pub fn code() -> i32 {{ 7 }}
+fn main(args: List<Text>) -> i32 {{ code() }}
+fn handle(body: Chunks) -> Reply / {{ input }} {{ Answered(text: "ok") }}"#
+            ),
+        );
+        let (code, _, err) = accord_in(&folder.0, &["run", "gate.accord"]);
+        assert_eq!(code, Some(if allowed { 7 } else { 1 }), "{err}");
+        if !allowed {
+            assert!(err.contains("not run: an obligation isn't proved"), "{err}");
+        }
+        // Command::output closes stdin. A proved server announces its
+        // loopback address before EOF stops it. A refusal must never bind.
+        let (code, stdout, err) = accord_in(
+            &folder.0,
+            &["serve", "gate.accord", "--shutdown-on-stdin-eof"],
+        );
+        assert_eq!(code, Some(if allowed { 0 } else { 1 }), "{err}");
+        if allowed {
+            assert!(stdout.starts_with("listening on 127.0.0.1:"), "{stdout}");
+        } else {
+            assert!(stdout.is_empty(), "unproved server started: {stdout}");
+            assert!(err.contains("not run: an obligation isn't proved"), "{err}");
+        }
+        let executable = format!("gate{}", std::env::consts::EXE_SUFFIX);
+        for (target, entry, artifact) in [
+            ("typescript", None, "gate.ts".to_string()),
+            ("native", None, executable.clone()),
+            ("native", Some("handle"), executable),
+            ("c", None, accord::native::cabi::file_name("gate")),
+        ] {
+            let path = entry.unwrap_or(target);
+            let out = format!("{path}-{allowed}");
+            let mut args = vec!["build", "gate.accord", "--target", target, "--out", &out];
+            if let Some(entry) = entry {
+                args.extend(["--entry", entry]);
+            }
+            let (code, _, err) = accord_in(&folder.0, &args);
+            if target != "typescript"
+                && err.contains("[ACC0017]")
+                && std::env::var_os("CI").is_none()
+            {
+                eprintln!("{path} unavailable: {err}");
+                continue;
+            }
+            let dir = folder.0.join(out);
+            if allowed {
+                assert_eq!(code, Some(0), "{path}: {err}");
+                assert!(dir.join(artifact).is_file(), "{path} wrote no artifact");
+            } else {
+                assert_eq!(code, Some(1), "{path}: {err}");
+                assert!(
+                    err.contains("nothing written: an obligation isn't proved"),
+                    "{path}: {err}"
+                );
+                assert!(!dir.exists(), "{path} wrote output for an unproved program");
+            }
+        }
+    }
 }
 
 #[test]

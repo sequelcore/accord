@@ -400,10 +400,10 @@ pub fn build(sources: &Sources, solvers: &Solvers, name: &str) -> Result<Library
     one_type_a_key(every)?;
     let header = header::header(name, &exports)?;
     let rust = rust::rust(name, &exports)?;
-    let report = crate::report(&program, None, &names, solvers);
-    let files = if report.permits_execution() {
+    let (report, checked) = crate::evidence::CheckedProgram::for_build(&program, &names, solvers);
+    let files = if let Some(checked) = checked {
         Some(Files {
-            ir: ir::ir(name, &program, &names, &exports, solvers)?,
+            ir: ir::ir(name, checked, &exports, solvers)?,
             header,
             python: python::python(name, &exports),
             rust,

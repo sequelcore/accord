@@ -15,7 +15,7 @@ use accord::{
 };
 
 /// The usage of every command but `serve`, whose flags the runtime names.
-const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (either file may be `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
+const USAGE: &str = "usage: accord init [folder]\n       accord check <file or folder> [--verbose | --json] [--cross-check] [--jobs N]\n       accord diff <old> <new> [--json]    (file or folder on each side, `-` for stdin)\n       accord fmt <file or folder>... [--check]\n       accord fmt - [--check]    (stdin to stdout)\n       accord lsp    (language server on stdin and stdout)\n       accord build <file or folder> --out <folder>\n       accord build <file or folder> --target native --out <folder> [--entry main|handle]\n       accord build <file or folder> --target c --out <folder>\n       accord run <file or folder> [argument...]\n       accord --version";
 
 /// How each command is used.
 fn usage() -> String {
@@ -70,7 +70,7 @@ fn target_and_flags(given: &[String]) -> Result<(&str, &[String]), String> {
 /// its database opened included, stopped the only request, or never ended
 /// once the server was told to stop.
 /// `diff`'s: 0 no contract got weaker; 1 one got weaker or incomparable, or a
-/// function was removed; 3 nothing proved weaker, but something couldn't be
+/// declaration was removed; 3 nothing proved weaker, but something couldn't be
 /// compared.
 /// `fmt`'s: 0 every file is formatted; 1 `--check` found one that isn't; 3 the
 /// folders hold no `.accord` file; 101 the formatter's own check of its output
@@ -80,7 +80,7 @@ fn target_and_flags(given: &[String]) -> Result<(&str, &[String]), String> {
 /// `accord.toml` or a `main.accord`, can't name a package or can't be written.
 /// `lsp`'s: 0 once the client asked it to shut down and exit, or its input
 /// ended; 1 for an exit without a shutdown, or input that isn't the protocol.
-/// For all, 2 is a usage error, a folder given to `diff` included,
+/// For all, 2 is a usage error,
 /// and `serve`'s `--db` for a `handle` that takes no database, or its absence,
 /// and 4 means a file was rejected or couldn't be read, or the solvers couldn't
 /// be found.
@@ -125,7 +125,7 @@ fn run() -> ExitCode {
         }
         [command, given @ ..] if command == "check" => match target_and_flags(given) {
             Ok((path, flags)) => match check_flags(flags) {
-                Some((as_json, cross_check, jobs)) => check(path, as_json, cross_check, jobs),
+                Some((output, cross_check, jobs)) => check(path, output, cross_check, jobs),
                 None => misused(""),
             },
             Err(problem) => misused(&problem),
@@ -692,36 +692,39 @@ fn finished(path: &str, ended: Result<Execution, Diagnostic>) -> ExitCode {
     }
 }
 
-/// Each check flag may appear once, in any order.
-fn check_flags(flags: &[String]) -> Option<(bool, bool, Option<std::num::NonZeroUsize>)> {
+#[derive(PartialEq)]
+enum CheckOutput {
+    Concise,
+    Verbose,
+    Json,
+}
+
+/// Each check flag may appear once, with at most one output format.
+fn check_flags(flags: &[String]) -> Option<(CheckOutput, bool, Option<std::num::NonZeroUsize>)> {
     let mut jobs = None;
     let mut flags = flags.iter();
-    let (mut as_json, mut cross_check) = (false, false);
+    let mut output = CheckOutput::Concise;
+    let mut cross_check = false;
     while let Some(flag) = flags.next() {
-        let seen = match flag.as_str() {
-            "--jobs" if jobs.is_none() => {
-                jobs = Some(flags.next()?.parse().ok()?);
-                continue;
-            }
-            "--json" => &mut as_json,
-            "--cross-check" => &mut cross_check,
+        match flag.as_str() {
+            "--jobs" if jobs.is_none() => jobs = Some(flags.next()?.parse().ok()?),
+            "--json" if output == CheckOutput::Concise => output = CheckOutput::Json,
+            "--verbose" if output == CheckOutput::Concise => output = CheckOutput::Verbose,
+            "--cross-check" if !cross_check => cross_check = true,
             _ => return None,
-        };
-        if *seen {
-            return None;
         }
-        *seen = true;
     }
-    Some((as_json, cross_check, jobs))
+    Some((output, cross_check, jobs))
 }
 
 /// Checks a file on its own, or a folder as one program.
 fn check(
     path: &str,
-    as_json: bool,
+    output: CheckOutput,
     cross_check: bool,
     jobs: Option<std::num::NonZeroUsize>,
 ) -> ExitCode {
+    let as_json = output == CheckOutput::Json;
     if jobs.is_none()
         && std::env::var_os("ACCORD_JOBS").is_some_and(|v| {
             v.to_str()
@@ -750,16 +753,11 @@ fn check(
         Err(code) => return code,
     };
     let standalone = (!target.is_dir()).then(|| sources.packages[0].files[0].1.as_str());
-    let checked = if !as_json {
-        accord::check_text(&sources, standalone, &solvers)
-    } else {
-        match standalone {
-            Some(source) => verify(source, &solvers),
-            None => verify_program(&sources, None, &solvers),
-        }
-        .map(|report| (report, Ok((Vec::new(), Vec::new()))))
+    let checked = match standalone {
+        Some(source) => verify(source, &solvers),
+        None => verify_program(&sources, None, &solvers),
     };
-    let (report, warnings) = match checked {
+    let report = match checked {
         Ok(result) => result,
         Err(diagnostic) => {
             return check_error(path, as_json, diagnostic);
@@ -768,39 +766,13 @@ fn check(
     if as_json {
         println!("{}", receipt::json(&report, path));
     } else {
-        // A function is named only when both solvers found no input.
-        match warnings {
-            Ok((names, idle)) => {
-                for name in names {
-                    println!(
-                        "warning      {name}: no input satisfies all its `requires` clauses\n             \
-                         The proof covers no calls. Check the requirements."
-                    );
-                }
-                for idle in idle {
-                    println!(
-                        "warning      {}: no input satisfies the left side of an `implies`\n             \
-                         line {}: {}\n             \
-                         That part of the clause claims nothing. Check its condition.",
-                        idle.function, idle.line, idle.clause
-                    );
-                }
-            }
-            Err(diagnostic) => {
-                eprintln!(
-                    "{path}: couldn't check whether any input satisfies the `requires` clauses: {}",
-                    diagnostic.message
-                );
-                eprintln!(
-                    "{path}: couldn't check whether any input satisfies the left side of each `implies`: {}",
-                    diagnostic.message
-                );
-            }
-        }
-        println!("{}", receipt::text(&report));
+        println!(
+            "{}",
+            receipt::check_output(&report, output == CheckOutput::Verbose)
+        );
     }
     match report.standing {
-        Standing::Verified => ExitCode::SUCCESS,
+        Standing::Verified | Standing::NoPostcondition => ExitCode::SUCCESS,
         Standing::Failed => ExitCode::from(1),
         Standing::Incomplete | Standing::Unverified => ExitCode::from(3),
     }
@@ -872,24 +844,14 @@ fn check_error(path: &str, as_json: bool, mut diagnostic: Diagnostic) -> ExitCod
     ExitCode::from(4)
 }
 
-/// A file's text, or stdin's for `-`.
-fn read(path: &str) -> Result<String, ExitCode> {
-    if Path::new(path).is_dir() {
-        eprintln!(
-            "{path}: is a folder; `accord diff` compares two files\n{}",
-            usage()
-        );
-        return Err(ExitCode::from(2));
+/// Each side is a program. Standard input represents a single file.
+fn revision(path: &str) -> Result<Sources, ExitCode> {
+    if path == "-" {
+        return std::io::read_to_string(std::io::stdin())
+            .map(|source| Sources::files(vec![(String::new(), source)]))
+            .map_err(|error| check_error(path, false, unavailable(&error)));
     }
-    let read = if path == "-" {
-        std::io::read_to_string(std::io::stdin())
-    } else {
-        std::fs::read_to_string(path)
-    };
-    read.map_err(|error| {
-        eprintln!("{path}: {error}");
-        ExitCode::from(4)
-    })
+    sources(Path::new(path), false).map_err(|error| check_error(path, false, error))
 }
 
 fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
@@ -897,7 +859,7 @@ fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
         eprintln!("only one side can be read from stdin\n{}", usage());
         return ExitCode::from(2);
     }
-    let (old, new) = match read(old_path).and_then(|old| Ok((old, read(new_path)?))) {
+    let (old, new) = match revision(old_path).and_then(|old| Ok((old, revision(new_path)?))) {
         Ok(sides) => sides,
         Err(code) => return code,
     };
@@ -908,15 +870,14 @@ fn compare(old_path: &str, new_path: &str, as_json: bool) -> ExitCode {
             return ExitCode::from(4);
         }
     };
-    let comparison = match diff::diff(&old, &new, &solvers) {
+    let comparison = match diff::programs(&old, &new, &solvers) {
         Ok(comparison) => comparison,
         Err((side, diagnostic)) => {
             let path = match side {
                 diff::Side::Old => old_path,
                 diff::Side::New => new_path,
             };
-            eprintln!("{path}:{}: {}", diagnostic.line, diagnostic.message);
-            return ExitCode::from(4);
+            return check_error(path, false, diagnostic);
         }
     };
     if as_json {

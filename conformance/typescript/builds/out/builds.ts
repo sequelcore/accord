@@ -120,6 +120,30 @@ function fn$widths(xs: readonly number[]): readonly number[] {
   return list$sort(xs.filter((x) => (x < 100)), (x) => x, (a$, b$) => a$ < b$);
 }
 
+export function zeroCounts(xs: readonly number[]): boolean {
+  if (!Array.isArray(xs)) {
+    throw new TypeError("zeroCounts: xs must be a List<i64>");
+  }
+  const checked$xs = Array.from({ length: xs.length }, (_, index0$) => {
+    const item0$ = xs[index0$]!;
+    if (typeof item0$ !== "number") {
+      throw new TypeError(`zeroCounts: xs[${index0$}] must be an i64`);
+    }
+    if (!Number.isSafeInteger(item0$)) {
+      throw new RangeError(`zeroCounts: xs[${index0$}] must be a safe integer`);
+    }
+    return BigInt(item0$);
+  });
+  if (!(BigInt(checked$xs.length) < 10n)) {
+    throw new RangeError("zeroCounts: requires length(xs) < 10");
+  }
+  return fn$zeroCounts(checked$xs);
+}
+
+function fn$zeroCounts(xs: readonly bigint[]): boolean {
+  return ((zeroes) => ((n) => n === BigInt(zeroes.length))(xs.reduce((sum$total, _, i) => (xs[i]! === 0n) ? sum$total + BigInt([BigInt(i)].length) : sum$total, 0n)))(xs.flatMap((x) => (x === 0n) ? [x] : []));
+}
+
 function checkRow$(where$: string, value$: unknown): Row$in {
   if (typeof value$ !== "object" || value$ === null || Array.isArray(value$)) {
     throw new TypeError(`${where$} must be a Row`);

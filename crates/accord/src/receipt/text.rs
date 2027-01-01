@@ -1,5 +1,4 @@
-//! The receipt as text: each function's review view, then the program's
-//! standing and its diagnostics.
+//! The full text review and the failure-first summary for `accord check`.
 
 use super::{diagnostics, json, review};
 use crate::{
@@ -289,6 +288,9 @@ fn contract_text(report: &Report, definition: &Definition) -> Vec<String> {
                 lines.push("freedoms     none declared".to_string());
             }
         }
+        None if review::has_clause(definition, "ensures") => {
+            lines.push("open_cases   not searched (the contract is its capability's)".to_string())
+        }
         None => lines.push("open_cases   not searched (no ensures)".to_string()),
     }
     match report
@@ -319,11 +321,11 @@ fn definedness_text(definition: &Definition, verdicts: &[&Verdict]) -> String {
         }
         // A spec function calls only spec functions, so with no obligation
         // of its own, one of those is what isn't proved defined.
-        (Standing::Incomplete | Standing::Failed | Standing::Unverified, 0) => {
+        (_, 0) => {
             "not proved (0 obligations of its own; it calls a spec function not proved defined)"
                 .to_string()
         }
-        (Standing::Incomplete | Standing::Failed | Standing::Unverified, _) => {
+        (_, _) => {
             format!("not proved ({proved} of {total} obligations proved)")
         }
     };
@@ -343,7 +345,12 @@ fn trusted_text(definition: &Definition) -> Vec<String> {
                 format!(" / {{ {} }}", d.effects.join(", "))
             };
             format!(
-                "trusted      runtime fn {} -> {}{effects}, {}: {}",
+                "trusted      {} {} -> {}{effects}, {}: {}",
+                if d.is_operation() {
+                    "operation"
+                } else {
+                    "runtime fn"
+                },
                 d.name,
                 d.result_type.name(),
                 if d.direct { "direct" } else { "transitive" },
@@ -367,8 +374,99 @@ fn trusted_text(definition: &Definition) -> Vec<String> {
 /// contract's strength when it was judged, then each function's standing and
 /// the file's.
 pub fn text(report: &Report) -> String {
+    check_output(report, true)
+}
+
+/// The command's text view. Keep the original report in source order so
+/// diagnostic pointers still refer to the same entries in the JSON receipt.
+#[doc(hidden)]
+pub fn check_output(report: &Report, verbose: bool) -> String {
     let mut lines = Vec::new();
-    for definition in &report.definitions {
+    let mut warnings = Vec::new();
+    for name in &report.empty_domains {
+        warnings.push(format!(
+            "warning      {name}: no input satisfies all its `requires` clauses\n             \
+             The proof covers no calls. Check the requirements."
+        ));
+    }
+    for idle in &report.idle_ensures {
+        warnings.push(format!(
+            "warning      {}: no input satisfies the left side of an `implies`\n             \
+             line {}: {}\n             \
+             That part of the clause claims nothing. Check its condition.",
+            idle.function, idle.line, idle.clause
+        ));
+    }
+    let counts = if verbose {
+        lines.append(&mut warnings);
+        reviews(report, report.definitions.iter(), &mut lines, true);
+        String::new()
+    } else {
+        let definitions = &report.definitions;
+        for standing in [
+            Standing::Failed,
+            Standing::Incomplete,
+            Standing::Unverified,
+            Standing::NoPostcondition,
+        ] {
+            let group = definitions.iter().filter(|d| d.standing == standing);
+            reviews(report, group, &mut lines, false);
+        }
+        let verified = definitions
+            .iter()
+            .filter(|d| d.standing == Standing::Verified)
+            .count();
+        format!("{verified} of {} definitions verified; ", definitions.len())
+    };
+    let mut findings = diagnostics::findings(report);
+    if !verbose {
+        findings.sort_by_key(|f| {
+            let standing = report
+                .definitions
+                .iter()
+                .find(|d| f["function"] == d.name)
+                .map(|d| d.standing);
+            (
+                f["severity"] == "warning",
+                match standing {
+                    Some(Standing::Failed) => 0,
+                    Some(Standing::Incomplete) => 1,
+                    _ => 2,
+                },
+            )
+        });
+    }
+    for finding in findings {
+        if finding["severity"] == "warning" {
+            lines.append(&mut warnings);
+        }
+        let place = match (verbose, finding["line"].as_u64()) {
+            (false, Some(line)) => match finding["file"].as_str() {
+                Some(file) => format!(" ({file}:{line})"),
+                None => format!(" (line {line})"),
+            },
+            _ => String::new(),
+        };
+        lines.push(format!(
+            "diagnostic   {} {}: {} ({}){place}",
+            finding["code"].as_str().unwrap_or_default(),
+            finding["function"].as_str().unwrap_or_default(),
+            finding["action"].as_str().unwrap_or_default(),
+            finding["evidence"].as_str().unwrap_or_default()
+        ));
+    }
+    lines.extend(warnings);
+    lines.push(standing_text(report, &counts));
+    lines.join("\n")
+}
+
+fn reviews<'a>(
+    report: &Report,
+    definitions: impl Iterator<Item = &'a Definition>,
+    lines: &mut Vec<String>,
+    verbose: bool,
+) {
+    for definition in definitions {
         let file = definition
             .file
             .as_ref()
@@ -384,52 +482,90 @@ pub fn text(report: &Report) -> String {
             "{label:<13}{}{file}",
             review::signature(definition)
         ));
-        let metadata = json::definition_json(report, definition);
-        lines.push(format!(
-            "review_hash  {}",
-            metadata["review_hash"].as_str().unwrap_or_default()
-        ));
-        for (name, variants) in &definition.enums {
+        if verbose {
+            let metadata = json::definition_json(report, definition);
             lines.push(format!(
-                "type         enum {name} {{ {} }}",
-                variants.join(", ")
+                "review_hash  {}",
+                metadata["review_hash"].as_str().unwrap_or_default()
             ));
-        }
-        lines.push(match &definition.intent {
-            Some(intent) => format!(
-                "intent       {}{file} (unchecked): {intent}",
-                definition.name
-            ),
-            None => format!("intent       {}{file}: not declared", definition.name),
-        });
-        for (line, clause) in &definition.support {
-            lines.push(format!("support      line {line}: {clause}"));
-        }
-        if definition.specification.is_empty() {
-            lines.push("specification none declared".to_string());
-        }
-        for (line, clause) in &definition.specification {
-            lines.push(format!("specification line {line}: {clause}"));
-        }
-        let verdicts: Vec<_> = report
-            .verdicts
-            .iter()
-            .filter(|v| v.function == definition.name)
-            .collect();
-        lines.extend(verdicts.iter().map(|v| verdict_text(v)));
-        if !verdicts
-            .iter()
-            .any(|v| matches!(v.outcome, Outcome::Refuted { .. }))
-        {
-            lines.push("counterexamples none reported (this alone is not a proof)".to_string());
-        }
-        if spec {
-            lines.push(definedness_text(definition, &verdicts));
+            for (name, variants) in &definition.enums {
+                lines.push(format!(
+                    "type         enum {name} {{ {} }}",
+                    variants.join(", ")
+                ));
+            }
+            lines.push(match &definition.intent {
+                Some(intent) => format!(
+                    "intent       {}{file} (unchecked): {intent}",
+                    definition.name
+                ),
+                None => format!("intent       {}{file}: not declared", definition.name),
+            });
+            for (line, clause) in &definition.support {
+                lines.push(format!("support      line {line}: {clause}"));
+            }
+            if definition.specification.is_empty() {
+                lines.push("specification none declared".to_string());
+            }
+            for (line, clause) in &definition.specification {
+                lines.push(format!("specification line {line}: {clause}"));
+            }
+            let verdicts: Vec<_> = report
+                .verdicts
+                .iter()
+                .filter(|v| v.function == definition.name)
+                .collect();
+            lines.extend(verdicts.iter().map(|v| verdict_text(v)));
+            if !verdicts
+                .iter()
+                .any(|v| matches!(v.outcome, Outcome::Refuted { .. }))
+            {
+                lines.push("counterexamples none reported (this alone is not a proof)".to_string());
+            }
+            if spec {
+                lines.push(definedness_text(definition, &verdicts));
+            } else {
+                lines.extend(contract_text(report, definition));
+            }
+            for (kind, message) in review::limits(report, definition) {
+                lines.push(format!("not_proved   {kind}: {message}"));
+            }
         } else {
-            lines.extend(contract_text(report, definition));
-        }
-        for (kind, message) in review::limits(report, definition) {
-            lines.push(format!("not_proved   {kind}: {message}"));
+            let verdicts = || {
+                report
+                    .verdicts
+                    .iter()
+                    .filter(|v| v.function == definition.name)
+            };
+            lines.extend(
+                verdicts()
+                    .filter(|v| matches!(v.outcome, Outcome::Refuted { .. }))
+                    .map(verdict_text),
+            );
+            lines.extend(
+                report
+                    .examples
+                    .iter()
+                    .filter(|e| e.function == definition.name && e.run != Run::Passed)
+                    .map(example_text),
+            );
+            if let Some(o) = report
+                .openness
+                .iter()
+                .find(|o| o.function == definition.name)
+            {
+                lines.extend(openness_text(o));
+            }
+            lines.extend(
+                verdicts()
+                    .filter(|v| {
+                        !matches!(
+                            v.outcome,
+                            Outcome::Refuted { .. } | Outcome::Proved { witness: None }
+                        )
+                    })
+                    .map(verdict_text),
+            );
         }
         lines.extend(trusted_text(definition));
         let named = |names: &[String]| {
@@ -463,15 +599,9 @@ pub fn text(report: &Report) -> String {
             definition.standing.name()
         ));
     }
-    for finding in diagnostics::findings(report) {
-        lines.push(format!(
-            "diagnostic   {} {}: {} ({})",
-            finding["code"].as_str().unwrap_or_default(),
-            finding["function"].as_str().unwrap_or_default(),
-            finding["action"].as_str().unwrap_or_default(),
-            finding["evidence"].as_str().unwrap_or_default()
-        ));
-    }
+}
+
+fn standing_text(report: &Report, counts: &str) -> String {
     let proved = report
         .verdicts
         .iter()
@@ -510,13 +640,12 @@ pub fn text(report: &Report) -> String {
     } else {
         "the file"
     };
-    lines.push(format!(
-        "standing     {what}: {} ({proved} of {} obligations proved, {reused} reused from the ledger{breakdown}; {passed} of {} examples passed)",
+    format!(
+        "standing     {what}: {} ({counts}{proved} of {} obligations proved, {reused} reused from the ledger{breakdown}; {passed} of {} examples passed)",
         report.standing.name(),
         report.verdicts.len(),
         report.examples.len()
-    ));
-    lines.join("\n")
+    )
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 mod encode;
 
 use super::{Index, Renamer, Unit, Uses, number_effectful_calls};
-use crate::syntax::{ClauseKind, Example, Function, Program};
+use crate::syntax::{ClauseKind, Example, Function, Program, With};
 use encode::Encoding;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -218,6 +218,24 @@ pub(super) fn units<'a>(
     program: &'a Program,
     machine: Option<&'a crate::syntax::Machine>,
 ) -> Vec<Unit<'a>> {
+    select(program, machine, |f| !f.is_runtime())
+}
+
+/// Diff sees declared runtime signatures too. Synthetic functions produced
+/// by lowering folds have no declaration of their own. The bundled library
+/// remains available to callers even if one revision drops its import.
+pub(crate) fn declarations(program: &Program) -> Vec<Unit<'_>> {
+    select(program, None, |f| {
+        !matches!(f.body, crate::syntax::Body::Fold(_))
+            && !matches!(f.name.split_once('.'), Some((crate::package::STANDARD, _)))
+    })
+}
+
+fn select<'a>(
+    program: &'a Program,
+    machine: Option<&'a crate::syntax::Machine>,
+    include: fn(&Function) -> bool,
+) -> Vec<Unit<'a>> {
     let mut index = Index::new(program);
     let ids: HashMap<_, _> = program
         .functions
@@ -271,11 +289,19 @@ pub(super) fn units<'a>(
         // Concrete generic instances have a replay graph but no proof unit.
         for example in &program.examples {
             let name = example.function.as_str();
-            if !index.varying.contains(name) {
+            let mut replayed = |name: &'a str| {
                 let replay = linked[ids[name]]
                     .expect("every component was linked")
                     .replay;
                 index.example_replays.insert(name, replay);
+            };
+            // An example's providers reach nothing outside the program, so
+            // a function that calls them gives the same result every run.
+            if let Some(with) = &example.with {
+                replayed(name);
+                bound(program, with).for_each(|f| replayed(&f.name));
+            } else if !index.varying.contains(name) {
+                replayed(name);
             }
         }
     }
@@ -289,7 +315,7 @@ pub(super) fn units<'a>(
             if machine.is_some() {
                 *i >= program.functions.len()
             } else {
-                !f.is_runtime() && f.generic.instance.is_none()
+                include(f) && f.generic.instance.is_none()
             }
         })
         .map(|(i, source)| {
@@ -321,6 +347,54 @@ pub(super) fn units<'a>(
         .collect()
 }
 
+/// Instance numbers and private type names can change between revisions.
+/// Keep the concrete argument types and their field and variant structure.
+pub(crate) fn instance_keys(program: &Program) -> impl Fn(&Function) -> Vec<u8> {
+    let index = Index::new(program);
+    move |target| {
+        let mut names = Renamer::new(&index, false);
+        let mut encoding = Encoding::default();
+        encoding.arguments(&names.arguments(&target.generic));
+        encoding.types(&mut names);
+        encoding.tree
+    }
+}
+
+/// A checked expression without locations or formatting. Keep source names
+/// for free variables such as state fields. Used only for declaration diffs.
+pub(crate) fn expression_key(expr: &crate::syntax::Expr) -> Vec<u8> {
+    let mut encoding = Encoding::default();
+    encoding.expr(expr);
+    encoding.tree
+}
+
+/// Compare the table independently of edits to clauses or permissions.
+/// Bind calls by source name too: two different callees can both be f0.
+pub(crate) fn decision_key(unit: &Unit) -> (Vec<u8>, Vec<String>) {
+    let mut names = Renamer::new(&unit.index, false);
+    let source = unit.source;
+    let mut f = source.clone();
+    f.clauses.clear();
+    let mut f = names.normalize_contract(source, f);
+    names.body(&mut f, &source.params);
+    let mut encoding = Encoding::default();
+    encoding.body(&f.body);
+    encoding.types(&mut names);
+    let callees = names.functions.iter().map(|f| f.name.clone()).collect();
+    (encoding.tree, callees)
+}
+
+/// The functions `with`'s providers run, in the order of its bindings and
+/// then of their capability's operations.
+fn bound<'a>(program: &'a Program, with: &'a With) -> impl Iterator<Item = &'a Function> {
+    with.bindings.iter().flat_map(|binding| {
+        program.functions.iter().filter(|f| {
+            let operation = f.operation.as_ref();
+            operation.and_then(|o| o.provider.as_ref()) == Some(&binding.provider)
+        })
+    })
+}
+
 /// All proof units share the checked program's index. A replay follows
 /// implementations at every call, including calls made by preconditions.
 pub(crate) fn example_hash(units: &[Unit], example: &Example) -> Option<String> {
@@ -338,6 +412,13 @@ pub(crate) fn example_hash(units: &[Unit], example: &Example) -> Option<String> 
     h.update((encoding.tree.len() as u64).to_be_bytes());
     h.update(encoding.tree);
     h.update(replay);
+    for function in example.with.iter().flat_map(|w| bound(index.program, w)) {
+        // Which operation it runs as, whatever its provider is called.
+        let operation = function.name.rsplit('.').next().unwrap_or_default();
+        h.update((operation.len() as u64).to_be_bytes());
+        h.update(operation);
+        h.update(index.example_replays.get(function.name.as_str())?);
+    }
     Some(super::hex_encode(&h.finalize()))
 }
 

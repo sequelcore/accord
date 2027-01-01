@@ -1,0 +1,14 @@
+// expect: error
+// Both capabilities have a `read`, so the call has to say which.
+capability Left {
+    fn read() -> i64
+}
+
+capability Right {
+    fn read() -> i64
+}
+
+fn both() -> i64 / { Left, Right }
+{
+    read()
+}

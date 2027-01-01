@@ -14,9 +14,9 @@ each one, and names the conformance case that keeps its meaning fixed, in
 
 - An **open case** is an input for which the contract allows two results. It
   keeps a function from being verified.
-- A **warning** stands above the results in the text view. It doesn't change
-  standing or the exit code, and the [JSON receipt](receipt-json.md) doesn't
-  hold it, so read the text view when you review.
+- A **warning** appears in both [text views](receipt.md) and in the
+  [JSON diagnostics](receipt-json.md#stable-diagnostics). It leaves standing
+  and the exit code unchanged.
 - **Nothing** means the check passes with no sign of the gap. Look for these
   yourself.
 
@@ -24,7 +24,7 @@ each one, and names the conformance case that keeps its meaning fixed, in
 
 An `implies` whose left side can't be true promises nothing.
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `requires quantity >= 1` with `ensures quantity == 0 implies result == 0`: a quantity of 0 gives 0 | Nothing. No caller may pass 0 (`misread-premise-excluded`) | A warning, and an open case where no other `ensures` limits the result (`misread-premise-alone`) |
 | `ensures reading > 3000000000 implies result == 0`, for an `i32`: large readings give 0 | Nothing. No `i32` is that large (`misread-premise-width`) | A warning |
@@ -38,7 +38,7 @@ left side true, or write an example that reaches it.
 
 ## `implies` read the wrong way
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `ensures result implies n > 0`: `result` says whether `n` is positive | `result` may be `false` for a positive `n` too. Write `result == (n > 0)` (`misread-implies-one-way`) | An open case |
 | `ensures a implies b implies result`: if `a` implies `b`, then `result` | `a implies (b implies result)`, so nothing is promised when `a` is false (`misread-implies-chain`) | An open case |
@@ -65,7 +65,7 @@ example unsigned_pass(scores: [], signed: false) == true
 example signed_pass(scores: [], signed: false) == false
 ```
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `all n in scores: n > 50 and signed`: every score passes, and it is signed | `signed` is asked once for each score, so never for an empty list. Write `(all n in scores: n > 50) and signed` (`misread-quantifier-and`) | Nothing |
 | `any n in codes: n == 0 implies result`: one zero makes `result` true | `codes` isn't empty, and some code is nonzero or `result` is true. Write `(any n in codes: n == 0) implies result` (`misread-quantifier-implies`) | Nothing |
@@ -96,7 +96,7 @@ example wraps(a: 255, b: 1) == false
 example past_a_byte(a: 255, b: 1) == true
 ```
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `result == (a + b < a)`: `result` says whether the sum wraps | Always `false`. Compare the sum with the width's limit (`misread-wraparound`) | Nothing |
 
@@ -118,14 +118,14 @@ decide {
 example payment(amount: 200, blocked: true) == Review
 ```
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | A row `blocked => Deny`: every blocked payment is denied | Only those no row above takes. Write `ensures blocked implies result == Deny`, and the check refutes this table (`misread-row-order`, `misread-row-order-fault`) | Nothing, unless no input at all reaches the row |
 | Rows `amount != 5 => Allow`, then `amount >= 0 => Deny`: amounts from 0 are denied | Only 5 is. A row that one input reaches isn't reported (`misread-row-for-one-input`) | Nothing |
 
 ## Names
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `ensures is_sorted(…)`: the result is sorted | Whatever `is_sorted`'s body says. The receipt shows that body: read it (`misread-spec-fn-name`) | Nothing |
 | `ensures result == at(xs: xs, k: k)`: the element at `k` | Outside the list, whatever `at` gives there, since a spec function has a value for every input (`misread-spec-fn-default`) | Nothing |
@@ -147,7 +147,7 @@ Accord rejects the names a reader would surely take for something else:
 
 ## Text and characters
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `role != "admin"`: `admin` is refused | Nothing of the kind, when the literal ends in a character with no width, such as U+200B (`misread-unseen-character`) | Nothing |
 | Two texts that look the same are equal | An `é` written as one code point differs from an `e` and an accent (`misread-composed-accent`) | Nothing |
@@ -160,7 +160,7 @@ shows invisible characters finds the rest.
 
 ## What verified leaves out
 
-| This reads as | It means | `accord check` says |
+| This reads as | It means | `accord check --verbose` says |
 | --- | --- | --- |
 | `double` is verified: it doubles | With no `ensures`, only that it stays in range (`misread-no-ensures`) | `no_postcondition`, among what isn't proved |
 | The intent is what was proved | Nothing checks an [intent](contracts.md#clauses) (`misread-intent`) | `intent_alignment`, for every function |

@@ -408,6 +408,8 @@ evaluates a contract on unbounded integers.
 
 It writes only when every obligation is proved and every example passes,
 and only a program native code can build; otherwise it writes nothing.
+If the ownership verifier rejects a function, the build reports a compiler
+fault naming the function and exits with code 4.
 
 | Code | Meaning |
 | --- | --- |
@@ -416,7 +418,7 @@ and only a program native code can build; otherwise it writes nothing.
 | 3 | An obligation undecided or unsupported; nothing written |
 | 2 | Usage error, an unknown `--target` included |
 | 4 | Source rejected, input or output unreadable, translation validation undecided (ACC0003), solvers unavailable (ACC0009), clang unavailable or outside the supported LLVM versions (ACC0017), a construct native code doesn't build or a C library doesn't export yet (ACC0018), or clang failing on the IR, which is kept |
-| 101 | Compiler fault, including malformed control flow or a confirmed lowering mismatch |
+| 101 | A compiler panic, including a confirmed lowering mismatch |
 
 ## clang
 

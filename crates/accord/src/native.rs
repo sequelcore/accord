@@ -17,9 +17,8 @@
 //! code writes LLVM. A program is refused for the first construct lowering
 //! declines that evaluation reaches from `main`, a call reaching its callee
 //! first, with the line it names; from `handle` when the executable serves
-//! requests ([`handler`]). A check that fails, or a checked program
-//! that lowering finds ill-typed, is a fault of the compiler: the build
-//! stops with exit code 101 and writes nothing.
+//! requests ([`handler`]). A failed ownership check returns a compiler
+//! fault naming the function before the build writes anything.
 
 pub mod cabi;
 mod counts;
@@ -217,6 +216,14 @@ pub fn handler(sources: &Sources) -> Result<Native, Diagnostic> {
 }
 
 impl Native {
+    /// Keep the entry point attached to the exact program checked for
+    /// LLVM, direct builds and in-memory execution.
+    fn checked(&self, solvers: &Solvers) -> (Report, Option<&Self>) {
+        let (report, checked) =
+            crate::evidence::CheckedProgram::for_build(&self.program, &self.names, solvers);
+        (report, checked.map(|_| self))
+    }
+
     #[cfg(test)]
     fn emit(&self, name: &str) -> Result<String, Diagnostic> {
         self.emit_with(name, None, None)
@@ -333,6 +340,8 @@ fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<Str
                 names,
                 &format!("native code doesn't build {what} yet"),
             ),
+            ir::Reason::Ownership(message) => Diagnostic::new(refused.line, message)
+                .in_file(names.get(refused.file).map_or("", String::as_str)),
             ir::Reason::Undecided(reason) => Diagnostic {
                 code: DiagnosticCode::ObligationUndecided,
                 ..Diagnostic::new(refused.line, reason)
@@ -346,12 +355,9 @@ fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<Str
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
     let mode = validate::proofs::ProofOpt::from_env().map_err(|msg| Diagnostic::new(0, msg))?;
-    let report = crate::profile::timed("verify", || {
-        crate::report(&native.program, None, &native.names, solvers)
-    });
-    let ir = report
-        .permits_execution()
-        .then(|| {
+    let (report, checked) = native.checked(solvers);
+    let ir = checked
+        .map(|native| {
             crate::profile::timed("lower_emit", || {
                 let proofs = match mode {
                     validate::proofs::ProofOpt::Off => None,
@@ -629,8 +635,8 @@ pub fn direct(
     object: &Path,
     exe: &Path,
 ) -> Result<(Report, bool), String> {
-    let report = crate::report(&native.program, None, &native.names, solvers);
-    if report.permits_execution() {
+    let (report, checked) = native.checked(solvers);
+    if let Some(native) = checked {
         direct_link(
             native,
             solvers,
@@ -640,8 +646,7 @@ pub fn direct(
             std::env::var("ACCORD_DEV_DLL").as_deref() != Ok("0"),
         )?;
     }
-    let emitted = report.permits_execution();
-    Ok((report, emitted))
+    Ok((report, checked.is_some()))
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
