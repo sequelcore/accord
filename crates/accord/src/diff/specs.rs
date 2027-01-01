@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 fn dependencies(f: &Function, program: &Program) -> Vec<String> {
     let mut names = Vec::new();
     for clause in &f.clauses {
-        if matches!(clause.kind, ClauseKind::Requires | ClauseKind::Ensures) {
+        if matches!(
+            clause.kind,
+            ClauseKind::Requires | ClauseKind::Ensures | ClauseKind::Open
+        ) {
             check::callees(&clause.expr, &mut names);
         }
     }
@@ -56,6 +59,8 @@ impl Contracts {
         // Keep definitions needed only by termination measures, too.
         specs.functions.retain(|f| f.spec);
         specs.examples.clear();
+        specs.machines.clear();
+        specs.machine_examples.clear();
         let failed = evidence::report(&specs, None, &[], solvers)
             .definitions
             .into_iter()

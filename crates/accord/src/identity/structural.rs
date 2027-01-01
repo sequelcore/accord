@@ -218,6 +218,24 @@ pub(super) fn units<'a>(
     program: &'a Program,
     machine: Option<&'a crate::syntax::Machine>,
 ) -> Vec<Unit<'a>> {
+    select(program, machine, |f| !f.is_runtime())
+}
+
+/// Diff sees declared runtime signatures too. Synthetic functions produced
+/// by lowering folds have no declaration of their own. The bundled library
+/// remains available to callers even if one revision drops its import.
+pub(crate) fn declarations(program: &Program) -> Vec<Unit<'_>> {
+    select(program, None, |f| {
+        !matches!(f.body, crate::syntax::Body::Fold(_))
+            && !matches!(f.name.split_once('.'), Some((crate::package::STANDARD, _)))
+    })
+}
+
+fn select<'a>(
+    program: &'a Program,
+    machine: Option<&'a crate::syntax::Machine>,
+    include: fn(&Function) -> bool,
+) -> Vec<Unit<'a>> {
     let mut index = Index::new(program);
     let ids: HashMap<_, _> = program
         .functions
@@ -289,7 +307,7 @@ pub(super) fn units<'a>(
             if machine.is_some() {
                 *i >= program.functions.len()
             } else {
-                !f.is_runtime() && f.generic.instance.is_none()
+                include(f) && f.generic.instance.is_none()
             }
         })
         .map(|(i, source)| {
@@ -319,6 +337,43 @@ pub(super) fn units<'a>(
             }
         })
         .collect()
+}
+
+/// Instance numbers and private type names can change between revisions.
+/// Keep the concrete argument types and their field and variant structure.
+pub(crate) fn instance_keys(program: &Program) -> impl Fn(&Function) -> Vec<u8> {
+    let index = Index::new(program);
+    move |target| {
+        let mut names = Renamer::new(&index, false);
+        let mut encoding = Encoding::default();
+        encoding.arguments(&names.arguments(&target.generic));
+        encoding.types(&mut names);
+        encoding.tree
+    }
+}
+
+/// A checked expression without locations or formatting. Keep source names
+/// for free variables such as state fields. Used only for declaration diffs.
+pub(crate) fn expression_key(expr: &crate::syntax::Expr) -> Vec<u8> {
+    let mut encoding = Encoding::default();
+    encoding.expr(expr);
+    encoding.tree
+}
+
+/// Compare the table independently of edits to clauses or permissions.
+/// Bind calls by source name too: two different callees can both be f0.
+pub(crate) fn decision_key(unit: &Unit) -> (Vec<u8>, Vec<String>) {
+    let mut names = Renamer::new(&unit.index, false);
+    let source = unit.source;
+    let mut f = source.clone();
+    f.clauses.clear();
+    let mut f = names.normalize_contract(source, f);
+    names.body(&mut f, &source.params);
+    let mut encoding = Encoding::default();
+    encoding.body(&f.body);
+    encoding.types(&mut names);
+    let callees = names.functions.iter().map(|f| f.name.clone()).collect();
+    (encoding.tree, callees)
 }
 
 /// All proof units share the checked program's index. A replay follows

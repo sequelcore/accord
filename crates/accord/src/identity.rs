@@ -16,7 +16,9 @@
 mod normalize;
 mod source;
 mod structural;
-pub(crate) use structural::example_hash;
+pub(crate) use structural::{
+    decision_key, declarations, example_hash, expression_key, instance_keys,
+};
 
 use normalize::Renamer;
 use sha2::{Digest, Sha256};
@@ -24,6 +26,26 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::syntax::{Body, Enum, Expr, Function, Program, Record};
+
+/// Use the same variant and field positions as the contract. Example
+/// expressions have no function scope. Only a machine step is a call,
+/// and its name identifies which member the run exercises.
+pub(crate) fn example_keys(program: &Program) -> impl Fn(&Expr) -> Vec<u8> {
+    let index = Index::new(program);
+    move |expr| {
+        let mut names = Renamer::new(&index, false);
+        let mut value = expr.clone();
+        if let Expr::Call(_, args, _) = &mut value {
+            for (label, arg) in args {
+                *label = None;
+                names.expr(arg, &[]);
+            }
+        } else {
+            names.expr(&mut value, &[]);
+        }
+        expression_key(&value)
+    }
+}
 
 /// One function, normalized, with what's needed to read results back.
 pub(crate) struct Unit<'a> {
