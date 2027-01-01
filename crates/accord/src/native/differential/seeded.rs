@@ -29,7 +29,7 @@ use crate::interpret::{self, Budget, MAX_STEPS, Value};
 use crate::native::compile;
 use crate::native::ir as native_ir;
 use crate::native::ir::{Module, Ty, lower};
-use crate::parallel::{in_parallel, threads};
+use crate::parallel::{case_workers, in_parallel};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Arith, Body, Expr, Op, Program, Range, Traversal, Width};
 use crate::typescript::differential::{emit as emit_ts, to_json, try_typecheck};
@@ -2804,7 +2804,9 @@ fn run_seed_batch(seeds: Vec<u64>) {
         .into_iter()
         .map(|seed| Generator::new(seed).gen_case(seed))
         .collect();
-    let results = in_parallel(&cases, threads(), |case| check_case(&clang, case, None));
+    let results = in_parallel(&cases, case_workers(), |case| {
+        check_case(&clang, case, None)
+    });
     for (case, result) in cases.iter().zip(results) {
         match result {
             Ok(()) => {}
@@ -2874,7 +2876,7 @@ fn seeded_generator_finds_at_least_five_of_six_planted_faults() {
     let mut shared_caught = false;
     let mut shrunk_example: Option<(usize, usize)> = None;
 
-    let outcomes = in_parallel(&Fault::ALL, threads(), |&fault| {
+    let outcomes = in_parallel(&Fault::ALL, case_workers(), |&fault| {
         for case in &cases {
             match check_case(&clang, case, Some(fault)) {
                 Ok(()) => {}

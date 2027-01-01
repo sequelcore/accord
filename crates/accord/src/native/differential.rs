@@ -36,7 +36,7 @@ use super::{Clang, compile, ir, maps};
 use crate::differential::inputs::{Seeded, inputs, member_inputs};
 use crate::differential::{Checked, checked, sampled_in_node};
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
-use crate::parallel::{in_parallel, threads, with_solver_pairs};
+use crate::parallel::{case_workers, in_parallel, with_solver_pairs};
 use crate::run::{Scripted, Std};
 use crate::syntax::{Effect, Function, Program, Record, Role, Type, Width};
 use crate::{Solvers, Sources};
@@ -454,7 +454,7 @@ fn functions_and_machines_agree_with_the_interpreter() {
     // First parts hold the calls with effects, each a run of its own. Those
     // of one program take minutes in turn, so they start before the rest.
     parts.sort_by_key(|(_, part)| part.place);
-    let compared_parts = in_parallel(&parts, threads(), |&(index, part)| {
+    let compared_parts = in_parallel(&parts, case_workers(), |&(index, part)| {
         compare(&clang, index, part, entries[index])
     });
     // Each program's calls are those of its parts together.
