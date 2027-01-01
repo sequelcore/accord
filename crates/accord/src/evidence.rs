@@ -233,34 +233,45 @@ pub(crate) fn report_with_units(
 
 /// Only a whole-program check can grant access. No caller can supply a
 /// report from another program or one filtered to a single file.
-pub(crate) struct CheckedProgram<'a>(&'a syntax::Program, &'a [String]);
+/// Builds borrow their sources. Runs own the program so a server can
+/// move it into the handler shared by its worker threads.
+pub(crate) struct CheckedProgram<P>(P);
 
-impl<'a> CheckedProgram<'a> {
-    pub(crate) fn parts(self) -> (&'a syntax::Program, &'a [String]) {
-        (self.0, self.1)
+impl<'p, 'n> CheckedProgram<(&'p syntax::Program, &'n [String])> {
+    pub(crate) fn parts(self) -> (&'p syntax::Program, &'n [String]) {
+        self.0
     }
 
     pub(crate) fn for_build(
-        program: &'a syntax::Program,
-        names: &'a [String],
+        program: &'p syntax::Program,
+        names: &'n [String],
         solvers: &Solvers,
     ) -> (Report, Option<Self>) {
         let report = crate::profile::timed("verify", || report(program, None, names, solvers));
-        let checked = report.permits_execution().then_some(Self(program, names));
+        let checked = report.permits_execution().then_some(Self((program, names)));
         (report, checked)
+    }
+}
+
+impl CheckedProgram<syntax::Program> {
+    pub(crate) fn program(&self) -> &syntax::Program {
+        &self.0
     }
 
     /// A run needs a report only on refusal. The fast path checks the
     /// same verdicts and examples before it skips report construction.
     pub(crate) fn for_run(
-        program: &'a syntax::Program,
-        names: &'a [String],
+        program: syntax::Program,
+        names: &[String],
         solvers: &Solvers,
     ) -> Result<Self, Box<Report>> {
-        let units = crate::profile::timed("normalize", || identity::units(program));
-        match check_with_units(program, &units, None, names, solvers, true) {
+        let report = crate::profile::timed("verify", || {
+            let units = crate::profile::timed("normalize", || identity::units(&program));
+            check_with_units(&program, &units, None, names, solvers, true)
+        });
+        match report {
             Some(report) if !report.permits_execution() => Err(Box::new(report)),
-            _ => Ok(Self(program, names)),
+            _ => Ok(Self(program)),
         }
     }
 }

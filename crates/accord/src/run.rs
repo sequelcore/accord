@@ -10,6 +10,7 @@ use accord_runtime::net::{self, Handled, Options, Reply, Request};
 use accord_runtime::{OpenFile, Splitting};
 
 use crate::check::holds_handle;
+use crate::evidence::CheckedProgram;
 use crate::interpret::{Host, Value, broken_requires, launch};
 use crate::syntax::{Body, ClauseKind, Effect, Function, Program, Type, Width};
 use crate::{Diagnostic, Report, Solvers, Sources};
@@ -1260,9 +1261,7 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     }
     let (program, names) = crate::package::program_of(sources)?;
     check_runnable(&program, &names)?;
-    let checked = match crate::profile::timed("verify", || {
-        crate::evidence::CheckedProgram::for_run(&program, &names, solvers)
-    }) {
+    let checked = match CheckedProgram::for_run(program, &names, solvers) {
         Ok(checked) => checked,
         Err(report) => return Ok(Execution::NotRun(*report)),
     };
@@ -1270,8 +1269,8 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
     Ok(run_checked(checked, args))
 }
 
-fn run_checked(checked: crate::evidence::CheckedProgram<'_>, args: &[String]) -> Execution {
-    let (program, _) = checked.parts();
+fn run_checked(checked: CheckedProgram<Program>, args: &[String]) -> Execution {
+    let program = checked.program();
     for (index, arg) in args.iter().enumerate() {
         if let Err(reason) = accord_runtime::holdable(index, arg) {
             return Execution::Stopped(reason);
@@ -1333,14 +1332,14 @@ pub fn serve(
         return Ok(Execution::Misused(misfit.to_string()));
     }
     let solvers = solvers()?;
-    let report = crate::report(&program, None, &names, &solvers);
-    if !report.permits_execution() {
-        return Ok(Execution::NotRun(report));
-    }
+    let checked = match CheckedProgram::for_run(program, &names, &solvers) {
+        Ok(checked) => checked,
+        Err(report) => return Ok(Execution::NotRun(*report)),
+    };
     solvers.end_idle();
     let HandlerSpec { index, headers, .. } = spec;
     let ended = net::serve(options, &headers, name, move |request| {
-        replied(&program, index, request)
+        replied(checked.program(), index, request)
     });
     Ok(match ended {
         Ok(()) => Execution::Exited(0),

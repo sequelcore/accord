@@ -56,7 +56,7 @@ fn guard(function: &Function) -> Option<Function> {
 /// The library as LLVM IR.
 pub(super) fn ir(
     name: &str,
-    checked: crate::evidence::CheckedProgram<'_>,
+    checked: crate::evidence::CheckedProgram<(&Program, &[String])>,
     exports: &[Exported],
     solvers: &Solvers,
 ) -> Result<String, Diagnostic> {

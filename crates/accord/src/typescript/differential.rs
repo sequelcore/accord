@@ -202,7 +202,17 @@ impl Observed {
 
 /// Use a fresh budget for each admitted input. The nested calls share
 /// that budget, while checking their claims consumes none of it.
-fn sample(function: &Function, names: &interpret::Names, functions: &[Function]) -> Option<Value> {
+fn sample(
+    program_name: &str,
+    machine: Option<&Machine>,
+    function: &Function,
+    names: &interpret::Names,
+    functions: &[Function],
+) -> Option<Value> {
+    let context = || match machine {
+        Some(machine) => format!("{program_name}: {}", machine.name),
+        None => program_name.to_string(),
+    };
     let mut budget = interpret::Budget::new(interpret::MAX_STEPS);
     budget.check_return =
         Some(|f, args, value, functions| CALLEES.observe(f, args, value, functions));
@@ -215,23 +225,27 @@ fn sample(function: &Function, names: &interpret::Names, functions: &[Function])
             };
             observed
                 .observe(function, names, &value, functions)
-                .unwrap_or_else(|failure| panic!("{failure}"));
+                .unwrap_or_else(|failure| panic!("{}: {failure}", context()));
             Some(value)
         }
         Err(reason) if interpret::too_deep(&reason) || interpret::too_long(&reason) => {
             SKIPPED.fetch_add(1, Ordering::Relaxed);
             None
         }
-        Err(reason) => panic!("{}: admitted input {names:?}: {reason}", function.name),
+        Err(reason) => panic!(
+            "{}: {reason} (sampling {} on {names:?})",
+            context(),
+            function.name
+        ),
     }
 }
 
 /// What the generated function must do for `names`; `None` when the
 /// interpreter needs more calls inside one another than it runs.
 fn expected(
+    program_name: &str,
     function: &Function,
     names: &interpret::Names,
-    functions: &[Function],
     program: &Program,
 ) -> Option<Json> {
     let unsafe_i64 = |ty: &Type, v: &Value| {
@@ -245,12 +259,15 @@ fn expected(
     {
         return Some(json!({"error": "RangeError"}));
     }
-    match interpret::broken_requires(function, names, functions) {
+    match interpret::broken_requires(function, names, &program.functions) {
         Ok(Some(_)) => return Some(json!({"error": "RangeError"})),
         Ok(None) => {}
-        Err(reason) => panic!("{}: requires can't be evaluated: {reason}", function.name),
+        Err(reason) => panic!(
+            "{program_name}: {}: requires can't be evaluated: {reason}",
+            function.name
+        ),
     }
-    let result = sample(function, names, functions)?;
+    let result = sample(program_name, None, function, names, &program.functions)?;
     if holds_unsafe(&result) {
         Some(json!({"error": "RangeError"}))
     } else {
@@ -273,6 +290,7 @@ fn state_json(machine: &Machine, values: &[Value], program: &Program) -> Json {
 /// refuse a state that breaks an invariant or helper invariant, and
 /// otherwise behave as the interpreter does.
 fn expected_member(
+    program_name: &str,
     machine: &Machine,
     member: &Function,
     state: &[Value],
@@ -295,7 +313,12 @@ fn expected_member(
             .zip(state)
             .any(|((_, ty), v)| unsafe_i64(ty, v))
             || interpret::broken_invariant(member, state)
-                .expect("can evaluate input invariants")
+                .unwrap_or_else(|reason| {
+                    panic!(
+                        "{program_name}: {}: {}: can't check state {state:?}: {reason}",
+                        machine.name, member.name
+                    )
+                })
                 .is_some()
         {
             return Some(json!({"error": "RangeError"}));
@@ -309,9 +332,12 @@ fn expected_member(
     match interpret::broken_requires(member, &names, &[]) {
         Ok(Some(_)) => return Some(json!({"error": "RangeError"})),
         Ok(None) => {}
-        Err(reason) => panic!("{}: requires can't be evaluated: {reason}", member.name),
+        Err(reason) => panic!(
+            "{program_name}: {}: {}: requires can't be evaluated: {reason}",
+            machine.name, member.name
+        ),
     }
-    let result = sample(member, &names, functions)?;
+    let result = sample(program_name, Some(machine), member, &names, functions)?;
     if holds_unsafe(&result) {
         return Some(json!({"error": "RangeError"}));
     }
@@ -410,7 +436,7 @@ fn program_calls(
                 .map(|(n, _)| n.clone())
                 .zip(args.iter().cloned())
                 .collect();
-            let Some(want) = expected(function, &names, &program.functions, program) else {
+            let Some(want) = expected(name, function, &names, program) else {
                 continue;
             };
             wanted.push((checked.name.clone(), function.name.clone(), want));
@@ -434,14 +460,15 @@ fn program_calls(
         ));
         let callable = machine.functions(&program.functions);
         for member in machine.members() {
+            let qualified = format!("{}.{}", machine.name, member.name);
             let reads = member.machine.is_some_and(|m| m.role != Role::Init);
             for (state, args) in member_inputs(program, machine, member, &mut seeded) {
                 let Some(want) =
-                    expected_member(machine, member, &state, &args, &callable, program)
+                    expected_member(name, machine, member, &state, &args, &callable, program)
                 else {
                     continue;
                 };
-                wanted.push((name.clone(), member.name.clone(), want));
+                wanted.push((name.clone(), qualified.clone(), want));
                 let mut given: Vec<Json> = Vec::new();
                 if reads {
                     given.push(state_json(machine, &state, program));
@@ -667,7 +694,7 @@ fn a_sampled_result_that_breaks_an_ensures_is_reported() {
 /// These bodies typecheck but deliberately violate their claims. Exercise
 /// the same admission and execution paths as the proved corpus.
 #[test]
-#[should_panic(expected = "inner(x: 3) returned 0, breaking `ensures result == x`")]
+#[should_panic(expected = "calls.accord: inner(x: 3) returned 0, breaking `ensures result == x`")]
 fn a_sampled_private_callee_cannot_hide_behind_a_correct_caller() {
     let mut program = crate::syntax::parse(
         "fn inner(x: i32) -> i32 requires x > 0 ensures result == x { 0 }
@@ -676,16 +703,16 @@ fn a_sampled_private_callee_cannot_hide_behind_a_correct_caller() {
     .unwrap();
     crate::check::check(&mut program, &[]).unwrap();
     expected(
+        "calls.accord",
         &program.functions[1],
         &vec![("y".into(), Value::Int(3))],
-        &program.functions,
         &program,
     );
 }
 
 #[test]
 #[should_panic(
-    expected = "set(level: 1, to: 2) returned [2], breaking `invariant bounded: level <= 1`"
+    expected = "gauge.accord: Gauge: set(level: 1, to: 2) returned [2], breaking `invariant bounded: level <= 1`"
 )]
 fn a_sampled_event_cannot_leave_an_admitted_state_outside_the_invariant() {
     let mut program = crate::syntax::parse(
@@ -700,6 +727,7 @@ fn a_sampled_event_cannot_leave_an_admitted_state_outside_the_invariant() {
     crate::check::check(&mut program, &[]).unwrap();
     let machine = &program.machines[0];
     expected_member(
+        "gauge.accord",
         machine,
         &machine.events[0],
         &[Value::Int(1)],
