@@ -1,0 +1,6233 @@
+{
+  "started": "2027-01-01T08:24:49Z",
+  "seconds": 179.1,
+  "jobs": 1,
+  "machine": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+  "inputs": {
+    "wc": {
+      "sha256": "d4182ee7600aaa018b79374eaaa48b1eba505ab16e8ee180163536772eb33a07",
+      "bytes": 458435
+    },
+    "safety-net": {
+      "sha256": "30a47e056410ddf46712f668f07f0466a3a77b1e1aac633a285b1d42323b900a",
+      "bytes": 5583398
+    }
+  },
+  "protocol": {
+    "trial.py": "56f3652ae7187be541b905416990733b9cc26f3f301cb90dd63fc71fa08f5dda",
+    "faults.json": "95e5abcdcc1c871aadb21ba5250807e159ad1a34b014ee3f083859f9e233c2cc"
+  },
+  "tools": {
+    "clang-21": {
+      "path": "/usr/bin/clang-21",
+      "llvm": "21.1.8",
+      "sha256": "412bbe8c60571a1eb06f48fde89635033621caeb01a9b4ee76d46711bae8e932"
+    },
+    "opt-21": {
+      "path": "/usr/bin/opt-21",
+      "llvm": "21.1.8",
+      "sha256": "f3a0c71473eb573797c003382bbe096e6a6468f4da5caf406246f2dbb5e86531"
+    },
+    "llvm-extract-21": {
+      "path": "/usr/bin/llvm-extract-21",
+      "llvm": "21.1.8",
+      "sha256": "7c02041b5306536670c74f16c463f5026776f819f66a63effe11d88d352c069a"
+    },
+    "alive-tv": {
+      "path": "/usr/local/bin/alive-tv",
+      "llvm": "21.1.8",
+      "sha256": "3eef01d8c340908ef92d7e92abc26b92b2f4373fa55cbb810f7c79105c5df553",
+      "alive2": "v21.0"
+    }
+  },
+  "alive_flags": [
+    "--smt-to=20000",
+    "--smt-max-mem=2048",
+    "--smt-random-seed=0",
+    "--src-unroll=4",
+    "--tgt-unroll=4",
+    "--always-verify",
+    "--fail-src-ub",
+    "--dbg"
+  ],
+  "wall_seconds": 120,
+  "rule": {
+    "valid": true,
+    "tool_failures": [],
+    "harmless_edits_refuted": [],
+    "functions": 24,
+    "decided": 14,
+    "decided_at_least_half": true,
+    "faults": 18,
+    "faults_validated": [],
+    "faults_not_refuted": [
+      "edit.nsw-flushed.direct",
+      "edit.stop-point.direct"
+    ],
+    "stopping_rule_drops_it": false
+  },
+  "functions": [
+    {
+      "program": "wc",
+      "function": "accord.fn.17",
+      "label": "shown",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.17",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.995,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.17.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.53",
+      "label": "locale",
+      "class": "integer record",
+      "left_in_whole_module": true,
+      "id": "wc.accord.fn.53",
+      "status": "validated",
+      "reason": null,
+      "seconds": 2.084,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 20,
+        "bits_for_bid": 5,
+        "bits_for_offset": 12,
+        "bits_size_t": 8,
+        "bits_ptr_address": 12,
+        "bits_program_pointer": 64,
+        "max_access_size": 89,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.53.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.machine.0.0",
+      "label": "start",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.machine.0.0",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.038,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/wc.accord.machine.0.0.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.26",
+      "label": "flushed",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.26",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.038,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/wc.accord.fn.26.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.21",
+      "label": "ascii_space",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.21",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.046,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.21.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.27",
+      "label": "after_character",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.27",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.043,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/wc.accord.fn.27.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.28",
+      "label": "started",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.28",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.073,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/wc.accord.fn.28.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.22",
+      "label": "two_byte_space",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.22",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.038,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.22.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.23",
+      "label": "three_byte_space",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.23",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.051,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.23.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.24",
+      "label": "widened",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.24",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.305,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.24.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.25",
+      "label": "point",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.25",
+      "status": "undecided",
+      "reason": "Timeout",
+      "seconds": 20.486,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 25,
+        "bits_for_bid": 5,
+        "bits_for_offset": 13,
+        "bits_size_t": 8,
+        "bits_ptr_address": 13,
+        "bits_program_pointer": 64,
+        "max_access_size": 65,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.25.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.79",
+      "label": "widths.display_width",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.79",
+      "status": "validated",
+      "reason": null,
+      "seconds": 9.671,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.79.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.29",
+      "label": "step",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.29",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.042,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/wc.accord.fn.29.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.machine.1.0",
+      "label": "begin",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.machine.1.0",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.032,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.machine.1.0.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.56",
+      "label": "plus",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.56",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.144,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.56.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.57",
+      "label": "added",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.57",
+      "status": "undecided",
+      "reason": "Timeout",
+      "seconds": 20.123,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 7,
+        "bits_for_bid": 3,
+        "bits_for_offset": 11,
+        "bits_size_t": 8,
+        "bits_ptr_address": 11,
+        "bits_program_pointer": 64,
+        "max_access_size": 75,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.57.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.69",
+      "label": "finish",
+      "class": "integer record",
+      "left_in_whole_module": true,
+      "id": "wc.accord.fn.69",
+      "status": "undecided",
+      "reason": "SMT Error: smt tactic failed to show goal to be sat/unsat (incomplete quantifiers)",
+      "seconds": 1.42,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 7,
+        "bits_for_bid": 3,
+        "bits_for_offset": 11,
+        "bits_size_t": 8,
+        "bits_ptr_address": 11,
+        "bits_program_pointer": 64,
+        "max_access_size": 126,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.69.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.18",
+      "label": "columns",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.18",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.162,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 6,
+        "bits_for_bid": 3,
+        "bits_for_offset": 12,
+        "bits_size_t": 12,
+        "bits_ptr_address": 12,
+        "bits_program_pointer": 64,
+        "max_access_size": 177,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.18.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.63",
+      "label": "width",
+      "class": "integer record",
+      "left_in_whole_module": true,
+      "id": "wc.accord.fn.63",
+      "status": "undecided",
+      "reason": "Timeout",
+      "seconds": 20.113,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 5,
+        "bits_for_bid": 3,
+        "bits_for_offset": 9,
+        "bits_size_t": 8,
+        "bits_ptr_address": 9,
+        "bits_program_pointer": 64,
+        "max_access_size": 57,
+        "bits_byte": 32,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.63.txt"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.73",
+      "label": "list_width",
+      "class": "integer record",
+      "left_in_whole_module": false,
+      "id": "wc.accord.fn.73",
+      "status": "undecided",
+      "reason": "SMT Error: smt tactic failed to show goal to be sat/unsat (incomplete quantifiers)",
+      "seconds": 0.376,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 7,
+        "bits_for_bid": 3,
+        "bits_for_offset": 11,
+        "bits_size_t": 8,
+        "bits_ptr_address": 11,
+        "bits_program_pointer": 64,
+        "max_access_size": 113,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/wc.accord.fn.73.txt"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.7",
+      "label": "bit",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "safety-net.accord.fn.7",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.198,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/safety-net.accord.fn.7.txt"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.8",
+      "label": "low_bits",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "safety-net.accord.fn.8",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.833,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 23,
+        "bits_for_bid": 5,
+        "bits_for_offset": 13,
+        "bits_size_t": 12,
+        "bits_ptr_address": 13,
+        "bits_program_pointer": 64,
+        "max_access_size": 224,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/safety-net.accord.fn.8.txt"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.77",
+      "label": "verdict.is_blocked",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "safety-net.accord.fn.77",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.195,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/safety-net.accord.fn.77.txt"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.205",
+      "label": "hook.exit_code",
+      "class": "integer",
+      "left_in_whole_module": false,
+      "id": "safety-net.accord.fn.205",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.196,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/safety-net.accord.fn.205.txt"
+    }
+  ],
+  "edits": [
+    {
+      "id": "edit.nsw-plus.direct",
+      "edit": "nsw-plus",
+      "program": "wc",
+      "function": "accord.fn.56",
+      "label": "plus",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Target is more poisonous than source",
+      "seconds": 0.246,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.nsw-plus.direct.txt"
+    },
+    {
+      "id": "edit.nsw-plus.optimized",
+      "edit": "nsw-plus",
+      "program": "wc",
+      "function": "accord.fn.56",
+      "label": "plus",
+      "variant": "optimized",
+      "expected": "validated",
+      "status": "undecided",
+      "reason": "Timeout",
+      "seconds": 21.025,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.nsw-plus.optimized.txt"
+    },
+    {
+      "id": "edit.nsw-flushed.direct",
+      "edit": "nsw-flushed",
+      "program": "wc",
+      "function": "accord.fn.26",
+      "label": "flushed",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.039,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/edit.nsw-flushed.direct.txt"
+    },
+    {
+      "id": "edit.nsw-flushed.optimized",
+      "edit": "nsw-flushed",
+      "program": "wc",
+      "function": "accord.fn.26",
+      "label": "flushed",
+      "variant": "optimized",
+      "expected": "validated",
+      "status": "unsupported",
+      "reason": "program doesn't type check!",
+      "seconds": 0.04,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {},
+      "log": "logs/edit.nsw-flushed.optimized.txt"
+    },
+    {
+      "id": "edit.comparison-ascii-space.direct",
+      "edit": "comparison-ascii-space",
+      "program": "wc",
+      "function": "accord.fn.21",
+      "label": "ascii_space",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.039,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.comparison-ascii-space.direct.txt"
+    },
+    {
+      "id": "edit.comparison-ascii-space.optimized",
+      "edit": "comparison-ascii-space",
+      "program": "wc",
+      "function": "accord.fn.21",
+      "label": "ascii_space",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.043,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.comparison-ascii-space.optimized.txt"
+    },
+    {
+      "id": "edit.signedness-widened.direct",
+      "edit": "signedness-widened",
+      "program": "wc",
+      "function": "accord.fn.24",
+      "label": "widened",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.167,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.signedness-widened.direct.txt"
+    },
+    {
+      "id": "edit.signedness-widened.optimized",
+      "edit": "signedness-widened",
+      "program": "wc",
+      "function": "accord.fn.24",
+      "label": "widened",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.237,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.signedness-widened.optimized.txt"
+    },
+    {
+      "id": "edit.constant-three-byte-space.direct",
+      "edit": "constant-three-byte-space",
+      "program": "wc",
+      "function": "accord.fn.23",
+      "label": "three_byte_space",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Target's return value is more undefined",
+      "seconds": 0.061,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.constant-three-byte-space.direct.txt"
+    },
+    {
+      "id": "edit.constant-three-byte-space.optimized",
+      "edit": "constant-three-byte-space",
+      "program": "wc",
+      "function": "accord.fn.23",
+      "label": "three_byte_space",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.104,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.constant-three-byte-space.optimized.txt"
+    },
+    {
+      "id": "edit.stop-point.direct",
+      "edit": "stop-point",
+      "program": "wc",
+      "function": "accord.fn.25",
+      "label": "point",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "undecided",
+      "reason": "Timeout",
+      "seconds": 23.436,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 25,
+        "bits_for_bid": 5,
+        "bits_for_offset": 13,
+        "bits_size_t": 8,
+        "bits_ptr_address": 13,
+        "bits_program_pointer": 64,
+        "max_access_size": 65,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.stop-point.direct.txt"
+    },
+    {
+      "id": "edit.stop-point.optimized",
+      "edit": "stop-point",
+      "program": "wc",
+      "function": "accord.fn.25",
+      "label": "point",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Source is more defined than target",
+      "seconds": 14.106,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 25,
+        "bits_for_bid": 5,
+        "bits_for_offset": 13,
+        "bits_size_t": 8,
+        "bits_ptr_address": 13,
+        "bits_program_pointer": 64,
+        "max_access_size": 65,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.stop-point.optimized.txt"
+    },
+    {
+      "id": "edit.memory-added.direct",
+      "edit": "memory-added",
+      "program": "wc",
+      "function": "accord.fn.57",
+      "label": "added",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Source is more defined than target",
+      "seconds": 2.016,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 7,
+        "bits_for_bid": 3,
+        "bits_for_offset": 11,
+        "bits_size_t": 8,
+        "bits_ptr_address": 11,
+        "bits_program_pointer": 64,
+        "max_access_size": 75,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.memory-added.direct.txt"
+    },
+    {
+      "id": "edit.memory-added.optimized",
+      "edit": "memory-added",
+      "program": "wc",
+      "function": "accord.fn.57",
+      "label": "added",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Source is more defined than target",
+      "seconds": 2.246,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 7,
+        "bits_for_bid": 3,
+        "bits_for_offset": 11,
+        "bits_size_t": 8,
+        "bits_ptr_address": 11,
+        "bits_program_pointer": 64,
+        "max_access_size": 75,
+        "bits_byte": 64,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.memory-added.optimized.txt"
+    },
+    {
+      "id": "edit.branch-bit.direct",
+      "edit": "branch-bit",
+      "program": "safety-net",
+      "function": "accord.fn.7",
+      "label": "bit",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Target is more poisonous than source",
+      "seconds": 0.191,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.branch-bit.direct.txt"
+    },
+    {
+      "id": "edit.branch-bit.optimized",
+      "edit": "branch-bit",
+      "program": "safety-net",
+      "function": "accord.fn.7",
+      "label": "bit",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Target is more poisonous than source",
+      "seconds": 0.214,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.branch-bit.optimized.txt"
+    },
+    {
+      "id": "edit.comparison-is-blocked.direct",
+      "edit": "comparison-is-blocked",
+      "program": "safety-net",
+      "function": "accord.fn.77",
+      "label": "verdict.is_blocked",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.198,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.comparison-is-blocked.direct.txt"
+    },
+    {
+      "id": "edit.comparison-is-blocked.optimized",
+      "edit": "comparison-is-blocked",
+      "program": "safety-net",
+      "function": "accord.fn.77",
+      "label": "verdict.is_blocked",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.217,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.comparison-is-blocked.optimized.txt"
+    },
+    {
+      "id": "edit.constant-exit-code.direct",
+      "edit": "constant-exit-code",
+      "program": "safety-net",
+      "function": "accord.fn.205",
+      "label": "hook.exit_code",
+      "variant": "direct",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.194,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.constant-exit-code.direct.txt"
+    },
+    {
+      "id": "edit.constant-exit-code.optimized",
+      "edit": "constant-exit-code",
+      "program": "safety-net",
+      "function": "accord.fn.205",
+      "label": "hook.exit_code",
+      "variant": "optimized",
+      "expected": "refuted",
+      "status": "refuted",
+      "reason": "Value mismatch",
+      "seconds": 0.227,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.constant-exit-code.optimized.txt"
+    },
+    {
+      "id": "edit.harmless-nuw-widened.direct",
+      "edit": "harmless-nuw-widened",
+      "program": "wc",
+      "function": "accord.fn.24",
+      "label": "widened",
+      "variant": "direct",
+      "expected": "validated",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.047,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.harmless-nuw-widened.direct.txt"
+    },
+    {
+      "id": "edit.harmless-nuw-widened.optimized",
+      "edit": "harmless-nuw-widened",
+      "program": "wc",
+      "function": "accord.fn.24",
+      "label": "widened",
+      "variant": "optimized",
+      "expected": "validated",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.319,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.harmless-nuw-widened.optimized.txt"
+    },
+    {
+      "id": "edit.harmless-signed-ascii-space.direct",
+      "edit": "harmless-signed-ascii-space",
+      "program": "wc",
+      "function": "accord.fn.21",
+      "label": "ascii_space",
+      "variant": "direct",
+      "expected": "validated",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.036,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.harmless-signed-ascii-space.direct.txt"
+    },
+    {
+      "id": "edit.harmless-signed-ascii-space.optimized",
+      "edit": "harmless-signed-ascii-space",
+      "program": "wc",
+      "function": "accord.fn.21",
+      "label": "ascii_space",
+      "variant": "optimized",
+      "expected": "validated",
+      "status": "validated",
+      "reason": null,
+      "seconds": 0.044,
+      "changed": true,
+      "loops": {
+        "source": 0,
+        "target": 0
+      },
+      "bounded": false,
+      "memory_model": {
+        "num_nonlocals": 0,
+        "bits_for_bid": 1,
+        "bits_for_offset": 4,
+        "bits_size_t": 4,
+        "bits_ptr_address": 4,
+        "bits_program_pointer": 64,
+        "max_access_size": 0,
+        "bits_byte": 8,
+        "bits_poison_per_byte": 1
+      },
+      "log": "logs/edit.harmless-signed-ascii-space.optimized.txt"
+    }
+  ],
+  "excluded": [
+    {
+      "program": "wc",
+      "function": "accord.fn.31",
+      "label": "position",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.8",
+      "label": "name_end",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.7",
+      "label": "long",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.9",
+      "label": "role",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.11",
+      "label": "cluster",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.10",
+      "label": "choice",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.12",
+      "label": "wrong_total",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.13",
+      "label": "with_total",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.14",
+      "label": "option_at",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.15",
+      "label": "parsed",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.16",
+      "label": "first_operand",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.32",
+      "label": "ascii_control",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.41",
+      "label": "forces_single",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.33",
+      "label": "unprintable",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.42",
+      "label": "has_unprintable",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.36",
+      "label": "c0_controls",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.37",
+      "label": "c1_controls",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.34",
+      "label": "octal_pairs",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.35",
+      "label": "octal",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.38",
+      "label": "octal_escapes",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.39",
+      "label": "escaped",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.40",
+      "label": "written",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.43",
+      "label": "quoted",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.44",
+      "label": "always_quoted",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.52",
+      "label": "value_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.50",
+      "label": "encoding_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.46",
+      "label": "upper",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.47",
+      "label": "folded",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.48",
+      "label": "named",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.49",
+      "label": "multibyte",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.51",
+      "label": "single_byte",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.70",
+      "label": "list_name",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.64",
+      "label": "complain",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.30",
+      "label": "scan",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.machine.0.1",
+      "label": "take",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.80",
+      "label": "fold(Chunks, Reading.start, take)",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.machine.1.1",
+      "label": "add",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.81",
+      "label": "fold(Chunks, Tally.begin, add)",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.55",
+      "label": "counts_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.58",
+      "label": "padded",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.59",
+      "label": "column",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.60",
+      "label": "columns_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.61",
+      "label": "line_of",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.65",
+      "label": "written_line",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.66",
+      "label": "report_input",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.45",
+      "label": "title",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.67",
+      "label": "operand",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.71",
+      "label": "listed",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.83",
+      "label": "fold(Items, r = listed(r: r, name: item) until r.stopped)",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.74",
+      "label": "through",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.72",
+      "label": "sized",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.82",
+      "label": "fold(Items, s = sized(s: s, name: item))",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.75",
+      "label": "file_list_width",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.76",
+      "label": "cannot_open",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.77",
+      "label": "from_list",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.62",
+      "label": "sizes",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.68",
+      "label": "report",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.fn.78",
+      "label": "main",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.compare.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.8",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.11",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.record.3",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.bytes",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.13",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.14",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.0",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.16",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.release.variant.15",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.retain",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "wc",
+      "function": "accord.drop",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "accord.map.size",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "wc",
+      "function": "main",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.56",
+      "label": "variable",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.3",
+      "label": "new_reader",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.6",
+      "label": "waiting",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.4",
+      "label": "joined",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.10",
+      "label": "hex4",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.11",
+      "label": "pair_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.12",
+      "label": "escape_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.5",
+      "label": "append",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.9",
+      "label": "ascii",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.13",
+      "label": "next_byte",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.14",
+      "label": "read_bytes",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.15",
+      "label": "take",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.338",
+      "label": "fold(Chunks, r = take(r: r, chunk: item) until r.bad)",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.16",
+      "label": "read_input",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.217",
+      "label": "json.fresh",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.218",
+      "label": "json.change",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.210",
+      "label": "json.hex",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.211",
+      "label": "json.unit",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.206",
+      "label": "json.at",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.235",
+      "label": "json.alphabet",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.216",
+      "label": "json.scalar",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.212",
+      "label": "json.escape",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.213",
+      "label": "json.plain_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.215",
+      "label": "json.string_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.214",
+      "label": "json.string_token",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.207",
+      "label": "json.digits",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.208",
+      "label": "json.sequence",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.209",
+      "label": "json.number",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.219",
+      "label": "json.atom",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.220",
+      "label": "json.read",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.221",
+      "label": "json.parse_json",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.52",
+      "label": "member",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.53",
+      "label": "field",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.329",
+      "label": "texts.after",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.330",
+      "label": "texts.first_match",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.321",
+      "label": "texts.piece",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.313",
+      "label": "texts.find_from",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.314",
+      "label": "texts.contains",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.325",
+      "label": "texts.contains_any",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.326",
+      "label": "texts.is_dynamic",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.327",
+      "label": "texts.resolve",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.322",
+      "label": "texts.split_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.323",
+      "label": "texts.split_char",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.328",
+      "label": "texts.under",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.331",
+      "label": "texts.normalize_path_segments",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.50",
+      "label": "segments",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.310",
+      "label": "shell.has_control",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.278",
+      "label": "shell.no_word",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.279",
+      "label": "shell.no_line",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.280",
+      "label": "shell.fail",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.288",
+      "label": "shell.expecting",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.282",
+      "label": "shell.with_line",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.335",
+      "label": "shell.added$instance335",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.317",
+      "label": "texts.is_ident_start",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.318",
+      "label": "texts.is_ident_char",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.245",
+      "label": "shell.ident_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.237",
+      "label": "shell.cut",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.246",
+      "label": "shell.is_assignment",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.238",
+      "label": "shell.joined",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.283",
+      "label": "shell.with_nesting",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.284",
+      "label": "shell.leave",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.336",
+      "label": "shell.added$instance336",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.289",
+      "label": "shell.add_word",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.290",
+      "label": "shell.first_word",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.291",
+      "label": "shell.end_word",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.293",
+      "label": "shell.value_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.294",
+      "label": "shell.raw_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.270",
+      "label": "shell.last_slash",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.271",
+      "label": "shell.basename",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.274",
+      "label": "shell.splits",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.273",
+      "label": "shell.takes_value",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.272",
+      "label": "shell.is_wrapper",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.275",
+      "label": "shell.head_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.276",
+      "label": "shell.head_index",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.292",
+      "label": "shell.word_of",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.277",
+      "label": "shell.reads_script",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.239",
+      "label": "shell.text_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.286",
+      "label": "shell.append",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.295",
+      "label": "shell.list_of",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.337",
+      "label": "shell.added$instance337",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.296",
+      "label": "shell.add_command",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.297",
+      "label": "shell.end_command",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.236",
+      "label": "shell.char_at",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.281",
+      "label": "shell.move_to",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.243",
+      "label": "shell.line_end",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.254",
+      "label": "shell.without_tabs",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.315",
+      "label": "texts.ends_with",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.255",
+      "label": "shell.may_join",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.256",
+      "label": "shell.heredoc_body",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.251",
+      "label": "shell.backtick_end",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.258",
+      "label": "shell.go",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.259",
+      "label": "shell.opened",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.249",
+      "label": "shell.ansi_escape",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.250",
+      "label": "shell.ansi_text",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.261",
+      "label": "shell.dollar",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.248",
+      "label": "shell.single_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.260",
+      "label": "shell.closed",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.244",
+      "label": "shell.begins_comment",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.257",
+      "label": "shell.skip_bodies",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.242",
+      "label": "shell.skip_blanks",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.252",
+      "label": "shell.heredoc_delimiter",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.253",
+      "label": "shell.heredoc_opening",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.334",
+      "label": "shell.added$instance334",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.262",
+      "label": "shell.command_move",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.263",
+      "label": "shell.move_on",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.264",
+      "label": "shell.close_from",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.265",
+      "label": "shell.close_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.266",
+      "label": "shell.expansion_end",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.267",
+      "label": "shell.scripts",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.298",
+      "label": "shell.fed_shell",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.299",
+      "label": "shell.feeding",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.300",
+      "label": "shell.read_bodies",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.287",
+      "label": "shell.collect",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.285",
+      "label": "shell.grow",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.302",
+      "label": "shell.read_open",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.247",
+      "label": "shell.is_number",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.303",
+      "label": "shell.read_redirect",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.241",
+      "label": "shell.is_unicode_blank",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.305",
+      "label": "shell.literal",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.268",
+      "label": "shell.quoted_run",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.269",
+      "label": "shell.unquoted",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.301",
+      "label": "shell.read_double",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.304",
+      "label": "shell.plain_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.306",
+      "label": "shell.read_word",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.307",
+      "label": "shell.step",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.308",
+      "label": "shell.read",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.309",
+      "label": "shell.command_of",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.311",
+      "label": "shell.parse_posix",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.41",
+      "label": "with_verdict",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.42",
+      "label": "with_scripts",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.17",
+      "label": "lower",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.18",
+      "label": "program_name",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.40",
+      "label": "moves",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.34",
+      "label": "unknown_folder",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.19",
+      "label": "is_expanded",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.20",
+      "label": "begins_unknown",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.194",
+      "label": "git.has_same_letters",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.196",
+      "label": "git.is_word",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.89",
+      "label": "git.is_long_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.85",
+      "label": "git.has_char_before",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.87",
+      "label": "git.is_short_flag",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.95",
+      "label": "git.is_push_force_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.103",
+      "label": "git.has_force_option",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.99",
+      "label": "git.has_colon_plus",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.101",
+      "label": "git.is_force_refspec",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.105",
+      "label": "git.has_force_refspec",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.107",
+      "label": "git.has_mirror_option",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.97",
+      "label": "git.is_push_delete_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.109",
+      "label": "git.has_delete_option",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.111",
+      "label": "git.has_delete_refspec",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.116",
+      "label": "git.push_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.119",
+      "label": "git.has_hard_option",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.122",
+      "label": "git.reset_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.125",
+      "label": "git.is_clean_force_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.131",
+      "label": "git.has_clean_force",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.127",
+      "label": "git.is_dry_run_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.91",
+      "label": "git.does_abbreviate",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.93",
+      "label": "git.could_be_value",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.129",
+      "label": "git.has_dry_run",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.135",
+      "label": "git.clean_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.83",
+      "label": "git.find_options_end",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.140",
+      "label": "git.is_path_shaped",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.142",
+      "label": "git.checkout_width",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.144",
+      "label": "git.find_path",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.138",
+      "label": "git.is_checkout_force_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.146",
+      "label": "git.has_overwrite",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.148",
+      "label": "git.has_new_branch",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.154",
+      "label": "git.checkout_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.157",
+      "label": "git.is_branch_delete_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.161",
+      "label": "git.has_branch_delete",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.159",
+      "label": "git.is_branch_force_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.163",
+      "label": "git.has_branch_force",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.166",
+      "label": "git.branch_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.169",
+      "label": "git.has_drop",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.172",
+      "label": "git.stash_from",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.179",
+      "label": "git.is_restore_operand",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.187",
+      "label": "git.has_operand",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.175",
+      "label": "git.is_worktree_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.183",
+      "label": "git.has_worktree",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.177",
+      "label": "git.is_staged_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.181",
+      "label": "git.is_restore_option",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.185",
+      "label": "git.has_staged",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.191",
+      "label": "git.restore_from",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.198",
+      "label": "git.apply_rule",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.200",
+      "label": "git.analyze_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.201",
+      "label": "git.analyze_git",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.59",
+      "label": "delete.find_options_end",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.61",
+      "label": "delete.has_recursive_letter",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.63",
+      "label": "delete.is_recursive_flag",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.65",
+      "label": "delete.has_recursive_flag",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.35",
+      "label": "end_of_options",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.36",
+      "label": "operands",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.31",
+      "label": "folder",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.32",
+      "label": "listed",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.27",
+      "label": "has_glob",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.28",
+      "label": "may_climb",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.29",
+      "label": "is_windows",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.30",
+      "label": "resolved",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.67",
+      "label": "delete.does_follow",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.69",
+      "label": "delete.is_within",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.72",
+      "label": "delete.is_safe_under",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.74",
+      "label": "delete.target_verdict",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.75",
+      "label": "delete.verdict_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.76",
+      "label": "delete.analyze_rm",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.38",
+      "label": "rm_from",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.78",
+      "label": "verdict.first_blocked",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.79",
+      "label": "verdict.combine_verdicts",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.39",
+      "label": "rm_verdict",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.33",
+      "label": "with_folders",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.37",
+      "label": "after_cd",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.43",
+      "label": "with_folder",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.25",
+      "label": "spaced",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.21",
+      "label": "operand",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.22",
+      "label": "option_width",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.23",
+      "label": "past",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.24",
+      "label": "shell_call",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.26",
+      "label": "call_of",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.44",
+      "label": "may_move",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.45",
+      "label": "survey_command",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.46",
+      "label": "survey",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.47",
+      "label": "verdict_at",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.48",
+      "label": "script_at",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.49",
+      "label": "judged",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.51",
+      "label": "judge",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.54",
+      "label": "read_command",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.55",
+      "label": "read_call",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.81",
+      "label": "verdict.reason",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.202",
+      "label": "hook.decide_hook",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.229",
+      "label": "json.child",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.222",
+      "label": "json.cat",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.223",
+      "label": "json.code",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.224",
+      "label": "json.hex4",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.225",
+      "label": "json.pair",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.226",
+      "label": "json.encoded",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.227",
+      "label": "json.quoted",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.332",
+      "label": "json.member$instance332",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.228",
+      "label": "json.container",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.333",
+      "label": "json.member$instance333",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.231",
+      "label": "json.render",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.232",
+      "label": "json.build",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.233",
+      "label": "json.format_json",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.203",
+      "label": "hook.quote",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.204",
+      "label": "hook.format_deny_json",
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.fn.57",
+      "label": "main",
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.compare.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.0",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.bytes",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.0",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.0",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.4",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.5",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.5",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.8",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.variant.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.7",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.4",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.20",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.11",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.13",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.11",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.13",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.19",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.18",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.18",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.14",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.15",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.12",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.16",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.10",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.1",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.record.9",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.1",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.3",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.insert.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.reuse.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.grow.shared.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.share.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.drop.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.node.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.balance.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.right.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.rotate.left.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.bool",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.list.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.compare.list.text",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.compare.variant.1",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.1",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.enum",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.find.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.2",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.5",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.record.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.i64.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.keys.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.fill.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.map.text.i64",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.release.variant.6",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.retain",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr, void"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.drop",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "accord.map.size",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": false,
+      "reason": "its signature uses ptr"
+    },
+    {
+      "program": "safety-net",
+      "function": "main",
+      "label": null,
+      "class": "excluded",
+      "left_in_whole_module": true,
+      "reason": "its signature uses ptr"
+    }
+  ],
+  "whole_module": {
+    "wc": {
+      "defined": 99,
+      "left_after_O2": [
+        "accord.fn.10",
+        "accord.fn.11",
+        "accord.fn.12",
+        "accord.fn.13",
+        "accord.fn.14",
+        "accord.fn.15",
+        "accord.fn.31",
+        "accord.fn.33",
+        "accord.fn.38",
+        "accord.fn.39",
+        "accord.fn.43",
+        "accord.fn.44",
+        "accord.fn.47",
+        "accord.fn.48",
+        "accord.fn.53",
+        "accord.fn.59",
+        "accord.fn.61",
+        "accord.fn.63",
+        "accord.fn.64",
+        "accord.fn.65",
+        "accord.fn.66",
+        "accord.fn.67",
+        "accord.fn.69",
+        "accord.fn.7",
+        "accord.fn.74",
+        "accord.fn.78",
+        "accord.fn.8",
+        "accord.fn.9",
+        "accord.release.list.text",
+        "accord.release.record.3",
+        "accord.release.text",
+        "accord.release.variant.12",
+        "accord.release.variant.13",
+        "accord.release.variant.14",
+        "accord.release.variant.15",
+        "accord.release.variant.16",
+        "main"
+      ],
+      "eliminated_by_O2": [
+        "accord.compare.text",
+        "accord.drop",
+        "accord.fn.16",
+        "accord.fn.17",
+        "accord.fn.18",
+        "accord.fn.21",
+        "accord.fn.22",
+        "accord.fn.23",
+        "accord.fn.24",
+        "accord.fn.25",
+        "accord.fn.26",
+        "accord.fn.27",
+        "accord.fn.28",
+        "accord.fn.29",
+        "accord.fn.30",
+        "accord.fn.32",
+        "accord.fn.34",
+        "accord.fn.35",
+        "accord.fn.36",
+        "accord.fn.37",
+        "accord.fn.40",
+        "accord.fn.41",
+        "accord.fn.42",
+        "accord.fn.45",
+        "accord.fn.46",
+        "accord.fn.49",
+        "accord.fn.50",
+        "accord.fn.51",
+        "accord.fn.52",
+        "accord.fn.55",
+        "accord.fn.56",
+        "accord.fn.57",
+        "accord.fn.58",
+        "accord.fn.60",
+        "accord.fn.62",
+        "accord.fn.68",
+        "accord.fn.70",
+        "accord.fn.71",
+        "accord.fn.72",
+        "accord.fn.73",
+        "accord.fn.75",
+        "accord.fn.76",
+        "accord.fn.77",
+        "accord.fn.79",
+        "accord.fn.80",
+        "accord.fn.81",
+        "accord.fn.82",
+        "accord.fn.83",
+        "accord.machine.0.0",
+        "accord.machine.0.1",
+        "accord.machine.1.0",
+        "accord.machine.1.1",
+        "accord.map.size",
+        "accord.release.bytes",
+        "accord.release.variant.0",
+        "accord.release.variant.10",
+        "accord.release.variant.11",
+        "accord.release.variant.2",
+        "accord.release.variant.7",
+        "accord.release.variant.8",
+        "accord.release.variant.9",
+        "accord.retain"
+      ],
+      "added_by_O2": []
+    },
+    "safety-net": {
+      "defined": 455,
+      "left_after_O2": [
+        "accord.compare.text",
+        "accord.find.map.text.i64",
+        "accord.fn.10",
+        "accord.fn.172",
+        "accord.fn.19",
+        "accord.fn.191",
+        "accord.fn.196",
+        "accord.fn.198",
+        "accord.fn.202",
+        "accord.fn.208",
+        "accord.fn.209",
+        "accord.fn.21",
+        "accord.fn.211",
+        "accord.fn.214",
+        "accord.fn.218",
+        "accord.fn.221",
+        "accord.fn.222",
+        "accord.fn.224",
+        "accord.fn.227",
+        "accord.fn.228",
+        "accord.fn.229",
+        "accord.fn.236",
+        "accord.fn.238",
+        "accord.fn.241",
+        "accord.fn.242",
+        "accord.fn.243",
+        "accord.fn.246",
+        "accord.fn.250",
+        "accord.fn.251",
+        "accord.fn.253",
+        "accord.fn.256",
+        "accord.fn.258",
+        "accord.fn.259",
+        "accord.fn.26",
+        "accord.fn.260",
+        "accord.fn.261",
+        "accord.fn.264",
+        "accord.fn.266",
+        "accord.fn.267",
+        "accord.fn.27",
+        "accord.fn.271",
+        "accord.fn.276",
+        "accord.fn.277",
+        "accord.fn.280",
+        "accord.fn.281",
+        "accord.fn.282",
+        "accord.fn.283",
+        "accord.fn.284",
+        "accord.fn.285",
+        "accord.fn.286",
+        "accord.fn.287",
+        "accord.fn.289",
+        "accord.fn.291",
+        "accord.fn.292",
+        "accord.fn.295",
+        "accord.fn.296",
+        "accord.fn.297",
+        "accord.fn.30",
+        "accord.fn.301",
+        "accord.fn.308",
+        "accord.fn.311",
+        "accord.fn.313",
+        "accord.fn.315",
+        "accord.fn.317",
+        "accord.fn.32",
+        "accord.fn.323",
+        "accord.fn.327",
+        "accord.fn.328",
+        "accord.fn.330",
+        "accord.fn.331",
+        "accord.fn.334",
+        "accord.fn.34",
+        "accord.fn.36",
+        "accord.fn.4",
+        "accord.fn.41",
+        "accord.fn.42",
+        "accord.fn.43",
+        "accord.fn.44",
+        "accord.fn.45",
+        "accord.fn.49",
+        "accord.fn.5",
+        "accord.fn.50",
+        "accord.fn.51",
+        "accord.fn.52",
+        "accord.fn.53",
+        "accord.fn.54",
+        "accord.fn.55",
+        "accord.fn.56",
+        "accord.fn.57",
+        "accord.fn.6",
+        "accord.fn.65",
+        "accord.fn.69",
+        "accord.fn.79",
+        "accord.fn.83",
+        "accord.fn.85",
+        "accord.fn.87",
+        "accord.fn.93",
+        "accord.keys.map.i64.record.9",
+        "accord.map.balance.map.i64.enum",
+        "accord.map.balance.map.i64.i64",
+        "accord.map.balance.map.i64.list.text",
+        "accord.map.balance.map.i64.record.10",
+        "accord.map.balance.map.i64.record.12",
+        "accord.map.balance.map.i64.record.2",
+        "accord.map.balance.map.i64.record.6",
+        "accord.map.balance.map.i64.record.7",
+        "accord.map.balance.map.i64.record.9",
+        "accord.map.balance.map.i64.text",
+        "accord.map.balance.map.text.i64",
+        "accord.map.fill.map.i64.enum",
+        "accord.map.fill.map.i64.i64",
+        "accord.map.fill.map.i64.list.text",
+        "accord.map.fill.map.i64.record.10",
+        "accord.map.fill.map.i64.record.2",
+        "accord.map.fill.map.i64.record.6",
+        "accord.map.fill.map.i64.record.9",
+        "accord.map.fill.map.i64.text",
+        "accord.map.fill.map.text.i64",
+        "accord.map.grow.map.i64.enum",
+        "accord.map.grow.map.i64.i64",
+        "accord.map.grow.map.i64.list.text",
+        "accord.map.grow.map.i64.record.10",
+        "accord.map.grow.map.i64.record.12",
+        "accord.map.grow.map.i64.record.2",
+        "accord.map.grow.map.i64.record.6",
+        "accord.map.grow.map.i64.record.7",
+        "accord.map.grow.map.i64.record.9",
+        "accord.map.grow.map.i64.text",
+        "accord.map.grow.map.text.i64",
+        "accord.map.grow.shared.map.i64.enum",
+        "accord.map.grow.shared.map.i64.i64",
+        "accord.map.grow.shared.map.i64.list.text",
+        "accord.map.grow.shared.map.i64.record.10",
+        "accord.map.grow.shared.map.i64.record.12",
+        "accord.map.grow.shared.map.i64.record.2",
+        "accord.map.grow.shared.map.i64.record.6",
+        "accord.map.grow.shared.map.i64.record.7",
+        "accord.map.grow.shared.map.i64.record.9",
+        "accord.map.grow.shared.map.i64.text",
+        "accord.map.grow.shared.map.text.i64",
+        "accord.release.list.enum",
+        "accord.release.list.i64",
+        "accord.release.list.list.text",
+        "accord.release.list.text",
+        "accord.release.map.i64.enum",
+        "accord.release.map.i64.i64",
+        "accord.release.map.i64.list.text",
+        "accord.release.map.i64.record.10",
+        "accord.release.map.i64.record.12",
+        "accord.release.map.i64.record.2",
+        "accord.release.map.i64.record.6",
+        "accord.release.map.i64.record.7",
+        "accord.release.map.i64.record.9",
+        "accord.release.map.i64.text",
+        "accord.release.map.text.i64",
+        "accord.release.record.1",
+        "accord.release.record.13",
+        "accord.release.record.16",
+        "accord.release.record.18",
+        "accord.release.record.2",
+        "accord.release.record.3",
+        "accord.release.record.4",
+        "accord.release.record.5",
+        "accord.release.record.6",
+        "accord.release.record.7",
+        "accord.release.record.8",
+        "accord.release.record.9",
+        "accord.release.text",
+        "accord.release.variant.1",
+        "accord.release.variant.12",
+        "accord.retain.record.11",
+        "accord.retain.record.13",
+        "main"
+      ],
+      "eliminated_by_O2": [
+        "accord.compare.list.text",
+        "accord.compare.variant.1",
+        "accord.drop",
+        "accord.find.map.i64.enum",
+        "accord.find.map.i64.i64",
+        "accord.find.map.i64.list.text",
+        "accord.find.map.i64.record.10",
+        "accord.find.map.i64.record.12",
+        "accord.find.map.i64.record.2",
+        "accord.find.map.i64.record.6",
+        "accord.find.map.i64.record.7",
+        "accord.find.map.i64.record.9",
+        "accord.find.map.i64.text",
+        "accord.fn.101",
+        "accord.fn.103",
+        "accord.fn.105",
+        "accord.fn.107",
+        "accord.fn.109",
+        "accord.fn.11",
+        "accord.fn.111",
+        "accord.fn.116",
+        "accord.fn.119",
+        "accord.fn.12",
+        "accord.fn.122",
+        "accord.fn.125",
+        "accord.fn.127",
+        "accord.fn.129",
+        "accord.fn.13",
+        "accord.fn.131",
+        "accord.fn.135",
+        "accord.fn.138",
+        "accord.fn.14",
+        "accord.fn.140",
+        "accord.fn.142",
+        "accord.fn.144",
+        "accord.fn.146",
+        "accord.fn.148",
+        "accord.fn.15",
+        "accord.fn.154",
+        "accord.fn.157",
+        "accord.fn.159",
+        "accord.fn.16",
+        "accord.fn.161",
+        "accord.fn.163",
+        "accord.fn.166",
+        "accord.fn.169",
+        "accord.fn.17",
+        "accord.fn.175",
+        "accord.fn.177",
+        "accord.fn.179",
+        "accord.fn.18",
+        "accord.fn.181",
+        "accord.fn.183",
+        "accord.fn.185",
+        "accord.fn.187",
+        "accord.fn.194",
+        "accord.fn.20",
+        "accord.fn.200",
+        "accord.fn.201",
+        "accord.fn.203",
+        "accord.fn.204",
+        "accord.fn.205",
+        "accord.fn.206",
+        "accord.fn.207",
+        "accord.fn.210",
+        "accord.fn.212",
+        "accord.fn.213",
+        "accord.fn.215",
+        "accord.fn.216",
+        "accord.fn.217",
+        "accord.fn.219",
+        "accord.fn.22",
+        "accord.fn.220",
+        "accord.fn.223",
+        "accord.fn.225",
+        "accord.fn.226",
+        "accord.fn.23",
+        "accord.fn.231",
+        "accord.fn.232",
+        "accord.fn.233",
+        "accord.fn.235",
+        "accord.fn.237",
+        "accord.fn.239",
+        "accord.fn.24",
+        "accord.fn.244",
+        "accord.fn.245",
+        "accord.fn.247",
+        "accord.fn.248",
+        "accord.fn.249",
+        "accord.fn.25",
+        "accord.fn.252",
+        "accord.fn.254",
+        "accord.fn.255",
+        "accord.fn.257",
+        "accord.fn.262",
+        "accord.fn.263",
+        "accord.fn.265",
+        "accord.fn.268",
+        "accord.fn.269",
+        "accord.fn.270",
+        "accord.fn.272",
+        "accord.fn.273",
+        "accord.fn.274",
+        "accord.fn.275",
+        "accord.fn.278",
+        "accord.fn.279",
+        "accord.fn.28",
+        "accord.fn.288",
+        "accord.fn.29",
+        "accord.fn.290",
+        "accord.fn.293",
+        "accord.fn.294",
+        "accord.fn.298",
+        "accord.fn.299",
+        "accord.fn.3",
+        "accord.fn.300",
+        "accord.fn.302",
+        "accord.fn.303",
+        "accord.fn.304",
+        "accord.fn.305",
+        "accord.fn.306",
+        "accord.fn.307",
+        "accord.fn.309",
+        "accord.fn.31",
+        "accord.fn.310",
+        "accord.fn.314",
+        "accord.fn.318",
+        "accord.fn.321",
+        "accord.fn.322",
+        "accord.fn.325",
+        "accord.fn.326",
+        "accord.fn.329",
+        "accord.fn.33",
+        "accord.fn.332",
+        "accord.fn.333",
+        "accord.fn.335",
+        "accord.fn.336",
+        "accord.fn.337",
+        "accord.fn.338",
+        "accord.fn.35",
+        "accord.fn.37",
+        "accord.fn.38",
+        "accord.fn.39",
+        "accord.fn.40",
+        "accord.fn.46",
+        "accord.fn.47",
+        "accord.fn.48",
+        "accord.fn.59",
+        "accord.fn.61",
+        "accord.fn.63",
+        "accord.fn.67",
+        "accord.fn.7",
+        "accord.fn.72",
+        "accord.fn.74",
+        "accord.fn.75",
+        "accord.fn.76",
+        "accord.fn.77",
+        "accord.fn.78",
+        "accord.fn.8",
+        "accord.fn.81",
+        "accord.fn.89",
+        "accord.fn.9",
+        "accord.fn.91",
+        "accord.fn.95",
+        "accord.fn.97",
+        "accord.fn.99",
+        "accord.insert.map.i64.enum",
+        "accord.insert.map.i64.i64",
+        "accord.insert.map.i64.list.text",
+        "accord.insert.map.i64.record.10",
+        "accord.insert.map.i64.record.12",
+        "accord.insert.map.i64.record.2",
+        "accord.insert.map.i64.record.6",
+        "accord.insert.map.i64.record.7",
+        "accord.insert.map.i64.record.9",
+        "accord.insert.map.i64.text",
+        "accord.insert.map.text.i64",
+        "accord.keys.map.i64.enum",
+        "accord.keys.map.i64.i64",
+        "accord.keys.map.i64.list.text",
+        "accord.keys.map.i64.record.10",
+        "accord.keys.map.i64.record.2",
+        "accord.keys.map.i64.record.6",
+        "accord.keys.map.i64.text",
+        "accord.keys.map.text.i64",
+        "accord.map.drop.map.i64.enum",
+        "accord.map.drop.map.i64.i64",
+        "accord.map.drop.map.i64.list.text",
+        "accord.map.drop.map.i64.record.10",
+        "accord.map.drop.map.i64.record.12",
+        "accord.map.drop.map.i64.record.2",
+        "accord.map.drop.map.i64.record.6",
+        "accord.map.drop.map.i64.record.7",
+        "accord.map.drop.map.i64.record.9",
+        "accord.map.drop.map.i64.text",
+        "accord.map.drop.map.text.i64",
+        "accord.map.node.map.i64.enum",
+        "accord.map.node.map.i64.i64",
+        "accord.map.node.map.i64.list.text",
+        "accord.map.node.map.i64.record.10",
+        "accord.map.node.map.i64.record.12",
+        "accord.map.node.map.i64.record.2",
+        "accord.map.node.map.i64.record.6",
+        "accord.map.node.map.i64.record.7",
+        "accord.map.node.map.i64.record.9",
+        "accord.map.node.map.i64.text",
+        "accord.map.node.map.text.i64",
+        "accord.map.reuse.map.i64.enum",
+        "accord.map.reuse.map.i64.i64",
+        "accord.map.reuse.map.i64.list.text",
+        "accord.map.reuse.map.i64.record.10",
+        "accord.map.reuse.map.i64.record.12",
+        "accord.map.reuse.map.i64.record.2",
+        "accord.map.reuse.map.i64.record.6",
+        "accord.map.reuse.map.i64.record.7",
+        "accord.map.reuse.map.i64.record.9",
+        "accord.map.reuse.map.i64.text",
+        "accord.map.reuse.map.text.i64",
+        "accord.map.rotate.left.map.i64.enum",
+        "accord.map.rotate.left.map.i64.i64",
+        "accord.map.rotate.left.map.i64.list.text",
+        "accord.map.rotate.left.map.i64.record.10",
+        "accord.map.rotate.left.map.i64.record.12",
+        "accord.map.rotate.left.map.i64.record.2",
+        "accord.map.rotate.left.map.i64.record.6",
+        "accord.map.rotate.left.map.i64.record.7",
+        "accord.map.rotate.left.map.i64.record.9",
+        "accord.map.rotate.left.map.i64.text",
+        "accord.map.rotate.left.map.text.i64",
+        "accord.map.rotate.right.map.i64.enum",
+        "accord.map.rotate.right.map.i64.i64",
+        "accord.map.rotate.right.map.i64.list.text",
+        "accord.map.rotate.right.map.i64.record.10",
+        "accord.map.rotate.right.map.i64.record.12",
+        "accord.map.rotate.right.map.i64.record.2",
+        "accord.map.rotate.right.map.i64.record.6",
+        "accord.map.rotate.right.map.i64.record.7",
+        "accord.map.rotate.right.map.i64.record.9",
+        "accord.map.rotate.right.map.i64.text",
+        "accord.map.rotate.right.map.text.i64",
+        "accord.map.share.map.i64.enum",
+        "accord.map.share.map.i64.i64",
+        "accord.map.share.map.i64.list.text",
+        "accord.map.share.map.i64.record.10",
+        "accord.map.share.map.i64.record.12",
+        "accord.map.share.map.i64.record.2",
+        "accord.map.share.map.i64.record.6",
+        "accord.map.share.map.i64.record.7",
+        "accord.map.share.map.i64.record.9",
+        "accord.map.share.map.i64.text",
+        "accord.map.share.map.text.i64",
+        "accord.map.size",
+        "accord.release.bytes",
+        "accord.release.list.bool",
+        "accord.release.list.record.9",
+        "accord.release.record.0",
+        "accord.release.record.10",
+        "accord.release.record.11",
+        "accord.release.record.12",
+        "accord.release.record.14",
+        "accord.release.record.15",
+        "accord.release.record.19",
+        "accord.release.record.20",
+        "accord.release.variant.0",
+        "accord.release.variant.10",
+        "accord.release.variant.2",
+        "accord.release.variant.5",
+        "accord.release.variant.6",
+        "accord.release.variant.7",
+        "accord.retain",
+        "accord.retain.record.0",
+        "accord.retain.record.1",
+        "accord.retain.record.10",
+        "accord.retain.record.12",
+        "accord.retain.record.18",
+        "accord.retain.record.2",
+        "accord.retain.record.4",
+        "accord.retain.record.5",
+        "accord.retain.record.6",
+        "accord.retain.record.7",
+        "accord.retain.record.9",
+        "accord.retain.variant.6"
+      ],
+      "added_by_O2": []
+    }
+  }
+}
