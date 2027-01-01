@@ -11,7 +11,7 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
         let mut add = |code: C, line: usize, evidence: String| {
             out.push(json!({
                 "code": code.name(), "action": code.action(), "authority": "compiler",
-                "severity": if matches!(code, C::SurvivingMutant | C::MutationIncomplete) { "warning" } else { "error" },
+                "severity": if matches!(code, C::SurvivingMutant | C::MutationIncomplete | C::EmptyDomain | C::IdleEnsures) { "warning" } else { "error" },
                 "function": d.name, "definition": d.hash, "file": d.file,
                 "line": line, "evidence": evidence,
             }));
@@ -66,6 +66,26 @@ pub(super) fn findings(report: &Report) -> Vec<Value> {
             };
             if let Some(code) = code {
                 add(code, d.line, format!("/definitions/{index}/openness"));
+            }
+        }
+        if report.empty_domains.contains(&d.name) {
+            add(
+                C::EmptyDomain,
+                d.line,
+                format!("/definitions/{index}/specification"),
+            );
+        }
+        for idle in report.idle_ensures.iter().filter(|i| i.function == d.name) {
+            if let Some(i) = d
+                .specification
+                .iter()
+                .position(|(line, text)| *line == idle.line && *text == idle.clause)
+            {
+                add(
+                    C::IdleEnsures,
+                    idle.line,
+                    format!("/definitions/{index}/specification/{i}"),
+                );
             }
         }
         if let Some(s) = report.strength.iter().find(|s| s.function == d.name) {

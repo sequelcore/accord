@@ -264,7 +264,7 @@ fn check_json_writes_the_versioned_receipt() {
     );
     let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("the receipt is JSON");
-    assert_eq!(receipt["receipt"], 18);
+    assert_eq!(receipt["receipt"], 19);
     assert_eq!(receipt["standing"], "failed");
     let larger = &receipt["definitions"][0];
     assert_eq!(larger["name"], "larger");
@@ -372,8 +372,88 @@ fn check_exits_3_when_nothing_is_checked() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("unverified"));
 }
 
-/// A proof under `requires` no input meets covers no call: the text
-/// receipt says so above itself, and nothing else changes.
+#[test]
+fn check_distinguishes_examples_and_safety_from_postconditions() {
+    let path = case("receipt-standing");
+    let text = accord(&["check", &path]);
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert_eq!(text.status.code(), Some(0), "{text:?}");
+    let output = accord(&["check", &path, "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let definitions = receipt["definitions"].as_array().unwrap();
+    assert_eq!(definitions.len(), 4);
+    for (d, (name, standing)) in definitions.iter().zip([
+        ("safe", "no_postcondition"),
+        ("sampled", "no_postcondition"),
+        ("specified", "verified"),
+        ("caller", "verified"),
+    ]) {
+        assert_eq!(d["name"], name);
+        assert_eq!(d["standing"], standing);
+        assert_eq!(d["unverified_callees"], serde_json::json!([]));
+        assert!(
+            stdout.contains(&format!("standing     {name}: {standing}")),
+            "{stdout}"
+        );
+    }
+    assert_eq!(receipt["standing"], "no_postcondition");
+    assert!(stdout.contains("standing     the file: no_postcondition"));
+}
+
+#[test]
+fn a_helper_without_ensures_still_builds_and_runs() {
+    let folder = Folder::new("helper");
+    folder.write("main.accord", "fn zero() -> i32 { 0 }\nexample zero() == 0\nfn main(args: List<Text>) -> i32 { zero() }\n");
+    for args in [
+        &["build", "main.accord", "--out", "built"][..],
+        &["run", "main.accord"],
+    ] {
+        let (code, stdout, stderr) = accord_in(&folder.0, args);
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+    }
+}
+
+#[test]
+fn check_reports_only_proved_vacuity_with_source_evidence() {
+    let output = accord(&["check", &case("receipt-vacuity"), "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let j: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let warnings: Vec<_> = j["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| matches!(d["code"].as_str(), Some("ACC0019" | "ACC0020")))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{}", j["diagnostics"]);
+    for (warning, code, name, line, pointer) in [
+        (
+            warnings[0],
+            "ACC0019",
+            "impossible",
+            3,
+            "/definitions/0/specification",
+        ),
+        (
+            warnings[1],
+            "ACC0020",
+            "reachable",
+            14,
+            "/definitions/1/specification/2",
+        ),
+    ] {
+        assert_eq!(warning["code"], code);
+        assert_eq!(warning["function"], name);
+        assert_eq!(warning["line"], line);
+        assert_eq!(warning["severity"], "warning");
+        assert_eq!(warning["action"], "review_specification");
+        assert_eq!(warning["evidence"], pointer);
+        assert!(j.pointer(pointer).is_some());
+    }
+    assert_eq!(j["standing"], "verified");
+}
+
+/// A proof under `requires` no input meets covers no call.
 #[test]
 fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
     let dir = std::env::temp_dir().join(format!("accord-empty-domain-{}", std::process::id()));
@@ -421,18 +501,15 @@ fn check_warns_when_no_input_meets_the_requires_and_changes_nothing_else() {
         text.1
     );
     assert_eq!(json.0, Some(0));
-    assert!(
-        json.1.starts_with('{') && !json.1.contains("warning"),
-        "{}",
-        json.1
-    );
+    let receipt: serde_json::Value = serde_json::from_str(&json.1).unwrap();
+    assert_eq!(receipt["diagnostics"][0]["code"], "ACC0019");
     assert_eq!(control.0, Some(0));
     assert!(!control.1.contains("warning"), "{}", control.1);
 }
 
 /// An `implies` whose left side no input meets says nothing, whether the
 /// `requires`, the type or the left side itself rules the input out. The
-/// proof stands, so only the text view warns.
+/// proof stands and both views warn.
 #[test]
 fn check_warns_of_an_implies_no_input_reaches_and_changes_nothing_else() {
     for (name, line, clause) in [
@@ -466,7 +543,20 @@ fn check_warns_of_an_implies_no_input_reaches_and_changes_nothing_else() {
         );
         let json = accord(&["check", &case(name), "--json"]);
         assert_eq!(json.status.code(), Some(0));
-        assert!(!String::from_utf8_lossy(&json.stdout).contains("warning"));
+        let receipt: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let warning = receipt["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["code"] == "ACC0020")
+            .unwrap();
+        assert_eq!(warning["line"], line);
+        assert_eq!(
+            receipt
+                .pointer(warning["evidence"].as_str().unwrap())
+                .unwrap()["text"],
+            clause
+        );
     }
 }
 
@@ -555,6 +645,15 @@ fn check_says_what_a_rejected_name_would_be_taken_for() {
 /// receipt's conclusions are.
 #[test]
 fn check_withholds_the_warning_when_the_requires_rest_on_an_undefined_spec_function() {
+    let json = accord(&["check", &case("spec-fn-row-blocked-fault"), "--json"]);
+    let receipt: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(
+        !receipt["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| matches!(d["code"].as_str(), Some("ACC0019" | "ACC0020")))
+    );
     let output = accord(&["check", &case("spec-fn-row-blocked-fault")]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "`bad` fails:\n{stdout}");

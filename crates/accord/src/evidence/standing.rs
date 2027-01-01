@@ -38,6 +38,10 @@ pub(super) fn standing_of<'a>(
     match (failed, open, any) {
         (true, _, _) => Standing::Failed,
         (false, true, _) => Standing::Incomplete,
+        // Only ordinary functions with ensures have an open-case search.
+        (false, false, true) if kind == DefinitionKind::Function && openness.is_none() => {
+            Standing::NoPostcondition
+        }
         (false, false, true) => Standing::Verified,
         // A spec function claims only that its body is defined for every
         // input, and each operation that could leave it undefined carries an
@@ -51,7 +55,7 @@ pub(super) fn standing_of<'a>(
 /// assume a contract, or rest on a spec function's definition, that isn't
 /// verified is incomplete at best.
 pub(super) fn with_callees(own: Standing, callees: &[String], specs: &[String]) -> Standing {
-    if own == Standing::Verified && !(callees.is_empty() && specs.is_empty()) {
+    if own.passed() && !(callees.is_empty() && specs.is_empty()) {
         Standing::Incomplete
     } else {
         own
@@ -102,6 +106,8 @@ pub(super) fn file_standing(definitions: &[Definition]) -> Standing {
         Standing::Failed
     } else if !definitions.is_empty() && all(Standing::Verified) {
         Standing::Verified
+    } else if !definitions.is_empty() && definitions.iter().all(|d| d.standing.passed()) {
+        Standing::NoPostcondition
     } else if all(Standing::Unverified) {
         Standing::Unverified
     } else {
@@ -161,7 +167,10 @@ mod tests {
                 None,
             )
         };
-        assert_eq!(of(&[&proved], &[&example(Run::Passed)]), Standing::Verified);
+        assert_eq!(
+            of(&[&proved], &[&example(Run::Passed)]),
+            Standing::NoPostcondition
+        );
         assert_eq!(of(&[&proved, &undecided], &[]), Standing::Incomplete);
         assert_eq!(of(&[&undecided, &refuted], &[]), Standing::Failed);
         assert_eq!(of(&[&proved], &[&failed]), Standing::Failed);
@@ -267,6 +276,10 @@ mod tests {
         let names = ["g".to_string()];
         use Standing::{Failed, Incomplete, Verified};
         assert_eq!(with_callees(Verified, &[], &[]), Verified);
+        assert_eq!(
+            with_callees(Standing::NoPostcondition, &names, &[]),
+            Incomplete
+        );
         assert_eq!(with_callees(Verified, &names, &[]), Incomplete);
         assert_eq!(with_callees(Verified, &[], &names), Incomplete);
         assert_eq!(with_callees(Failed, &[], &names), Failed);
@@ -304,6 +317,11 @@ mod tests {
             file_standing(&definitions)
         };
         use Standing::{Failed, Incomplete, Unverified, Verified};
+        assert_eq!(
+            with(&[Verified, Standing::NoPostcondition]),
+            Standing::NoPostcondition
+        );
+        assert_eq!(with(&[Standing::NoPostcondition, Unverified]), Incomplete);
         assert_eq!(with(&[Verified, Verified]), Verified);
         assert_eq!(with(&[Verified, Unverified]), Incomplete);
         assert_eq!(with(&[Verified, Incomplete]), Incomplete);

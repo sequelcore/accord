@@ -410,7 +410,7 @@ fn generic_lookup_has_one_proof_and_concrete_witnesses() {
         assert_eq!(outcomes(&report), expected(source));
         let json: serde_json::Value =
             serde_json::from_str(&accord::receipt::json(&report, "find.accord")).unwrap();
-        assert_eq!(json["receipt"], 18);
+        assert_eq!(json["receipt"], 19);
         let defs = json["definitions"].as_array().unwrap();
         assert_eq!(defs[0]["scope"]["kind"], "parametric");
         assert_eq!(defs[0]["scope"]["parameters"][0]["bound"], "Ord");

@@ -49,11 +49,11 @@ export async function check(source, disconnect) {
       if (bytes > 2 ** 20) throw new Error('Receipt exceeds 1 MiB.')
       const json = Buffer.concat(chunks).toString('utf8')
       const receipt = JSON.parse(json.replaceAll(JSON.stringify(file), '"play.accord"'))
-      const expected = { verified: 0, failed: 1, incomplete: 3, unverified: 3 }
+      const expected = { verified: 0, no_postcondition: 0, failed: 1, incomplete: 3, unverified: 3 }
       const valid = receipt.status === 'checked'
         ? expected[receipt.standing] === code
         : ['rejected', 'unavailable'].includes(receipt.status) && receipt.standing === null && code === 4
-      if (!valid || receipt.receipt !== 18) throw new Error('Unexpected compiler receipt.')
+      if (!valid || receipt.receipt !== 19) throw new Error('Unexpected compiler receipt.')
       return receipt
     } finally {
       signal.removeEventListener('abort', abort)

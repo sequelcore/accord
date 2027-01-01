@@ -130,7 +130,14 @@ fn breaking_the_contract_keeps_the_example_passing() {
 fn run_guide_proves_the_maximum_and_the_output_length() {
     let solvers = Solvers::from_env().expect("solvers");
     let report = verify(&program(RUN), &solvers).expect("run guide checks");
-    assert_eq!(report.standing, Standing::Verified);
+    assert_eq!(report.standing, Standing::NoPostcondition);
+    for (name, expected) in [
+        ("larger", Standing::Verified),
+        ("main", Standing::NoPostcondition),
+    ] {
+        let definition = report.definitions.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(definition.standing, expected, "{name}");
+    }
     assert_eq!(report.examples.len(), 1);
     assert_eq!(report.verdicts.len(), 3);
 }

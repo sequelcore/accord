@@ -35,7 +35,7 @@ use crate::package::{MANIFEST, STANDARD, fast_check};
 use crate::syntax::tree::{SyntaxTree, parse_tree};
 use crate::{
     CancelToken, Cancelled, DiagnosticCode, Inputs, Openness, Outcome, Overlay, Report, STACK,
-    Solvers, Sources, Standing, verify_program_cancellable,
+    Solvers, Sources, Standing,
 };
 
 /// What a proof's failure begins with once the text it is about changed.
@@ -203,7 +203,13 @@ fn prove(job: &Job) -> Option<Result<Proof, Unproved>> {
         Ok(solvers) => solvers.with_shared_ledger(),
         Err(reason) => return Some(Err(Unproved::NoSolvers(reason))),
     };
-    let checked = guarded(|| verify_program_cancellable(&job.sources, None, &solvers, &job.cancel));
+    // Proof consumes verdicts and openness, so skip receipt-only warning queries.
+    let checked = guarded(|| {
+        crate::solver::cancellable(&solvers, &job.cancel, |solvers| {
+            let (program, names) = crate::package::program_of(&job.sources)?;
+            Ok::<_, crate::Diagnostic>(crate::report(&program, None, &names, solvers))
+        })
+    });
     Some(match checked {
         Ok(Err(Cancelled)) => return None,
         Ok(Ok(Ok(report))) => Ok(Proof::new(job, &report)),

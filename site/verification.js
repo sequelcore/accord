@@ -31,7 +31,7 @@ export async function verify(source, signal, onStrength, onReady) {
   return response.json()
 }
 
-const labels = { verified: 'Verified', failed: 'Check failed', incomplete: 'Incomplete',
+const labels = { verified: 'Verified', no_postcondition: 'Checked without a postcondition', failed: 'Check failed', incomplete: 'Incomplete',
   unverified: 'Unverified', rejected: 'Does not compile', unavailable: 'Check unavailable' }
 
 const failures = {
@@ -61,6 +61,8 @@ const diagnostics = {
   ACC0013: ['not proved', 'A called function’s contract allows results its body never returns.'],
   ACC0014: ['not proved', 'It calls a function that is not verified.'],
   ACC0015: ['unreached', 'It fails only from a state no run was found to reach.'],
+  ACC0019: ['empty domain', 'No input satisfies all the requirements. The proof covers no calls.'],
+  ACC0020: ['unreachable condition', 'No allowed input satisfies the left side of this implication.'],
   ACC0016: ['not proved', 'A step has a parameter the explorer cannot try.'],
 }
 
@@ -107,7 +109,7 @@ export function describe(receipt, source = '') {
     return { title, counts, text: example.reason ?? example.text, line: example.line }
   }
   if (!item) {
-    if (standing === 'verified') return { title, text: counts }
+    if (standing === 'verified' || standing === 'no_postcondition') return { title, text: counts }
     const def = receipt.definitions.find(d => d.hash === diagnostic?.definition)
     const gap = def?.openness?.open
     if (diagnostic?.code === 'ACC0006' && gap) {

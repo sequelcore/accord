@@ -1,6 +1,6 @@
 # Verification results
 
-**Status: version 18, unstable until the first release.** `accord check <file or
+**Status: version 19, unstable until the first release.** `accord check <file or
 folder>` produces a per-function terminal review view. Add `--json` for the
 same facts as a structured record with stable diagnostic codes
 ([Receipt JSON](receipt-json.md)), and `--cross-check` to also run each
@@ -114,20 +114,26 @@ is unverified. A declared freedom is not silently described as accepted by a
 person. Determined means one permitted result outside declared freedoms; it does
 not establish that the result is intended.
 
-Above the view, text mode warns of each function whose `requires` clauses no
-input satisfies together: `warning      f: no input satisfies all its
-`requires` clauses`, then `The proof covers no calls. Check the requirements.`
+An ordinary function with a proved `ensures` and all checks passing is
+`verified`. If only safety obligations or examples passed and the function
+has no `ensures`, its standing is `no_postcondition`. With neither obligations
+nor examples, it remains `unverified`. See [standing](concepts.md#standing)
+for how callers and whole programs combine these results.
+
+Both text and JSON warn of each function whose `requires` clauses no
+input satisfies together (ACC0019). Text shows the warning above the
+results with `The proof covers no calls. Check the requirements.`
 Both solvers must find no input of the parameters' types; an unknown answer,
 a disagreement or a missing solver gives no warning, and nothing is inferred
 from examples. Like a [blocked](checking.md#blocked) outcome, it is withheld for a
-function whose `unverified_specs` isn't empty. In text mode, the checker tries
+function whose `unverified_specs` isn't empty. The checker tries
 concrete inputs first and asks the solvers if none of them meets every
-`requires`. It changes no standing, exit code, JSON receipt, build or run.
+`requires`. The warning changes no standing, exit code, build or run.
 A machine's members are not covered: an init's `requires` and
 each event's admission are obligations of their own. The check covers the
 `requires` clauses and the parameters' types, not a callee's contract.
 
-It warns in the same way of an `ensures` with an `implies` whose left side no
+Accord also warns (ACC0020) of an `ensures` with an `implies` whose left side no
 admitted input meets, with the clause and its line:
 ``warning      f: no input satisfies the left side of an `implies` ``. That
 part of the clause promises nothing. The question is asked for each
@@ -141,7 +147,7 @@ warning covers.
 
 ## What a verified result relies on
 
-Version 18 of the [JSON receipt](receipt-json.md) does not give a complete
+Version 19 of the [JSON receipt](receipt-json.md) does not give a complete
 list of a definition's dependencies. In particular, empty
 `unverified_callees` and `unverified_specs` arrays say that none failed the
 verification requirement. They do not say that the proof used no other
@@ -150,7 +156,7 @@ definitions.
 The table uses paths relative to each entry in `definitions`, except for
 the top-level `accord` and `native` fields. For a limit, a tool can match
 `not_proved[].kind` directly. Its `message` is prose. The proposals in the
-last column are possible additions, **not fields in version 18**.
+last column are possible additions, **not fields in version 19**.
 
 | What the proof or build relies on | What a tool can read today | Gap and proposed treatment |
 | --- | --- | --- |
@@ -169,12 +175,18 @@ last column are possible additions, **not fields in version 18**.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Checked program is verified |
+| 0 | All checks passed (`verified` or `no_postcondition`) |
 | 1 | Checked program failed: a refuted obligation or failed example |
 | 3 | Checked program is incomplete or unverified |
 | 2 | Usage error; usage text on stderr, no result |
 | 4 | Source rejected, input unreadable, or solver unavailable; no proof standing |
 | 101 | Compiler fault: a bug in Accord, not in the program; no result |
+
+Exit 0 means the checks passed. Requiring a postcondition for every helper
+would reject programs that rely only on its type. `build` and `run` still
+require every obligation to be proved and every example to pass. A proof
+over an empty domain can be valid, so review the warnings even on exit 0.
+No warning does not establish that a requirement or condition is reachable.
 
 In JSON mode a parsed check command always emits one result document on stdout,
 including pre-check errors. Those errors have null standing and no definitions;
@@ -189,7 +201,7 @@ Set `ACCORD_PROFILE=1` to print elapsed milliseconds on standard error.
 `run` time opening the proof ledger and break out verification into
 normalization, obligation generation, decisions, examples, openness and
 mutation. The `example executions` count shows how many function examples
-the interpreter ran. Text checks time empty-domain and idle-ensures warnings separately.
+the interpreter ran. Both output modes time empty-domain and idle-ensures warnings separately.
 Builds time code generation after verification. Native builds also time the
 clang compile and link step.
 

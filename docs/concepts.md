@@ -112,13 +112,16 @@ weaker one count without a person.
 | Standing | Meaning |
 | --- | --- |
 | **failed** | An obligation is refuted or an example failed |
-| **verified** | Every obligation is proved, every example passed, all evidence is current, no open case remains and every assumption is approved |
-| **incomplete** | Nothing failed, but something keeps it from verified: an undecided, unsupported, weak-callee, not-inductive or blocked obligation, stale evidence, an open case, an unapproved assumption, or a function it calls that isn't verified |
+| **no_postcondition** | An ordinary function has no `ensures`, has checked evidence and passed all checks. A program has this standing when all definitions passed and at least one has this standing |
+| **verified** | An ordinary function has a stated postcondition. Every obligation is proved, every example passed, all evidence is current, no open case remains and every assumption is approved |
+| **incomplete** | Nothing failed, but something keeps it from verified: an undecided, unsupported, weak-callee, not-inductive or blocked obligation, stale evidence, an open case, an unapproved assumption, or a function it calls that did not pass |
 | **unverified** | No current evidence |
 
 A call is proved through its callee's contract, never its body, so a
-caller's proofs hold only if its callees keep their contracts: a definition is
-verified only when every function it calls, directly or not, is verified too.
+caller's proofs hold only if its callees keep their contracts. Every direct
+and indirect callee must pass. A helper with `no_postcondition` passes,
+but a caller can assume only the type of its result. A helper with no
+obligations and no examples remains `unverified`.
 
 A [spec function](contracts.md#spec-functions) is the exception: it has no
 contract, and a caller's proof reads its body. All it claims is that the body

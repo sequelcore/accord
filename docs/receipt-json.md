@@ -1,11 +1,11 @@
 # Receipt JSON
 
-**Status: version 18, unstable until the first release.** `accord check
+**Status: version 19, unstable until the first release.** `accord check
 --json` writes one JSON document on stdout. [Verification results](receipt.md)
 explains the terminal view and the exit codes.
 
 Object keys have no fixed order; arrays keep source order. There is no
-legacy-format switch ([changes from version 17](#changes-from-version-17)).
+legacy-format switch ([changes from version 18](#changes-from-version-18)).
 `accord diff` retains its separately versioned
 [comparison format](diff.md).
 
@@ -13,11 +13,11 @@ legacy-format switch ([changes from version 17](#changes-from-version-17)).
 
 | Field | Meaning |
 | --- | --- |
-| `receipt` | Schema version, now 18 |
+| `receipt` | Schema version, now 19 |
 | `accord` | Compiler package version |
 | `file` | Input path as passed to check |
 | `status` | checked, rejected, or unavailable |
-| `standing` | verified, failed, incomplete, unverified; null before a check exists |
+| `standing` | [Program standing](concepts.md#standing) can be `verified`, `no_postcondition`, `failed`, `incomplete` or `unverified`. Null before a check exists |
 | `definitions[]` | Each checked function or machine: functions in source order, then machines |
 | `diagnostics[]` | Conditions requiring attention, pointing to canonical evidence |
 | `native` | Only in the receipt `accord build --target native` writes beside an executable: below |
@@ -52,8 +52,8 @@ Each definition has these fields:
 | `support[]` | A machine's helper invariants, each with text and line: support for proving its invariants, not claims. Both are assumed and proved alike; empty for a function |
 | `hash` | SHA-256 of the [normalized checked structure](#definition-identity) |
 | `review_hash` | SHA-256 of this definition's review facts, excluding cache-use markers. It also covers each value a variant in `types[]` is [given outside Accord](types.md#records-enums-and-match) that isn't its default; the receipt doesn't list those values |
-| `standing` | The function's standing: verified only when every function it calls, directly or not, is verified too. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
-| `unverified_callees[]` | Functions it calls, directly or not, that aren't verified; its own proofs assume their contracts |
+| `standing` | An ordinary function that passes with evidence but no `ensures` has standing `no_postcondition`. A verified function must have a proved postcondition and all its callees must pass. A spec function claims only that it is defined for every input: it is verified when all its obligations are proved, including when it has none |
+| `unverified_callees[]` | Functions it calls, directly or not, that did not pass. A `no_postcondition` callee contributes no result guarantee beyond its type and is absent here |
 | `unverified_specs[]` | Spec functions it calls, directly or not, whose own obligations don't prove them defined for every input; its own proofs rest on their definitions. One whose own obligations are proved isn't listed, even when they are proved through one that is: the caller reaches that one too, and it is listed |
 | `runtime_dependencies[]` | Each runtime operation it calls, directly or not, and what the call is trusted for ([below](#trusted-operations-and-axioms)) |
 | `trusted_axioms[]` | Each law its proofs assume that the solvers haven't both proved ([below](#trusted-operations-and-axioms)) |
@@ -373,11 +373,13 @@ there is no source location. Lines are 1-based; columns are not invented.
 | ACC0011 | Input cannot be read | repair_environment |
 | ACC0012 | No checked evidence for a function or program | add_checks |
 | ACC0013 | Obligation not proved because a callee's contract allows results its body never gives | strengthen_callee_contract |
-| ACC0014 | A function calls one that isn't verified, or a spec function not proved defined; the evidence is `unverified_callees` or `unverified_specs` | verify_callee |
+| ACC0014 | A function calls one that did not pass, or a spec function not proved defined; the evidence is `unverified_callees` or `unverified_specs` | verify_callee |
 | ACC0015 | A machine's obligation fails from a state no run from an init was found to reach | add_helper_invariant |
 | ACC0016 | A machine's obligation isn't proved, and no run tried its step, because the step has a parameter the explorer can't enumerate | bound_parameter |
 | ACC0017 | No clang found, or one outside the LLVM versions native code is tested with | repair_environment |
 | ACC0018 | The build target doesn't build a construct the program uses yet | report_unsupported |
+| ACC0019 | Both solvers found no input satisfying all `requires`. The line is the function declaration and evidence points to its `specification` array | review_specification |
+| ACC0020 | Both solvers found no admitted input satisfying an `implies` premise. The line and evidence point to the enclosing `ensures` entry in `specification` | review_specification |
 
 An agent routes undecided checks as unresolved regardless of their prose;
 ACC0003 does not promise that a timeout retry will succeed.
@@ -386,7 +388,11 @@ Numbers identify conditions, never source lines, hashes, or particular solvers.
 They are never reassigned. Prose may change. ACC0004 supports the public Outcome
 state; the current source checker rejects unsupported constructs before producing
 such an obligation. Its projection is tested, not advertised as a supported
-language construct. Surviving-mutant and incomplete-mutation findings are warnings;
+language construct. ACC0007, ACC0008, ACC0019 and ACC0020 have severity `warning`.
+The [vacuity checks](receipt.md#what-each-function-shows) report each affected
+clause once and suppress ACC0020 for functions with ACC0019. An unknown,
+timeout or disagreement establishes neither warning. Absence of a warning
+does not establish reachability. These and
 other findings require attention but do not redefine proof standing as failed.
 
 A routing hint is not authority to weaken a specification, accept a freedom,
@@ -395,6 +401,15 @@ and standing verified, inspect warnings and limits, and reject unknown schema
 versions or unknown codes before automatic acceptance. Empty diagnostics alone
 is not proof of anything. Human acceptance remains a separate decision.
 
+
+## Changes from version 18
+
+Version 19 adds `no_postcondition` to both standing fields and adds
+ACC0019 and ACC0020 to `diagnostics` in check receipts and in receipts written
+by native and C library builds. Their evidence uses existing specification
+entries. No fields were added or removed.
+The changed standing affects the definition's `review_hash`. The
+[exit codes](receipt.md#exit-code-and-streams) are unchanged.
 
 ## Changes from version 17
 

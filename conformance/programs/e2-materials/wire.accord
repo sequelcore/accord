@@ -135,7 +135,8 @@ fn relative(s: Map<i64, Text>, k: i64, n: i64, out: Text) -> Text
 }
 
 // Only these values are kept: an open case, a mutant or a counterexample
-// can run to many lines that no check reads.
+// can run to many lines that no check reads. The two vacuity warnings
+// point into specification, which the evidence walk already resolves.
 fn kept(s: Map<i64, Text>, n: i64) -> Bool {
     let f = seg(s: s, k: 3)
     let leaf = seg(s: s, k: n)
