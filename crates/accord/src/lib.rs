@@ -511,9 +511,18 @@ fn checked(
     if only.is_some() && target.is_none() {
         return Err(Diagnostic::new(0, "the file isn't in its folder's program"));
     }
+    Ok(receipt_report(&program, target, &names, solvers))
+}
+
+fn receipt_report(
+    program: &syntax::Program,
+    target: Option<usize>,
+    names: &[String],
+    solvers: &Solvers,
+) -> Report {
     let (mut report, units) = profile::timed("verify", || {
-        let units = profile::timed("normalize", || identity::units(&program));
-        let report = evidence::report_with_units(&program, &units, target, &names, solvers);
+        let units = profile::timed("normalize", || identity::units(program));
+        let report = evidence::report_with_units(program, &units, target, names, solvers);
         (report, units)
     });
     profile::timed("warnings", || {
@@ -530,7 +539,7 @@ fn checked(
             )
         });
     });
-    Ok(report)
+    report
 }
 
 /// As [`verify_program`], until `cancel` is cancelled from another thread:

@@ -405,8 +405,9 @@ is not proof of anything. Human acceptance remains a separate decision.
 ## Changes from version 18
 
 Version 19 adds `no_postcondition` to both standing fields and adds
-ACC0019 and ACC0020 to `diagnostics` for `accord check`. Their evidence
-uses existing specification entries. No fields were added or removed.
+ACC0019 and ACC0020 to `diagnostics` in check receipts and in receipts written
+by native and C library builds. Their evidence uses existing specification
+entries. No fields were added or removed.
 The changed standing affects the definition's `review_hash`. The
 [exit codes](receipt.md#exit-code-and-streams) are unchanged.
 

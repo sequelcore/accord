@@ -346,9 +346,7 @@ fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<Str
 /// program when it stops: the Accord file's or folder's name.
 pub fn build(native: &Native, solvers: &Solvers, name: &str) -> Result<NativeBuild, Diagnostic> {
     let mode = validate::proofs::ProofOpt::from_env().map_err(|msg| Diagnostic::new(0, msg))?;
-    let report = crate::profile::timed("verify", || {
-        crate::report(&native.program, None, &native.names, solvers)
-    });
+    let report = crate::receipt_report(&native.program, None, &native.names, solvers);
     let ir = report
         .permits_execution()
         .then(|| {
@@ -629,7 +627,7 @@ pub fn direct(
     object: &Path,
     exe: &Path,
 ) -> Result<(Report, bool), String> {
-    let report = crate::report(&native.program, None, &native.names, solvers);
+    let report = crate::receipt_report(&native.program, None, &native.names, solvers);
     if report.permits_execution() {
         direct_link(
             native,

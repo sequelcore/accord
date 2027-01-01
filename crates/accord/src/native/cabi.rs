@@ -400,7 +400,7 @@ pub fn build(sources: &Sources, solvers: &Solvers, name: &str) -> Result<Library
     one_type_a_key(every)?;
     let header = header::header(name, &exports)?;
     let rust = rust::rust(name, &exports)?;
-    let report = crate::report(&program, None, &names, solvers);
+    let report = crate::receipt_report(&program, None, &names, solvers);
     let files = if report.permits_execution() {
         Some(Files {
             ir: ir::ir(name, &program, &names, &exports, solvers)?,
