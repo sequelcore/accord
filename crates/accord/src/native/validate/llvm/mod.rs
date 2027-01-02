@@ -67,7 +67,8 @@ fn the_review_fixture_keeps_the_boundary_at_ten() {
         .position(|f| f.name == "threshold")
         .unwrap();
     let solvers = Solvers::from_env().unwrap();
-    let module = native::build(&native, &solvers, "main")
+    // Match the program name embedded by the measurement build, including its extension.
+    let module = native::build(&native, &solvers, "main.accord")
         .unwrap()
         .ir
         .unwrap();

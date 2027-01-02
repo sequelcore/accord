@@ -63,5 +63,8 @@ node docs/design/measurements/2027-01-01-executable-review/measure.mjs target/re
 ```
 
 Inspect `comparisons.json`, `authentication.json` and `execution.json` in
-the output directory. The corrected run used Node 24.22.1 and Accord binary
+the output directory. Compare the LLVM test’s printed module hash with
+`good.ir` in `authentication.json` before attributing the test to that exact
+module. Both builds embed the program name `main.accord` in the module.
+The corrected run used Node 24.22.1 and Accord binary
 SHA-256 `dcec85910795f64688b5e2080735848101a278fabc069dfe269343ecbbba4caf`.
