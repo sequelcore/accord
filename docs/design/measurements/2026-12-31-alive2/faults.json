@@ -1,0 +1,129 @@
+{
+  "frozen": "2026-12-31, before any run of Alive2 on this IR",
+  "inspected": {
+    "wc": "d4182ee7600aaa018b79374eaaa48b1eba505ab16e8ee180163536772eb33a07",
+    "safety-net": "eb6675e94940a4bc, first 16 digits, from a build of 2026-12-25"
+  },
+  "edits": [
+    {
+      "id": "nsw-plus",
+      "program": "wc",
+      "function": "plus",
+      "find": "%v.6 = add i64 %v.0, %v.1",
+      "replace": "%v.6 = add nsw i64 %v.0, %v.1",
+      "direct": "refuted",
+      "optimized": "validated",
+      "why": "A wrong nsw flag. For arg.0 = -2^63 and arg.1 = -1 the guard wraps and lets the addition run. It gave 2^63 - 1 and is now poison."
+    },
+    {
+      "id": "nsw-flushed",
+      "program": "wc",
+      "function": "flushed",
+      "find": "%v.11 = add i64 %v.9, 1",
+      "replace": "%v.11 = add nsw i64 %v.9, 1",
+      "direct": "refuted",
+      "optimized": "validated",
+      "why": "A wrong nsw flag inside a returned record. Field 1 = 2^63 - 1, field 3 = false and field 4 = 1 gave -2^63 in field 1 and now give poison."
+    },
+    {
+      "id": "comparison-ascii-space",
+      "program": "wc",
+      "function": "ascii_space",
+      "find": "%v.6 = icmp ule i8 %v.0, 13",
+      "replace": "%v.6 = icmp ult i8 %v.0, 13",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A changed comparison. 13 gave true and now gives false."
+    },
+    {
+      "id": "signedness-widened",
+      "program": "wc",
+      "function": "widened",
+      "find": "%v.2 = icmp uge i8 %v.0, 128",
+      "replace": "%v.2 = icmp sge i8 %v.0, 128",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "An unsigned comparison made signed. Every i8 is at least -128, so 0 takes the subtraction, becomes 128 and gives 127 instead of 0."
+    },
+    {
+      "id": "constant-three-byte-space",
+      "program": "wc",
+      "function": "three_byte_space",
+      "find": "%v.17 = icmp ule i8 %v.2, 138",
+      "replace": "%v.17 = icmp ule i8 %v.2, 139",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A changed constant. (226, 128, 139) gave false and now gives true."
+    },
+    {
+      "id": "stop-point",
+      "program": "wc",
+      "function": "point",
+      "find": "br i1 %t.3, label %stop.4, label %go.5",
+      "replace": "br i1 false, label %stop.4, label %go.5",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A removed stop. With accord.depth = 999 the function called accord_stop first and now calls widened."
+    },
+    {
+      "id": "memory-added",
+      "program": "wc",
+      "function": "added",
+      "find": "store i64 %t.1, ptr @accord.depth",
+      "replace": "store i64 %t.2, ptr @accord.depth",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A wrong store. With accord.depth = 0 the function left 0 there and now leaves 1."
+    },
+    {
+      "id": "branch-bit",
+      "program": "safety-net",
+      "function": "bit",
+      "find": "br i1 %v.0, label %b1, label %b2",
+      "replace": "br i1 %v.0, label %b2, label %b1",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "Swapped branches. (true, 1) gave 1 and now gives 0."
+    },
+    {
+      "id": "comparison-is-blocked",
+      "program": "safety-net",
+      "function": "verdict.is_blocked",
+      "find": "%v.2 = icmp ne i32 %v.0, 0",
+      "replace": "%v.2 = icmp sgt i32 %v.0, 0",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A changed comparison. -1 gave true and now gives false. No Accord enum holds -1, but the IR admits it."
+    },
+    {
+      "id": "constant-exit-code",
+      "program": "safety-net",
+      "function": "hook.exit_code",
+      "find": "ret i32 2",
+      "replace": "ret i32 1",
+      "direct": "refuted",
+      "optimized": "refuted",
+      "why": "A changed result. (false, true) gave 2 and now gives 1."
+    },
+    {
+      "id": "harmless-nuw-widened",
+      "program": "wc",
+      "function": "widened",
+      "find": "%v.4 = sub i8 %v.0, 128",
+      "replace": "%v.4 = sub nuw i8 %v.0, 128",
+      "direct": "validated",
+      "optimized": "validated",
+      "why": "A correct flag. The branch has already checked that arg.0 is at least 128, so nothing changes."
+    },
+    {
+      "id": "harmless-signed-ascii-space",
+      "program": "wc",
+      "function": "ascii_space",
+      "find": "%v.4 = icmp ule i8 9, %v.0",
+      "replace": "%v.4 = icmp sle i8 9, %v.0",
+      "direct": "validated",
+      "optimized": "validated",
+      "why": "An equivalent comparison. It differs only from 128 up, where the test against 13 is false."
+    }
+  ]
+}

@@ -21,6 +21,8 @@ use std::collections::HashMap;
 
 pub(super) mod fold;
 mod graph;
+#[cfg(test)]
+mod llvm;
 pub(super) mod proofs;
 #[cfg(test)]
 mod tests;

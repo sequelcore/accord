@@ -1,0 +1,14 @@
+pub fn threshold(n: i64) -> i32
+    requires 0 <= n and n <= 255
+    ensures result == (if n >= 10 { 0 } else { 1 })
+{
+    if n >= 10 { 0 } else { 1 }
+}
+
+example threshold(n: 9) == 1
+example threshold(n: 11) == 0
+
+fn main(args: List<Text>) -> i32 {
+    let n = length(args)
+    if n > 255 { 2 } else { threshold(n: n) }
+}
