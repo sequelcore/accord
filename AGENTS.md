@@ -119,8 +119,9 @@ check on pull request updates, merge groups and pushes to `main`.
 on code pull requests, merge groups, pushes to `main` and manual runs.
 For a pull request limited to Markdown in `docs/` or changes to
 `README.md`, `ROADMAP.md`, `AGENTS.md` and `site/README.md`, both required
-checks run lint, the documentation test and the site tests. If GitHub
-cancels a job for lack of a runner, rerun it.
+checks run lint, the documentation test and the site tests. A page that
+another test reads counts as code; [the scope workflow](.github/workflows/scope.yml)
+lists those pages. If GitHub cancels a job for lack of a runner, rerun it.
 
 `main` takes changes only through pull requests, merged as merge commits once
 `linux` and `full-ci` pass and every conversation is resolved; it can't be

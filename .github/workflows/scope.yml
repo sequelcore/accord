@@ -34,6 +34,9 @@ jobs:
             git diff --no-renames --name-only -z "$BASE...$HEAD" > "$RUNNER_TEMP/pr-paths"
             while IFS= read -r -d '' path; do
               case "$path" in
+                # Tests that the documentation job skips read these, so they count
+                # as code. tests/ci_scope.rs finds a page missing here.
+                docs/native.md|docs/database.md|docs/receipt-json.md|docs/design/e2-human-review/*|docs/design/stage-7-review/*) docs_only=false; break ;;
                 docs/*.md|README.md|ROADMAP.md|AGENTS.md|site/README.md) docs_only=true ;;
                 *) docs_only=false; break ;;
               esac
