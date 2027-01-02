@@ -1,0 +1,10 @@
+// expect: proved, undecided, proved, undecided
+// An arbitrary prefix may already fill Text. An unrestricted rational
+// has no fixed bound on its number of integer digits either.
+fn append(prefix: Text) -> Text {
+    prefix + format_rat(value: rat(0), places: 0)
+}
+
+fn unbounded(value: Rat) -> Text {
+    "$" + format_rat(value: value, places: 2)
+}
