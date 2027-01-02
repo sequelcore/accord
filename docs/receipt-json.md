@@ -219,12 +219,13 @@ that meets the invariants.
   `trace` ending in the event. It is refuted when both solvers prove that no
   state that meets the invariants allows it. Otherwise it is undecided.
 
-The solvers decide every obligation first. The explorer then runs only to
-answer what they leave open: a state that allows each event, and a run that
-breaks each claim about a state they refuted from one no run may reach. It
-stops as soon as each has its answer. With `--cross-check` it also looks for a
-run that breaks each claim the solvers proved; one that does makes the claim
-undecided.
+The solvers check claims about machine states first. The explorer looks
+for a run that breaks a claim the solvers refuted from a potentially
+unreachable state. It also looks for a state that allows each event.
+Only events still missing a confirmed run need a solver query about
+whether any state allows them. With `--cross-check` the explorer also
+looks for a run that breaks each claim the solvers proved. Finding one
+makes the claim undecided.
 
 An obligation that consulted the explorer carries `exploration`. It is
 trusted, not proved, and never an outcome.
@@ -244,6 +245,14 @@ Limits of exploration:
   values or give it literal bounds spanning at most 1024 values.
 - A `Bytes` parameter is tried on `[]`, `[10]`, `[0]` and `[255]`, and
   listed in `sampled`.
+- Above 2,000,000 combinations for an init or event, `complete` is false.
+  For example, three parameters with 201 values each give 8,120,601
+  combinations. After exploring smaller sets, the explorer tries up to 27
+  combinations of first, last and middle values. It can also try arguments
+  from solver answers, including queries restricted to at most 256 reached
+  states. Only a replay from an init establishes reachability. If an event
+  remains undecided after sampling, `reason` reports the parameters, the
+  size of their product and how many combinations were tried.
 - The search keeps at most 100,000 states, and its runs make at most
   2,000,000 calls between them.
 

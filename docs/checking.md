@@ -112,14 +112,18 @@ make a contradiction follow, from which either conclusion would.
 
 ## Exploring a machine
 
-Exploration is a breadth-first search of the states a machine's inits and
-events reach, run by the interpreter after the solvers.
+The interpreter begins with a breadth-first search of the states a
+machine's inits and events reach.
 
-- It looks only for what they leave open, the traces that refute an
-  obligation they refuted from a state and the states that show an event is
-  allowed, and stops once it has them.
+- It looks for states that allow events and for traces that reproduce
+  failures the solvers found. It stops once it has those answers.
 - With `--cross-check` it also looks for a trace that breaks a claim they
   proved.
+- When an init or event has too many argument combinations to enumerate,
+  the explorer tries a sample and can ask the solvers for more candidates.
+  It replays each reported path from an init. The path may be longer than
+  the shortest one. Missing a path in a [bounded search](receipt-json.md#machines)
+  cannot establish that the event is unreachable.
 - What it covered is recorded on the obligation: the states reached, whether
   every one was, why it stopped, the calls its runs made, and the parameters
   it only sampled.
