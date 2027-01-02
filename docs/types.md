@@ -108,7 +108,13 @@ The checker proves that each divisor is nonzero and that `places` is an
 `i64` between 0 and 1000 inclusive. Use division, `ratio` and `format_rat`
 in bodies and `ensures`, where these obligations can be checked.
 Solvers reason about arithmetic over the reals. A witness must replay
-with exact rational values. Parsing and formatting are opaque to proofs.
+with exact rational values. Proofs do not interpret the characters that
+`parse_rat` reads or that `format_rat` writes.
+
+For a magnitude at most 10^1000, the checker allows up to `places + 1003`
+code points for the number. This covers a carry, the sign and the decimal
+point. The bound is a [formatting assumption](design/measurements/2027-01-01-rational-text/README.md).
+The checker still has to prove the length of the whole line.
 
 ## Text
 

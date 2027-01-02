@@ -1,0 +1,16 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, passed, passed, passed
+fn total() -> Text {
+    "Total: $" + format_rat(value: ratio(575, 2), places: 2) + "\n"
+}
+
+fn line(value: Rat, places: i64) -> Text
+    requires rat(-10000) <= value and value <= rat(10000)
+    requires 0 <= places and places <= 1000
+{
+    let number = format_rat(value: value, places: places)
+    "x=" + number + "\n"
+}
+
+example total() == "Total: $287.50\n"
+example line(value: ratio(-1999, 2), places: 0) == "x=-1000\n"
+example line(value: ratio(1, 8), places: 2) == "x=0.12\n"

@@ -342,12 +342,12 @@ fn measured<'a>(
 ) {
     let items = text.items();
     if let Some((at, value)) = bound(text, frames)
-        && joins(value, &frames[..at])
+        && (value.head() == Some("rat.format") || joins(value, &frames[..at]))
     {
         return measured(value, &frames[..at], found);
     }
     match text.head() {
-        _ if !joins(text, frames) => found.push((length_of(text), frames.to_vec())),
+        _ if !joins(text, frames) => found.push((text.clone(), frames.to_vec())),
         Some("str.++") => items
             .iter()
             .skip(1)
@@ -386,17 +386,47 @@ fn joins(expr: &Sexp, frames: &[Frame]) -> bool {
     expr.head() == Some("str.++") || expr.items().iter().any(|e| joins(e, frames))
 }
 
-fn length_of<'a>(text: &Sexp<'a>) -> Sexp<'a> {
-    Sexp::List(vec![Sexp::Atom("str.len".into()), text.clone()])
+/// A fixed-point result can carry into one extra digit. Allow that digit,
+/// a minus sign and a decimal point in addition to the requested places.
+/// The numerical bound and its premises are checked separately in
+/// docs/design/measurements/2027-01-01-rational-text/FormatLength.lean.
+fn ceiling<'a>(text: &Sexp<'a>) -> Sexp<'a> {
+    use Sexp::{Atom, List};
+    let ordinary = Atom(MAX_TEXT_LENGTH.to_string().into());
+    let [Atom(name), value, places] = text.items() else {
+        return ordinary;
+    };
+    if name != "rat.format" {
+        return ordinary;
+    }
+    // Give the integer part the same digit budget as the fractional part.
+    // A Rat itself can be arbitrarily large, so guard both signs.
+    let magnitude = Atom(format!("1{}", "0".repeat(1000)).into());
+    let atom = |s: &'static str| Atom(s.into());
+    let le = |a, b| List(vec![atom("<="), a, b]);
+    let bounded = List(vec![
+        atom("and"),
+        le(atom("0"), places.clone()),
+        le(places.clone(), atom("1000")),
+        le(List(vec![atom("-"), magnitude.clone()]), value.clone()),
+        le(value.clone(), magnitude),
+    ]);
+    List(vec![
+        atom("ite"),
+        bounded,
+        List(vec![atom("+"), places.clone(), atom("1003")]),
+        ordinary,
+    ])
 }
 
-/// That `length` is at most the limit, under `frames`.
-fn limit<'a>(length: Sexp<'a>, frames: &[Frame<'a>]) -> Sexp<'a> {
+/// That `text` fits its limit, under `frames`.
+fn limit<'a>(text: Sexp<'a>, frames: &[Frame<'a>]) -> Sexp<'a> {
     let atom = |s: &'static str| Sexp::Atom(s.into());
+    let maximum = ceiling(&text);
     let fact = Sexp::List(vec![
         atom("<="),
-        length,
-        Sexp::Atom(MAX_TEXT_LENGTH.to_string().into()),
+        Sexp::List(vec![atom("str.len"), text]),
+        maximum,
     ]);
     frames.iter().rev().fold(fact, |fact, frame| match frame {
         Frame::Let(bindings) => Sexp::List(vec![atom("let"), bindings.clone(), fact]),
@@ -454,8 +484,8 @@ pub(crate) fn limit_lengths(script: &str) -> String {
                     continue;
                 };
                 sites(claim, &mut Vec::new(), &mut found);
-                for (length, frames) in found {
-                    let fact = format!("(assert {})\n", limit(length, &frames).show());
+                for (text, frames) in found {
+                    let fact = format!("(assert {})\n", limit(text, &frames).show());
                     if seen.insert(fact.clone()) {
                         facts.push_str(&fact);
                     }
@@ -500,6 +530,19 @@ mod tests {
             limit_lengths(&format!("{script}(check-sat)\n")),
             format!("{script}{facts}(check-sat)\n")
         );
+    }
+
+    #[test]
+    fn a_rounded_number_gets_a_conditional_limit_inside_its_scope() {
+        let script = "(assert (forall ((p Int)) (=> (>= p 0) (let ((w (rat.format x p))) (> (str.len w) 10)))))\n(check-sat)\n";
+        let limited = limit_lengths(script);
+        let magnitude = format!("1{}", "0".repeat(1000));
+        let guard = format!("(and (<= 0 p) (<= p 1000) (<= (- {magnitude}) x) (<= x {magnitude}))");
+        let bound = format!("(ite {guard} (+ p 1003) {LIMIT})");
+        let fact = format!(
+            "(assert (forall ((p Int)) (=> (>= p 0) (<= (str.len (rat.format x p)) {bound}))))"
+        );
+        assert!(limited.contains(&fact), "{limited}");
     }
 
     #[test]

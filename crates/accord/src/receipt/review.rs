@@ -111,7 +111,7 @@ pub(super) fn limits(report: &Report, d: &Definition) -> Vec<(&'static str, &'st
     if d.measures_text {
         out.push((
             "text_assumptions",
-            "Every text is assumed to hold at most 9,007,199,254,740,991 code points, as a JavaScript string does.",
+            "Every text is assumed to hold at most 9,007,199,254,740,991 code points. For |x| at most 10^1000 and 0 to 1000 places, `format_rat(x, places)` is assumed to use at most places + 1003 code points.",
         ));
     }
     let (folds, provided): (Vec<&String>, Vec<&String>) = d
