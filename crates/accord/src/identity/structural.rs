@@ -85,6 +85,20 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
             repeated |= again;
         }
     }
+    // The caller's tree contains the fold call, not its lifted stop condition.
+    // A helper newly reaching a runtime changes the numbering of calls in
+    // `until` or the step's declaration even if its contract is unchanged.
+    // Bind that distinction in the same order that `stop` registered them.
+    if !stops.is_empty() {
+        encoding
+            .display
+            .extend((names.functions.len() as u64).to_be_bytes());
+        for callee in &names.functions {
+            encoding
+                .display
+                .push(index.varying.contains(callee.name.as_str()) as u8);
+        }
+    }
     encoding.display.push(repeated as u8);
     // Every script declares each runtime type of the program.
     let runtime = &index.program.runtime_types;

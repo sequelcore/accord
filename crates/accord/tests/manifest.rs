@@ -354,6 +354,74 @@ fn fold_step_body_edit_reuses_the_callers_manifest() {
 }
 
 #[test]
+fn fold_manifest_tracks_runtime_calls_in_the_stop_and_step() {
+    let source = "runtime type Chunks
+runtime type Handle
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn coin() -> Bool
+runtime fn acquire() -> Handle
+runtime fn ready(h: Handle) -> Bool
+record Tally { n: i64 }
+fn pick() -> i64 { 0 + 0 }
+fn middle() -> i64 { pick() + 0 }
+fn same(a: i64, b: i64) -> Bool requires a == b ensures result { true }
+fn step(r: Tally, chunk: Bytes) -> Tally
+    ensures result.n == 1
+{ Tally { n: STEP } }
+fn target() -> Fed<Tally> / { stdin }
+{
+    let first = Tally { n: 0 }
+    fold chunk in stdin_chunks() from r = first: step(r: r, chunk: chunk) until STOP
+}";
+    let same = "same(a: pick(), b: pick())";
+    for (i, (step, stop, proved)) in [
+        ("1", same, false),
+        ("1", "same(a: middle(), b: middle())", false),
+        (
+            "1",
+            "if pick() == pick() { true } else { same(a: 0, b: 1) }",
+            false,
+        ),
+        ("1", "pick() - pick() == 0", false),
+        (
+            "1",
+            "rat(1) / (rat(1) + rat(pick()) - rat(pick())) > rat(0)",
+            false,
+        ),
+        ("if ready(h: acquire()) { 1 } else { 1 }", same, false),
+        // Only the step's declaration changes, so the proof still succeeds.
+        (
+            "if pick() == 0 { 1 } else { 1 }",
+            "same(a: r.n, b: 1)",
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("fold-runtime-{i}"));
+        let original = source.replace("STEP", step).replace("STOP", stop);
+        let edited = original.replace("{ 0 + 0 }", "{ if coin() { 0 + 1 } else { 0 + 0 } }");
+        let passes = |report: &Report| {
+            let mut target = report
+                .verdicts
+                .iter()
+                .filter(|v| v.function == "target")
+                .peekable();
+            assert!(target.peek().is_some());
+            target.all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        };
+        assert!(passes(&fixture.check(&original)));
+        fixture.clear_evidence();
+        let warm = fixture.check(&edited);
+        let clean = Fixture::new(&format!("fold-clean-{i}")).check(&edited);
+        assert_eq!(passes(&clean), proved, "{stop}");
+        assert_eq!(passes(&warm), proved, "{stop}");
+        assert_eq!(receipts(warm), receipts(clean), "{stop}");
+    }
+}
+
+#[test]
 fn until_clause_edit() {
     let fixture = Fixture::new("until");
     let source = include_str!("../../../conformance/cases/fold-until.accord");
