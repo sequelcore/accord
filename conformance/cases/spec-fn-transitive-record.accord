@@ -1,0 +1,27 @@
+// expect: proved, proved, proved
+// The outer function needs the types of the spec definitions in its query,
+// even when only a deeper callee mentions those types.
+enum Flag { On, Off }
+record Cell { flag: Flag }
+
+spec fn enabled(cell: Cell) -> Bool {
+    cell.flag == Flag.On
+}
+
+fn read(cell: Cell) -> Bool
+    ensures result == enabled(cell: cell)
+{
+    cell.flag == Flag.On
+}
+
+fn inner() -> Bool
+    ensures result
+{
+    read(cell: Cell { flag: Flag.On })
+}
+
+fn outer() -> Bool
+    ensures result
+{
+    inner()
+}

@@ -149,20 +149,128 @@ fn proof(value: &Value) -> Option<ManifestProof> {
 mod tests {
     use super::{authenticate, decode, hex_encode, json};
 
-    #[test]
-    fn the_manifest_binds_structure_even_when_site_text_and_lines_match() {
-        use crate::{check, identity, syntax};
-        use syntax::{Body, Expr};
-        let ledger = super::Ledger {
+    fn ledger() -> super::Ledger {
+        super::Ledger {
             dir: Default::default(),
             compiler: "test".into(),
             tools: "test".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: crate::ledger::Binaries([[0; 32]; 2]),
             secret: [0; 32],
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: "test".into(),
             state: Default::default(),
             managed: false,
-        };
+        }
+    }
+
+    /// The manifest key of `target` and the scripts a manifest stands for.
+    fn target(source: &str) -> (String, Vec<String>) {
+        use crate::{check, identity, obligation, syntax};
+        let mut program = syntax::parse(source).unwrap();
+        check::check(&mut program, &[]).unwrap();
+        let units = identity::units(&program);
+        let unit = units.iter().find(|u| u.source.name == "target").unwrap();
+        let scripts = obligation::unit_obligations(&unit.program)
+            .into_iter()
+            .map(|o| o.script)
+            .collect();
+        (ledger().manifest_key(unit), scripts)
+    }
+
+    const SPECS: &str = "spec fn left(n: i64) -> i64 { n } spec fn right(n: i64) -> i64 { n }
+fn need(n: i64, v: i64) -> Bool requires v == left(n: n) ensures result { true }
+fn target(n: i64, v: i64, w: i64) -> Bool
+    requires v == left(n: n) and w == right(n: n)
+    ensures result
+{ need(n: n, v: v) }";
+
+    #[test]
+    fn a_key_tells_equal_declarations_apart_in_callee_contracts() {
+        let records = "record Left { x: i64 } record Right { x: i64 }
+fn make(v: i64) -> Left ensures result.x == v { Left { x: v } }
+fn need(r: Left) -> Bool requires r.x == 0 ensures result { true }
+fn target(a: Left, b: Right) -> Bool ensures result { need(r: make(v: 0)) }";
+        let enums = "enum Left { A, B } enum Right { A, B }
+fn make() -> Left ensures Left.A == result { Left.A }
+fn need(r: Left) -> Bool requires Left.A == r ensures result { true }
+fn target(a: Left, b: Right) -> Bool ensures result { need(r: make()) }";
+        // `target` names neither spec: only its callees can share one.
+        let callees = "spec fn left(n: i64) -> i64 { n } spec fn right(n: i64) -> i64 { n }
+fn first(n: i64) -> i64 ensures result == left(n: n) { n }
+fn second(n: i64) -> i64 ensures result == right(n: n) { n }
+fn need(n: i64, v: i64) -> Bool requires v == left(n: n) ensures result { true }
+fn target(n: i64) -> Bool ensures result
+{
+    let b = second(n: n)
+    need(n: n, v: first(n: n))
+}";
+        let fold = "runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+record Tally { n: i64 }
+spec fn left(n: i64) -> i64 { n } spec fn right(n: i64) -> i64 { n }
+fn step(r: Tally, chunk: Bytes) -> Tally ensures result.n == left(n: 1) { Tally { n: 1 } }
+fn target(v: i64) -> Fed<Tally> / { stdin } requires left(n: v) == right(n: v)
+{
+    let first = Tally { n: 0 }
+    fold chunk in stdin_chunks() from r = first: step(r: r, chunk: chunk) until r.n - 1 == 0
+}";
+        let cases: [(&str, &[(&str, &str)]); 5] = [
+            (
+                SPECS,
+                &[("v == left(n: n) ensures", "v == right(n: n) ensures")],
+            ),
+            (
+                records,
+                &[
+                    ("-> Left ensures", "-> Right ensures"),
+                    ("{ Left { x: v } }", "{ Right { x: v } }"),
+                    ("need(r: Left)", "need(r: Right)"),
+                ],
+            ),
+            (
+                enums,
+                &[
+                    ("-> Left ensures", "-> Right ensures"),
+                    ("need(r: Left)", "need(r: Right)"),
+                    ("Left.A", "Right.A"),
+                ],
+            ),
+            (callees, &[("v == left(", "v == right(")]),
+            (fold, &[("result.n == left(", "result.n == right(")]),
+        ];
+        for (source, edits) in cases {
+            let mut edited = source.to_owned();
+            for (from, to) in edits {
+                assert!(edited.contains(from), "{from}");
+                edited = edited.replace(from, to);
+            }
+            let (before, after) = (target(source), target(&edited));
+            assert_ne!(before.1, after.1, "the edit reaches no script: {edited}");
+            assert_ne!(before.0, after.0, "the key misses the edit: {edited}");
+        }
+    }
+
+    #[test]
+    fn a_key_ignores_callee_bodies_and_the_order_of_equal_declarations() {
+        let before = target(SPECS);
+        for (from, to) in [
+            ("{ true }", "{ not false }"),
+            (
+                "spec fn left(n: i64) -> i64 { n } spec fn right(n: i64) -> i64 { n }",
+                "spec fn right(n: i64) -> i64 { n } spec fn left(n: i64) -> i64 { n }",
+            ),
+        ] {
+            assert!(SPECS.contains(from), "{from}");
+            assert_eq!(before, target(&SPECS.replace(from, to)), "{to}");
+        }
+    }
+
+    #[test]
+    fn the_manifest_binds_structure_even_when_site_text_and_lines_match() {
+        use crate::{check, identity, syntax};
+        use syntax::{Body, Expr};
+        let ledger = ledger();
         for source in [
             "fn f(a: u8, b: u8) -> Bool { let unused = a + 1\n true }",
             "enum Tag { A(value: u8) }\nfn f(a: u8, b: u8) -> Bool { match Tag.A(value: a + 1) { | A(_) => true } }",

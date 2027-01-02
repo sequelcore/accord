@@ -28,12 +28,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::identity::{hash_bytes, hex_encode};
+use crate::identity::hex_encode;
 use crate::obligation::Polarity;
 use crate::{Inputs, Outcome, Refutation};
 
@@ -44,6 +43,8 @@ pub(crate) struct Ledger {
     compiler: String,
     /// The tools that decide obligations, as part of every proof key.
     tools: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) binaries: Binaries,
     /// Per-user local secret stored outside repositories, used to authenticate
     /// each entry so hand-edited, swapped, or untrusted entries are rejected.
     secret: [u8; 32],
@@ -87,24 +88,37 @@ fn first_line(program: &Path) -> Option<String> {
     (output.status.success() && !line.is_empty()).then_some(line)
 }
 
-type BinaryStamp = (PathBuf, u64, SystemTime);
+// A solver can change without changing its path, size or modification time.
+fn binary_hash(path: &Path) -> Option<[u8; 32]> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).ok()?;
+    Some(hash.finalize().into())
+}
 
-/// Hashes a binary on disk, caching by `(path, len, modified)` within this
-/// process so repeated ledger opens in the same run don't re-read large solver
-/// binaries while any replacement on disk still invalidates the hash.
-fn binary_hash(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    let stamp = (path.to_path_buf(), meta.len(), meta.modified().ok()?);
-    static CACHE: OnceLock<Mutex<HashMap<BinaryStamp, String>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Mutex::default);
-    if let Some(cached) = cache.lock().ok()?.get(&stamp) {
-        return Some(cached.clone());
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Binaries([[u8; 32]; 2]);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Binaries {
+    pub(crate) fn read(z3: &Path, cvc5: &Path) -> Option<Self> {
+        std::thread::scope(|scope| {
+            let z3 = std::thread::Builder::new()
+                .spawn_scoped(scope, || binary_hash(z3))
+                .ok()?;
+            let cvc5 = binary_hash(cvc5)?;
+            Some(Self([z3.join().ok()??, cvc5]))
+        })
     }
-    let digest = hash_bytes(&std::fs::read(path).ok()?);
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(stamp, digest.clone());
-    }
-    Some(digest)
+}
+
+/// Identify the running compiler once. After an update, its old path can
+/// point to a different build that did not produce this process's proofs.
+pub(crate) fn program_hash() -> Option<&'static str> {
+    static HASH: OnceLock<Option<String>> = OnceLock::new();
+    HASH.get_or_init(|| Some(hex_encode(&binary_hash(&std::env::current_exe().ok()?)?)))
+        .as_deref()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -278,9 +292,7 @@ impl Ledger {
             return None;
         }
         let secret = local_secret()?;
-        // Probe versions and hash all three executables independently. The
-        // running executable's hash is memoized by binary_hash within this
-        // process, but every invocation still identifies its actual bytes.
+        // Probe versions and hash all three executables independently.
         let (program_hash, z3_hash, cvc5_hash, z3_version, cvc5_version) =
             std::thread::scope(|scope| {
                 let z3_version = std::thread::Builder::new()
@@ -295,7 +307,7 @@ impl Ledger {
                 let cvc5_hash = std::thread::Builder::new()
                     .spawn_scoped(scope, || binary_hash(cvc5))
                     .ok()?;
-                let program_hash = binary_hash(&std::env::current_exe().ok()?)?;
+                let program_hash = program_hash()?;
                 let z3_hash = z3_hash.join().ok()?;
                 let cvc5_hash = cvc5_hash.join().ok()?;
                 let z3_version = z3_version.join().ok()?;
@@ -311,17 +323,19 @@ impl Ledger {
         let tools = digest(&[
             "accord-ledger-v2",
             env!("CARGO_PKG_VERSION"),
-            &program_hash,
+            program_hash,
             "z3",
             &z3_version,
-            &z3_hash,
+            &hex_encode(&z3_hash),
             "cvc5",
             &cvc5_version,
-            &cvc5_hash,
+            &hex_encode(&cvc5_hash),
         ]);
         Some(Ledger {
             dir: dir.join("evidence"),
-            compiler: program_hash,
+            compiler: program_hash.to_string(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: Binaries([z3_hash, cvc5_hash]),
             tools,
             secret,
             #[cfg(not(target_arch = "wasm32"))]
@@ -366,6 +380,8 @@ impl Ledger {
             dir: self.dir.clone(),
             compiler: self.compiler.clone(),
             tools: self.tools.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: self.binaries,
             secret: self.secret,
             managed: self.managed,
             #[cfg(not(target_arch = "wasm32"))]
@@ -689,6 +705,8 @@ mod tests {
         Ledger {
             dir: std::env::temp_dir().join(format!("accord-{name}-{}", std::process::id())),
             compiler: "test".to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: super::Binaries([[0; 32]; 2]),
             tools: "test".to_owned(),
             secret: [0x5au8; 32],
             #[cfg(not(target_arch = "wasm32"))]
@@ -696,6 +714,26 @@ mod tests {
             managed: false,
             state: Default::default(),
         }
+    }
+
+    #[test]
+    fn equal_metadata_cannot_reuse_a_replaced_tools_digest() {
+        use std::fs;
+        let path = std::env::temp_dir().join(format!("accord-digest-{}", std::process::id()));
+        fs::write(&path, b"first").unwrap();
+        let stamp = path.metadata().unwrap().modified().unwrap();
+        let first = super::binary_hash(&path).unwrap();
+        fs::write(&path, b"other").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), stamp);
+        let other = super::binary_hash(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_ne!(first, other);
     }
 
     #[test]
@@ -944,6 +982,8 @@ mod tests {
         let other_compiler = Ledger {
             dir: first.dir.clone(),
             compiler: "other-hash".to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: first.binaries,
             tools: "accord 9.9.9 other-hash".to_owned(),
             secret: first.secret,
             #[cfg(not(target_arch = "wasm32"))]
@@ -957,6 +997,8 @@ mod tests {
         let other_machine = Ledger {
             dir: first.dir.clone(),
             compiler: first.compiler.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: first.binaries,
             tools: first.tools.clone(),
             secret: [0xa5u8; 32],
             #[cfg(not(target_arch = "wasm32"))]

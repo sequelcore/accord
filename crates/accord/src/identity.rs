@@ -4,7 +4,7 @@
 //! the enums it uses become `E0`, `E1`, ... in order of first use, and their
 //! variants `v0`, `v1`, ... by position. Obligations come from the normalized
 //! function, so a rename changes no script, and a script declares only the
-//! enums its function and its callees' contracts use.
+//! types its function, its callees' contracts and emitted spec definitions use.
 //!
 //! A caller relies on its callees' contracts. Changing a body alone preserves
 //! a caller's proof unless it changes whether calls can reach the runtime
@@ -74,8 +74,8 @@ pub(crate) struct Unit<'a> {
 pub(crate) struct Lowered<'a> {
     /// The normalized function first, then every function it calls, directly
     /// or not, as `f0`, `f1`, ...; its direct callees come first among them.
-    /// Its enums are those the function and its direct callees' contracts
-    /// use, the only ones a script declares. After the callees comes the
+    /// Its types cover the function, direct contracts and every emitted
+    /// spec definition. After the callees comes the
     /// `until` of each `fold` it holds, as a function of its own
     /// ([`Renamer::stop`]): the function's obligations read it.
     pub program: Program,
@@ -109,6 +109,7 @@ impl std::ops::DerefMut for Unit<'_> {
 struct Uses<'a> {
     calls: Vec<&'a Function>,
     enums: Vec<&'a Enum>,
+    records: Vec<&'a Record>,
     contract_calls: usize,
     contract_enums: usize,
 }
@@ -269,8 +270,7 @@ fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
     {
         function.name = format!("f{index}");
     }
-    // The direct callees' contracts, then every callee's body: the
-    // enums found before the bodies are the ones a script declares.
+    // The direct callees' contracts precede the bodies needed for replay.
     let direct = renamer.functions.len();
     let mut callees: Vec<Function> = (0..direct)
         .map(|index| {
@@ -314,8 +314,27 @@ fn lower<'a>(index: &Index<'a>, source: &'a Function) -> Lowered<'a> {
         renamer.body(&mut callees[index], &callee.params);
         index += 1;
     }
-    let enums: Vec<Enum> = (0..visible).map(|i| renamer.enumeration(i)).collect();
-    let records: Vec<Record> = (0..visible_records).map(|i| renamer.record(i)).collect();
+    // Every reachable spec is emitted, even one reached only through
+    // replay bodies. Include its types and their fields, without exposing
+    // types private to ordinary bodies or changing their replay positions.
+    let mut spec_types = HashSet::new();
+    for f in renamer.functions.iter().filter(|f| f.spec) {
+        let uses = &renamer.index.uses[f.name.as_str()];
+        spec_types.extend(uses.enums.iter().map(|e| e.name.as_str()));
+        spec_types.extend(uses.records.iter().map(|r| r.name.as_str()));
+    }
+    let mut enums = Vec::new();
+    for i in 0..renamer.enums.len() {
+        if i < visible || spec_types.contains(renamer.enums[i].name.as_str()) {
+            enums.push(renamer.enumeration(i));
+        }
+    }
+    let mut records = Vec::new();
+    for i in 0..renamer.records.len() {
+        if i < visible_records || spec_types.contains(renamer.records[i].name.as_str()) {
+            records.push(renamer.record(i));
+        }
+    }
     let callee_names = renamer
         .functions
         .iter()
@@ -363,25 +382,23 @@ pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
 
 /// Number before inlining so copies of a binding share one evaluation,
 /// from `next`, which becomes the number after the last.
-/// Detect repeated calls here too: a binding outside a quantifier can be
-/// read inside it without repeating the call.
+/// Detect repeated calls here too: a binding outside a quantifier or a
+/// value-building form can be read inside it without repeating the call.
 fn number_effectful_calls(index: &Index, function: &mut Function, next: &mut usize) -> bool {
     fn number(index: &Index, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
-        if let Expr::Quantified(_, _, range, condition, _) = expr {
-            number(index, range.list_mut(), next, repeated);
-            let before = *next;
-            number(index, condition, next, repeated);
-            *repeated |= *next != before;
-            return;
-        }
         if let Expr::Call(name, _, site) = expr
             && index.varying.contains(name.as_str())
         {
             site.call = Some(*next);
             *next += 1;
         }
-        for child in expr.children_mut() {
+        // A binder evaluates its first child, what it ranges over, once and
+        // the others for each element.
+        let binds = expr.binder().is_some();
+        for (position, child) in expr.children_mut().into_iter().enumerate() {
+            let before = *next;
             number(index, child, next, repeated);
+            *repeated |= binds && position > 0 && *next != before;
         }
     }
     let mut repeated = false;
@@ -848,6 +865,29 @@ fn total(low: Tally) -> Fed<Tally> / { stdin }
     }
 
     const HELPER: &str = "{\n    small(n: n)\n}";
+
+    #[test]
+    fn only_a_helpers_contract_can_add_a_spec_dependency_to_its_caller() {
+        let source = "spec fn enabled(n: i64) -> Bool { n > 0 }
+fn test(n: i64) -> Bool ensures result == enabled(n: n) { n > 0 }
+fn helper(n: i64) -> Bool { true }
+fn caller(n: i64) -> Bool { helper(n: n) }";
+        let hash = |program: &str, name: &str| {
+            identities(program)
+                .into_iter()
+                .find(|(n, ..)| n == name)
+                .unwrap()
+                .1
+        };
+        let edited = source.replace("{ true }", "{ test(n: n) }");
+        assert_ne!(hash(source, "helper"), hash(&edited, "helper"));
+        assert_eq!(hash(source, "caller"), hash(&edited, "caller"));
+
+        let contracted = edited.replace("{ test(", "ensures result == enabled(n: n) { test(");
+        let changed = contracted.replace("n > 0", "n >= 0");
+        assert_ne!(hash(&edited, "caller"), hash(&contracted, "caller"));
+        assert_ne!(hash(&contracted, "caller"), hash(&changed, "caller"));
+    }
 
     #[test]
     fn a_helper_s_body_leaves_the_identity_of_a_caller_that_folds() {

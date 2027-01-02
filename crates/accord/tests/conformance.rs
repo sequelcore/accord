@@ -394,6 +394,76 @@ fn traversing_one_stream_twice_can_return_different_counts() {
 }
 
 #[test]
+fn a_form_repeats_the_runtime_calls_of_its_condition_and_value() {
+    // None of these wrappers declares an effect, so `check` accepts the calls.
+    let head = "runtime type Chunks
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn coin() -> Bool
+runtime fn coins() -> List<Bool>
+fn toss() -> Bool { coin() }
+fn tosses() -> List<Bool> { coins() }
+record Tally { xs: List<i64> }
+fn step(r: Tally, chunk: Bytes) -> Tally { r }
+fn alike(xs: List<Bool>) -> Bool
+    requires (all x in xs: x) or (all x in xs: not x)
+{ true }
+";
+    let solvers = Solvers::from_env().unwrap();
+    let outcomes_of_f = |body: &str| {
+        let report = verify(&format!("{head}{body}"), &solvers).unwrap();
+        let of_f = report
+            .verdicts
+            .into_iter()
+            .filter(|v| v.function == "f" || v.clause.contains("alike("));
+        let outcomes: Vec<_> = of_f.map(|v| v.outcome).collect();
+        assert!(!outcomes.is_empty(), "{body}");
+        outcomes
+    };
+    for repeated in [
+        "fn f(xs: List<i64>) -> Bool { alike(xs: for x in xs: toss()) }",
+        "fn f(xs: List<i64>) -> Bool { alike(xs: for k in indices(xs): not toss()) }",
+        "fn f(xs: List<i64>) -> List<i64> requires length(xs) == 2 ensures length(result) != 1
+{ for x in xs where toss(): x }",
+        "fn f(xs: List<i64>) -> i64 requires xs == [1, 1] ensures result != 1
+{ sum x in xs where toss(): x }",
+        "fn f(xs: List<i64>) -> Map<Bool, List<i64>> ensures not (true in result and false in result)
+{ group x in xs by toss() }",
+        "fn f(xs: List<i64>) -> List<i64> requires length(xs) == 2 ensures length(result) != 1
+{ sort x in xs where toss() by x }",
+        "fn f(first: Tally) -> Fed<Tally> / { stdin }
+{
+    fold chunk in stdin_chunks() from r = first: step(r: r, chunk: chunk) until alike(xs: for x in r.xs: toss())
+}",
+        "machine Counter {
+    state { flag: Bool, }
+    init start() { next { flag: true } }
+    event step_once() { next { } }
+    fn f(xs: List<i64>) -> Bool { alike(xs: for x in xs: toss()) }
+    invariant ok: flag
+}",
+    ] {
+        for outcome in outcomes_of_f(repeated) {
+            assert!(
+                matches!(outcome, Outcome::Unsupported { .. }),
+                "{outcome:?}: {repeated}"
+            );
+        }
+    }
+    // The range and a `let` before the form are evaluated once.
+    for once in [
+        "fn f(xs: List<i64>) -> Bool { let b = toss() alike(xs: for x in xs: b) }",
+        "fn f() -> List<Bool> ensures length(result) >= 0 { for x in tosses(): x }",
+    ] {
+        for outcome in outcomes_of_f(once) {
+            assert!(
+                matches!(outcome, Outcome::Proved { .. }),
+                "{outcome:?}: {once}"
+            );
+        }
+    }
+}
+
+#[test]
 fn generic_lookup_has_one_proof_and_concrete_witnesses() {
     let solvers = Solvers::from_env().unwrap();
     for (source, faults) in [

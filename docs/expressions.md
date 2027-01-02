@@ -78,6 +78,13 @@ example grade(score: 72, pass: 50, merit: 70) == "merit"
   only with an `Ord` bound.
 - The condition and the value can't have effects, so they can't open a
   handle either.
+- A call in the condition, the value or the key runs once per element. If it
+  is to a [runtime function](run.md), or reaches one, every obligation of the
+  function that holds the form is
+  [unsupported](checking.md#outcomes), even when the runtime function has no effects, as
+  `utf8` hasn't: Accord can't yet name a separate result for each element. A
+  call in the list the form ranges over runs once and is allowed. So is a name
+  bound with `let` before the form.
 - A rational `sum` starts at `rat(0)` and has no width limit.
 - An integer `sum` carries an obligation that every running total stays within its type. It
   needs induction, which the solvers don't do, so it stays undecided

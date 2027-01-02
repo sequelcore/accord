@@ -277,6 +277,57 @@ fn outer() -> Bool / { stderr, stdout } ensures result { inner(x: 1) }";
 }
 
 #[test]
+fn a_warm_check_matches_a_cold_one_when_a_contract_names_an_equal_declaration() {
+    let specs = "spec fn left(n: i64) -> i64 { n }
+spec fn right(n: i64) -> i64 { n }
+fn need(n: i64, v: i64) -> Bool requires v == NAME(n: n) ensures result { true }
+fn target(n: i64, v: i64, w: i64) -> Bool
+    requires v == left(n: n) and w == right(n: n)
+    ensures result
+{ need(n: n, v: v) }";
+    let records = "record Left { x: i64 }
+record Right { x: i64 }
+fn make(v: i64) -> NAME ensures result.x == v { NAME { x: v } }
+fn need(r: NAME) -> Bool requires r.x == 0 ensures result { true }
+fn target(a: Left, b: Right) -> Bool ensures result { need(r: make(v: 0)) }";
+    let keys = |report: &Report| -> Vec<String> {
+        let target = report.verdicts.iter().filter(|v| v.function == "target");
+        target.map(|v| v.key.clone()).collect()
+    };
+    for (kind, source, names) in [
+        ("specs", specs, ["left", "right"]),
+        ("records", records, ["Left", "Right"]),
+    ] {
+        let [a, b] = names.map(|name| source.replace("NAME", name));
+        for (direction, first, second) in [("forward", &a, &b), ("inverse", &b, &a)] {
+            let label = format!("equal-{kind}-{direction}");
+            let fixture = Fixture::new(&label);
+            let before = fixture.check(first);
+            assert!(
+                before
+                    .verdicts
+                    .iter()
+                    .all(|v| matches!(v.outcome, Outcome::Proved { .. })),
+                "{label}"
+            );
+            fixture.clear_evidence();
+            let warm = fixture.check(second);
+            let cold = Fixture::new(&format!("{label}-cold")).check(second);
+            assert_ne!(keys(&before), keys(&cold), "{label}");
+            assert_eq!(keys(&warm), keys(&cold), "{label}");
+            assert!(
+                warm.verdicts
+                    .iter()
+                    .filter(|v| v.function == "target")
+                    .all(|v| !v.reused),
+                "{label}"
+            );
+            assert_eq!(receipts(warm), receipts(cold), "{label}");
+        }
+    }
+}
+
+#[test]
 fn callee_body_edit_rechecks_the_callers_witness() {
     let fixture = Fixture::new("callee");
     let source = "fn test(flag: Bool) -> Bool ensures result == flag { flag }
@@ -351,6 +402,74 @@ fn fold_step_body_edit_reuses_the_callers_manifest() {
         receipts(warm),
         receipts(Fixture::new("step-cold").check(&edited))
     );
+}
+
+#[test]
+fn fold_manifest_tracks_runtime_calls_in_the_stop_and_step() {
+    let source = "runtime type Chunks
+runtime type Handle
+runtime fn stdin_chunks() -> Chunks / { stdin }
+runtime fn coin() -> Bool
+runtime fn acquire() -> Handle
+runtime fn ready(h: Handle) -> Bool
+record Tally { n: i64 }
+fn pick() -> i64 { 0 + 0 }
+fn middle() -> i64 { pick() + 0 }
+fn same(a: i64, b: i64) -> Bool requires a == b ensures result { true }
+fn step(r: Tally, chunk: Bytes) -> Tally
+    ensures result.n == 1
+{ Tally { n: STEP } }
+fn target() -> Fed<Tally> / { stdin }
+{
+    let first = Tally { n: 0 }
+    fold chunk in stdin_chunks() from r = first: step(r: r, chunk: chunk) until STOP
+}";
+    let same = "same(a: pick(), b: pick())";
+    for (i, (step, stop, proved)) in [
+        ("1", same, false),
+        ("1", "same(a: middle(), b: middle())", false),
+        (
+            "1",
+            "if pick() == pick() { true } else { same(a: 0, b: 1) }",
+            false,
+        ),
+        ("1", "pick() - pick() == 0", false),
+        (
+            "1",
+            "rat(1) / (rat(1) + rat(pick()) - rat(pick())) > rat(0)",
+            false,
+        ),
+        ("if ready(h: acquire()) { 1 } else { 1 }", same, false),
+        // Only the step's declaration changes, so the proof still succeeds.
+        (
+            "if pick() == 0 { 1 } else { 1 }",
+            "same(a: r.n, b: 1)",
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fixture = Fixture::new(&format!("fold-runtime-{i}"));
+        let original = source.replace("STEP", step).replace("STOP", stop);
+        let edited = original.replace("{ 0 + 0 }", "{ if coin() { 0 + 1 } else { 0 + 0 } }");
+        let passes = |report: &Report| {
+            let mut target = report
+                .verdicts
+                .iter()
+                .filter(|v| v.function == "target")
+                .peekable();
+            assert!(target.peek().is_some());
+            target.all(|v| matches!(v.outcome, Outcome::Proved { .. }))
+        };
+        assert!(passes(&fixture.check(&original)));
+        fixture.clear_evidence();
+        let warm = fixture.check(&edited);
+        let clean = Fixture::new(&format!("fold-clean-{i}")).check(&edited);
+        assert_eq!(passes(&clean), proved, "{stop}");
+        assert_eq!(passes(&warm), proved, "{stop}");
+        assert_eq!(receipts(warm), receipts(clean), "{stop}");
+    }
 }
 
 #[test]

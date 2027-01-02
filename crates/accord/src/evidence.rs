@@ -161,7 +161,7 @@ fn outcome_of(unit: &identity::Unit, o: &obligation::Obligation, outcome: Outcom
 fn decide_body(unit: &identity::Unit, decide: impl FnOnce() -> (Outcome, bool)) -> (Outcome, bool) {
     if unit.repeated_effect {
         let reason =
-            "an effectful call in a quantifier can give a different value on each iteration";
+            "an effectful call evaluated for each element can give a different value each time";
         return (
             Outcome::Unsupported {
                 reason: reason.into(),
