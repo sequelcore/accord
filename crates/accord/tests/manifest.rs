@@ -277,6 +277,57 @@ fn outer() -> Bool / { stderr, stdout } ensures result { inner(x: 1) }";
 }
 
 #[test]
+fn a_warm_check_matches_a_cold_one_when_a_contract_names_an_equal_declaration() {
+    let specs = "spec fn left(n: i64) -> i64 { n }
+spec fn right(n: i64) -> i64 { n }
+fn need(n: i64, v: i64) -> Bool requires v == NAME(n: n) ensures result { true }
+fn target(n: i64, v: i64, w: i64) -> Bool
+    requires v == left(n: n) and w == right(n: n)
+    ensures result
+{ need(n: n, v: v) }";
+    let records = "record Left { x: i64 }
+record Right { x: i64 }
+fn make(v: i64) -> NAME ensures result.x == v { NAME { x: v } }
+fn need(r: NAME) -> Bool requires r.x == 0 ensures result { true }
+fn target(a: Left, b: Right) -> Bool ensures result { need(r: make(v: 0)) }";
+    let keys = |report: &Report| -> Vec<String> {
+        let target = report.verdicts.iter().filter(|v| v.function == "target");
+        target.map(|v| v.key.clone()).collect()
+    };
+    for (kind, source, names) in [
+        ("specs", specs, ["left", "right"]),
+        ("records", records, ["Left", "Right"]),
+    ] {
+        let [a, b] = names.map(|name| source.replace("NAME", name));
+        for (direction, first, second) in [("forward", &a, &b), ("inverse", &b, &a)] {
+            let label = format!("equal-{kind}-{direction}");
+            let fixture = Fixture::new(&label);
+            let before = fixture.check(first);
+            assert!(
+                before
+                    .verdicts
+                    .iter()
+                    .all(|v| matches!(v.outcome, Outcome::Proved { .. })),
+                "{label}"
+            );
+            fixture.clear_evidence();
+            let warm = fixture.check(second);
+            let cold = Fixture::new(&format!("{label}-cold")).check(second);
+            assert_ne!(keys(&before), keys(&cold), "{label}");
+            assert_eq!(keys(&warm), keys(&cold), "{label}");
+            assert!(
+                warm.verdicts
+                    .iter()
+                    .filter(|v| v.function == "target")
+                    .all(|v| !v.reused),
+                "{label}"
+            );
+            assert_eq!(receipts(warm), receipts(cold), "{label}");
+        }
+    }
+}
+
+#[test]
 fn callee_body_edit_rechecks_the_callers_witness() {
     let fixture = Fixture::new("callee");
     let source = "fn test(flag: Bool) -> Bool ensures result == flag { flag }

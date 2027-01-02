@@ -239,7 +239,9 @@ For units whose obligations are all `proved`, Accord also stores an
 authenticated manifest under `manifests/`. Its key binds the compiler and
 solver builds, the [structural identity](receipt-json.md#definition-identity) of the
 unit and the source names, lines and clause text used to restore the
-receipt. Editing an ordinary callee's body preserves the caller's manifest
+receipt. It also binds which functions and types the contracts of its
+callees share, even when two declarations are identical.
+Editing an ordinary callee's body preserves the caller's manifest
 when the contract and the caller's SMT declarations stay the same. For
 example, a new call to a spec function can add its definition to the
 caller's script. For a `fold` with `until`, the key also tracks whether

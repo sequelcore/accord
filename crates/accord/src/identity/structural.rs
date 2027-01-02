@@ -19,9 +19,12 @@ thread_local! {
     static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A normalized tree and what each name in it stands for, by position. A type
+/// is the address of its declaration, which tells equal ones apart.
 struct Local {
     tree: Hash,
     edges: Vec<usize>,
+    types: Vec<usize>,
 }
 
 struct Node<'a> {
@@ -32,17 +35,23 @@ struct Node<'a> {
     declarations: bool,
     full: Local,
     contract: Option<Local>,
+    spec: bool,
+    /// The step and what the `until` of each `fold` calls, beyond the direct
+    /// callees. Its scripts declare the contracts of both.
+    steps: Vec<usize>,
     display: Hash,
     repeated: bool,
 }
 
 fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) -> Node<'a> {
+    let edges = |functions: &[&Function]| -> Vec<usize> {
+        functions.iter().map(|f| ids[f.name.as_str()]).collect()
+    };
     let local = |names: &Renamer, encoding: &Encoding| Local {
         tree: Sha256::digest(&encoding.tree).into(),
-        edges: names
-            .functions
-            .iter()
-            .map(|f| ids[f.name.as_str()])
+        edges: edges(&names.functions),
+        types: (names.enums.iter().map(|&e| std::ptr::from_ref(e).addr()))
+            .chain(names.records.iter().map(|&r| std::ptr::from_ref(r).addr()))
             .collect(),
     };
     // A measure and declared freedom belong only to the definition itself.
@@ -85,6 +94,7 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
             repeated |= again;
         }
     }
+    let steps = edges(&names.functions[full.edges.len()..]);
     // The caller's tree contains the fold call, not its lifted stop condition.
     // A helper newly reaching a runtime changes the numbering of calls in
     // `until` or the step's declaration even if its contract is unchanged.
@@ -121,6 +131,8 @@ fn node<'a>(index: &Index<'a>, ids: &HashMap<&str, usize>, source: &Function) ->
                 .any(crate::obligation::decimal_in_body),
         full,
         contract,
+        spec: source.spec,
+        steps,
         display: Sha256::digest(encoding.display).into(),
         repeated,
     }
@@ -226,7 +238,55 @@ fn link(nodes: &[Node], linked: &[Option<Linked>], root: usize, view: View) -> H
         }
         i += 1;
     }
+    if matches!(view, View::Manifest) {
+        h.update(sharing(nodes, root));
+    }
     h.finalize().into()
+}
+
+/// Each contract is hashed in its own namespace, but a script declares them
+/// all in one. Two equal declarations have one digest, so edges alone can't
+/// tell which of them a callee's contract shares with its caller or with
+/// another callee. Number what each contract names by first use across the
+/// unit. What a spec function names in turn is in `obligation::definitions`,
+/// which joins the key at lookup.
+///
+/// Every unit hashes this, and the numbers are mostly small, so each takes as
+/// few bytes as it needs.
+fn sharing(nodes: &[Node], root: usize) -> Vec<u8> {
+    fn number(out: &mut Vec<u8>, mut n: usize) {
+        while n >= 0x80 {
+            out.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+    }
+    fn bind(out: &mut Vec<u8>, seen: &mut Vec<usize>, names: &[usize]) {
+        number(out, names.len());
+        for &name in names {
+            let position = seen.iter().position(|&s| s == name).unwrap_or_else(|| {
+                seen.push(name);
+                seen.len() - 1
+            });
+            number(out, position);
+        }
+    }
+    let node = &nodes[root];
+    let (mut out, mut functions, mut types) = (Vec::new(), Vec::new(), Vec::new());
+    let callees = node.full.edges.iter().chain(&node.steps);
+    let callees = callees.filter(|&&i| !nodes[i].spec).map(|&i| {
+        // A traversal or a runtime function contributes its whole tree.
+        let callee = &nodes[i];
+        (i, callee.contract.as_ref().unwrap_or(&callee.full))
+    });
+    for (i, local) in std::iter::once((root, &node.full)).chain(callees) {
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1 + local.edges.len() + local.types.len());
+        bind(&mut out, &mut functions, &[i]);
+        bind(&mut out, &mut functions, &local.edges);
+        bind(&mut out, &mut types, &local.types);
+    }
+    out
 }
 
 pub(super) fn units<'a>(
@@ -442,8 +502,14 @@ mod tests {
     use super::{VISITS, units};
     use crate::{check, syntax};
 
-    fn graph(size: usize, diamond: bool) -> syntax::Program {
-        let mut source = String::from("fn f0(x: Bool) -> Bool { x }\n");
+    const CONTRACT: &str = "requires same(r: Flag { on: x }) ";
+
+    fn graph(size: usize, diamond: bool, contract: &str) -> syntax::Program {
+        let mut source = format!("fn f0(x: Bool) -> Bool {contract}{{ x }}\n");
+        if !contract.is_empty() {
+            source += "record Flag { on: Bool }\n";
+            source += "spec fn same(r: Flag) -> Bool { r.on or not r.on }\n";
+        }
         for i in 1..size {
             let previous = i - 1;
             let other = if diamond && i > 1 {
@@ -451,7 +517,8 @@ mod tests {
             } else {
                 String::new()
             };
-            source += &format!("fn f{i}(x: Bool) -> Bool {{ f{previous}(x: x){other} }}\n");
+            source +=
+                &format!("fn f{i}(x: Bool) -> Bool {contract}{{ f{previous}(x: x){other} }}\n");
         }
         let mut program = syntax::parse(&source).unwrap();
         check::check(&mut program, &[]).unwrap();
@@ -460,13 +527,13 @@ mod tests {
 
     #[test]
     fn bounded_degree_identity_work_scales_linearly() {
-        for diamond in [false, true] {
+        for (diamond, contract) in [(false, ""), (true, ""), (false, CONTRACT), (true, CONTRACT)] {
             let mut previous = None;
             for size in [16, 32, 64, 128] {
-                let program = graph(size, diamond);
+                let program = graph(size, diamond, contract);
                 VISITS.set(0);
                 let all = units(&program, None);
-                assert_eq!(all.len(), size);
+                assert_eq!(all.len(), program.functions.len());
                 assert!(
                     all.iter()
                         .all(|u| u.lowered.get().is_none() && u.inventory.get().is_none())
@@ -477,7 +544,7 @@ mod tests {
                     assert!(10 * visits <= 23 * before);
                 }
                 previous = Some(visits);
-                eprintln!("diamond={diamond} size={size} visits={visits}");
+                eprintln!("diamond={diamond} {contract}size={size} visits={visits}");
             }
         }
     }
@@ -486,7 +553,7 @@ mod tests {
     #[ignore = "measure in release mode on an idle host"]
     fn identity_wall_time() {
         for diamond in [false, true] {
-            let programs = [32, 64, 128, 256].map(|size| graph(size, diamond));
+            let programs = [32, 64, 128, 256].map(|size| graph(size, diamond, ""));
             let mut samples: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());
             for round in 0..21 {
                 for step in 0..4 {
