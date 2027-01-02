@@ -157,6 +157,8 @@ mod tests {
             dir: Default::default(),
             compiler: "test".into(),
             tools: "test".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            binaries: crate::ledger::Binaries([[0; 32]; 2]),
             secret: [0; 32],
             #[cfg(not(target_arch = "wasm32"))]
             z3_version: "test".into(),

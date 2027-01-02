@@ -1285,14 +1285,17 @@ pub fn run(sources: &Sources, args: &[String], solvers: &Solvers) -> Result<Exec
             "fast_x64_ram requires Windows x86-64 MSVC",
         ));
     }
-    let (program, names) = crate::package::program_of(sources)?;
+    let (program, names) =
+        crate::profile::timed("frontend", || crate::package::program_of(sources))?;
     check_runnable(&program, &names)?;
     let checked = match CheckedProgram::for_run(program, &names, solvers) {
         Ok(checked) => checked,
         Err(report) => return Ok(Execution::NotRun(*report)),
     };
     solvers.end_idle();
-    Ok(run_checked(checked, args))
+    Ok(crate::profile::timed("execution", || {
+        run_checked(checked, args)
+    }))
 }
 
 fn run_checked(checked: CheckedProgram<Program>, args: &[String]) -> Execution {

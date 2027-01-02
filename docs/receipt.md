@@ -206,11 +206,12 @@ must never be accepted as verified.
 ## Phase timings
 
 Set `ACCORD_PROFILE=1` to print elapsed milliseconds on standard error.
-`check` and `build` time parsing and type checking. `check`, `build` and
-`run` time opening the proof ledger and break out verification into
-normalization, obligation generation, decisions, examples, openness and
-mutation. The `example executions` count shows how many function examples
-the interpreter ran. Both output modes time empty-domain and idle-ensures warnings separately.
+`check`, `build` and `run` time opening the proof ledger, parsing and type
+checking, and break out verification into normalization, obligation
+generation, decisions, examples and openness. `check` and `build` also time
+mutation, and `run` times the program itself. The `example executions` count
+shows how many function examples the interpreter ran. Both output modes time
+empty-domain and idle-ensures warnings separately.
 Builds time code generation after verification. Native builds also time the
 clang compile and link step.
 
@@ -267,6 +268,12 @@ access before checking again.
 For solver queries, the ledger caches only `proved`, `refuted` and `weak_callee`
 outcomes. The key holds the normalized script, whether the claim is
 universal or existential, and the compiler and solver builds.
+
+The editor identifies the running compiler at startup. Each new check
+compares the solver files by content before reusing workers or answers.
+Replacing a solver while preserving its size and modification time still
+invalidates reuse. A wrapper that changes its behavior without changing
+its own bytes, or a tool replaced during a check, is outside this guarantee.
 
 Accord makes a machine's `trace` and `not_inductive` outcomes again from the
 solvers' answer and the exploration. For a `blocked` outcome, the ledger

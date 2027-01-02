@@ -64,6 +64,8 @@ pub fn run_stdio() -> i32 {
 /// As [`run_stdio`], over any pair of streams. After `exit` the thread that
 /// reads is left behind until its read returns.
 pub fn run_io(reader: impl BufRead + Send + 'static, writer: impl Write + Send + 'static) -> i32 {
+    // An update can replace the executable before the first document opens.
+    let _ = crate::ledger::program_hash();
     match serve(reader, writer) {
         Ok(code) => code,
         Err(error) => {

@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "fixtures/tools.rs"]
+mod tools;
+
 /// The longest a test waits for one answer. Generous, for a busy machine.
 const WAIT: Duration = Duration::from_secs(60);
 /// How long the server may take to stop. Well under the 30 seconds a solver
@@ -248,6 +251,8 @@ enum Solvers<'a> {
     Pinned,
     /// One program in place of both.
     Program(&'a Path),
+    /// Replace one tool between saves, keeping the same private ledger.
+    ReplaceZ3 { program: &'a Path, ledger: &'a Path },
 }
 
 /// One publication of a file's diagnostics.
@@ -284,6 +289,12 @@ impl LspClient {
         match solvers {
             Solvers::Missing => both(OsStr::new("no-such-solver-for-lsp")),
             Solvers::Program(program) => both(program.as_os_str()),
+            Solvers::ReplaceZ3 { program, ledger } => {
+                command
+                    .env_remove("ACCORD_LEDGER")
+                    .env("ACCORD_Z3", program)
+                    .env("ACCORD_LEDGER_DIR", ledger);
+            }
             Solvers::Unset => {
                 command
                     .env_remove("ACCORD_Z3")
@@ -1256,6 +1267,55 @@ fn saving_proves_and_editing_takes_it_back() {
         let hover = client.hover(&path, place);
         assert!(!claims_verified(&hover), "edited since: {hover}");
     }
+    client.finish();
+}
+
+#[test]
+fn a_replaced_solver_cannot_leave_a_verified_hover_on_the_next_save() {
+    let folder = Folder::new("replacement");
+    let source = "fn same(x: i32) -> i32 ensures result == x { x }\n";
+    let path = folder.write("same.accord", source);
+    let position = at(source, "fn same", "same");
+    let real = std::env::var("ACCORD_Z3").unwrap_or_else(|_| "z3".into());
+    let program = tools::solver(&folder.0, &real, false);
+    let before = tools::identity(&program);
+    let ledger = folder.0.join("ledger");
+    let mut client = LspClient::start(
+        &folder.0,
+        &Solvers::ReplaceZ3 {
+            program: &program,
+            ledger: &ledger,
+        },
+    );
+    let standing = |client: &mut LspClient| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let hover = client.hover(&path, &position);
+            if hover.contains("standing: verified") || hover.contains("standing: incomplete") {
+                return hover;
+            }
+            assert!(Instant::now() < deadline, "no current standing: {hover}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    client.open(&path, source);
+    client.save(&path, source);
+    assert!(claims_verified(&standing(&mut client)));
+    assert!(
+        ledger.join("evidence").is_dir(),
+        "the first save must store evidence"
+    );
+
+    tools::solver(&folder.0, &real, true);
+    assert_eq!(tools::identity(&program), before);
+    let edited = format!("{source}\n");
+    client.change(&path, 2, &edited);
+    client.save(&path, &edited);
+    let hover = standing(&mut client);
+    assert!(
+        !claims_verified(&hover),
+        "solver no longer answers: {hover}"
+    );
     client.finish();
 }
 

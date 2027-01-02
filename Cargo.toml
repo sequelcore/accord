@@ -9,3 +9,8 @@ rust-version = "1.93"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sequelcore/accord"
 publish = false
+
+# Tool identities read the complete executables for each check. Keep hashing
+# fast in debug builds without changing the compiler's own optimization level.
+[profile.dev.package.sha2]
+opt-level = 3

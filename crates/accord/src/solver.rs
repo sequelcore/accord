@@ -26,6 +26,8 @@ use combine::settle;
 use reply::{Answer, parse_answer};
 
 use crate::interpret::{Enumeration, Replay};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ledger::Binaries;
 use crate::ledger::Ledger;
 use crate::obligation::{Polarity, ground_specs, limit_lengths};
 use crate::{Inputs, Outcome, Refutation, Standing, parallel};
@@ -196,21 +198,6 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 type Answers = (Answer, Answer, bool);
 #[cfg(target_arch = "wasm32")]
 type Answers = (Answer, Answer);
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Binaries([(u64, std::time::SystemTime); 2]);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Binaries {
-    fn read(z3: &std::path::Path, cvc5: &std::path::Path) -> Option<Self> {
-        let stamp = |path: &std::path::Path| {
-            let file = std::fs::metadata(path).ok()?;
-            Some((file.len(), file.modified().ok()?))
-        };
-        Some(Self([stamp(z3)?, stamp(cvc5)?]))
-    }
-}
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct QueryKey {
@@ -392,7 +379,9 @@ pub struct Solvers {
     #[cfg(test)]
     one_shot: bool,
     #[cfg(not(target_arch = "wasm32"))]
-    binaries: Option<Binaries>,
+    // All clones sharing a pool and query cache share the identity at
+    // first use. A subsequent check compares the actual files anew.
+    binaries: Arc<OnceLock<Option<Binaries>>>,
     cache: Arc<QueryCache>,
     rewrites: Arc<Mutex<Rewrites>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -419,7 +408,7 @@ impl Solvers {
     fn new(z3: PathBuf, cvc5: PathBuf) -> Self {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
-            binaries: Binaries::read(&z3, &cvc5),
+            binaries: Arc::default(),
             #[cfg(test)]
             one_shot: false,
             cache: Arc::default(),
@@ -530,13 +519,20 @@ impl Solvers {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let binaries = Binaries::read(&self.z3, &self.cvc5);
-            if binaries.is_none() || binaries != self.binaries {
+            let original = *self.binaries.get_or_init(|| binaries);
+            if binaries.is_none()
+                || binaries != original
+                || self
+                    .ledger
+                    .as_ref()
+                    .is_some_and(|ledger| Some(ledger.binaries) != binaries)
+            {
                 // Neither an idle process nor the ledger's version keys
                 // can be trusted after a replacement.
                 let pool = Arc::new(pool::Pool::default());
                 pool.set_slots(self.jobs);
                 return Self {
-                    binaries,
+                    binaries: Arc::new(OnceLock::from(binaries)),
                     pool,
                     pressure: Arc::default(),
                     cache: Arc::default(),
@@ -935,7 +931,9 @@ impl Solvers {
     fn query_key(&self, script: &str, params: &[String]) -> QueryKey {
         QueryKey {
             #[cfg(not(target_arch = "wasm32"))]
-            binaries: self.binaries,
+            binaries: *self
+                .binaries
+                .get_or_init(|| Binaries::read(&self.z3, &self.cvc5)),
             script: script.to_owned(),
             params: params.to_vec(),
             z3: self.z3.clone(),
@@ -1116,7 +1114,7 @@ mod tests {
         assert!(Arc::ptr_eq(&a.pressure, &a.clone().pressure));
         assert!(!Arc::ptr_eq(&a.pressure, &b.pressure));
         let mut changed = a.clone();
-        changed.binaries = None;
+        changed.binaries = Arc::new(std::sync::OnceLock::from(None));
         assert!(!Arc::ptr_eq(
             &changed.pressure,
             &changed.for_check().pressure
@@ -1679,6 +1677,31 @@ mod tests {
         let timeout = Answer::Unknown(super::reply::TIMEOUT.into());
         assert_eq!(hurried.answers(&script, &[]), (timeout.clone(), timeout));
         assert_retired(&solvers, &before);
+    }
+
+    #[test]
+    fn equal_metadata_cannot_keep_solver_replies_or_workers_alive() {
+        use std::{fs, sync::Arc};
+
+        let path = std::env::temp_dir().join(format!("accord-replaced-{}", std::process::id()));
+        fs::write(&path, b"first").unwrap();
+        let stamp = path.metadata().unwrap().modified().unwrap();
+        let original = Solvers::new(path.clone(), path.clone());
+        let key = original.query_key(UNSAT, &[]);
+        fs::write(&path, b"other").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), stamp);
+
+        let next = original.for_check();
+        fs::remove_file(&path).unwrap();
+        assert_ne!(key, next.query_key(UNSAT, &[]));
+        assert!(!Arc::ptr_eq(&original.pool, &next.pool));
+        assert!(!Arc::ptr_eq(&original.cache, &next.cache));
     }
 
     #[test]
