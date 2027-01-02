@@ -27,7 +27,7 @@ use crate::differential::{
     Checked, assert_refused_never_run, checked, conformance, package_programs, sampled_in_node,
 };
 use crate::interpret::{self, Value};
-use crate::parallel::{in_parallel, threads};
+use crate::parallel::{case_workers, in_parallel};
 use crate::syntax::{ClauseKind, Function, Machine, Program, Role, Type, Width};
 
 /// The type of `field` among `fields`.
@@ -515,7 +515,7 @@ fn generated_modules_agree_with_the_interpreter() {
         .collect();
     let built = chosen.len();
     let (mut calls, mut wanted) = (Vec::new(), Vec::new());
-    for (some, more) in in_parallel(&chosen, threads(), |&(index, checked)| {
+    for (some, more) in in_parallel(&chosen, case_workers(), |&(index, checked)| {
         program_calls(&root, index, checked)
     }) {
         calls.extend(some);

@@ -3,13 +3,15 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "../../src/parallel/cases.rs"]
+mod cases;
+
 /// `work` of each item, in the items' order, on half the machine's threads,
 /// since checking a case runs both solvers at once. A panic in one is raised
 /// again here once every thread has stopped.
 pub fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |n| (n.get() / 2).max(1))
-        .min(items.len());
+    let default = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
+    let workers = cases::workers(default).min(items.len());
     let next = AtomicUsize::new(0);
     let mut out: Vec<Option<R>> = items.iter().map(|_| None).collect();
     std::thread::scope(|scope| {

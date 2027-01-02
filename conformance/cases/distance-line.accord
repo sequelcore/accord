@@ -1,0 +1,69 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed
+// Prove each product bound in isolation before summing. The zero direction
+// tests the algebraic predicate, which is true even though it defines no line.
+record Vec3 {
+    x: i64,
+    y: i64,
+    z: i64,
+}
+
+spec fn norm(a: Vec3) -> i64
+{
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+spec fn dot(a: Vec3, b: Vec3) -> i64
+{
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+spec fn near_line(to: Vec3, d: Vec3, radius: i64) -> Bool
+{
+    norm(a: to) * norm(a: d) - dot(a: to, b: d) * dot(a: to, b: d) <= radius * radius * norm(a: d)
+}
+
+fn products(to: Vec3, d: Vec3) -> Bool
+    requires -40000 <= to.x and to.x <= 40000 and -40000 <= to.y and to.y <= 40000 and -40000 <= to.z and to.z <= 40000
+    requires -1000 <= d.x and d.x <= 1000 and -1000 <= d.y and d.y <= 1000 and -1000 <= d.z and d.z <= 1000
+    ensures result
+    ensures 0 <= to.x * to.x and to.x * to.x <= 1600000000
+    ensures 0 <= to.y * to.y and to.y * to.y <= 1600000000
+    ensures 0 <= to.z * to.z and to.z * to.z <= 1600000000
+    ensures 0 <= d.x * d.x and d.x * d.x <= 1000000
+    ensures 0 <= d.y * d.y and d.y * d.y <= 1000000
+    ensures 0 <= d.z * d.z and d.z * d.z <= 1000000
+    ensures -40000000 <= to.x * d.x and to.x * d.x <= 40000000
+    ensures -40000000 <= to.y * d.y and to.y * d.y <= 40000000
+    ensures -40000000 <= to.z * d.z and to.z * d.z <= 40000000
+{
+    true
+}
+
+fn within(n: i64, r: i64, a: i64, radius: i64) -> Bool
+    requires 0 <= n and n <= 4800000000
+    requires 0 <= r and r <= 3000000
+    requires -120000000 <= a and a <= 120000000
+    requires 1 <= radius and radius <= 2000
+    ensures result == (n * r - a * a <= radius * radius * r)
+{
+    n * r - a * a <= radius * radius * r
+}
+
+fn near_line_code(to: Vec3, d: Vec3, radius: i64) -> Bool
+    requires -40000 <= to.x and to.x <= 40000 and -40000 <= to.y and to.y <= 40000 and -40000 <= to.z and to.z <= 40000
+    requires -1000 <= d.x and d.x <= 1000 and -1000 <= d.y and d.y <= 1000 and -1000 <= d.z and d.z <= 1000
+    requires 1 <= radius and radius <= 2000
+    ensures result == near_line(to: to, d: d, radius: radius)
+{
+    let bounded = products(to: to, d: d)
+    let n = to.x * to.x + to.y * to.y + to.z * to.z
+    let r = d.x * d.x + d.y * d.y + d.z * d.z
+    let a = to.x * d.x + to.y * d.y + to.z * d.z
+    within(n: n, r: r, a: a, radius: radius)
+}
+
+example near_line_code(to: Vec3 { x: 0, y: 3, z: 0 }, d: Vec3 { x: 1, y: 0, z: 0 }, radius: 3) == true
+example near_line_code(to: Vec3 { x: 0, y: 3, z: 0 }, d: Vec3 { x: 1, y: 0, z: 0 }, radius: 2) == false
+example near_line_code(to: Vec3 { x: 40000, y: -40000, z: 40000 }, d: Vec3 { x: -1000, y: 1000, z: -1000 }, radius: 1) == true
+example near_line_code(to: Vec3 { x: 40000, y: 40000, z: 40000 }, d: Vec3 { x: 1000, y: -1000, z: 0 }, radius: 2000) == false
+example near_line_code(to: Vec3 { x: 0, y: 4, z: 0 }, d: Vec3 { x: 0, y: 0, z: 0 }, radius: 1) == true

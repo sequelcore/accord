@@ -54,6 +54,11 @@ needs Z3 and cvc5: on the `PATH` as `z3` and `cvc5`, or named by the
 `ACCORD_Z3` and `ACCORD_CVC5` environment variables. Without them the
 harness fails rather than skipping.
 
+To run one case at a time, set `ACCORD_JOBS=2` and pass
+`-- --test-threads=1` to `cargo test`. The test harness reserves two solver
+slots per case in the conformance, run and differential suites. With
+`ACCORD_JOBS` unset the suites use their usual worker counts.
+
 ## Running programs
 
 Each folder in [`run/`](run) is a program, `main.accord`, run by

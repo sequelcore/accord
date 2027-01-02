@@ -1,0 +1,70 @@
+// expect: proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, proved, passed, passed, passed, passed, passed
+// Prove each product bound in isolation before summing. The zero direction
+// tests the algebraic predicate, which is true even though it defines no line.
+record Vec3 {
+    x: i64,
+    y: i64,
+    z: i64,
+}
+
+spec fn norm(a: Vec3) -> i64
+{
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+spec fn dot(a: Vec3, b: Vec3) -> i64
+{
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+spec fn hits(o: Vec3, d: Vec3, radius: i64) -> Bool
+{
+    dot(a: o, b: d) * dot(a: o, b: d) - norm(a: d) * (norm(a: o) - radius * radius) >= 0
+}
+
+fn products(o: Vec3, d: Vec3, radius: i64) -> Bool
+    requires -40000 <= o.x and o.x <= 40000 and -40000 <= o.y and o.y <= 40000 and -40000 <= o.z and o.z <= 40000
+    requires -1000 <= d.x and d.x <= 1000 and -1000 <= d.y and d.y <= 1000 and -1000 <= d.z and d.z <= 1000
+    requires 1 <= radius and radius <= 2000
+    ensures result
+    ensures 0 <= o.x * o.x and o.x * o.x <= 1600000000
+    ensures 0 <= o.y * o.y and o.y * o.y <= 1600000000
+    ensures 0 <= o.z * o.z and o.z * o.z <= 1600000000
+    ensures 0 <= d.x * d.x and d.x * d.x <= 1000000
+    ensures 0 <= d.y * d.y and d.y * d.y <= 1000000
+    ensures 0 <= d.z * d.z and d.z * d.z <= 1000000
+    ensures -40000000 <= o.x * d.x and o.x * d.x <= 40000000
+    ensures -40000000 <= o.y * d.y and o.y * d.y <= 40000000
+    ensures -40000000 <= o.z * d.z and o.z * d.z <= 40000000
+    ensures 1 <= radius * radius and radius * radius <= 4000000
+{
+    true
+}
+
+fn reaches(a: i64, b: i64, c: i64) -> Bool
+    requires 0 <= a and a <= 3000000
+    requires -120000000 <= b and b <= 120000000
+    requires -4000000 <= c and c <= 4799999999
+    ensures result == (b * b - a * c >= 0)
+{
+    b * b - a * c >= 0
+}
+
+fn hits_code(o: Vec3, d: Vec3, radius: i64) -> Bool
+    requires -40000 <= o.x and o.x <= 40000 and -40000 <= o.y and o.y <= 40000 and -40000 <= o.z and o.z <= 40000
+    requires -1000 <= d.x and d.x <= 1000 and -1000 <= d.y and d.y <= 1000 and -1000 <= d.z and d.z <= 1000
+    requires 1 <= radius and radius <= 2000
+    ensures result == hits(o: o, d: d, radius: radius)
+{
+    let bounded = products(o: o, d: d, radius: radius)
+    let a = d.x * d.x + d.y * d.y + d.z * d.z
+    let b = o.x * d.x + o.y * d.y + o.z * d.z
+    let c = o.x * o.x + o.y * o.y + o.z * o.z - radius * radius
+    reaches(a: a, b: b, c: c)
+}
+
+example hits_code(o: Vec3 { x: 0, y: 3, z: 0 }, d: Vec3 { x: 1, y: 0, z: 0 }, radius: 3) == true
+example hits_code(o: Vec3 { x: 0, y: 3, z: 0 }, d: Vec3 { x: 1, y: 0, z: 0 }, radius: 2) == false
+example hits_code(o: Vec3 { x: 40000, y: -40000, z: 40000 }, d: Vec3 { x: -1000, y: 1000, z: -1000 }, radius: 1) == true
+example hits_code(o: Vec3 { x: 40000, y: 40000, z: 40000 }, d: Vec3 { x: 1000, y: -1000, z: 0 }, radius: 2000) == false
+example hits_code(o: Vec3 { x: 0, y: 4, z: 0 }, d: Vec3 { x: 0, y: 0, z: 0 }, radius: 1) == true

@@ -3,6 +3,14 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(test)]
+mod cases;
+
+#[cfg(test)]
+pub(crate) fn case_workers() -> usize {
+    cases::workers(threads())
+}
+
 /// The machine's threads.
 pub(crate) fn threads() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
@@ -15,7 +23,7 @@ pub(crate) fn with_solver_pairs<'a, T: Sync, R: Send>(
     items: &'a [T],
     work: impl Fn(&'a T) -> R + Sync,
 ) -> Vec<R> {
-    in_parallel(items, threads(), work)
+    in_parallel(items, case_workers(), work)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -75,6 +83,17 @@ pub(crate) fn in_parallel<'a, T: Sync, R: Send>(
         .zip(items)
         .map(|(result, item)| result.unwrap_or_else(|| work(item)))
         .collect()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn case_workers_share_the_requested_solver_budget() {
+    use cases::limit;
+    assert_eq!(limit(6, None), 6);
+    assert_eq!(limit(6, Some(1)), 1);
+    assert_eq!(limit(6, Some(2)), 1);
+    assert_eq!(limit(6, Some(5)), 2);
+    assert_eq!(limit(6, Some(32)), 6);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
