@@ -323,31 +323,28 @@ fn written(
     let mut module = ir::Module::new(program);
     module.solvers = solvers;
     module.proofs = proofs;
-    let symbol = symbol(&mut module, index, names)?;
+    let symbol = symbol(&mut module, ir::Code::Function(index), names)?;
     Ok((module.finish(), symbol))
 }
 
-/// The symbol of `program.functions[index]`, which `module` writes along with
-/// every function it calls, or a refusal of what native code doesn't build
-/// yet.
-fn symbol(module: &mut ir::Module, index: usize, names: &[String]) -> Result<String, Diagnostic> {
-    module
-        .function(index)
-        .map_err(|refused| match refused.reason {
-            ir::Reason::Unsupported(what) => unsupported(
-                refused.line,
-                refused.file,
-                names,
-                &format!("native code doesn't build {what} yet"),
-            ),
-            ir::Reason::Ownership(message) => Diagnostic::new(refused.line, message)
-                .in_file(names.get(refused.file).map_or("", String::as_str)),
-            ir::Reason::Undecided(reason) => Diagnostic {
-                code: DiagnosticCode::ObligationUndecided,
-                ..Diagnostic::new(refused.line, reason)
-                    .in_file(names.get(refused.file).map_or("", String::as_str))
-            },
-        })
+/// The symbol of `code`, which `module` writes along with every function it
+/// calls, or a refusal of what native code doesn't build yet.
+fn symbol(module: &mut ir::Module, code: ir::Code, names: &[String]) -> Result<String, Diagnostic> {
+    module.code(code).map_err(|refused| match refused.reason {
+        ir::Reason::Unsupported(what) => unsupported(
+            refused.line,
+            refused.file,
+            names,
+            &format!("native code doesn't build {what} yet"),
+        ),
+        ir::Reason::Ownership(message) => Diagnostic::new(refused.line, message)
+            .in_file(names.get(refused.file).map_or("", String::as_str)),
+        ir::Reason::Undecided(reason) => Diagnostic {
+            code: DiagnosticCode::ObligationUndecided,
+            ..Diagnostic::new(refused.line, reason)
+                .in_file(names.get(refused.file).map_or("", String::as_str))
+        },
+    })
 }
 
 /// Checks `native` and writes it as LLVM IR when every obligation is proved

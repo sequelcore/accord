@@ -9,21 +9,27 @@
 //! Accord value; the other does the reverse. A check that fails returns its
 //! status at once and leaves what was read so far, which the runtime frees
 //! with the rest of the call.
+//!
+//! A machine's state goes between the library and the runtime, which keeps
+//! it, as one `i64` a field. What the host holds is the number the runtime
+//! gave for it. A new state is kept only once the runtime has found the call
+//! that made it without fault, so a refused call keeps none.
 
 use std::fmt::Write;
 
 use accord_runtime::cabi as status;
 
-use super::{Exported, Kind, Shape};
+use super::{Exported, Kind, Shape, states};
 use crate::Diagnostic;
 use crate::Solvers;
-use crate::native::ir::{Helper, Module, Ty, counted, lower, offset};
+use crate::native::ir::{Code, Helper, Module, Ty, counted, declare_state, lower, offset};
 use crate::native::symbol;
 use crate::syntax::{Body, ClauseKind, Expr, Function, Generics, Program, Type, Width};
 
 /// The function that gives whether the `requires` of `function` hold of its
-/// parameters. Each is read only where those before it hold, as a proof of it
-/// assumes them. `None` when it has none.
+/// parameters, a member's being its machine's fields and then its own. Each
+/// is read only where those before it hold, as a proof of it assumes them.
+/// `None` when it has none.
 fn guard(function: &Function) -> Option<Function> {
     let requires: Vec<&Expr> = function
         .clauses
@@ -49,6 +55,7 @@ fn guard(function: &Function) -> Option<Function> {
         clauses: Vec::new(),
         body: Body::Expr(body),
         written: None,
+        machine: None,
         ..function.clone()
     })
 }
@@ -64,12 +71,17 @@ pub(super) fn ir(
     // The guards are added once the program is checked: they are code the
     // library adds, lowered and compared with their clauses as any other.
     let mut guarded = program.clone();
-    let guards: Vec<Option<usize>> = exports
+    for shape in states(exports) {
+        if let Kind::State { machine, .. } = shape.kind {
+            declare_state(&mut guarded, machine);
+        }
+    }
+    let guards: Vec<Option<Code>> = exports
         .iter()
         .map(|export| {
-            guard(export.function).map(|guard| {
+            guard(export.code?.of(program).0).map(|guard| {
                 guarded.functions.push(guard);
-                guarded.functions.len() - 1
+                Code::Function(guarded.functions.len() - 1)
             })
         })
         .collect();
@@ -88,17 +100,20 @@ pub(super) fn ir(
         out.push_str(&give(shape, &guarded));
     }
     for (export, guard) in exports.iter().zip(guards) {
-        let mut symbol = |index| symbol(&mut module, index, names);
+        let mut symbol = |code| symbol(&mut module, code, names);
         let guard = guard.map(&mut symbol).transpose()?;
-        let function = symbol(export.index)?;
+        let function = export.code.map(symbol).transpose()?;
         out.push_str(&body(
             &mut module,
             &guarded,
             export,
             guard.as_deref(),
-            &function,
+            function.as_deref(),
         ));
         out.push_str(&entry(define, name, export));
+    }
+    for shape in states(exports) {
+        out.push_str(&release(define, name, shape));
     }
     let _ = write!(
         out,
@@ -120,6 +135,9 @@ declare ptr @accord_cabi_row(i64, i64, ptr)
 declare void @accord_cabi_give(ptr, ptr, ptr, ptr)
 declare i32 @accord_cabi_free(ptr)
 declare i64 @accord_cabi_live()
+declare i32 @accord_cabi_state_new(i64, ptr, i64, ptr)
+declare i32 @accord_cabi_state_read(i64, i64, ptr, i64)
+declare i32 @accord_cabi_state_release(i64, i64)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 "
@@ -135,16 +153,37 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 /// The LLVM type of what a host gives for a value, wherever it is.
 fn taken(shape: &Shape) -> String {
-    laid_out(shape, taken, |_| "i64")
+    match shape.kind {
+        Kind::State { .. } => "{ i64 }".to_string(),
+        _ => laid_out(shape, taken, |_| "i64"),
+    }
 }
 
-/// The LLVM type a value goes out as.
+/// The LLVM type a value goes out as. A new state is its fields until the
+/// runtime keeps it: what the host gets is [`handed`].
 fn given(shape: &Shape) -> String {
+    if let Kind::State { fields, .. } = &shape.kind {
+        return format!("[{} x i64]", fields.len());
+    }
     laid_out(shape, given, |kind| match kind {
         Kind::Bool | Kind::Int(Width::U8) => "i8",
         Kind::Int(Width::I64) => "i64",
         _ => "i32",
     })
+}
+
+/// The LLVM type of what an export writes for the host.
+fn handed(shape: &Shape) -> String {
+    if shape.is_state() {
+        taken(shape)
+    } else {
+        given(shape)
+    }
+}
+
+/// What the runtime knows a machine by, never 0.
+fn known(machine: usize) -> usize {
+    machine + 1
 }
 
 /// The LLVM type of a C value whose parts are laid out by `part`, and whose
@@ -187,7 +226,10 @@ fn held(shape: &Shape, program: &Program) -> Ty {
 
 /// Whether an argument comes in as a pointer to its struct.
 fn pointed(shape: &Shape) -> bool {
-    matches!(shape.kind, Kind::Record(_) | Kind::Variant(..))
+    matches!(
+        shape.kind,
+        Kind::Record(_) | Kind::Variant(..) | Kind::State { .. }
+    )
 }
 
 /// Sets `%good.{id}` to whether the pointer `pointer` can be read or written
@@ -211,6 +253,24 @@ fn sound(out: &mut String, id: &str, pointer: &str, ty: &str) {
 fn usable(out: &mut String, id: &str, pointer: &str, ty: &str) {
     sound(out, id, pointer, ty);
     check(out, id, &format!("%good.{id}"), status::POINTER);
+}
+
+/// Sets `%apart.{id}` to whether the `ty` at `pointer` shares no byte with
+/// the `other_ty` at `other`.
+fn apart(out: &mut String, id: &str, (pointer, ty): (&str, &str), (other, other_ty): (&str, &str)) {
+    let _ = write!(
+        out,
+        "  %one.{id} = ptrtoint ptr {pointer} to i64
+  %one.end.{id} = add i64 %one.{id}, {}
+  %two.{id} = ptrtoint ptr {other} to i64
+  %two.end.{id} = add i64 %two.{id}, {}
+  %before.{id} = icmp ule i64 %one.end.{id}, %two.{id}
+  %after.{id} = icmp ule i64 %two.end.{id}, %one.{id}
+  %apart.{id} = or i1 %before.{id}, %after.{id}
+",
+        size(ty),
+        size(other_ty)
+    );
 }
 
 /// Goes on when `holds`, an `i1`, is true, and otherwise ends the function
@@ -332,6 +392,39 @@ done:
                 out.push_str("  ret i32 0\n");
             }
         }
+        Kind::State { machine, fields } => {
+            let count = fields.len();
+            let _ = write!(
+                out,
+                "  %id = load i64, ptr %from
+  %fields = alloca [{count} x i64]
+  %kept = call i32 @accord_cabi_state_read(i64 {}, i64 %id, ptr %fields, i64 {count})
+  %is.kept = icmp eq i32 %kept, 0
+",
+                known(*machine)
+            );
+            check(&mut out, "kept", "%is.kept", "%kept");
+            for (at, (_, part)) in fields.iter().enumerate() {
+                let _ = write!(
+                    out,
+                    "  %from.{at} = getelementptr [{count} x i64], ptr %fields, i64 0, i64 {at}
+  %to.{at} = getelementptr {to}, ptr %to, i32 0, i32 {at}
+  %read.{at} = call i32 @accord.cabi.read.{}(ptr %from.{at}, ptr %to.{at})
+  %is.{at} = icmp eq i32 %read.{at}, 0
+",
+                    part.key
+                );
+                // The library wrote the field itself, so its range is no
+                // mistake of the host's.
+                check(
+                    &mut out,
+                    &at.to_string(),
+                    &format!("%is.{at}"),
+                    status::FAULT,
+                );
+            }
+            out.push_str("  ret i32 0\n");
+        }
         number => {
             let (least, most, status) = number.range();
             let _ = write!(
@@ -449,6 +542,30 @@ done:
             }
             out.push_str("done:\n");
         }
+        Kind::State { fields, .. } => {
+            for (at, (_, part)) in fields.iter().enumerate() {
+                let ty = held(part, program).llvm();
+                let _ = write!(
+                    out,
+                    "  %from.{at} = getelementptr {from}, ptr %from, i32 0, i32 {at}
+  %to.{at} = getelementptr {to}, ptr %to, i64 0, i64 {at}
+  %value.{at} = load {ty}, ptr %from.{at}
+"
+                );
+                let wide = match &part.kind {
+                    Kind::Int(Width::I64) => format!("%value.{at}"),
+                    kind => {
+                        let extend = match kind {
+                            Kind::Bool | Kind::Int(Width::U8) => "zext",
+                            _ => "sext",
+                        };
+                        let _ = writeln!(out, "  %wide.{at} = {extend} {ty} %value.{at} to i64");
+                        format!("%wide.{at}")
+                    }
+                };
+                let _ = writeln!(out, "  store i64 {wide}, ptr %to.{at}");
+            }
+        }
         number => {
             let _ = writeln!(out, "  %value = load {from}, ptr %from");
             if matches!(number, Kind::Bool) {
@@ -488,10 +605,18 @@ fn frame(export: &Exported) -> String {
     format!("{{ {} }}", members.join(", "))
 }
 
+/// The state an export takes, which is its first argument.
+fn takes_state<'s, 'a>(export: &'s Exported<'a>) -> Option<&'s Shape<'a>> {
+    let (_, first) = export.params.first()?;
+    first.is_state().then_some(first)
+}
+
 /// The exported C function: it hands its arguments to the runtime, which
 /// runs [`body`] on them, and only then writes where the host asked: the
 /// result once the status is good, and otherwise zeros. That place can be
-/// within an argument, so nothing is written to it while they are read.
+/// within an argument, so nothing is written to it while they are read. It
+/// can't share a byte with the state, whose number the host would lose:
+/// [`body`] refuses it, and nothing is written at all.
 fn entry(define: &str, name: &str, export: &Exported) -> String {
     let frame = frame(export);
     let mut params = Vec::new();
@@ -517,51 +642,113 @@ fn entry(define: &str, name: &str, export: &Exported) -> String {
     }
     let to = export.params.len();
     let last = put("ptr", format!("i32 {to}"));
-    let given = given(&export.result);
-    let mut sound_out = String::new();
-    sound(&mut sound_out, "to", &format!("%in.{last}"), &given);
+    let handed = handed(&export.result);
+    let (mut clears, mut clear) = (String::new(), "%good.to");
+    sound(&mut clears, "to", &format!("%in.{last}"), &handed);
+    if let Some(state) = takes_state(export) {
+        let (given, out) = (taken(state), format!("%in.{last}"));
+        apart(&mut clears, "to", ("%in.0", &given), (&out, &handed));
+        clears.push_str("  %clear.to = and i1 %good.to, %apart.to\n");
+        clear = "%clear.to";
+    }
+    // What is written, from which block the function then ends, and what ends
+    // it when the runtime can't keep a new state.
+    let (write, written, refused) = match &export.result.kind {
+        Kind::State { machine, fields } => (
+            format!(
+                "  %kept = call i32 @accord_cabi_state_new(i64 {}, ptr %result.at, i64 {}, ptr %id)
+  %is.kept = icmp eq i32 %kept, 0
+  br i1 %is.kept, label %hand, label %refused
+hand:
+  %new = load i64, ptr %id
+  store i64 %new, ptr %in.{last}
+",
+                known(*machine),
+                fields.len()
+            ),
+            "hand",
+            "[ %status, %start ], [ %kept, %write ]",
+        ),
+        _ => (
+            format!(
+                "  call void @llvm.memcpy.p0.p0.i64(ptr %in.{last}, ptr %result.at, i64 {}, i1 false)\n",
+                size(&handed)
+            ),
+            "write",
+            "[ %status, %start ]",
+        ),
+    };
+    let id = if export.result.is_state() {
+        "  %id = alloca i64\n"
+    } else {
+        ""
+    };
     format!(
         "
-{define} i32 @{name}_{}({}) {{
+{define} i32 @{name}_{export}({}) {{
+start:
   %frame = alloca {frame}
-{stores}  %status = call i32 @accord_cabi_call(ptr @accord.cabi.{}, ptr %frame)
+{id}{stores}  %status = call i32 @accord_cabi_call(ptr @accord.cabi.call.{export}, ptr %frame)
   %good = icmp eq i32 %status, 0
   br i1 %good, label %write, label %refused
 write:
   %result.at = getelementptr {frame}, ptr %frame, i32 0, i32 {}
-  call void @llvm.memcpy.p0.p0.i64(ptr %in.{last}, ptr %result.at, i64 {size}, i1 false)
-  br label %end
+{write}  br label %end
 refused:
-{sound_out}  br i1 %good.to, label %clear, label %end
+  %why = phi i32 {refused}
+{clears}  br i1 {clear}, label %clear, label %end
 clear:
-  call void @llvm.memset.p0.i64(ptr %in.{last}, i8 0, i64 {size}, i1 false)
+  call void @llvm.memset.p0.i64(ptr %in.{last}, i8 0, i64 {}, i1 false)
   br label %end
 end:
-  ret i32 %status
+  %answer = phi i32 [ 0, %{written} ], [ %why, %refused ], [ %why, %clear ]
+  ret i32 %answer
 }}
 ",
-        export.function.name,
         params.join(", "),
-        export.index,
         to + 1,
-        size = size(&given)
+        size(&handed),
+        export = export.name,
     )
 }
 
+/// The exported C function that releases a state of `shape`'s machine.
+fn release(define: &str, name: &str, shape: &Shape) -> String {
+    let Kind::State { machine, .. } = shape.kind else {
+        unreachable!("only a state is released")
+    };
+    let mut out = format!(
+        "\n{define} i32 @{name}_{}_release(ptr %state) {{\nstart:\n",
+        shape.key
+    );
+    usable(&mut out, "state", "%state", &taken(shape));
+    let _ = write!(
+        out,
+        "  %id = load i64, ptr %state
+  %status = call i32 @accord_cabi_state_release(i64 {}, i64 %id)
+  ret i32 %status
+}}
+",
+        known(machine)
+    );
+    out
+}
+
 /// What the runtime runs for an export: the checks of its arguments, in
-/// order, the call and the result written to the [`frame`].
+/// order, the call and the result written to the [`frame`]. Without a
+/// `function` the result is what the state it takes holds.
 fn body(
     module: &mut Module,
     program: &Program,
     export: &Exported,
     guard: Option<&str>,
-    function: &str,
+    function: Option<&str>,
 ) -> String {
     let (frame, given) = (frame(export), given(&export.result));
     let ret = held(&export.result, program);
     let mut out = format!(
-        "\ndefine internal i32 @accord.cabi.{}(ptr %frame) {{\nstart:\n  store i64 0, ptr @accord.depth\n  %given = alloca {}\n",
-        export.index,
+        "\ndefine internal i32 @accord.cabi.call.{}(ptr %frame) {{\nstart:\n  store i64 0, ptr @accord.depth\n  %given = alloca {}\n",
+        export.name,
         ret.llvm()
     );
     for (at, (_, shape)) in export.params.iter().enumerate() {
@@ -581,13 +768,25 @@ fn body(
 ",
         count + 1
     );
-    usable(&mut out, "to", "%to", &given);
+    let handed = handed(&export.result);
+    usable(&mut out, "to", "%to", &handed);
     let _ = writeln!(
         out,
         "  call void @llvm.memset.p0.i64(ptr %result.at, i8 0, i64 {}, i1 false)",
         size(&given)
     );
     let mut args = Vec::new();
+    if let Some(Code::Member { machine, .. }) = export.code
+        && takes_state(export).is_none()
+    {
+        // An init doesn't read the fields it takes.
+        for (_, ty) in &program.machines[machine].state {
+            let ty = lower(ty, program).expect("lowered with its machine").llvm();
+            args.push(format!("{ty} zeroinitializer"));
+        }
+    }
+    // Those of the arguments that hold references, each with its type.
+    let mut references = Vec::new();
     for (at, (_, shape)) in export.params.iter().enumerate() {
         let _ = writeln!(
             out,
@@ -598,6 +797,10 @@ fn body(
             let _ = writeln!(out, "  %from.{at} = load ptr, ptr {from}");
             from = format!("%from.{at}");
             usable(&mut out, &format!("from.{at}"), &from, &taken(shape));
+        }
+        if shape.is_state() {
+            apart(&mut out, "state", (&from, &taken(shape)), ("%to", &handed));
+            check(&mut out, "apart", "%apart.state", status::POINTER);
         }
         let _ = write!(
             out,
@@ -612,24 +815,48 @@ fn body(
             &format!("%is.{at}"),
             format!("%read.{at}"),
         );
-        let ty = held(shape, program).llvm();
+        let held = held(shape, program);
+        let ty = held.llvm();
         let _ = writeln!(out, "  %arg.{at} = load {ty}, ptr %value.{at}");
-        args.push(format!("{ty} %arg.{at}"));
+        if let Kind::State { fields, .. } = &shape.kind {
+            for (field, (_, part)) in fields.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    "  %field.{field} = extractvalue {ty} %arg.{at}, {field}"
+                );
+                let part = self::held(part, program).llvm();
+                args.push(format!("{part} %field.{field}"));
+            }
+            continue;
+        }
+        let arg = format!("{ty} %arg.{at}");
+        if counted(&held, program) {
+            references.push((held, arg.clone()));
+        }
+        args.push(arg);
     }
     if let Some(guard) = guard {
         // A function takes over its arguments' references, and these are read
         // again.
-        for ((_, shape), arg) in export.params.iter().zip(&args) {
-            let ty = held(shape, program);
-            if counted(&ty, program) {
-                let retain = module.helper(Helper::Retain, &ty);
-                let _ = writeln!(out, "  call void {retain}({arg})");
-            }
+        for (ty, arg) in &references {
+            let retain = module.helper(Helper::Retain, ty);
+            let _ = writeln!(out, "  call void {retain}({arg})");
         }
         let _ = writeln!(out, "  %holds = call i1 {guard}({})", args.join(", "));
         check(&mut out, "requires", "%holds", status::REQUIRES);
     }
     let llvm = ret.llvm();
+    let Some(function) = function else {
+        let _ = write!(
+            out,
+            "  call void @accord.cabi.give.{}(ptr %value.0, ptr %result.at, ptr null)
+  ret i32 0
+}}
+",
+            export.result.key
+        );
+        return out;
+    };
     let _ = write!(
         out,
         "  %result = call {llvm} {function}({})

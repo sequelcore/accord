@@ -288,17 +288,43 @@ the others as zero.
 The build exports every `pub fn` or nothing. It refuses (ACC0018), naming the
 function and the type, a `pub fn` that has effects, is generic, or takes or
 gives `Rat`, `Bytes`, a map, a set or a runtime type. It also refuses a
-`pub machine`, a name that C, Python or Rust keeps, such as `class`, and one
+name that C, Python or Rust keeps, such as `class`, and one
 that is also the name of a type the library declares, such as `parcel_text_t`. A
 `pub spec fn` isn't code, so none is exported. An imported package's functions
 aren't either.
 
+### Machine states in C
+
+The C library accepts machine state fields that are integers, `Bool`s
+or enums without fields. An init gives the caller a handle to a state in the
+library. Each successful event gives a new handle. The old state stays
+unchanged, so two calls on it can follow different branches. An observer
+reads a state. The machine's `fields` function copies its fields out, but
+the library never accepts a copy of those fields as a state.
+
+Use a separate output variable for each new state. Passing the same
+handle address as input and output returns `POINTER` and leaves the input
+alone. A failed guard returns `REQUIRES` without creating a state.
+
+The handle contains a 64-bit identifier. Copying it gives another way to
+refer to the same state. Call the machine's `release` exactly once for
+each state an init or event gave you. This invalidates all its copies
+and leaves other states usable. Releasing a zero handle does nothing.
+Handles belong to the library instance that made them. Don't save them
+to disk or pass them to a different instance.
+
+Rust releases a state when its owner goes out of scope. Python releases
+it when the handle object is collected. For a long sequence of events
+you can use the machine's `release` method in Python to release a state
+sooner. A later event on that handle returns `STALE`.
+
 ### Status codes
 
-Every function returns a status and writes its result through its last
+Calls that produce a result return a status and write the result through their last
 parameter, `out`. When the status isn't 0, the result is all zeros, unless
-`out` itself is the bad pointer. `out` is written only once every argument
-has been read, so it can point into one. No call ends the host's process
+`out` itself is the bad pointer or overlaps a machine handle. Ordinary
+functions read every argument before writing `out`, so it can point into
+one. No call ends the host's process
 ([with two exceptions](#limits-of-a-c-library)).
 
 | Status | Name | Meaning |
@@ -315,6 +341,8 @@ has been read, so it can point into one. No call ends the host's process
 | 9 | `FOREIGN` | `parcel_free` was given a buffer the host doesn't hold |
 | 10 | `LENGTH` | A list has more than 4,294,967,295 elements, the most a [proof assumes](semantics.md#lists), or its length is impossible |
 | 11 | `TYPE` | Only from the Python binding: a value isn't a `list` or a `tuple` of the right length |
+| 12 | `STALE` | The library has no live state with that identifier |
+| 13 | `MACHINE` | The handle names a state of a different machine |
 
 The Python methods return the status and the result. They accept only
 Python's own `int`, `bool`, `str`, `bytes`, `list` and `tuple`, and refuse a
@@ -329,8 +357,9 @@ What it gives back in a text or a list is the host's to free: pass each
 `data` to `parcel_free`, once, on any thread. A list's `data` frees everything
 inside the list, so a text or list inside it can't be freed by itself
 (`FOREIGN`). A null pointer is free already, so the members of the variants a
-result isn't can be passed too. `parcel_live` counts the buffers not yet
-freed, a list as one. Both bindings copy the result and free it themselves.
+result isn't can be passed too. `parcel_live` counts unreleased machine
+states and buffers, counting a list as one. Both bindings copy returned
+buffers and free them themselves.
 
 ### Limits of a C library
 
