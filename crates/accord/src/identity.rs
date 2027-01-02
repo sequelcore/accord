@@ -382,25 +382,23 @@ pub(crate) fn may_vary(program: &Program, function: &Function) -> bool {
 
 /// Number before inlining so copies of a binding share one evaluation,
 /// from `next`, which becomes the number after the last.
-/// Detect repeated calls here too: a binding outside a quantifier can be
-/// read inside it without repeating the call.
+/// Detect repeated calls here too: a binding outside a quantifier or a
+/// value-building form can be read inside it without repeating the call.
 fn number_effectful_calls(index: &Index, function: &mut Function, next: &mut usize) -> bool {
     fn number(index: &Index, expr: &mut Expr, next: &mut usize, repeated: &mut bool) {
-        if let Expr::Quantified(_, _, range, condition, _) = expr {
-            number(index, range.list_mut(), next, repeated);
-            let before = *next;
-            number(index, condition, next, repeated);
-            *repeated |= *next != before;
-            return;
-        }
         if let Expr::Call(name, _, site) = expr
             && index.varying.contains(name.as_str())
         {
             site.call = Some(*next);
             *next += 1;
         }
-        for child in expr.children_mut() {
+        // A binder evaluates its first child, what it ranges over, once and
+        // the others for each element.
+        let binds = expr.binder().is_some();
+        for (position, child) in expr.children_mut().into_iter().enumerate() {
+            let before = *next;
             number(index, child, next, repeated);
+            *repeated |= binds && position > 0 && *next != before;
         }
     }
     let mut repeated = false;
