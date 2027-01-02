@@ -273,9 +273,10 @@ pub struct Verdict {
     /// For an obligation about a machine's reachable states: what exploring
     /// them covered.
     pub exploration: Option<Exploration>,
-    /// The parameters the inputs of its outcome name, for an obligation of a
-    /// machine's init, event or observer; empty for a function's, whose
-    /// parameters are the definition's.
+    /// The type of everything the inputs of its outcome name, for an
+    /// obligation of a machine's init, event or observer, and for a function's
+    /// counterexample that also names a runtime call's value or a `fold`'s
+    /// item. Empty when they name only the definition's parameters.
     pub parameters: Vec<(String, Type)>,
 }
 

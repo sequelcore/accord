@@ -5,8 +5,8 @@
 //! is proved only by the solvers, and refuted only by a replayed run.
 
 use super::outcome_of;
-use crate::explore::{self, Exploration as Explored, Member, Step, Trace};
-use crate::interpret;
+use crate::explore::{self, Member, Search, Step, Trace};
+use crate::interpret::{self, Value};
 use crate::obligation::{self, Claim, Obligation};
 use crate::syntax::{Machine, Program, Role};
 use crate::{
@@ -107,24 +107,53 @@ fn own_only(unit: &identity::Unit, inputs: Inputs) -> Inputs {
         .collect()
 }
 
-fn unreached(explored: &Explored) -> String {
-    format!(
+/// Names as prose: "`a`", "`a` and `b`", "`a`, `b` and `c`".
+fn prose(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    match quoted.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    }
+}
+
+/// Why no run shows that the event `m` is allowed, with what of a large one
+/// was tried.
+fn unreached(unit: &identity::Unit, m: usize, search: &Search) -> String {
+    let covered = format!(
         "no run from an init was found to a state that allows it: {} explored, {}",
-        crate::receipt::states(explored.states),
-        if explored.complete {
+        crate::receipt::states(search.found.states),
+        if search.found.complete {
             "every one of them"
         } else {
             "but not every state, or every way to move from one, could be"
         }
+    );
+    let Some((combinations, tried)) = search.proposed(m) else {
+        return covered;
+    };
+    let state = unit.source.machine.map_or(0, |m| m.state);
+    let own: Vec<usize> = (0..unit.source.params.len() - state).collect();
+    format!(
+        "{covered}; {} have {}{combinations} combinations, too many to try each, \
+         and `{}` was tried on {} of them in each state",
+        prose(&own_names(unit, &own)),
+        if combinations == u128::MAX {
+            "at least "
+        } else {
+            ""
+        },
+        unit.source.name,
+        tried,
     )
 }
 
 /// What the solvers decided of an obligation, before the explorer: its
-/// outcome, whether it came from the ledger, and for an init, the run of one
-/// step that breaks it.
+/// outcome, whether it came from the ledger, the arguments of the state it
+/// gave, if any, and for an init, the run of one step that breaks it.
 struct Solved {
     outcome: Outcome,
     reused: bool,
+    args: Option<Vec<Value>>,
     started: Option<Step>,
 }
 
@@ -183,12 +212,82 @@ impl Context<'_> {
                     _ => None,
                 };
                 Solved {
+                    args: self.arguments(m, &outcome),
                     outcome: outcome_of(unit, ob, outcome),
                     reused,
                     started,
                 }
             },
         )
+    }
+
+    /// The arguments of the input the solvers gave member `m`, if any.
+    fn arguments(&self, m: usize, outcome: &Outcome) -> Option<Vec<Value>> {
+        match outcome {
+            Outcome::Proved {
+                witness: Some(model),
+            }
+            | Outcome::Refuted {
+                evidence: Refutation::Counterexample(model),
+            } => explore::arguments(&self.members[m], model),
+            _ => None,
+        }
+    }
+
+    /// Arguments for the large member `m` that answer its obligation `o` in a
+    /// state `search` reached, if the solvers find any. Finding none shows
+    /// nothing: they are asked about some of the states only.
+    fn suggest(&self, search: &Search, m: usize, o: usize) -> Option<Vec<Value>> {
+        let program = search.pinned(m)?;
+        let obligations = obligation::unit_obligations(&program);
+        let ob = obligations
+            .get(o)
+            .filter(|ob| ob.clause == self.members[m].obligations[o].clause)?;
+        let unit = &self.units[m];
+        let (outcome, _) = super::decide_body(unit, || {
+            self.solvers.decide_calls(
+                &ob.script,
+                &unit.callee_bodies,
+                &ob.params,
+                ob.polarity,
+                |model| interpret::replay(ob, model),
+            )
+        });
+        self.arguments(m, &outcome)
+    }
+
+    /// Goes on with `search` on the arguments the solvers gave in `solved`,
+    /// then, while that leaves one of `questions` open, on those they give for
+    /// the states it reached.
+    fn guide(
+        &self,
+        search: &mut Search,
+        solved: &[Vec<Option<Solved>>],
+        questions: &[(usize, usize)],
+    ) {
+        let given = |m: usize, o: usize| solved[m][o].as_ref().and_then(|s| s.args.as_ref());
+        let models = (0..solved.len())
+            .filter(|&m| search.proposed(m).is_some())
+            .flat_map(|m| {
+                (0..solved[m].len()).filter_map(move |o| Some((m, given(m, o)?.clone())))
+            });
+        search.propose(models.collect());
+        // Without new states, the next round would ask the same queries.
+        for _ in questions {
+            let suggested: Vec<_> = questions
+                .iter()
+                .filter(|&&(m, o)| search.open(m, o) && given(m, o).is_some())
+                .filter_map(|&(m, o)| Some((m, self.suggest(search, m, o)?)))
+                .collect();
+            if suggested.is_empty() {
+                break;
+            }
+            let previous = search.found.states;
+            search.propose(suggested);
+            if search.found.states == previous {
+                break;
+            }
+        }
     }
 
     /// Whether only a run from an init can settle `ob`, of member `m`: a
@@ -209,19 +308,19 @@ impl Context<'_> {
 }
 
 /// How an obligation is settled once the explorer has run.
-struct Settle<'a> {
+struct Settle<'a, 's> {
     context: &'a Context<'a>,
-    explored: &'a Explored,
+    search: &'s Search<'s, 'a>,
 }
 
-impl Settle<'_> {
+impl Settle<'_, '_> {
     fn note(&self, trace: Option<Vec<TraceStep>>) -> Exploration {
         Exploration {
-            states: self.explored.states,
-            complete: self.explored.complete,
-            stopped: self.explored.stopped,
-            calls: self.explored.calls,
-            sampled: self.explored.sampled.clone(),
+            states: self.search.found.states,
+            complete: self.search.found.complete,
+            stopped: self.search.found.stopped,
+            calls: self.search.found.calls,
+            sampled: self.search.found.sampled.clone(),
             trace,
         }
     }
@@ -244,10 +343,11 @@ impl Settle<'_> {
             outcome,
             reused,
             started,
+            ..
         }) = solved
         else {
             // Only an event with a confirmed run skips the solvers.
-            let trace = &self.explored.allowed[&m];
+            let trace = &self.search.found.allowed[&m];
             let proved = Outcome::Proved {
                 witness: Some(arguments(unit, &trace.last)),
             };
@@ -270,7 +370,8 @@ impl Settle<'_> {
         let from_state =
             role != Role::Init && !allowed && ob.polarity == obligation::Polarity::Universal;
         let failure = self
-            .explored
+            .search
+            .found
             .failures
             .get(&(m, o))
             .filter(|trace| from_state && explore::confirms(members, m, Some(ob), trace));
@@ -290,8 +391,17 @@ impl Settle<'_> {
         }
         let outcome = match (role, outcome) {
             (Role::Event, Outcome::Proved { .. }) if allowed => Outcome::Undecided {
-                reason: unreached(self.explored),
+                reason: unreached(unit, m, self.search),
             },
+            (Role::Event, Outcome::Refuted { .. })
+                if allowed && self.search.found.allowed.contains_key(&m) =>
+            {
+                Outcome::Undecided {
+                    reason: "the solvers found no state that allows it, but a run from an init \
+                             reaches one"
+                        .to_string(),
+                }
+            }
             (Role::Init, Outcome::Proved { witness: Some(w) }) => Outcome::Proved {
                 witness: Some(own_only(unit, w)),
             },
@@ -381,26 +491,38 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
         }
         solved[m][o] = Some(decided);
     }
-    let explored = explore::explore(&members, &questions);
+    let mut search = explore::explore(&members, &questions);
+    let confirmed = |search: &Search, m: usize| {
+        let trace = search.found.allowed.get(&m);
+        trace.is_some_and(|trace| explore::confirms(&members, m, None, trace))
+    };
     // Only ask about events the explorer couldn't confirm. These queries
     // may reuse the first batch's evidence, and precede the next machine.
-    events.retain(|&(m, _)| {
-        !explored
-            .allowed
-            .get(&m)
-            .is_some_and(|trace| explore::confirms(&members, m, None, trace))
-    });
+    events.retain(|&(m, _)| !confirmed(&search, m));
     for (&(m, o), decided) in events.iter().zip(context.solve(&events)) {
         solved[m][o] = Some(decided);
     }
+    let asked: Vec<(usize, usize)> = events.iter().chain(&questions.failures).copied().collect();
+    context.guide(&mut search, &solved, &asked);
+    // A run settles an event the solvers only said some state allows.
+    for &(m, o) in &events {
+        let possible = |s: &Solved| matches!(s.outcome, Outcome::Proved { .. });
+        if solved[m][o].as_ref().is_some_and(possible) && confirmed(&search, m) {
+            solved[m][o] = None;
+        }
+    }
     let settle = Settle {
         context: &context,
-        explored: &explored,
+        search: &search,
     };
     let mut verdicts = Vec::new();
     for (m, (obligations, row)) in obligations.iter().zip(solved).enumerate() {
         for (o, (ob, decided)) in obligations.iter().zip(row).enumerate() {
             let (outcome, reused, exploration) = settle.decide(m, o, ob, decided);
+            let mut parameters = super::named_types(&units[m], ob, &outcome);
+            if parameters.is_empty() {
+                parameters.clone_from(&units[m].source.params);
+            }
             verdicts.push(Verdict {
                 stand_in: Vec::new(),
                 kind: match ob.claim {
@@ -423,7 +545,7 @@ pub(super) fn check(program: &Program, machine: &Machine, solvers: &Solvers) -> 
                 clause: ob.clause.clone(),
                 line: ob.line,
                 exploration,
-                parameters: units[m].source.params.clone(),
+                parameters,
             });
         }
     }

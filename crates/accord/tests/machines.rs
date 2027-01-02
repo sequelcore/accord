@@ -568,3 +568,237 @@ fn the_json_receipt_names_an_unenumerated_parameter_and_routes_to_bounding_it() 
     assert_eq!(diagnostic["code"], "ACC0015", "{diagnostic}");
     assert_eq!(diagnostic["action"], "add_helper_invariant");
 }
+
+/// The machine whose state, members and invariant are `members`, where
+/// `LARGE` stands for the `requires` that give `a`, `b` and `c` 201 values
+/// each: more combinations than the explorer tries.
+fn large(members: &str) -> Report {
+    let bounds = "requires 0 <= a and a <= 200 and 0 <= b and b <= 200 and 0 <= c and c <= 200";
+    report(&format!(
+        "machine Large {{\n{}\n}}\n",
+        members.replace("LARGE", bounds)
+    ))
+}
+
+fn exploration(verdict: &accord::Verdict) -> &accord::Exploration {
+    verdict.exploration.as_ref().expect("annotated")
+}
+
+/// The witness of a proved event, and the calls of the run that shows it.
+fn shown(verdict: &accord::Verdict) -> (Vec<&str>, usize) {
+    let Outcome::Proved { witness: Some(w) } = &verdict.outcome else {
+        panic!("not proved with a witness: {:?}", verdict.outcome);
+    };
+    let run = exploration(verdict).trace.as_ref().expect("a run");
+    (w.iter().map(|(_, v)| v.as_str()).collect(), run.len())
+}
+
+#[test]
+fn an_event_with_too_many_combinations_is_allowed_by_its_first() {
+    let report = report(include_str!(
+        "../../../conformance/cases/machine-large-product.accord"
+    ));
+    let add = allowed(&report, "add");
+    assert_eq!(shown(add), (vec!["0", "0", "0"], 2));
+    assert_eq!(exploration(add).stopped, Stopped::Answered);
+    assert_eq!(exploration(add).states, 1);
+    assert!(exploration(add).calls < 10, "{:?}", exploration(add));
+    assert!(!exploration(add).complete);
+}
+
+#[test]
+fn the_solvers_suggest_the_one_combination_that_is_allowed() {
+    let report = report(
+        "machine Lock {
+    state { opened: i64 }
+    init start() { next { opened: 0 } }
+    event unlock(a: i64, b: i64, c: i64, d: i64, e: i64)
+        requires 0 <= a and a <= 1000 and 0 <= b and b <= 1000 and 0 <= c and c <= 1000
+        requires 0 <= d and d <= 1000 and 0 <= e and e <= 1000
+        requires a - 777 == 0 and b - 333 == 0 and c - 555 == 0 and d - 111 == 0 and e - 999 == 0
+    {
+        next { opened: opened }
+    }
+    invariant counted: opened >= 0
+}
+",
+    );
+    let open = allowed(&report, "unlock");
+    assert_eq!(shown(open), (vec!["777", "333", "555", "111", "999"], 2));
+}
+
+#[test]
+fn the_solvers_are_asked_about_the_states_reached() {
+    // They can choose any `total`, but only 37 is reached.
+    let report = large(
+        "state { total: i64 }
+    init start() { next { total: 37 } }
+    event hit(a: i64, b: i64, c: i64)
+        LARGE
+        requires a - total == 13 and b - a == 5 and c - b == 7
+    {
+        next { total: total }
+    }
+    invariant bounded: 0 <= total and total <= 100",
+    );
+    assert_eq!(shown(allowed(&report, "hit")), (vec!["50", "55", "62"], 2));
+}
+
+#[test]
+fn a_large_event_is_tried_in_states_far_from_the_init() {
+    let report = large(
+        "state { total: i64 }
+    init start() { next { total: 0 } }
+    event tick() requires total < 100 { next { total: total + 1 } }
+    event late(a: i64, b: i64, c: i64)
+        LARGE
+        requires total >= 100
+    {
+        next { total: total }
+    }
+    invariant bounded: 0 <= total and total <= 100",
+    );
+    assert_eq!(shown(allowed(&report, "late")), (vec!["0", "0", "0"], 102));
+}
+
+#[test]
+fn a_suggestion_is_tried_in_more_states_than_the_solvers_are_asked_about() {
+    let report = large(
+        "state { total: i64 }
+    init start() { next { total: 0 } }
+    event tick() requires total < 300 { next { total: total + 1 } }
+    event late(a: i64, b: i64, c: i64)
+        LARGE
+        requires total >= 300 and a - 123 == 0 and b - 45 == 0 and c - 67 == 0
+    {
+        next { total: total }
+    }
+    invariant bounded: 0 <= total and total <= 300",
+    );
+    assert_eq!(
+        shown(allowed(&report, "late")),
+        (vec!["123", "45", "67"], 302)
+    );
+}
+
+#[test]
+fn a_large_event_is_tried_in_the_states_another_leads_to() {
+    let report = large(
+        "state { phase: i64 }
+    init start() { next { phase: 0 } }
+    event first(a: i64, b: i64, c: i64)
+        LARGE
+        requires phase == 0
+    {
+        next { phase: 1 }
+    }
+    event second(a: i64, b: i64, c: i64)
+        LARGE
+        requires phase == 1
+    {
+        next { phase: 1 }
+    }
+    invariant phases: 0 <= phase and phase <= 1",
+    );
+    assert_eq!(shown(allowed(&report, "second")), (vec!["0", "0", "0"], 3));
+}
+
+#[test]
+fn a_large_init_is_tried_on_its_last_values_too() {
+    let report = large(
+        "state { total: i64 }
+    init start(a: i64, b: i64, c: i64)
+        LARGE
+    {
+        next { total: a + b + c }
+    }
+    event end() requires total == 600 { next { total: 0 } }
+    invariant bounded: 0 <= total and total <= 600",
+    );
+    let end = allowed(&report, "end");
+    let Outcome::Proved { .. } = end.outcome else {
+        panic!("not proved: {:?}", end.outcome);
+    };
+    let run = exploration(end).trace.as_ref().expect("a run");
+    assert_eq!(run[0].call, "start(a: 200, b: 200, c: 200)");
+    assert_eq!(run.len(), 2);
+}
+
+#[test]
+fn a_run_shows_the_one_combination_that_breaks_an_invariant() {
+    let report = large(
+        "state { total: i64 }
+    init start() { next { total: 0 } }
+    event add(a: i64, b: i64, c: i64)
+        LARGE
+    {
+        if a == 123 and b == 45 and c == 67 {
+            next { total: -1 }
+        } else {
+            next { total: total }
+        }
+    }
+    invariant counted: total >= 0",
+    );
+    let preserves = report
+        .verdicts
+        .iter()
+        .find(|v| v.clause.contains("`add` preserves"))
+        .expect("the event preserves its invariants");
+    let Outcome::Refuted {
+        evidence: Refutation::Trace(steps),
+    } = &preserves.outcome
+    else {
+        panic!("not refuted by a run: {:?}", preserves.outcome);
+    };
+    let calls: Vec<&str> = steps.iter().map(|s| s.call.as_str()).collect();
+    assert_eq!(calls, ["start()", "add(a: 123, b: 45, c: 67)"]);
+}
+
+#[test]
+fn a_large_event_no_run_allows_is_undecided_and_never_called_explored() {
+    // The solvers can't tell that `total` stays even; no state allows `jam`.
+    let report = large(
+        "state { total: i64 }
+    init start() { next { total: 0 } }
+    event step() requires total <= 8 { next { total: total + 2 } }
+    event odd(a: i64, b: i64, c: i64)
+        LARGE
+        requires total == 5
+    {
+        next { total: total }
+    }
+    event jam(a: i64, b: i64, c: i64)
+        LARGE
+        requires total < 0
+    {
+        next { total: total }
+    }
+    invariant bounded: 0 <= total and total <= 10",
+    );
+    let odd = allowed(&report, "odd");
+    let Outcome::Undecided { reason } = &odd.outcome else {
+        panic!("not undecided: {:?}", odd.outcome);
+    };
+    assert!(
+        reason.contains(
+            "`a`, `b` and `c` have 8120601 combinations, too many to try each, and `odd` was \
+             tried on "
+        ),
+        "{reason}"
+    );
+    assert!(!reason.contains("every one of them"), "{reason}");
+    assert_eq!(exploration(odd).states, 6);
+    assert!(!exploration(odd).complete);
+    let jam = allowed(&report, "jam");
+    assert!(
+        matches!(
+            jam.outcome,
+            Outcome::Refuted {
+                evidence: Refutation::NoSuchInput
+            }
+        ),
+        "{:?}",
+        jam.outcome
+    );
+}

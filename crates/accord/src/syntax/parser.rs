@@ -88,7 +88,10 @@ impl Parser<'_> {
 
     pub(super) fn name(&mut self) -> Result<String, Diagnostic> {
         match self.peek() {
-            Some(Token::Word(w)) if !is_keyword(w) => {
+            Some(Token::Word(w)) => {
+                if let Some(role) = reserved_for(w) {
+                    return self.error(format!("`{w}` is a {role} and can't be used as a name"));
+                }
                 let w = w.clone();
                 self.pos += 1;
                 // `imports` joined the package and the declaration.
@@ -170,42 +173,18 @@ fn is_operator(word: &str) -> bool {
 }
 
 pub(crate) fn is_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "fn" | "enum"
-            | "example"
-            | "pub"
-            | "intent"
-            | "open"
-            | "when"
-            | "in"
-            | "requires"
-            | "ensures"
-            | "decide"
-            | "otherwise"
-            | "if"
-            | "else"
-            | "true"
-            | "false"
-            | "and"
-            | "or"
-            | "not"
-            | "implies"
-            | "result"
-            | "all"
-            | "any"
-            | "count"
-            | "length"
-            | "decimal"
-            | "slice"
-            | "starts_with"
-            | "indices"
-            | "match"
-            | "let"
-            | "runtime"
-            | "fold"
-            | "import"
-    )
+    reserved_for(word).is_some()
+}
+
+fn reserved_for(word: &str) -> Option<&'static str> {
+    match word {
+        "length" | "decimal" | "slice" | "starts_with" => Some("built-in function"),
+        "fn" | "enum" | "example" | "pub" | "intent" | "open" | "when" | "in" | "requires"
+        | "ensures" | "decide" | "otherwise" | "if" | "else" | "true" | "false" | "and" | "or"
+        | "not" | "implies" | "result" | "all" | "any" | "count" | "indices" | "match" | "let"
+        | "runtime" | "fold" | "import" => Some("keyword"),
+        _ => None,
+    }
 }
 
 /// Parses every enum, record, function, machine and example in `source`, a

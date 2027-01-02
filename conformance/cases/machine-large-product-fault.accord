@@ -1,0 +1,22 @@
+// expect: proved, refuted, proved, proved
+// `add` has 201 values for each of three parameters, 8,120,601 combinations:
+// too many to try each, but the first is enough to break the invariant.
+machine Counter {
+    state {
+        total: i64,
+    }
+
+    init start()
+    {
+        next { total: 0 }
+    }
+
+    event add(a: i64, b: i64, c: i64)
+        requires 0 <= a and a <= 200 and 0 <= b and b <= 200 and 0 <= c and c <= 200
+        requires total <= 1000000
+    {
+        next { total: total - 1 }
+    }
+
+    invariant bounded: 0 <= total and total <= 1000001
+}

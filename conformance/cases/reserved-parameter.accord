@@ -1,0 +1,2 @@
+// expect: error
+fn copy(if: i64) -> i64 { if }

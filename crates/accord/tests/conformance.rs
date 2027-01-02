@@ -436,6 +436,26 @@ fn generic_lookup_has_one_proof_and_concrete_witnesses() {
 }
 
 #[test]
+fn a_reserved_name_explains_what_uses_it() {
+    let solvers = Solvers::from_env().unwrap();
+    for (case, line, reason) in [
+        ("let", 3, "`length` is a built-in function"),
+        ("parameter", 2, "`if` is a keyword"),
+        ("field", 3, "`slice` is a built-in function"),
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../conformance/cases/reserved-{case}.accord"));
+        let source = fs::read_to_string(path).unwrap();
+        let diagnostic = verify(&source, &solvers).unwrap_err();
+        assert_eq!(diagnostic.line, line, "{case}");
+        assert!(
+            diagnostic.message.contains(reason),
+            "{case}: {diagnostic:?}"
+        );
+    }
+}
+
+#[test]
 fn generic_diagnostics_explain_the_repair() {
     let solvers = Solvers::from_env().unwrap();
     for (case, message) in [

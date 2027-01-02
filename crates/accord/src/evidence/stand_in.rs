@@ -105,13 +105,16 @@ pub(super) fn search(unit: &Unit, site: usize) -> Option<Witness> {
             return None;
         }
         if let Some(inputs) = interpret::enumerate(claim, &program).found {
-            let parameters = unit
+            let mut parameters: Vec<_> = unit
                 .source
                 .params
                 .iter()
                 .map(|(name, t)| (name.clone(), unit.instantiated(t, &args)))
                 .collect();
             let item = super::fold_input(unit, claim, &inputs);
+            if item.is_some() {
+                parameters.extend(super::fold_item(claim).map(|(name, ty)| (name, ty.clone())));
+            }
             let inputs = inputs
                 .into_iter()
                 .filter(|(name, _)| claim.function.params.iter().any(|(n, _)| n == name))
