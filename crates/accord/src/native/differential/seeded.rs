@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 
-use super::{Streamed, call, clang, harness, mismatch, run, scratch};
+use super::{PURE, Streamed, call, clang, harness, mismatch, run, scratch};
 use crate::Sources;
 use crate::differential::inputs::Seeded;
 use crate::interpret::{self, Budget, MAX_STEPS, Value};
@@ -2769,9 +2769,9 @@ fn check_case(
         )));
     }
     let got = if case.fold.is_some() {
-        run(&executable, native_dir.path(), &["x"], &stdin)
+        run(&executable, native_dir.path(), Some("1"), &stdin)
     } else {
-        run(&executable, native_dir.path(), &[], b"")
+        run(&executable, native_dir.path(), Some(PURE), b"")
     };
     if got != (Some(0), String::new(), String::new()) {
         let detail = mismatch(&calls, &got.2)
